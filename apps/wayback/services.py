@@ -139,7 +139,8 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
             if f is None:
                 to_create.append(WaybackFile(plan=plan, file_id=fid, original_url=cap.original,
                                              timestamp=cap.timestamp, mimetype=cap.mimetype))  # fmt: skip
-            elif f.timestamp != cap.timestamp:
+            elif f.timestamp != cap.timestamp and f.origin == WaybackFile.Origin.CDX:
+                # a requisite is the capture closest to the target date: already the right copy, keep it
                 f.timestamp, f.original_url, f.mimetype = cap.timestamp, cap.original, cap.mimetype
                 f.status, f.attempts, f.error = WaybackFile.Status.PENDING, 0, ""
                 to_update.append(f)

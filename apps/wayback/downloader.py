@@ -26,7 +26,7 @@ import httpx
 from django.conf import settings
 
 from .cdx import ArchiveUnavailable, ResponseTooLarge, archive_get, closest_capture, new_client, raw_url
-from .content import PAGE, STYLE, kind_of
+from .content import PAGE, SCRIPT, STYLE, kind_of
 from .ids import local_relpath
 from .models import WaybackFile, WaybackSnapshotPlan
 from .requisites import WAYBACK_PREFIX, extract_assets, extract_links
@@ -226,6 +226,8 @@ def report_progress(plan, progress: "Progress") -> None:
 def _pending_tasks(plan) -> list[FileTask]:
     rows = (plan.files.filter(status=WaybackFile.Status.PENDING) | plan.files.filter(
         status=WaybackFile.Status.FAILED, attempts__lt=MAX_ATTEMPTS)).order_by("pk")  # fmt: skip
+    # Styles and scripts first, then pages, then the rest: a long run renders properly early on.
+    rows = sorted(rows, key=lambda r: {STYLE: 0, SCRIPT: 0, PAGE: 1}.get(kind_of(r.original_url, r.mimetype), 2))
     return [FileTask(r.pk, r.file_id, r.original_url, r.timestamp, r.mimetype) for r in rows]
 
 

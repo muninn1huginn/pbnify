@@ -143,6 +143,15 @@ def test_replanning_keeps_files_first_found_as_requisites(plan):
     assert result.status == Job.Status.SUCCEEDED, job.error
     # a stylesheet the downloader found via a page before a larger cap listed it from the CDX
     css = plan.files.get(file_id="s.css") if plan.files.filter(file_id="s.css").exists() else plan.files.first()
-    plan.files.filter(pk=css.pk).update(origin="requisite")
+    plan.files.filter(pk=css.pk).update(origin="requisite", timestamp="19990101000000")  # another capture
     plan_files(plan)
     assert plan.files.filter(file_id=css.file_id, status="saved").count() == 1
+
+
+def test_download_queue_puts_styles_and_scripts_first(plan):
+    from apps.wayback.downloader import _pending_tasks
+
+    for fid in ["img/a.png", "about.html", "css/main.css", "js/menu.js"]:
+        plan.files.create(file_id=fid, original_url=f"http://glow.test/{fid}", timestamp="2016")
+    order = [t.file_id for t in _pending_tasks(plan)]
+    assert order[:2] == ["css/main.css", "js/menu.js"] and order[2] == "about.html" and order[-1] == "img/a.png"
