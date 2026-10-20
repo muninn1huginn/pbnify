@@ -14,6 +14,18 @@ uv run python manage.py createsuperuser && uv run python manage.py runserver   #
 ```
 Результат fake-деплою з'явиться у `var/local_nodes/<server>/sites/<domain>/current`.
 
+## Відновлення з Wayback (етап 2)
+1. Створіть Site з типом «Міграція архіву» і запустіть «Аналіз метаданих» у Wayback-плані (вибір знімка без викачки).
+2. Підтвердіть права в плані: статус «Підтверджено», підстава й докази. Без цього викачка й публікація заблоковані.
+3. Запустіть дію «Відновити», перегляньте звіт якості, далі звичайний «Запустити» для сайту.
+
+Пробний прогін списку доменів (реальний archive.org, без деплою; права підтверджуються явно):
+```bash
+RATE_LIMIT_ARCHIVE_ORG=30 WAYBACK_CONCURRENCY=3 WAYBACK_MAX_FILES=60 \
+uv run python manage.py wayback_trial bam.gov girlshealth.gov ... \
+  --basis public_domain --evidence "US federal work, 17 U.S.C. §105; trial, not published" --approver operator
+```
+
 ## Тести й лінтер
 ```bash
 uv run pytest
