@@ -1,5 +1,6 @@
 """A small simulated archive.org (CDX + id_ raw files) for offline tests."""
 
+import asyncio
 import json
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -66,7 +67,8 @@ class FakeArchive:
     OUTAGE = (b"<html><head><title>Internet Archive: Temporarily Offline</title></head>"
               b"<body>Internet Archive services are temporarily offline.</body></html>")  # fmt: skip
 
-    def __init__(self, fail_first_cdx_with_429=False, outage_requests=0):
+    def __init__(self, fail_first_cdx_with_429=False, outage_requests=0, slow=None):
+        self.slow = slow or {}  # url substring -> seconds to stall before answering
         self.calls = []
         self.fail_429 = fail_first_cdx_with_429
         self.outage_requests = outage_requests  # first N requests get the "Temporarily Offline" page (HTTP 200)
@@ -81,8 +83,11 @@ class FakeArchive:
         host = (parts.hostname or "").removeprefix("www.")
         return host + (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    async def handle(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(str(request.url))
+        for needle, seconds in self.slow.items():
+            if needle in str(request.url) and "/web/" in str(request.url):
+                await asyncio.sleep(seconds)
         if self.outage_requests > 0:
             self.outage_requests -= 1
             return httpx.Response(200, content=self.OUTAGE, headers={"content-type": "text/html; charset=utf-8"})

@@ -284,3 +284,26 @@ def test_sparse_site_with_same_title_stays_one_era():
     weights = Counter({"2010": 900, "2016": 50, "2020": 20})
     chosen, _, _, era_cutoff = choose(samples, weights)
     assert chosen == "20200101000000" and era_cutoff == ""
+
+
+def test_one_slow_file_does_not_stall_the_batch(settings, tmp_path, wb_site, admin_user):
+    """archive.org trickling one file must not block the rest: it fails on the deadline and the job goes on."""
+    import time
+
+    settings.WAYBACK_ROOT = tmp_path / "wayback"
+    settings.WAYBACK_MAX_BROKEN_LINKS = 0.6
+    settings.WAYBACK_FILE_DEADLINE = 0.5
+    fake = FakeArchive(slow={"js/menu.js": 30})
+    cdx.TRANSPORT_OVERRIDE = fake.transport()
+    try:
+        verify(wb_site, admin_user)
+        started = time.monotonic()
+        job, result = run("wayback_restore", wb_site)
+        elapsed = time.monotonic() - started
+    finally:
+        cdx.TRANSPORT_OVERRIDE = None
+    assert elapsed < 15, f"a 30 s stall must be cut at the deadline (took {elapsed:.1f}s)"
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    slow = WaybackFile.objects.get(file_id="js/menu.js")
+    assert slow.status == "failed" and "no complete response" in slow.error
+    assert WaybackFile.objects.filter(status="saved").count() >= 5

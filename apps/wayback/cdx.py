@@ -83,13 +83,27 @@ def is_archive_outage(resp: httpx.Response) -> bool:
     return any(marker in head for marker in OUTAGE_MARKERS)
 
 
-async def archive_get(client: httpx.AsyncClient, url: str, params=None) -> httpx.Response:
-    """GET against archive.org with shared pacing, 429 cooldown and 5xx backoff."""
+class RequestTooSlow(httpx.TimeoutException):
+    """No complete response within the overall deadline (e.g. archive.org trickling bytes)."""
+
+
+async def archive_get(
+    client: httpx.AsyncClient, url: str, params=None, *, deadline: float | None = None
+) -> httpx.Response:
+    """GET against archive.org with shared pacing, 429 cooldown, 5xx backoff and an overall deadline.
+
+    httpx's read timeout applies per chunk, so a server trickling bytes never trips it and one slow file
+    could stall a whole batch. The deadline bounds the complete request; a request that misses it is not
+    retried here (the caller marks that one file failed and retries it later) so it cannot block others.
+    """
     max_retries = settings.WAYBACK_MAX_RETRIES
+    deadline = deadline or settings.WAYBACK_FILE_DEADLINE
     for attempt in range(1, max_retries + 2):
         await ratelimit.wait_for_slot("archive_org")
         try:
-            resp = await client.get(url, params=params)
+            resp = await asyncio.wait_for(client.get(url, params=params), timeout=deadline)
+        except TimeoutError as exc:
+            raise RequestTooSlow(f"no complete response within {deadline:.0f}s: {url}") from exc
         except httpx.TransportError as exc:
             if attempt > max_retries:
                 raise ArchiveUnavailable(f"archive.org unavailable: {exc}") from exc
@@ -164,7 +178,7 @@ async def site_captures_page(
     params = {**_site_params(host, to, from_), "limit": str(limit), "showResumeKey": "true"}
     if resume_key:
         params["resumeKey"] = resume_key
-    resp = await archive_get(client, CDX_URL, params)
+    resp = await archive_get(client, CDX_URL, params, deadline=settings.WAYBACK_CDX_DEADLINE)
     if resp.status_code == 400 or not resp.text.strip():
         return [], None
     resp.raise_for_status()
