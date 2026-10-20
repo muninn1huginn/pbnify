@@ -64,7 +64,8 @@ def test_snapshot_skips_parked_era(archive, wb_site):
     assert plan.target_timestamp.startswith("2016")
     rejected = [s for s in plan.selection_report["samples"] if s["rejected"]]
     assert rejected and rejected[0]["timestamp"].startswith("2020")
-    assert plan.cutoff_timestamp == "20200601000000"
+    # 2016 "Glow Notes" -> 4 years without captures -> 2020 "for sale": the main era ends with 2016.
+    assert plan.cutoff_timestamp == "20170101000000"
 
 
 def test_full_restore(archive, wb_site, admin_user):
@@ -255,7 +256,7 @@ def test_later_era_after_long_gap_is_cut_off():
     weights = Counter({"2025": 30, "2012": 4000, "2011": 6000, "2008": 9000, "2009": 8000, "2010": 7000})
     chosen, report, _, era_cutoff = choose(samples, weights)
     assert chosen == "20120412053933"
-    assert era_cutoff == "20250220054840"
+    assert era_cutoff == "20130101000000"  # end of the main era: the gap and the later era are untrusted
     assert "later era" in report[0]["rejected"][0]
     assert not report[1]["rejected"]  # the 2008->2009 rebrand is not a gap
 
@@ -272,3 +273,14 @@ def test_small_recent_era_does_not_win_over_main_site():
 def test_retired_notice_is_rejected():
     html = "<title>girlshealth.gov</title><body>This website has been retired. Visit womenshealth.gov.</body>"
     assert classify_html(html)["retired"]
+
+
+def test_sparse_site_with_same_title_stays_one_era():
+    """A rarely archived site (gaps > 2 years) that keeps its identity must not lose its newest content."""
+    from collections import Counter
+
+    samples = _samples(("20200101000000", "Rose Skin Journal"), ("20160101000000", "Rose Skin Journal — Home"),
+                       ("20100101000000", "Rose Skin Journal"))  # fmt: skip
+    weights = Counter({"2010": 900, "2016": 50, "2020": 20})
+    chosen, _, _, era_cutoff = choose(samples, weights)
+    assert chosen == "20200101000000" and era_cutoff == ""

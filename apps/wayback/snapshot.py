@@ -4,6 +4,7 @@ Signals of a drop / ownership change: parking or "for sale" pages, spam topics, 
 dominant language, an empty homepage. The operator can always override the date manually.
 """
 
+import re
 from collections import Counter, defaultdict
 
 import httpx
@@ -63,13 +64,39 @@ def rejection_reasons(info: dict, baseline: str | None = None) -> list[str]:
 ERA_GAP_YEARS = 2  # no homepage capture for longer than this = the domain changed hands
 
 
+GENERIC_TITLE_WORDS = {
+    "home", "homepage", "welcome", "page", "the", "and", "for", "official", "site", "website", "web",
+    "www", "com", "gov", "org", "net", "index",
+}  # fmt: skip
+
+
+def title_tokens(title: str) -> set[str]:
+    words = re.findall(r"[^\W_]{3,}", (title or "").lower())
+    return {w for w in words if w not in GENERIC_TITLE_WORDS}
+
+
+def same_site_identity(a: dict, b: dict, threshold: float = 0.5) -> bool:
+    """Do two homepage samples look like the same site? (title token overlap)"""
+    ta, tb = title_tokens(a.get("title", "")), title_tokens(b.get("title", ""))
+    if not ta or not tb:
+        return False
+    return len(ta & tb) / len(ta | tb) >= threshold
+
+
 def split_eras(samples: list[tuple[Capture, dict]]) -> list[list[tuple[Capture, dict]]]:
-    """Newest-first samples -> eras (newest first); a new era starts after a multi-year capture gap."""
+    """Newest-first samples -> eras (newest first).
+
+    A new era starts where the homepage was not captured for more than ERA_GAP_YEARS *and* the site's
+    identity (title) differs across the gap. Rarely archived sites keep their title, so they stay one era.
+    """
     eras: list[list[tuple[Capture, dict]]] = []
     for cap, info in samples:
-        if eras and int(eras[-1][-1][0].timestamp[:4]) - int(cap.timestamp[:4]) > ERA_GAP_YEARS:
-            eras.append([])
-        if not eras:
+        if eras:
+            prev_cap, prev_info = eras[-1][-1]
+            gap = int(prev_cap.timestamp[:4]) - int(cap.timestamp[:4]) > ERA_GAP_YEARS
+            if gap and not same_site_identity(prev_info, info):
+                eras.append([])
+        else:
             eras.append([])
         eras[-1].append((cap, info))
     return eras
@@ -111,7 +138,10 @@ def choose(
     if main is None:
         return None, report, baseline, ""
     chosen = next(cap.timestamp for cap, info in eras[main] if not rejection_reasons(info, baseline))
-    era_cutoff = eras[main - 1][-1][0].timestamp if main > 0 else ""
+    # Nothing after the main era's last year is trusted: neither the later era (whose first captures
+    # may predate the sampled one) nor stray captures inside the gap. Cut at Jan 1st of the next year,
+    # so the drop-date bisection below only refines inside the main era's final year.
+    era_cutoff = f"{int(eras[main][0][0].timestamp[:4]) + 1}0101000000" if main > 0 else ""
     return chosen, report, baseline, era_cutoff
 
 
