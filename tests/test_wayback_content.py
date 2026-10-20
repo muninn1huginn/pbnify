@@ -134,3 +134,15 @@ def test_transient_failure_is_retried_within_the_same_run(plan, settings):
     assert result.status == Job.Status.SUCCEEDED, job.error
     menu = plan.files.get(file_id="js/menu.js")
     assert menu.status == "saved" and menu.attempts == 2
+
+
+def test_replanning_keeps_files_first_found_as_requisites(plan):
+    from apps.wayback.services import plan_files
+
+    job, result = restore(plan, FakeArchive())
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    # a stylesheet the downloader found via a page before a larger cap listed it from the CDX
+    css = plan.files.get(file_id="s.css") if plan.files.filter(file_id="s.css").exists() else plan.files.first()
+    plan.files.filter(pk=css.pk).update(origin="requisite")
+    plan_files(plan)
+    assert plan.files.filter(file_id=css.file_id, status="saved").count() == 1

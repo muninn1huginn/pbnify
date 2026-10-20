@@ -128,9 +128,10 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
     scope = scope_for(plan)
     wanted = {scope.file_id(c.original): c for c in composite_file_list(
         load_captures(plan), plan.cutoff_timestamp, settings.WAYBACK_MAX_FILES, scope)}  # fmt: skip
-    existing = {f.file_id: f for f in plan.files.filter(origin=WaybackFile.Origin.CDX)}
+    # Requisites found while downloading count as existing too: a later, larger plan may list them from the CDX.
+    existing = {f.file_id: f for f in plan.files.all()}
     with transaction.atomic():
-        stale = [f.pk for fid, f in existing.items() if fid not in wanted]
+        stale = [f.pk for fid, f in existing.items() if fid not in wanted and f.origin == WaybackFile.Origin.CDX]
         WaybackFile.objects.filter(pk__in=stale).delete()
         to_create, to_update = [], []
         for fid, cap in wanted.items():
