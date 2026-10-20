@@ -289,3 +289,48 @@ export interface Dashboard {
   domains_expiring_30d: number;
   wayback_review: number;
 }
+
+export type ProviderKind = "registrar" | "dns" | "hosting";
+
+export interface ProviderField {
+  name: string;
+  label: string;
+  secret: boolean;
+  required: boolean;
+  type?: "bool";
+  help?: string;
+}
+
+export interface Provider {
+  kind: ProviderKind;
+  id: number;
+  name: string;
+  api_type: string;
+  is_active: boolean;
+  fields: ProviderField[];
+  credentials: Record<string, string | boolean>;
+  configured: Record<string, boolean>;
+  complete: boolean;
+  last_check: {
+    ok?: boolean;
+    error?: string;
+    checked_at?: string;
+    cheapest_plan?: { region: string; plan: string; monthly_cost: string; description: string };
+    [key: string]: unknown;
+  };
+  paid_operations_enabled?: boolean;
+  auto_provision?: boolean;
+  regions?: string[];
+  default_plan?: string;
+  default_capacity?: number;
+  monthly_cost?: string;
+  max_zones?: number | null;
+}
+
+export interface ProvidersResponse {
+  paid_operations_enabled: boolean;
+  public_ip: string;
+  types: Record<ProviderKind, Choice[]>;
+  providers: Provider[];
+  can_edit: boolean;
+}

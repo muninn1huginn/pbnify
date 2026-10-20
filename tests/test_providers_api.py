@@ -1,0 +1,73 @@
+import pytest
+from django.contrib.auth import get_user_model
+from rest_framework.test import APIClient
+
+from apps.core.models import AuditLog
+from apps.domains.models import Registrar
+
+pytestmark = pytest.mark.django_db
+
+
+def client_for(user):
+    c = APIClient()
+    c.force_authenticate(user)
+    return c
+
+
+@pytest.fixture
+def admin_api(db):
+    return client_for(get_user_model().objects.create_user("boss", password="pw", is_staff=True, is_superuser=True))
+
+
+@pytest.fixture
+def staff_api(db):
+    return client_for(get_user_model().objects.create_user("op", password="pw", is_staff=True))
+
+
+def test_secrets_are_write_only_and_changes_audited_without_values(admin_api, settings):
+    settings.PLATFORM_PUBLIC_IP = "195.114.97.109"
+    r = admin_api.post("/api/providers/", {"kind": "registrar", "name": "nc", "api_type": "namecheap"}, format="json")
+    assert r.status_code == 201
+    pk = r.json()["id"]
+    r = admin_api.patch(f"/api/providers/registrar/{pk}/", {"credentials": {
+        "api_user": "me", "api_key": "SECRET-KEY", "client_ip": "195.114.97.109", "sandbox": True, "junk": "x",
+    }}, format="json")  # fmt: skip
+    body = r.json()
+    assert r.status_code == 200 and body["complete"]
+    assert body["credentials"]["api_key"] == "" and body["configured"]["api_key"]  # never sent back
+    assert body["credentials"]["api_user"] == "me"
+    stored = Registrar.objects.get(pk=pk).credentials
+    assert stored["api_key"] == "SECRET-KEY" and stored["sandbox"] is True and "junk" not in stored
+    # an empty secret keeps the stored one
+    admin_api.patch(f"/api/providers/registrar/{pk}/", {"credentials": {"api_key": ""}}, format="json")
+    assert Registrar.objects.get(pk=pk).credentials["api_key"] == "SECRET-KEY"
+    logged = str(list(AuditLog.objects.values_list("details", flat=True)))
+    assert "SECRET-KEY" not in logged and "credentials.api_key" in logged
+    listing = admin_api.get("/api/providers/").json()
+    assert listing["public_ip"] == "195.114.97.109" and "SECRET-KEY" not in str(listing)
+
+
+def test_only_superusers_change_providers(staff_api, fakes):
+    assert staff_api.get("/api/providers/").json()["can_edit"] is False
+    r = staff_api.post("/api/providers/", {"kind": "dns", "name": "cf", "api_type": "cloudflare"}, format="json")
+    assert r.status_code == 403
+    assert (
+        staff_api.patch(f"/api/providers/dns/{fakes['dns'].pk}/", {"is_active": False}, format="json").status_code
+        == 403
+    )
+
+
+def test_invalid_values_are_rejected_not_500(admin_api, fakes):
+    r = admin_api.patch(f"/api/providers/hosting/{fakes['hosting'].pk}/", {"default_capacity": "many"}, format="json")
+    assert r.status_code == 400 and "default_capacity" in r.json()
+    r = admin_api.patch(f"/api/providers/hosting/{fakes['hosting'].pk}/", {"default_capacity": "4"}, format="json")
+    assert r.status_code == 200 and r.json()["default_capacity"] == 4
+
+
+def test_check_records_result(admin_api, fakes):
+    r = admin_api.post(f"/api/providers/hosting/{fakes['hosting'].pk}/check/")
+    check = r.json()["last_check"]
+    assert check["ok"] and check["cheapest_plan"]["region"] == "local"
+    nc = Registrar.objects.create(name="nc", api_type="namecheap")  # no credentials yet
+    check = admin_api.post(f"/api/providers/registrar/{nc.pk}/check/").json()["last_check"]
+    assert check["ok"] is False and check["error"]

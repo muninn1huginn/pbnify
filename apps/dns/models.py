@@ -14,6 +14,7 @@ class DnsProvider(TimeStamped):
     api_type = models.CharField(max_length=32, choices=ApiType.choices)
     credentials = EncryptedJSONField(blank=True)
     is_active = models.BooleanField(default=True)
+    last_check = models.JSONField(default=dict, blank=True, help_text="Result of the last credential check")
     max_zones = models.PositiveIntegerField(null=True, blank=True, help_text="Zone quota (empty = unlimited)")
 
     def __str__(self):

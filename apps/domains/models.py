@@ -20,6 +20,7 @@ class Registrar(TimeStamped):
     paid_operations_enabled = models.BooleanField(
         default=False, help_text="Allow real purchases (in addition to PAID_OPERATIONS_ENABLED)"
     )
+    last_check = models.JSONField(default=dict, blank=True, help_text="Result of the last credential check")
 
     def __str__(self):
         return self.name

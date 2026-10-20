@@ -20,6 +20,7 @@ class HostingProvider(TimeStamped):
     default_capacity = models.PositiveSmallIntegerField(default=6, help_text="Max sites per server")
     monthly_cost = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     is_active = models.BooleanField(default=True)
+    last_check = models.JSONField(default=dict, blank=True, help_text="Result of the last credential check")
     auto_provision = models.BooleanField(default=False, help_text="Allow automatic server creation during placement")
     paid_operations_enabled = models.BooleanField(default=False)
 

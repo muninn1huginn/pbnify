@@ -114,6 +114,8 @@ ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
 # Real purchases (domains, servers, paid API calls) are disabled unless explicitly enabled.
 # Even when enabled, each purchase still requires an operator approval recorded in the DB.
 PAID_OPERATIONS_ENABLED = env_bool("PAID_OPERATIONS_ENABLED", False)
+# Outbound IP of the platform: shown on the providers page for API whitelists (Namecheap, Vultr).
+PLATFORM_PUBLIC_IP = os.environ.get("PLATFORM_PUBLIC_IP", "")
 
 # --- Paths -------------------------------------------------------------------
 BUILD_ROOT = DATA_DIR / "builds"

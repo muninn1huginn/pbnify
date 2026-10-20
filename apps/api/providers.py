@@ -1,0 +1,180 @@
+"""Provider settings for the UI: credentials are write-only, every change is audited (without values)."""
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+from apps.core.http import ProviderError
+from apps.core.models import AuditLog
+from apps.core.ratelimit import RateLimited
+from apps.dns.models import DnsProvider
+from apps.domains.models import Registrar
+from apps.infra.models import HostingProvider
+
+KINDS = {"registrar": Registrar, "dns": DnsProvider, "hosting": HostingProvider}
+
+# What each provider type needs; drives the credential form in the UI.
+CREDENTIAL_FIELDS = {
+    "namecheap": [
+        {"name": "api_user", "label": "API user", "secret": False, "required": True},
+        {"name": "username", "label": "Username (if different)", "secret": False, "required": False},
+        {"name": "api_key", "label": "API key", "secret": True, "required": True},
+        {"name": "client_ip", "label": "Whitelisted client IP", "secret": False, "required": True,
+         "help": "Namecheap only accepts API calls from whitelisted IPs: "
+                 "add this platform's public IP in Profile → Tools → API Access."},
+        {"name": "sandbox", "label": "Sandbox", "secret": False, "required": False, "type": "bool"},
+    ],
+    "dynadot": [
+        {"name": "api_key", "label": "API key", "secret": True, "required": True},
+        {"name": "sandbox", "label": "Sandbox", "secret": False, "required": False, "type": "bool",
+         "help": "Dynadot sandbox is pre-funded; test here first."},
+    ],
+    "cloudflare": [
+        {"name": "api_token", "label": "API token", "secret": True, "required": True,
+         "help": "Permissions: Zone → Zone: Edit, Zone → DNS: Edit (account resources)."},
+        {"name": "account_id", "label": "Account ID", "secret": False, "required": True},
+    ],
+    "vultr": [{"name": "api_token", "label": "API key", "secret": True, "required": True,
+               "help": "Account → API. If 'Access control' is on, allow this platform's public IP."}],
+    "digitalocean": [
+        {"name": "api_token", "label": "Personal access token (read + write)", "secret": True, "required": True},
+    ],
+    "fake": [],
+}  # fmt: skip
+
+
+def _serialize(kind: str, obj) -> dict:
+    creds = obj.credentials or {}
+    fields = CREDENTIAL_FIELDS.get(obj.api_type, [])
+    data = {
+        "kind": kind, "id": obj.pk, "name": obj.name, "api_type": obj.api_type, "is_active": obj.is_active,
+        "fields": fields,
+        # Values of secrets never leave the server; non-secret values are shown.
+        "credentials": {f["name"]: ("" if f["secret"] else creds.get(f["name"], "")) for f in fields},
+        "configured": {f["name"]: bool(creds.get(f["name"])) for f in fields},
+        "complete": all(creds.get(f["name"]) for f in fields if f["required"]),
+        "last_check": obj.last_check,
+    }  # fmt: skip
+    if kind in ("registrar", "hosting"):
+        data["paid_operations_enabled"] = obj.paid_operations_enabled
+    if kind == "hosting":
+        data.update(auto_provision=obj.auto_provision, regions=obj.regions, default_plan=obj.default_plan,
+                    default_capacity=obj.default_capacity, monthly_cost=str(obj.monthly_cost))  # fmt: skip
+    if kind == "dns":
+        data["max_zones"] = obj.max_zones
+    return data
+
+
+def _types(model) -> list[dict]:
+    return [{"value": v, "label": label} for v, label in model.ApiType.choices]
+
+
+@api_view(["GET", "POST"])
+def providers(request):
+    if request.method == "GET":
+        return Response({
+            "paid_operations_enabled": settings.PAID_OPERATIONS_ENABLED,
+            "public_ip": settings.PLATFORM_PUBLIC_IP,
+            "types": {kind: _types(model) for kind, model in KINDS.items()},
+            "providers": [
+                _serialize(kind, obj) for kind, model in KINDS.items() for obj in model.objects.order_by("name")
+            ],
+            "can_edit": request.user.is_superuser,
+        })  # fmt: skip
+    if not request.user.is_superuser:
+        return Response({"detail": "Only administrators manage providers"}, status=status.HTTP_403_FORBIDDEN)
+    kind, name, api_type = (
+        request.data.get("kind"),
+        (request.data.get("name") or "").strip(),
+        request.data.get("api_type"),
+    )
+    model = KINDS.get(kind)
+    if model is None or not name or api_type not in dict(model.ApiType.choices):
+        return Response({"detail": "kind, name and a valid api_type are required"}, status=status.HTTP_400_BAD_REQUEST)
+    if model.objects.filter(name=name).exists():
+        return Response({"detail": "A provider with this name exists"}, status=status.HTTP_400_BAD_REQUEST)
+    obj = model.objects.create(name=name, api_type=api_type)
+    AuditLog.record(AuditLog.Kind.CONFIG, obj, actor=request.user, action="provider_created", api_type=api_type)
+    return Response(_serialize(kind, obj), status=status.HTTP_201_CREATED)
+
+
+EDITABLE = {
+    "registrar": ["is_active", "paid_operations_enabled"],
+    "dns": ["is_active", "max_zones"],
+    "hosting": [
+        "is_active",
+        "paid_operations_enabled",
+        "auto_provision",
+        "regions",
+        "default_plan",
+        "default_capacity",
+    ],
+}
+
+
+@api_view(["PATCH"])
+def provider_detail(request, kind: str, pk: int):
+    model = KINDS.get(kind)
+    obj = model.objects.filter(pk=pk).first() if model else None
+    if obj is None:
+        return Response(status=status.HTTP_404_NOT_FOUND)
+    if not request.user.is_superuser:
+        return Response({"detail": "Only administrators manage providers"}, status=status.HTTP_403_FORBIDDEN)
+    changed = []
+    for field in EDITABLE[kind]:
+        if field in request.data:
+            setattr(obj, field, request.data[field])
+            changed.append(field)
+    incoming = request.data.get("credentials") or {}
+    allowed = {f["name"]: f for f in CREDENTIAL_FIELDS.get(obj.api_type, [])}
+    creds = dict(obj.credentials or {})
+    for key, value in incoming.items():
+        if key not in allowed:
+            continue
+        if allowed[key].get("type") == "bool":
+            creds[key] = bool(value)
+        elif value not in (None, ""):  # empty = keep the stored secret
+            creds[key] = str(value).strip()
+        changed.append(f"credentials.{key}")
+    obj.credentials = creds
+    try:
+        obj.full_clean(exclude=["credentials"])  # also converts "6" -> 6 for numeric fields
+    except ValidationError as exc:
+        return Response(exc.message_dict, status=status.HTTP_400_BAD_REQUEST)
+    obj.save()
+    # Values are never logged: only which settings changed.
+    AuditLog.record(
+        AuditLog.Kind.CONFIG, obj, actor=request.user, action="provider_updated", fields=sorted(set(changed))
+    )
+    return Response(_serialize(kind, obj))
+
+
+@api_view(["POST"])
+def provider_check(request, kind: str, pk: int):
+    """Free, read-only call proving the credentials work. Hosting also refreshes the cheapest plan/price."""
+    model = KINDS.get(kind)
+    obj = model.objects.filter(pk=pk).first() if model else None
+    if obj is None:
+        return Response(status=status.HTTP_404_NOT_FOUND)
+    result = {"checked_at": timezone.now().isoformat()}
+    try:
+        adapter = obj.adapter()
+        result.update(ok=True, **adapter.verify())
+        if kind == "hosting":
+            region = (obj.regions or [""])[0]
+            plan = adapter.cheapest_plan(region)
+            result["cheapest_plan"] = {"region": region, "plan": plan.plan_id, "monthly_cost": str(plan.monthly_cost),
+                                       "description": plan.description}  # fmt: skip
+            if not obj.default_plan:
+                obj.monthly_cost = plan.monthly_cost  # used to pick the cheapest provider for new servers
+    except (ProviderError, RateLimited, KeyError, NotImplementedError) as exc:
+        message = f"missing credential {exc}" if isinstance(exc, KeyError) else str(exc)
+        result.update(ok=False, error=message[:500])
+    except Exception as exc:  # noqa: BLE001 - network errors etc. must reach the operator, not a 500
+        result.update(ok=False, error=f"{type(exc).__name__}: {exc}"[:500])
+    obj.last_check = result
+    obj.save()
+    return Response(_serialize(kind, obj))

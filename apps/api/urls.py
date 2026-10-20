@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import views
+from . import providers, views
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
@@ -15,5 +15,8 @@ urlpatterns = [
     path("auth/logout/", views.logout_view),
     path("meta/", views.meta),
     path("dashboard/", views.dashboard),
+    path("providers/", providers.providers),
+    path("providers/<str:kind>/<int:pk>/", providers.provider_detail),
+    path("providers/<str:kind>/<int:pk>/check/", providers.provider_check),
     path("", include(router.urls)),
 ]

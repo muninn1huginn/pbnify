@@ -5,6 +5,7 @@ import {
   IconGauge,
   IconLogout,
   IconMoon,
+  IconPlugConnected,
   IconServer,
   IconSettings,
   IconSun,
@@ -21,6 +22,7 @@ import DomainsPage from "./pages/Domains";
 import JobDetailPage from "./pages/JobDetail";
 import JobsPage from "./pages/Jobs";
 import LoginPage from "./pages/Login";
+import ProvidersPage from "./pages/Providers";
 import ServersPage from "./pages/Servers";
 import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
@@ -31,6 +33,7 @@ const NAV = [
   { to: "/sites", label: "Sites", icon: IconWorldWww },
   { to: "/jobs", label: "Jobs", icon: IconActivity },
   { to: "/servers", label: "Servers", icon: IconServer },
+  { to: "/providers", label: "Providers", icon: IconPlugConnected },
 ];
 
 export function useMe() {
@@ -105,6 +108,7 @@ function Shell() {
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
           <Route path="/servers" element={<ServersPage />} />
+          <Route path="/providers" element={<ProvidersPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShell.Main>
