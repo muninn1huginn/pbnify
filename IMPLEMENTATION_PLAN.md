@@ -137,7 +137,11 @@ uv run python manage.py runserver 0.0.0.0:8000`. Без `RATE_LIMIT_BACKEND=memo
 ### Тест на реальній інфраструктурі (наступний крок)
 Hostinger (домен) → Cloudflare (DNS) → власний LXC на Proxmox (сервер). Потрібно від замовника: API-токен Hostinger,
 Cloudflare API token + Account ID, LXC (Debian 12) з deploy-ключем у /root/.ssh/authorized_keys, проброс 80/443
-з публічної IP на LXC. Ризик: ufw у непривілейованому LXC може не працювати — тоді адаптувати роль.
+з публічної IP на LXC.
+- ✅ Захист сервера одразу при додаванні: nftables (замість ufw — працює в непривілейованому LXC, перевірено в user netns),
+  fail2ban на systemd-journal (у Debian 12 немає auth.log), SSH лише ключі, автооновлення безпеки, sysctl на VM.
+  Після Ansible — незалежний аудит по SSH (`apps/infra/security.py`); сервер стає активним лише якщо всі перевірки пройшли.
+  На реальній машині роль ще не запускалась.
 
 ### Інше відкрите
 - Повний шлях на реальній інфраструктурі ще не запускався. Потрібні від замовника: доступ до реєстратора (Dynadot та/або
