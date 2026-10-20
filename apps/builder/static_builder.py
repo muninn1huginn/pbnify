@@ -158,7 +158,7 @@ def build_wayback(site: Site, release: str | None = None) -> BuildResult:
     plan = site.wayback_plan
     require_rights(plan)
     if not plan.quality_ok or not plan.output_dir:
-        raise ValueError("Відновлений сайт не пройшов перевірку якості або ще не оброблений")
+        raise ValueError("Restored site has not passed quality review or is not processed yet")
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
     out = settings.BUILD_ROOT / site.domain.name / release
     shutil.copytree(plan.output_dir, out)
@@ -174,7 +174,7 @@ def validate_build(root: Path, required: tuple[str, ...] = GENERATED_REQUIRED) -
     for page in root.rglob("*.html"):
         text = page.read_text(encoding="utf-8", errors="replace")
         if "web.archive.org" in text or "archive.org/web" in text:
-            problems.append(f"{page.relative_to(root)}: залишки archive.org")
+            problems.append(f"{page.relative_to(root)}: archive.org leftovers")
         for href in HREF_RE.findall(text):
             if re.match(r"^([a-z][a-z0-9+.-]*:|//|#)", href, re.I):
                 continue  # external, data:, mailto:, anchors
@@ -184,8 +184,8 @@ def validate_build(root: Path, required: tuple[str, ...] = GENERATED_REQUIRED) -
             base = root if path.startswith("/") else page.parent
             target = (base / path.lstrip("/")).resolve()
             if not (target.is_file() or (target / "index.html").is_file()):
-                problems.append(f"{page.relative_to(root)}: бите внутрішнє посилання {href}")
+                problems.append(f"{page.relative_to(root)}: broken internal link {href}")
     for name in required:
         if not (root / name).is_file():
-            problems.append(f"відсутній {name}")
+            problems.append(f"missing {name}")
     return problems

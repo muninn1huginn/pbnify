@@ -63,7 +63,7 @@ def test_unapproved_brand_blocks_launch(make_site):
     site = make_site(approved=False)
     job, result = launch(site)
     assert result.status == Job.Status.FAILED
-    assert "не затверджено" in job.error
+    assert "not approved" in job.error
     assert not AuditLog.objects.filter(kind=AuditLog.Kind.PURCHASE).exists()
 
 

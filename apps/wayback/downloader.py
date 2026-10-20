@@ -41,7 +41,7 @@ def raw_dir(plan: WaybackSnapshotPlan) -> Path:
 def _safe_target(root: Path, rel: str) -> Path:
     target = (root / rel).resolve()
     if root.resolve() not in target.parents and target != root.resolve():
-        raise ValueError(f"шлях виходить за межі каталогу: {rel}")
+        raise ValueError(f"path escapes the output directory: {rel}")
     return target
 
 
@@ -55,13 +55,13 @@ async def fetch_one(client: httpx.AsyncClient, f: WaybackFile, root: Path, host:
                 continue
             break
         else:
-            return Outcome(f.pk, WaybackFile.Status.FAILED, error="забагато редиректів")
+            return Outcome(f.pk, WaybackFile.Status.FAILED, error="too many redirects")
     except ArchiveUnavailable:
         raise
     except httpx.HTTPError as exc:
         return Outcome(f.pk, WaybackFile.Status.FAILED, error=str(exc)[:500])
     if resp.status_code == 404:
-        return Outcome(f.pk, WaybackFile.Status.MISSING, error="404 в архіві")
+        return Outcome(f.pk, WaybackFile.Status.MISSING, error="404 in archive")
     if resp.status_code != 200:
         return Outcome(f.pk, WaybackFile.Status.FAILED, error=f"HTTP {resp.status_code}")
     try:
@@ -71,7 +71,7 @@ async def fetch_one(client: httpx.AsyncClient, f: WaybackFile, root: Path, host:
             target = target / "index.html"
         target.write_bytes(resp.content)
     except (OSError, ValueError) as exc:
-        return Outcome(f.pk, WaybackFile.Status.FAILED, error=f"запис: {exc}"[:500])
+        return Outcome(f.pk, WaybackFile.Status.FAILED, error=f"write: {exc}"[:500])
     assets: tuple[str, ...] = ()
     mime = resp.headers.get("content-type", f.mimetype)
     if is_html_path(f.file_id, mime) or "css" in mime:

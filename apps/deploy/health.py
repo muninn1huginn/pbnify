@@ -34,7 +34,7 @@ def http_health(domain: str) -> dict:
     if resp.status_code != 200:
         result["problems"].append(f"status {resp.status_code}")
     if "archive.org" in resp.text:
-        result["problems"].append("archive.org у HTML")
+        result["problems"].append("archive.org in HTML")
     try:
         result["ssl_days_left"] = ssl_days_left(domain)
     except (OSError, ssl.SSLError) as exc:
@@ -48,12 +48,12 @@ def local_health(deployer, domain: str) -> dict:
     index = deployer.site_root(domain) / "current" / "index.html"
     problems = []
     if not index.is_file():
-        problems.append("index.html відсутній у current")
+        problems.append("index.html missing in current")
     elif "archive.org" in index.read_text(encoding="utf-8"):
-        problems.append("archive.org у HTML")
+        problems.append("archive.org in HTML")
     caddy = deployer.node_root / "caddy" / f"{domain}.caddy"
     if not caddy.is_file():
-        problems.append("немає конфігурації Caddy")
+        problems.append("no Caddy config")
     return {
         "ok": not problems,
         "status_code": 200 if not problems else None,

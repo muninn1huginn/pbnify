@@ -45,12 +45,12 @@ def provider_for_new_server() -> HostingProvider:
         .first()
     )
     if provider is None:
-        raise PlacementError("Немає вільних серверів і жоден провайдер не дозволяє автостворення")
+        raise PlacementError("No free servers and no provider allows auto-provisioning")
     return provider
 
 
 def create_server(provider: HostingProvider, *, user=None, region: str | None = None) -> Server:
-    ensure_paid_allowed(provider, "Створення сервера")
+    ensure_paid_allowed(provider, "Server creation")
     ensure_budget("servers", provider.monthly_cost)
     region = region or (provider.regions[0] if provider.regions else "")
     seq = Server.objects.filter(provider=provider).count() + 1

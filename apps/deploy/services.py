@@ -51,7 +51,7 @@ def rollback(site) -> str:
     if target is None:
         older = [r for r in releases if r < site.current_release]
         if not older:
-            raise BuildFailed("Немає попереднього релізу для відкату")
+            raise BuildFailed("No previous release to roll back to")
         target = older[-1]
     deployer.activate(site.domain.name, target)
     site.previous_release, site.current_release = site.current_release, target

@@ -128,4 +128,4 @@ def get_hosting_adapter(provider) -> HostingAdapter:
     try:
         return ADAPTERS[provider.api_type](provider)
     except KeyError as exc:
-        raise HostingError(f"Адаптер хостингу '{provider.api_type}' ще не реалізовано") from exc
+        raise HostingError(f"Hosting adapter '{provider.api_type}' is not implemented yet") from exc

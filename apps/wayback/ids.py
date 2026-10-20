@@ -3,7 +3,7 @@
 Ported (with changes) from wmd-straw by StrawberryMaster & contributors, MIT licence:
 https://github.com/StrawberryMaster/wayback-machine-downloader (sanitize_and_prepare_id,
 local_path_for_file_id, normalize_path_for_local). Additions: www/http(s) de-duplication and
-dropping of tracking/session query parameters, as required by ТЗ 5.5.
+dropping of tracking/session query parameters, as required by spec 5.5.
 """
 
 import hashlib

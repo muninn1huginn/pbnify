@@ -7,7 +7,7 @@ from apps.core.models import TimeStamped
 
 class HostingProvider(TimeStamped):
     class ApiType(models.TextChoices):
-        FAKE = "fake", "Fake (локальна розробка)"
+        FAKE = "fake", "Fake (local development)"
         HETZNER = "hetzner", "Hetzner Cloud"
         VULTR = "vultr", "Vultr"
         DIGITALOCEAN = "digitalocean", "DigitalOcean"
@@ -15,13 +15,13 @@ class HostingProvider(TimeStamped):
     name = models.CharField(max_length=100, unique=True)
     api_type = models.CharField(max_length=32, choices=ApiType.choices)
     credentials = EncryptedJSONField(blank=True)
-    regions = models.JSONField(default=list, blank=True, help_text='Напр. ["fsn1", "nbg1"]')
-    default_plan = models.CharField(max_length=64, blank=True, help_text="Тип/план VPS, напр. cx22")
+    regions = models.JSONField(default=list, blank=True, help_text='E.g. ["fsn1", "nbg1"]')
+    default_plan = models.CharField(max_length=64, blank=True, help_text="VPS type/plan, e.g. cx22")
     default_image = models.CharField(max_length=64, default="debian-12")
-    default_capacity = models.PositiveSmallIntegerField(default=6, help_text="Макс. сайтів на сервер")
+    default_capacity = models.PositiveSmallIntegerField(default=6, help_text="Max sites per server")
     monthly_cost = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     is_active = models.BooleanField(default=True)
-    auto_provision = models.BooleanField(default=False, help_text="Дозволити автостворення серверів при розміщенні")
+    auto_provision = models.BooleanField(default=False, help_text="Allow automatic server creation during placement")
     paid_operations_enabled = models.BooleanField(default=False)
 
     def __str__(self):
@@ -47,12 +47,12 @@ class ServerQuerySet(models.QuerySet):
 
 class Server(TimeStamped):
     class Status(models.TextChoices):
-        CREATING = "creating", "Створюється"
-        PROVISIONING = "provisioning", "Налаштовується"
-        ACTIVE = "active", "Активний"
-        DRAINING = "draining", "Виводиться"
-        DELETED = "deleted", "Видалено"
-        ERROR = "error", "Помилка"
+        CREATING = "creating", "Creating"
+        PROVISIONING = "provisioning", "Provisioning"
+        ACTIVE = "active", "Active"
+        DRAINING = "draining", "Draining"
+        DELETED = "deleted", "Deleted"
+        ERROR = "error", "Error"
 
     provider = models.ForeignKey(HostingProvider, related_name="servers", on_delete=models.PROTECT)
     name = models.CharField(max_length=100, unique=True)
@@ -65,7 +65,7 @@ class Server(TimeStamped):
     os = models.CharField(max_length=32, blank=True)
     capacity = models.PositiveSmallIntegerField(default=6)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CREATING, db_index=True)
-    provisioned_at = models.DateTimeField(null=True, blank=True, help_text="Коли застосовано Ansible-роль")
+    provisioned_at = models.DateTimeField(null=True, blank=True, help_text="When the Ansible role was applied")
     monthly_cost = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     paid_until = models.DateField(null=True, blank=True)
 

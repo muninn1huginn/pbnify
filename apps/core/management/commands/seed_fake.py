@@ -7,7 +7,7 @@ from apps.sites.models import Template
 
 
 class Command(BaseCommand):
-    help = "Створює fake-провайдерів і стартовий шаблон для локальної розробки (без платних викликів)"
+    help = "Creates fake providers and the starter template for local development (no paid calls)"
 
     def handle(self, *args, **opts):
         Registrar.objects.get_or_create(name="Fake registrar", defaults={"api_type": "fake"})
@@ -17,4 +17,4 @@ class Command(BaseCommand):
             defaults={"api_type": "fake", "regions": ["local"], "default_capacity": 6, "auto_provision": True},
         )
         Template.objects.get_or_create(name="Editorial classic", defaults={"path": "editorial-classic"})
-        self.stdout.write(self.style.SUCCESS("fake-провайдери та шаблон готові"))
+        self.stdout.write(self.style.SUCCESS("fake providers and template are ready"))

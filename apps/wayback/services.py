@@ -32,8 +32,8 @@ def ensure_plan(site) -> WaybackSnapshotPlan:
 def require_rights(plan: WaybackSnapshotPlan) -> None:
     if not plan.rights_ok:
         raise RightsNotVerified(
-            "Права на архівні матеріали не підтверджено (rights_status=verified, rights_basis, approved_by, "
-            "approved_at). Доступний лише аналіз метаданих; викачка й публікація заблоковані."
+            "Rights to the archived material are not verified (rights_status=verified, rights_basis, approved_by, "
+            "approved_at). Only metadata analysis is allowed; download and publishing are blocked."
         )
 
 
@@ -76,7 +76,7 @@ def choose_snapshot(plan: WaybackSnapshotPlan) -> dict:
         plan.cutoff_timestamp = cutoff
     plan.save(update_fields=["selection_report", "target_timestamp", "cutoff_timestamp", "updated_at"])
     if not chosen:
-        raise ValueError("Не знайдено придатного знімка (паркінг/спам/порожні сторінки). Задайте дату вручну.")
+        raise ValueError("No suitable snapshot found (parking/spam/empty pages). Set the date manually.")
     return {"chosen": chosen, "cutoff": cutoff}
 
 
@@ -139,16 +139,16 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
     score = round(0.5 * pages_ratio + 0.3 * assets_ratio + 0.2 * (1 - broken_pct), 3)
     reasons = []
     if not homepage:
-        reasons.append("немає головної сторінки")
+        reasons.append("no homepage")
     if post.get("leftovers"):
-        reasons.append(f"залишки archive.org у {len(post['leftovers'])} файлах")
+        reasons.append(f"archive.org leftovers in {len(post['leftovers'])} files")
     if len(html) < settings.WAYBACK_MIN_PAGES:
-        reasons.append(f"замало сторінок: {len(html)} < {settings.WAYBACK_MIN_PAGES}")
+        reasons.append(f"too few pages: {len(html)} < {settings.WAYBACK_MIN_PAGES}")
     if broken_pct > settings.WAYBACK_MAX_BROKEN_LINKS:
         limit = settings.WAYBACK_MAX_BROKEN_LINKS
-        reasons.append(f"битих внутрішніх посилань {100 * broken_pct:.0f}% > {100 * limit:.0f}%")
+        reasons.append(f"broken internal links {100 * broken_pct:.0f}% > {100 * limit:.0f}%")
     if score < settings.WAYBACK_QUALITY_THRESHOLD:
-        reasons.append(f"скор {score} < порогу {settings.WAYBACK_QUALITY_THRESHOLD}")
+        reasons.append(f"score {score} < threshold {settings.WAYBACK_QUALITY_THRESHOLD}")
     result = {
         "pages_total": len(html),
         "pages_restored": sum(f.status == saved for f in html),

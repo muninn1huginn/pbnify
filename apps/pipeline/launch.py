@@ -35,24 +35,24 @@ def validate(ctx):
         try:
             plan = site.wayback_plan
         except WaybackSnapshotPlan.DoesNotExist as exc:
-            raise ValueError("Немає плану відновлення — спершу запустіть wayback_restore") from exc
+            raise ValueError("No restore plan — run wayback_restore first") from exc
         require_rights(plan)
         if not plan.quality_ok:
-            raise ValueError("Відновлений сайт не пройшов перевірку якості (потрібен ручний розгляд)")
+            raise ValueError("Restored site has not passed quality review (manual review required)")
     else:
         try:
             brand = site.brand
         except BrandProfile.DoesNotExist as exc:
-            raise ValueError("Немає BrandProfile — створіть картку бренду") from exc
+            raise ValueError("No BrandProfile — create the brand profile first") from exc
         missing = [f for f in ("brand_name", "cosmetic_niche", "market", "locale") if not getattr(brand, f)]
         if missing:
-            raise ValueError(f"BrandProfile: не заповнено {', '.join(missing)}")
+            raise ValueError(f"BrandProfile: missing {', '.join(missing)}")
         if brand.approval_status != BrandProfile.Approval.APPROVED:
-            raise ValueError("BrandProfile не затверджено оператором")
+            raise ValueError("BrandProfile is not approved by an operator")
     if domain.source != Domain.Source.OWNED and domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):
-        raise ValueError("Домен ще не схвалено до купівлі")
+        raise ValueError("Domain is not approved for purchase yet")
     if domain.registrar_id is None:
-        raise ValueError("Не вказано реєстратора домену")
+        raise ValueError("Domain has no registrar")
     return {"domain": domain.name, "kind": site.kind}
 
 
@@ -62,11 +62,11 @@ def register_domain(ctx):
         if domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED, Domain.Status.APPROVED):
             domain.status = Domain.Status.PURCHASED
             domain.save(update_fields=["status", "updated_at"])
-        return {"skipped": "домен вже у власності"}
+        return {"skipped": "domain already owned"}
     if not domain.purchase_approved_at or domain.purchase_price is None:
-        raise ValueError("Купівля не підтверджена оператором (purchase_approved_at / purchase_price)")
+        raise ValueError("Purchase not approved by an operator (purchase_approved_at / purchase_price)")
     registrar = domain.registrar
-    ensure_paid_allowed(registrar, f"Купівля {domain.name}")
+    ensure_paid_allowed(registrar, f"Purchase of {domain.name}")
     adapter = registrar.adapter()
     info = adapter.get_info(domain.name)
     if not info.owned:
@@ -90,7 +90,7 @@ def register_domain(ctx):
     domain.purchased_at = domain.purchased_at or timezone.now().date()
     domain.expires_at = info.expires_at or domain.expires_at
     domain.save()
-    ctx.log(f"домен {domain.name} зареєстровано")
+    ctx.log(f"domain {domain.name} registered")
     return {"purchase_logged_now": not already_logged}
 
 
@@ -99,7 +99,7 @@ def _pick_dns_provider() -> DnsProvider:
     for p in providers:
         if p.max_zones is None or p.n < p.max_zones:
             return p
-    raise ValueError("Немає DNS-провайдера з вільною квотою")
+    raise ValueError("No DNS provider with free quota")
 
 
 def setup_dns_zone(ctx):
@@ -163,7 +163,7 @@ def health(ctx):
             raise StepRetry(f"health-check: {'; '.join(result['problems'])}", countdown=60)
         site.status = Site.Status.ERROR
         site.save(update_fields=["status", "updated_at"])
-        raise RuntimeError(f"health-check не пройдено: {result['problems']}")
+        raise RuntimeError(f"health check failed: {result['problems']}")
     site.status = Site.Status.LIVE
     site.went_live_at = site.went_live_at or timezone.now()
     site.save(update_fields=["status", "went_live_at", "updated_at"])

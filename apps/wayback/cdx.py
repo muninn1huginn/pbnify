@@ -76,7 +76,7 @@ async def archive_get(client: httpx.AsyncClient, url: str, params=None) -> httpx
             resp = await client.get(url, params=params)
         except httpx.TransportError as exc:
             if attempt > max_retries:
-                raise ArchiveUnavailable(f"archive.org недоступний: {exc}") from exc
+                raise ArchiveUnavailable(f"archive.org unavailable: {exc}") from exc
             await asyncio.sleep(2 ** (attempt - 1) + random.random())
             continue
         if resp.status_code == 429:

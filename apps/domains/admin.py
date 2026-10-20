@@ -28,10 +28,10 @@ class DomainAdmin(admin.ModelAdmin):
     actions = ["approve_purchase_action"]
     list_per_page = 200
 
-    @admin.action(description="Підтвердити купівлю (максимальна ціна = ціна з поля або 15 USD)")
+    @admin.action(description="Approve purchase (max price = price field or 15 USD)")
     def approve_purchase_action(self, request, queryset):
         n = 0
         for domain in queryset.filter(status__in=[Domain.Status.CANDIDATE, Domain.Status.CHECKED]):
             approve_purchase(domain, request.user, domain.purchase_price or Decimal("15"))
             n += 1
-        self.message_user(request, f"Підтверджено до купівлі: {n}", messages.SUCCESS)
+        self.message_user(request, f"Approved for purchase: {n}", messages.SUCCESS)

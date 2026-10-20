@@ -11,7 +11,7 @@ from apps.sites.models import BrandProfile, Site, Template
 
 
 class Command(BaseCommand):
-    help = "Наскрізний запуск сайту у fake-режимі: домен → BrandProfile → Site → Job → деплой"
+    help = "End-to-end site launch in fake mode: domain → BrandProfile → Site → Job → deploy"
 
     def add_arguments(self, parser):
         parser.add_argument("domain")

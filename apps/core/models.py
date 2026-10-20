@@ -17,17 +17,17 @@ class AuditLog(models.Model):
     """Append-only journal: every money operation and every policy exception lands here."""
 
     class Kind(models.TextChoices):
-        PURCHASE = "purchase", "Купівля"
-        RENEWAL = "renewal", "Продовження"
-        SERVER_CREATE = "server_create", "Створення сервера"
-        SERVER_DELETE = "server_delete", "Видалення сервера"
-        APPROVAL = "approval", "Підтвердження"
-        POLICY_EXCEPTION = "policy_exception", "Виняток з правил"
-        CONFIG = "config", "Зміна налаштувань"
+        PURCHASE = "purchase", "Purchase"
+        RENEWAL = "renewal", "Renewal"
+        SERVER_CREATE = "server_create", "Server create"
+        SERVER_DELETE = "server_delete", "Server delete"
+        APPROVAL = "approval", "Approval"
+        POLICY_EXCEPTION = "policy_exception", "Policy exception"
+        CONFIG = "config", "Config change"
 
     kind = models.CharField(max_length=32, choices=Kind.choices, db_index=True)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
-    actor_label = models.CharField(max_length=150, blank=True, help_text="Ім'я користувача або 'system'")
+    actor_label = models.CharField(max_length=150, blank=True, help_text="Username or 'system'")
     content_type = models.ForeignKey(ContentType, null=True, blank=True, on_delete=models.SET_NULL)
     object_id = models.CharField(max_length=64, blank=True)
     target = GenericForeignKey("content_type", "object_id")
@@ -64,12 +64,12 @@ class Job(TimeStamped):
     """A pipeline run over one object; made of ordered, individually retryable steps."""
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Очікує"
-        RUNNING = "running", "Виконується"
-        WAITING = "waiting", "Чекає (ліміт/ретрай)"
-        SUCCEEDED = "succeeded", "Успішно"
-        FAILED = "failed", "Помилка"
-        CANCELLED = "cancelled", "Скасовано"
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        WAITING = "waiting", "Waiting (rate limit/retry)"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+        CANCELLED = "cancelled", "Cancelled"
 
     job_type = models.CharField(max_length=64, db_index=True)
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
@@ -98,11 +98,11 @@ class Job(TimeStamped):
 
 class JobStep(models.Model):
     class Status(models.TextChoices):
-        PENDING = "pending", "Очікує"
-        RUNNING = "running", "Виконується"
-        DONE = "done", "Готово"
-        FAILED = "failed", "Помилка"
-        SKIPPED = "skipped", "Пропущено"
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+        SKIPPED = "skipped", "Skipped"
 
     job = models.ForeignKey(Job, related_name="steps", on_delete=models.CASCADE)
     order = models.PositiveSmallIntegerField()
@@ -130,4 +130,4 @@ class ApiQuota(TimeStamped):
     currency = models.CharField(max_length=3, default="USD")
 
     def __str__(self):
-        return f"{self.bucket}: {self.monthly_limit} {self.currency}/міс"
+        return f"{self.bucket}: {self.monthly_limit} {self.currency}/month"

@@ -47,13 +47,13 @@ def rejection_reasons(info: dict, baseline: str | None = None) -> list[str]:
     if info.get("error"):
         reasons.append(info["error"])
     if info.get("parked"):
-        reasons.append("паркінг / домен продається")
+        reasons.append("parking / domain for sale")
     if info.get("spam"):
-        reasons.append("спам: " + ", ".join(info["spam"]))
+        reasons.append("spam: " + ", ".join(info["spam"]))
     if not info.get("error") and info.get("text_len", 0) < MIN_TEXT_LEN:
-        reasons.append("майже порожня сторінка")
+        reasons.append("nearly empty page")
     if baseline and not reasons and info.get("lang") != baseline:
-        reasons.append(f"мова {info.get('lang')} ≠ основна {baseline}")
+        reasons.append(f"language {info.get('lang')} ≠ baseline {baseline}")
     return reasons
 
 

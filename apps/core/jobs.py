@@ -117,7 +117,7 @@ def run_job(job_id: int) -> RunResult:
             job.status = Job.Status.WAITING
             job.error = str(exc)
             job.save(update_fields=["status", "error", "updated_at"])
-            ctx.log(f"очікування {countdown:.0f}s: {exc}")
+            ctx.log(f"waiting {countdown:.0f}s: {exc}")
             return RunResult(job.status, retry_in=countdown)
         except Exception as exc:  # noqa: BLE001 - every failure must be recorded on the step
             step.status = JobStep.Status.FAILED
@@ -128,13 +128,13 @@ def run_job(job_id: int) -> RunResult:
             job.error = f"{step.name}: {exc}"
             job.finished_at = timezone.now()
             job.save(update_fields=["status", "error", "finished_at", "updated_at"])
-            ctx.log(f"ПОМИЛКА: {exc}")
+            ctx.log(f"ERROR: {exc}")
             return RunResult(job.status)
         step.status = JobStep.Status.DONE
         step.output = output
         step.finished_at = timezone.now()
         step.save()
-        ctx.log("готово")
+        ctx.log("done")
 
     job.status = Job.Status.SUCCEEDED
     job.finished_at = timezone.now()
@@ -143,7 +143,7 @@ def run_job(job_id: int) -> RunResult:
 
 
 def reset_step(job: Job, step_name: str | None = None) -> None:
-    """'Повторити крок': reset the failed (or given) step and everything after it stays pending."""
+    """'Retry step': reset the failed (or given) step and everything after it stays pending."""
     steps = job.steps.order_by("order")
     target = steps.get(name=step_name) if step_name else steps.filter(status=JobStep.Status.FAILED).first()
     if target is None:

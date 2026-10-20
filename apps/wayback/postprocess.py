@@ -1,4 +1,4 @@
-"""Turn raw archived files into a clean static site (ТЗ 5.6) and measure its quality.
+"""Turn raw archived files into a clean static site (spec 5.6) and measure its quality.
 
 URL rewriting follows wmd-straw url_rewrite.rb (StrawberryMaster & contributors, MIT), extended to:
 produce paths relative to the current file, fix or drop broken internal links, strip trackers/ads,

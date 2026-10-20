@@ -7,19 +7,19 @@ from apps.core.models import TimeStamped
 
 class Registrar(TimeStamped):
     class ApiType(models.TextChoices):
-        FAKE = "fake", "Fake (локальна розробка)"
+        FAKE = "fake", "Fake (local development)"
         PORKBUN = "porkbun", "Porkbun"
         NAMECHEAP = "namecheap", "Namecheap"
         DYNADOT = "dynadot", "Dynadot"
 
     name = models.CharField(max_length=100, unique=True)
     api_type = models.CharField(max_length=32, choices=ApiType.choices)
-    credentials = EncryptedJSONField(blank=True, help_text="JSON з ключами API; зберігається зашифровано")
+    credentials = EncryptedJSONField(blank=True, help_text="JSON with API keys; stored encrypted")
     balance = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     low_balance_threshold = models.DecimalField(max_digits=12, decimal_places=2, default=50)
     is_active = models.BooleanField(default=True)
     paid_operations_enabled = models.BooleanField(
-        default=False, help_text="Дозволити реальні покупки (додатково до PAID_OPERATIONS_ENABLED)"
+        default=False, help_text="Allow real purchases (in addition to PAID_OPERATIONS_ENABLED)"
     )
 
     def __str__(self):
@@ -37,19 +37,19 @@ class Registrar(TimeStamped):
 
 class Domain(TimeStamped):
     class Status(models.TextChoices):
-        CANDIDATE = "candidate", "Кандидат"
-        CHECKED = "checked", "Перевірено"
-        APPROVED = "approved", "Схвалено"
-        PURCHASED = "purchased", "Куплено"
-        CONFIGURED = "configured", "Налаштовано"
-        LIVE = "live", "Живий"
-        SUSPENDED = "suspended", "Призупинено"
-        EXPIRED = "expired", "Протерміновано"
+        CANDIDATE = "candidate", "Candidate"
+        CHECKED = "checked", "Checked"
+        APPROVED = "approved", "Approved"
+        PURCHASED = "purchased", "Purchased"
+        CONFIGURED = "configured", "Configured"
+        LIVE = "live", "Live"
+        SUSPENDED = "suspended", "Suspended"
+        EXPIRED = "expired", "Expired"
 
     class Source(models.TextChoices):
-        MANUAL = "manual", "Вручну"
-        CSV = "csv", "CSV-імпорт"
-        OWNED = "owned", "Вже у власності"
+        MANUAL = "manual", "Manual"
+        CSV = "csv", "CSV import"
+        OWNED = "owned", "Already owned"
 
     name = models.CharField(max_length=253, unique=True)
     source = models.CharField(max_length=16, choices=Source.choices, default=Source.MANUAL)
@@ -67,7 +67,7 @@ class Domain(TimeStamped):
     metric_rd = models.IntegerField(null=True, blank=True, verbose_name="RD")
     metric_trust = models.FloatField(null=True, blank=True)
     spam_score = models.FloatField(null=True, blank=True)
-    score = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Підсумковий скор 0–100")
+    score = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Overall score 0–100")
     purchase_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     purchase_approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

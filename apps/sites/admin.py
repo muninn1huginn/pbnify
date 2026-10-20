@@ -30,22 +30,22 @@ class SiteAdmin(admin.ModelAdmin):
     list_select_related = ("domain", "server", "template")
     list_per_page = 200
 
-    @admin.action(description="Запустити (купівля → DNS → сервер → збірка → деплой → health-check)")
+    @admin.action(description="Launch (purchase → DNS → server → build → deploy → health check)")
     def launch(self, request, queryset):
         jobs = launch_sites(queryset.select_related("domain"), user=request.user)
-        self.message_user(request, f"Створено/поновлено задач: {len(jobs)}", messages.SUCCESS)
+        self.message_user(request, f"Jobs created/resumed: {len(jobs)}", messages.SUCCESS)
 
-    @admin.action(description="Перезібрати і передеплоїти")
+    @admin.action(description="Rebuild and redeploy")
     def redeploy(self, request, queryset):
         for site in queryset.exclude(server=None):
             enqueue_job(create_job("redeploy_site", site, user=request.user), queue="deploy")
-        self.message_user(request, "Передеплой поставлено в чергу", messages.SUCCESS)
+        self.message_user(request, "Redeploy queued", messages.SUCCESS)
 
-    @admin.action(description="Відкотити на попередній реліз")
+    @admin.action(description="Roll back to the previous release")
     def rollback_action(self, request, queryset):
         for site in queryset.exclude(server=None):
             try:
-                self.message_user(request, f"{site}: відкат на {rollback(site)}", messages.SUCCESS)
+                self.message_user(request, f"{site}: rolled back to {rollback(site)}", messages.SUCCESS)
             except Exception as exc:  # noqa: BLE001
                 self.message_user(request, f"{site}: {exc}", messages.ERROR)
 
@@ -58,12 +58,12 @@ class BrandProfileAdmin(admin.ModelAdmin):
     readonly_fields = ("approved_by", "approved_at")
     actions = ["approve"]
 
-    @admin.action(description="Затвердити бренд-профіль")
+    @admin.action(description="Approve brand profile")
     def approve(self, request, queryset):
         n = queryset.update(
             approval_status=BrandProfile.Approval.APPROVED, approved_by=request.user, approved_at=timezone.now()
         )
-        self.message_user(request, f"Затверджено: {n}", messages.SUCCESS)
+        self.message_user(request, f"Approved: {n}", messages.SUCCESS)
 
 
 @admin.register(Article)

@@ -9,31 +9,31 @@ class WaybackSnapshotPlan(TimeStamped):
     """Migration plan for one site: which snapshot, what rights we hold, how good the result is."""
 
     class Rights(models.TextChoices):
-        UNVERIFIED = "unverified", "Не перевірено"
-        VERIFIED = "verified", "Підтверджено"
-        REJECTED = "rejected", "Відхилено"
+        UNVERIFIED = "unverified", "Unverified"
+        VERIFIED = "verified", "Verified"
+        REJECTED = "rejected", "Rejected"
 
     class RightsBasis(models.TextChoices):
-        OWN_CONTENT = "own_content", "Наш власний архівний контент"
-        ACQUIRED = "acquired", "Права придбано разом із сайтом/доменом"
-        LICENSE = "license", "Ліцензія/письмовий дозвіл правовласника"
-        OPEN_LICENSE = "open_license", "Відкрита ліцензія (CC тощо) з атрибуцією"
-        PUBLIC_DOMAIN = "public_domain", "Суспільне надбання"
+        OWN_CONTENT = "own_content", "Our own archived content"
+        ACQUIRED = "acquired", "Rights acquired with the site/domain"
+        LICENSE = "license", "Licence/written permission from the rights holder"
+        OPEN_LICENSE = "open_license", "Open licence (CC etc.) with attribution"
+        PUBLIC_DOMAIN = "public_domain", "Public domain"
 
     class Review(models.TextChoices):
-        PENDING = "pending", "Ще не оцінено"
-        PASSED = "passed", "Якість у нормі"
-        NEEDS_REVIEW = "needs_review", "Потрібен ручний розгляд"
-        APPROVED = "approved", "Схвалено вручну"
+        PENDING = "pending", "Not assessed yet"
+        PASSED = "passed", "Quality OK"
+        NEEDS_REVIEW = "needs_review", "Manual review required"
+        APPROVED = "approved", "Approved manually"
 
     site = models.OneToOneField("sites.Site", related_name="wayback_plan", on_delete=models.CASCADE)
-    source_host = models.CharField(max_length=253, help_text="Хост в архіві (зазвичай = домен сайту)")
-    target_timestamp = models.CharField(max_length=14, blank=True, help_text="YYYYMMDDhhmmss обраного знімка")
+    source_host = models.CharField(max_length=253, help_text="Host in the archive (usually = site domain)")
+    target_timestamp = models.CharField(max_length=14, blank=True, help_text="YYYYMMDDhhmmss of the chosen snapshot")
     cutoff_timestamp = models.CharField(
         max_length=14,
         blank=True,
         default="",
-        help_text="Перший знімок після дропу/зміни тематики; файли беруться лише до нього",
+        help_text="First capture after the drop/topic change; files are taken only from before it",
     )
     timestamp_set_manually = models.BooleanField(default=False)
     selection_report = models.JSONField(default=dict, blank=True)
@@ -42,7 +42,7 @@ class WaybackSnapshotPlan(TimeStamped):
 
     rights_status = models.CharField(max_length=16, choices=Rights.choices, default=Rights.UNVERIFIED)
     rights_basis = models.CharField(max_length=16, choices=RightsBasis.choices, blank=True)
-    rights_evidence = models.TextField(blank=True, help_text="Договір, лист, посилання на ліцензію тощо")
+    rights_evidence = models.TextField(blank=True, help_text="Contract, letter, licence link, etc.")
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
@@ -50,7 +50,7 @@ class WaybackSnapshotPlan(TimeStamped):
 
     quality_report = models.JSONField(default=dict, blank=True)
     review_status = models.CharField(max_length=16, choices=Review.choices, default=Review.PENDING)
-    output_dir = models.CharField(max_length=500, blank=True, help_text="Результат пост-обробки, готовий до збірки")
+    output_dir = models.CharField(max_length=500, blank=True, help_text="Post-processing output, ready to build")
 
     def __str__(self):
         return f"Wayback {self.source_host} @ {self.target_timestamp or '—'}"
@@ -84,17 +84,17 @@ class WaybackFile(models.Model):
     """One archived URL to restore. Row-level status makes downloads resumable."""
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Очікує"
-        SAVED = "saved", "Збережено"
-        MISSING = "missing", "Немає в архіві"
-        FAILED = "failed", "Помилка"
+        PENDING = "pending", "Pending"
+        SAVED = "saved", "Saved"
+        MISSING = "missing", "Not in archive"
+        FAILED = "failed", "Failed"
 
     class Origin(models.TextChoices):
-        CDX = "cdx", "CDX-індекс"
-        REQUISITE = "requisite", "Ресурс сторінки"
+        CDX = "cdx", "CDX index"
+        REQUISITE = "requisite", "Page requisite"
 
     plan = models.ForeignKey(WaybackSnapshotPlan, related_name="files", on_delete=models.CASCADE)
-    file_id = models.CharField(max_length=1000, help_text="Нормалізований локальний шлях")
+    file_id = models.CharField(max_length=1000, help_text="Normalised local path")
     original_url = models.TextField()
     timestamp = models.CharField(max_length=14)
     mimetype = models.CharField(max_length=128, blank=True)

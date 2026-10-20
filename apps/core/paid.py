@@ -18,9 +18,9 @@ def ensure_paid_allowed(provider, what: str) -> None:
     if getattr(provider, "is_fake", False):
         return
     if not settings.PAID_OPERATIONS_ENABLED:
-        raise PaidOperationBlocked(f"{what}: PAID_OPERATIONS_ENABLED=false — реальні платні операції вимкнені")
+        raise PaidOperationBlocked(f"{what}: PAID_OPERATIONS_ENABLED=false — real paid operations are disabled")
     if not getattr(provider, "paid_operations_enabled", False):
-        raise PaidOperationBlocked(f"{what}: платні операції не дозволені для провайдера {provider}")
+        raise PaidOperationBlocked(f"{what}: paid operations are not enabled for provider {provider}")
 
 
 SPEND_KINDS = (AuditLog.Kind.PURCHASE, AuditLog.Kind.RENEWAL, AuditLog.Kind.SERVER_CREATE)
@@ -38,5 +38,5 @@ def ensure_budget(bucket: str, amount: Decimal) -> None:
     quota = ApiQuota.objects.filter(bucket=bucket).first()
     if quota and month_spend(bucket) + amount > quota.monthly_limit:
         raise PaidOperationBlocked(
-            f"Бюджет '{bucket}' вичерпано: {month_spend(bucket)} + {amount} > {quota.monthly_limit}"
+            f"Budget '{bucket}' exhausted: {month_spend(bucket)} + {amount} > {quota.monthly_limit}"
         )

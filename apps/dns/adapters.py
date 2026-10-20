@@ -105,4 +105,4 @@ def get_dns_adapter(provider) -> DnsAdapter:
     try:
         return ADAPTERS[provider.api_type](provider)
     except KeyError as exc:
-        raise DnsError(f"DNS-адаптер '{provider.api_type}' ще не реалізовано") from exc
+        raise DnsError(f"DNS adapter '{provider.api_type}' is not implemented yet") from exc

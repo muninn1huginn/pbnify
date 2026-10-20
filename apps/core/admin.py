@@ -51,18 +51,18 @@ class JobAdmin(admin.ModelAdmin):
     actions = ["retry_failed_step"]
     list_per_page = 100
 
-    @admin.display(description="Помилка")
+    @admin.display(description="Error")
     def short_error(self, obj):
         return obj.error[:120]
 
-    @admin.action(description="Повторити крок, що впав, і продовжити")
+    @admin.action(description="Retry the failed step and continue")
     def retry_failed_step(self, request, queryset):
         n = 0
         for job in queryset.filter(status__in=[Job.Status.FAILED, Job.Status.WAITING]):
             reset_step(job)
             enqueue_job(job)
             n += 1
-        self.message_user(request, f"Перезапущено задач: {n}", messages.SUCCESS)
+        self.message_user(request, f"Jobs restarted: {n}", messages.SUCCESS)
 
 
 admin.site.register(ApiQuota)

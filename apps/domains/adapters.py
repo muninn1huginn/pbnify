@@ -116,9 +116,9 @@ class PorkbunRegistrar(RegistrarAdapter):
             return existing
         avail = self.check_available(domain)
         if not avail.available or avail.price is None:
-            raise RegistrarError(f"{domain} недоступний для реєстрації")
+            raise RegistrarError(f"{domain} is not available for registration")
         if avail.price > max_price:
-            raise RegistrarError(f"Ціна {avail.price} перевищує підтверджену {max_price}")
+            raise RegistrarError(f"Price {avail.price} exceeds the approved {max_price}")
         self._call(f"domain/create/{domain}", cost=int(avail.price * 100 * years), agreeToTerms="yes")
         return self.get_info(domain)
 
@@ -136,7 +136,7 @@ class PorkbunRegistrar(RegistrarAdapter):
 class NotYetImplemented(RegistrarAdapter):
     def __getattribute__(self, item):
         if item in {"check_available", "register", "set_nameservers", "renew", "get_info"}:
-            raise RegistrarError(f"Адаптер {object.__getattribute__(self, 'registrar').api_type} — етап 6")
+            raise RegistrarError(f"{object.__getattribute__(self, 'registrar').api_type} adapter — stage 6")
         return object.__getattribute__(self, item)
 
 

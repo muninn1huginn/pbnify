@@ -1,4 +1,4 @@
-"""wayback_restore pipeline (ТЗ 5.5–5.6). Deployment then goes through the regular launch_site job."""
+"""wayback_restore pipeline (spec 5.5–5.6). Deployment then goes through the regular launch_site job."""
 
 from apps.core.jobs import StepRetry, register_pipeline
 from apps.sites.models import Site
@@ -49,7 +49,7 @@ def plan_files(ctx):
 @_archive
 def download(ctx):
     result = services.download(_plan(ctx))
-    ctx.log(f"файли: {result['files']}")
+    ctx.log(f"files: {result['files']}")
     return result
 
 
@@ -61,7 +61,7 @@ def quality(ctx):
     plan = _plan(ctx)
     result = services.assess_quality(plan)
     if not plan.quality_ok:
-        raise ValueError("Якість нижче порогу — потрібен ручний розгляд: " + "; ".join(result["review_reasons"]))
+        raise ValueError("Quality below threshold — manual review required: " + "; ".join(result["review_reasons"]))
     site = plan.site
     site.status = Site.Status.CONTENT_READY
     site.save(update_fields=["status", "updated_at"])

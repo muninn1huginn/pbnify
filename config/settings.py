@@ -89,7 +89,7 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-LANGUAGE_CODE = "uk"
+LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Europe/Kyiv"
 USE_I18N = True
 USE_TZ = True
@@ -183,7 +183,7 @@ LOGGING = {
 
 # --- Wayback (stage 2) ---------------------------------------------------------
 WAYBACK_ROOT = DATA_DIR / "wayback"
-WAYBACK_CONCURRENCY = int(os.environ.get("WAYBACK_CONCURRENCY", "4"))  # ТЗ: 3–5 одночасних запитів
+WAYBACK_CONCURRENCY = int(os.environ.get("WAYBACK_CONCURRENCY", "4"))  # spec: 3–5 concurrent requests
 WAYBACK_MAX_RETRIES = int(os.environ.get("WAYBACK_MAX_RETRIES", "4"))
 WAYBACK_MAX_FILES = int(os.environ.get("WAYBACK_MAX_FILES", "5000"))
 WAYBACK_MAX_REQUISITE_LOOKUPS = int(os.environ.get("WAYBACK_MAX_REQUISITE_LOOKUPS", "300"))

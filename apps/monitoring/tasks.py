@@ -40,12 +40,12 @@ def check_all_sites():
         failed = failed_by_server.get(server_id, [])
         server_key = f"server:{server_id}:down"
         if failed and len(failed) == total:
-            open_alert(server_key, f"Сервер #{server_id}: недоступні всі {total} сайтів", failed, "critical")
+            open_alert(server_key, f"Server #{server_id}: all {total} sites are down", failed, "critical")
         else:
             resolve_alert(server_key)
             for name in failed:
                 site_id = Site.objects.get(domain__name=name).pk
-                open_alert(f"site:{site_id}:down", f"Сайт {name} недоступний", [name])
+                open_alert(f"site:{site_id}:down", f"Site {name} is down", [name])
     return {"checked": sum(totals.values()), "failed": sum(len(v) for v in failed_by_server.values())}
 
 
@@ -62,7 +62,7 @@ def check_domain_expiry():
         if names:
             open_alert(
                 f"domains:expiring:{days}d:{today}",
-                f"{len(names)} доменів закінчуються за ≤{days} днів",
+                f"{len(names)} domains expire in ≤{days} days",
                 names,
                 severity,
             )

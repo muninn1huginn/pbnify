@@ -26,6 +26,6 @@ class ServerAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).with_load()
 
-    @admin.display(description="Сайтів", ordering="site_count")
+    @admin.display(description="Sites", ordering="site_count")
     def site_count(self, obj):
         return obj.site_count

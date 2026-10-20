@@ -7,16 +7,16 @@ class EditorialDestination(TimeStamped):
     """A vetted external source/partner or brand material that articles may link to."""
 
     class Relationship(models.TextChoices):
-        SOURCE = "source", "Джерело (цитування)"
-        PARTNER = "partner", "Партнер"
-        SPONSORED = "sponsored", "Оплачене розміщення"
-        AFFILIATE = "affiliate", "Партнерська програма"
-        INTERNAL = "internal", "Матеріал цього ж бренду"
+        SOURCE = "source", "Source (citation)"
+        PARTNER = "partner", "Partner"
+        SPONSORED = "sponsored", "Paid placement"
+        AFFILIATE = "affiliate", "Affiliate programme"
+        INTERNAL = "internal", "Same-brand material"
 
     url = models.URLField(max_length=1000, unique=True)
     description = models.TextField()
     relationship = models.CharField(max_length=16, choices=Relationship.choices)
-    attribution = models.CharField(max_length=255, blank=True, help_text="Як підписувати джерело/партнера")
+    attribution = models.CharField(max_length=255, blank=True, help_text="How to credit the source/partner")
     is_active = models.BooleanField(default=True)
 
     def __str__(self):
@@ -30,7 +30,7 @@ class EditorialDestination(TimeStamped):
 
 class EditorialLink(TimeStamped):
     class Rel(models.TextChoices):
-        NONE = "", "звичайне"
+        NONE = "", "plain"
         NOFOLLOW = "nofollow", "nofollow"
         SPONSORED = "sponsored", "sponsored"
         UGC = "ugc", "ugc"
@@ -40,7 +40,7 @@ class EditorialLink(TimeStamped):
     destination = models.ForeignKey(EditorialDestination, related_name="links", on_delete=models.PROTECT)
     anchor_text = models.CharField(max_length=255)
     rel = models.CharField(max_length=16, choices=Rel.choices, blank=True)
-    disclosure = models.CharField(max_length=255, blank=True, help_text="Маркування для читача, напр. «Реклама»")
+    disclosure = models.CharField(max_length=255, blank=True, help_text='Reader-facing label, e.g. "Advertisement"')
     last_status = models.PositiveSmallIntegerField(null=True, blank=True)
     last_checked_at = models.DateTimeField(null=True, blank=True)
     check_result = models.JSONField(default=dict, blank=True)

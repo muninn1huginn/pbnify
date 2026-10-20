@@ -37,7 +37,7 @@ def wb_site(fakes):
 
 def verify(site, admin_user):
     plan = ensure_plan(site)
-    plan.verify_rights(admin_user, WaybackSnapshotPlan.RightsBasis.OWN_CONTENT, "наш старий сайт, архів компанії")
+    plan.verify_rights(admin_user, WaybackSnapshotPlan.RightsBasis.OWN_CONTENT, "our old site, company archive")
     return plan
 
 
@@ -125,7 +125,7 @@ def test_low_quality_goes_to_manual_review(archive, wb_site, admin_user, setting
     settings.WAYBACK_QUALITY_THRESHOLD = 0.999
     plan = verify(wb_site, admin_user)
     job, result = run("wayback_restore", wb_site)
-    assert result.status == Job.Status.FAILED and "ручний розгляд" in job.error
+    assert result.status == Job.Status.FAILED and "manual review" in job.error
     plan.refresh_from_db()
     assert plan.review_status == "needs_review"
     plan.review_status = "approved"
@@ -150,7 +150,7 @@ def test_launch_blocked_when_rights_revoked(archive, wb_site, admin_user):
     plan.rights_status = WaybackSnapshotPlan.Rights.REJECTED
     plan.save()
     job, result = run("launch_site", wb_site)
-    assert result.status == Job.Status.FAILED and "Права" in job.error
+    assert result.status == Job.Status.FAILED and "Rights" in job.error
 
 
 def test_ids_dedupe_and_safety():
@@ -172,7 +172,7 @@ def test_choose_rejects_language_change():
     chosen, report, _ = choose([(C("2021"), ja), (C("2015"), good_en), (C("2013"), good_en)],
                             Counter({"2015": 50, "2013": 40, "2021": 5}))  # fmt: skip
     assert chosen == "2015"
-    assert "мова" in report[0]["rejected"][0]
+    assert "language" in report[0]["rejected"][0]
 
 
 def test_classifier_parked_and_spam():
@@ -201,7 +201,7 @@ def test_homepage_only_restore_needs_review(archive, wb_site, admin_user, settin
     plan = WaybackSnapshotPlan.objects.get(site=wb_site)
     assert result.status == Job.Status.FAILED
     assert plan.review_status == "needs_review"
-    assert any("замало сторінок" in r for r in plan.quality_report["summary"]["review_reasons"])
+    assert any("too few pages" in r for r in plan.quality_report["summary"]["review_reasons"])
 
 
 def test_cdx_uses_prefix_match_paging_and_host_filter(archive, wb_site):

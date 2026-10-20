@@ -14,21 +14,21 @@ from apps.wayback.services import ensure_plan
 
 class Command(BaseCommand):
     help = (
-        "Пробне відновлення списку доменів через звичайний пайплайн wayback_restore (без деплою). "
-        "Права підтверджуються явно: --basis, --evidence і --approver обов'язкові."
+        "Trial restore of a list of domains through the regular wayback_restore pipeline (no deploy). "
+        "Rights are confirmed explicitly: --basis, --evidence and --approver are required."
     )
 
     def add_arguments(self, parser):
         parser.add_argument("domains", nargs="+")
         parser.add_argument("--basis", required=True, choices=WaybackSnapshotPlan.RightsBasis.values)
         parser.add_argument("--evidence", required=True)
-        parser.add_argument("--approver", required=True, help="Користувач, що підтверджує права")
+        parser.add_argument("--approver", required=True, help="User confirming the rights")
         parser.add_argument("--max-waits", type=int, default=30)
 
     def handle(self, *args, domains, basis, evidence, approver, max_waits, **opts):
         user = get_user_model().objects.filter(username=approver).first()
         if user is None:
-            raise CommandError(f"Користувача {approver} не існує")
+            raise CommandError(f"User {approver} does not exist")
         call_command("seed_fake", verbosity=0)
         registrar = Registrar.objects.get(api_type="fake")
         rows = []
@@ -47,7 +47,7 @@ class Command(BaseCommand):
                 if result.retry_in is None:
                     break
                 self.stdout.write(
-                    f"  {name}: очікування {result.retry_in:.0f}s ({job.steps.filter(status='pending').first()})"
+                    f"  {name}: waiting {result.retry_in:.0f}s ({job.steps.filter(status='pending').first()})"
                 )
                 time.sleep(min(result.retry_in, 300))
             job.refresh_from_db()
@@ -77,4 +77,4 @@ class Command(BaseCommand):
                 f"{r['seconds']}s {r['failed_step']} {r['error']}"
             )
         ok = sum(r["ok"] for r in rows)
-        self.stdout.write(self.style.SUCCESS(f"\nУспішно без ручних правок: {ok} з {len(rows)}"))
+        self.stdout.write(self.style.SUCCESS(f"\nRestored without manual edits: {ok} of {len(rows)}"))

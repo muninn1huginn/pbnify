@@ -6,15 +6,15 @@ from apps.core.models import TimeStamped
 
 class DnsProvider(TimeStamped):
     class ApiType(models.TextChoices):
-        FAKE = "fake", "Fake (локальна розробка)"
+        FAKE = "fake", "Fake (local development)"
         CLOUDFLARE = "cloudflare", "Cloudflare"
-        REGISTRAR = "registrar", "DNS реєстратора"
+        REGISTRAR = "registrar", "Registrar DNS"
 
     name = models.CharField(max_length=100, unique=True)
     api_type = models.CharField(max_length=32, choices=ApiType.choices)
     credentials = EncryptedJSONField(blank=True)
     is_active = models.BooleanField(default=True)
-    max_zones = models.PositiveIntegerField(null=True, blank=True, help_text="Квота зон (порожньо = без ліміту)")
+    max_zones = models.PositiveIntegerField(null=True, blank=True, help_text="Zone quota (empty = unlimited)")
 
     def __str__(self):
         return self.name
