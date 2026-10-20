@@ -77,7 +77,7 @@ def test_generated_site_flow(api, fakes):
     api.post(f"/api/sites/{site['id']}/approve_brand/")
     retried = api.post(f"/api/jobs/{jobs[0]['id']}/retry/").json()
     assert retried["status"] == "succeeded", retried["error"]
-    assert [st["status"] for st in retried["steps"]] == ["done"] * 8
+    assert [st["status"] for st in retried["steps"]] == ["done"] * 9
     detail = api.get(f"/api/sites/{site['id']}/").json()
     assert detail["status"] == "live" and detail["brand"]["brand_name"] == "Glow Notes"
     # editing an approved brand requires re-approval
@@ -152,6 +152,6 @@ def test_jobs_list_and_detail(api, make_site):
     rows = api.get("/api/jobs/?status=succeeded").json()["results"]
     assert len(rows) == 1 and rows[0]["target_model"] == "site"
     detail = api.get(f"/api/jobs/{rows[0]['id']}/").json()
-    assert len(detail["steps"]) == 8 and "done" in detail["log"]
+    assert len(detail["steps"]) == 9 and "done" in detail["log"]
     assert api.post(f"/api/jobs/{rows[0]['id']}/retry/").status_code == 400
     assert api.get("/api/servers/").json()["results"][0]["site_count"] == 1

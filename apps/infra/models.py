@@ -8,7 +8,6 @@ from apps.core.models import TimeStamped
 class HostingProvider(TimeStamped):
     class ApiType(models.TextChoices):
         FAKE = "fake", "Fake (local development)"
-        HETZNER = "hetzner", "Hetzner Cloud"
         VULTR = "vultr", "Vultr"
         DIGITALOCEAN = "digitalocean", "DigitalOcean"
 

@@ -15,6 +15,7 @@ from apps.core.paid import ensure_budget, ensure_paid_allowed
 from apps.deploy import services as deploy
 from apps.dns.models import DnsProvider, DnsRecord
 from apps.domains.models import Domain
+from apps.infra import services as infra
 from apps.infra.services import place_site
 from apps.sites.models import BrandProfile, Site
 
@@ -121,6 +122,20 @@ def assign_server(ctx):
     return {"server": server.name, "ipv4": server.ipv4}
 
 
+PREPARE_MAX_ATTEMPTS = 40  # ~20 minutes at 30 s: VPS boot + first SSH can take a while
+
+
+def prepare_server(ctx):
+    site = _site(ctx)
+    try:
+        output = infra.prepare_server(site.server)
+    except infra.ServerNotReady as exc:
+        if ctx.step.attempts < PREPARE_MAX_ATTEMPTS:
+            raise StepRetry(str(exc), countdown=30) from exc
+        raise RuntimeError(f"server did not become ready: {exc}") from exc
+    return {"server": site.server.name, "ipv4": site.server.ipv4, "ansible": output[-500:]}
+
+
 def dns_records(ctx):
     site = _site(ctx)
     domain, server = site.domain, site.server
@@ -178,6 +193,7 @@ def launch_site_steps():
         ("register_domain", register_domain),
         ("setup_dns_zone", setup_dns_zone),
         ("assign_server", assign_server),
+        ("prepare_server", prepare_server),
         ("dns_records", dns_records),
         ("build_and_upload", build_and_upload),
         ("activate", activate),

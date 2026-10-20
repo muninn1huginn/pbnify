@@ -124,7 +124,7 @@ ANSIBLE_DIR = BASE_DIR / "ansible"
 
 # --- Deploy ------------------------------------------------------------------
 DEPLOY_SSH_USER = os.environ.get("DEPLOY_SSH_USER", "deploy")
-DEPLOY_SSH_KEY_PATH = os.environ.get("DEPLOY_SSH_KEY_PATH", "")
+DEPLOY_SSH_KEY_PATH = os.environ.get("DEPLOY_SSH_KEY_PATH", str(DATA_DIR / "keys" / "deploy_ed25519"))
 DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
 DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
 HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))

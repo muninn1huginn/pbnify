@@ -1,7 +1,9 @@
 """Server lifecycle: placement, creation (paid, audited), provisioning via Ansible."""
 
 import json
+import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -35,13 +37,13 @@ def pick_server(*, region: str | None = None, exclude_ids=()) -> Server | None:
 
 
 def provider_for_new_server() -> HostingProvider:
-    """Choose the provider with the fewest servers among those allowed to auto-provision."""
+    """The cheapest provider (by its last checked plan price) among those allowed to auto-provision."""
     from django.db.models import Count, Q
 
     provider = (
         HostingProvider.objects.filter(is_active=True, auto_provision=True)
         .annotate(n=Count("servers", filter=~Q(servers__status=Server.Status.DELETED)))
-        .order_by("n", "monthly_cost")
+        .order_by("monthly_cost", "n")
         .first()
     )
     if provider is None:
@@ -49,28 +51,29 @@ def provider_for_new_server() -> HostingProvider:
     return provider
 
 
+class ServerNotReady(Exception):
+    """The VPS is still booting (no IP yet, not running, or SSH closed): retry the step later."""
+
+
 def create_server(provider: HostingProvider, *, user=None, region: str | None = None) -> Server:
     ensure_paid_allowed(provider, "Server creation")
-    ensure_budget("servers", provider.monthly_cost)
     region = region or (provider.regions[0] if provider.regions else "")
+    adapter = provider.adapter()
+    if provider.default_plan:
+        plan_id, cost = provider.default_plan, provider.monthly_cost
+    else:
+        plan = adapter.cheapest_plan(region)  # "wherever it is cheaper" is decided per region, live
+        plan_id, cost = plan.plan_id, plan.monthly_cost
+    ensure_budget("servers", cost)
     seq = Server.objects.filter(provider=provider).count() + 1
     name = f"node-{provider.api_type}-{region or 'x'}-{seq:04d}"
     # Reserve the row first so a crash after the API call can be reconciled by name.
     server = Server.objects.create(
-        provider=provider,
-        name=name,
-        region=region,
-        capacity=provider.default_capacity,
-        monthly_cost=provider.monthly_cost,
-        os=provider.default_image,
-        status=Server.Status.CREATING,
-    )
-    info = provider.adapter().create_server(
-        name,
-        region=region,
-        plan=provider.default_plan,
-        image=provider.default_image,
-        ssh_public_key=_deploy_public_key(),
+        provider=provider, name=name, region=region, capacity=provider.default_capacity, monthly_cost=cost,
+        os=provider.default_image, status=Server.Status.CREATING,
+    )  # fmt: skip
+    info = adapter.create_server(
+        name, region=region, plan=plan_id, image=provider.default_image, ssh_public_key=ensure_deploy_key()
     )
     server.provider_server_id = info.provider_server_id
     server.ipv4 = info.ipv4
@@ -78,21 +81,50 @@ def create_server(provider: HostingProvider, *, user=None, region: str | None = 
     server.status = Server.Status.PROVISIONING
     server.save()
     AuditLog.record(
-        AuditLog.Kind.SERVER_CREATE,
-        server,
-        actor=user,
-        amount=provider.monthly_cost,
-        bucket="servers",
-        provider=provider.name,
-        ip=info.ipv4,
-    )
+        AuditLog.Kind.SERVER_CREATE, server, actor=user, amount=cost, bucket="servers",
+        provider=provider.name, plan=plan_id, ip=info.ipv4,
+    )  # fmt: skip
     return server
 
 
-def _deploy_public_key() -> str:
-    path = settings.DEPLOY_SSH_KEY_PATH
-    pub = Path(f"{path}.pub") if path else None
-    return pub.read_text().strip() if pub and pub.exists() else ""
+def ensure_deploy_key() -> str:
+    """Public half of the platform's deploy key; generated on first use (private half never leaves the box)."""
+    key = Path(settings.DEPLOY_SSH_KEY_PATH)
+    pub = key.with_name(key.name + ".pub")
+    if not pub.exists():
+        key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        subprocess.run(
+            ["ssh-keygen", "-t", "ed25519", "-N", "", "-C", "pbonica-deploy", "-f", str(key), "-q"], check=True
+        )
+    return pub.read_text().strip()
+
+
+def _ssh_open(ip: str, timeout: float = 5) -> bool:
+    import socket
+
+    try:
+        with socket.create_connection((ip, 22), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def prepare_server(server: Server) -> str:
+    """Wait until the new VPS is up (IP assigned, running, SSH open), then apply the site_node role."""
+    if server.status == Server.Status.ACTIVE:
+        return "already provisioned"
+    if not server.provider.is_fake:
+        info = server.provider.adapter().get_server(server.provider_server_id)
+        if info is None:
+            raise RuntimeError(f"{server.name}: the provider no longer knows this server")
+        if info.ipv4 and (info.ipv4 != server.ipv4 or info.ipv6 != server.ipv6):
+            server.ipv4, server.ipv6 = info.ipv4, info.ipv6
+            server.save()  # IPs are often assigned a little after creation
+        if info.status != "running" or not server.ipv4:
+            raise ServerNotReady(f"{server.name}: provider status {info.status!r}, ip {server.ipv4 or 'pending'}")
+        if not _ssh_open(server.ipv4):
+            raise ServerNotReady(f"{server.name}: SSH on {server.ipv4}:22 not open yet")
+    return provision_server(server)
 
 
 def provision_server(server: Server) -> str:
@@ -114,23 +146,24 @@ def run_ansible(servers: list[Server], playbook: str = "site_node.yml", extra_va
             "vars": {
                 "deploy_user": settings.DEPLOY_SSH_USER,
                 "sites_root": settings.DEPLOY_REMOTE_ROOT,
-                "deploy_public_key": _deploy_public_key(),
+                "deploy_public_key": ensure_deploy_key(),
                 **(extra_vars or {}),
             },
         }
     }
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as inv:
         json.dump(inventory, inv)
-    cmd = ["ansible-playbook", "-i", inv.name, str(settings.ANSIBLE_DIR / playbook)]
-    if settings.DEPLOY_SSH_KEY_PATH:
-        cmd += ["--private-key", settings.DEPLOY_SSH_KEY_PATH]
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=1800,
-        env={"ANSIBLE_HOST_KEY_CHECKING": "False", "PATH": "/usr/bin:/bin:/usr/local/bin"},
-    )
+    venv_bin = Path(sys.executable).parent  # ansible-core is a project dependency (group "ops")
+    cmd = [str(venv_bin / "ansible-playbook"), "-i", inv.name, str(settings.ANSIBLE_DIR / playbook),
+           "--private-key", settings.DEPLOY_SSH_KEY_PATH]  # fmt: skip
+    env = {
+        "PATH": f"{venv_bin}:/usr/bin:/bin:/usr/local/bin",
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "ANSIBLE_HOST_KEY_CHECKING": "False",
+        "ANSIBLE_COLLECTIONS_PATH": str(settings.ANSIBLE_DIR / "collections"),
+        "ANSIBLE_RETRY_FILES_ENABLED": "False",
+    }
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, env=env)
     Path(inv.name).unlink(missing_ok=True)
     if proc.returncode != 0:
         raise RuntimeError(f"ansible-playbook failed ({proc.returncode}): {proc.stdout[-2000:]}{proc.stderr[-1000:]}")
@@ -143,8 +176,7 @@ def place_site(site, *, user=None) -> Server:
         return site.server
     server = pick_server()
     if server is None:
-        server = create_server(provider_for_new_server(), user=user)
-        provision_server(server)
+        server = create_server(provider_for_new_server(), user=user)  # prepared by the next pipeline step
     site.server = server
     site.save(update_fields=["server", "updated_at"])
     return server
