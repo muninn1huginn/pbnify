@@ -200,6 +200,8 @@ WAYBACK_CONCURRENCY = int(os.environ.get("WAYBACK_CONCURRENCY", "4"))  # spec: 3
 WAYBACK_MAX_RETRIES = int(os.environ.get("WAYBACK_MAX_RETRIES", "4"))
 WAYBACK_MAX_FILES = int(os.environ.get("WAYBACK_MAX_FILES", "5000"))
 WAYBACK_MAX_REQUISITE_LOOKUPS = int(os.environ.get("WAYBACK_MAX_REQUISITE_LOOKUPS", "300"))
+# Skip archived images that no restored page, stylesheet or script uses (about a third on a typical site).
+WAYBACK_ONLY_REFERENCED_IMAGES = env_bool("WAYBACK_ONLY_REFERENCED_IMAGES", True)
 # Share of HTML pages restored + share of resources present; below this the site goes to manual review.
 WAYBACK_QUALITY_THRESHOLD = float(os.environ.get("WAYBACK_QUALITY_THRESHOLD", "0.8"))
 # Hard limits on top of the score: a homepage-only restore with dead navigation must not pass.

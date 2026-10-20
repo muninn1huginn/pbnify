@@ -51,7 +51,9 @@ CAPTURES = [
     ("20160301000004", "http://glow.test/css/site.css", "text/css",
      "body{background:url(/img/bg.png)} .x{background:url('http://web.archive.org/web/2016im_/http://glow.test/img/logo.png')}"),
     ("20160301000005", "http://glow.test/img/logo.png", "image/png", "PNGDATA"),
-    ("20160301000006", "http://glow.test/js/menu.js", "application/javascript", "var m=1;"),
+    ("20160301000006", "http://glow.test/js/menu.js", "application/javascript", "var m=1; var over='/img/hover.png';"),
+    ("20160301000008", "http://glow.test/img/hover.png", "image/png", "PNGDATA"),  # used only from a script
+    ("20160301000009", "http://glow.test/img/orphan.png", "image/png", "PNGDATA"),  # in the archive, used nowhere
     ("20160301000007", "http://glow.test/articles/index-tracking.html?utm_source=x", "text/html",
      page("Dup", f"<p>{GOOD_TEXT}</p>")),
     ("20160301000010", "http://blog.glow.test/", "text/html",

@@ -75,6 +75,9 @@ def test_full_restore(archive, wb_site, admin_user):
     files = {f.file_id: f.status for f in plan.files.all()}
     assert "casino.html" not in files, "post-drop files must not be restored"
     assert files["img/bg.png"] == "saved", "asset found by closest-capture lookup"
+    assert files["img/hover.png"] == "saved", "image named only inside a script is kept"
+    assert files["img/orphan.png"] == "skipped", "image no page uses is not downloaded"
+    assert not any("img/orphan.png" in c for c in archive.calls if "id_/" in c)
     assert files["articles/spf.html"] == "saved", "archive redirect followed"
     assert "articles/index-tracking.html" in files  # utm_* query dropped -> no __q suffix
 
@@ -345,3 +348,20 @@ def test_old_job_with_a_removed_step_still_runs(archive, wb_site, admin_user):
     job.refresh_from_db()
     assert result.status == Job.Status.SUCCEEDED, job.error
     assert job.steps.get(name="rights_gate").status == "skipped"
+
+
+def test_unreferenced_images_come_back_when_a_page_uses_them(archive, wb_site, admin_user, settings):
+    from apps.wayback.downloader import UNREFERENCED, raw_dir, run_download
+
+    plan = verify(wb_site, admin_user)
+    run("wayback_restore", wb_site)
+    plan.refresh_from_db()
+    orphan = plan.files.get(file_id="img/orphan.png")
+    assert orphan.status == "skipped" and orphan.error == UNREFERENCED
+    page = raw_dir(plan) / "articles" / "spf.html"
+    page.write_text(page.read_text() + '<img src="/img/orphan.png">')
+    run_download(plan)
+    orphan.refresh_from_db()
+    assert orphan.status == "saved"
+    settings.WAYBACK_ONLY_REFERENCED_IMAGES = False  # switch off: every listed image is downloaded
+    assert run_download(plan)["files"]["skipped"] >= 1  # only content-policy skips (media, oversize) remain

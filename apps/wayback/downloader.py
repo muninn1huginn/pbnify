@@ -15,6 +15,7 @@ Redirect handling follows wmd-straw's download_with_retry (StrawberryMaster & co
 import asyncio
 import logging
 import queue
+import re
 import threading
 import time
 from collections import Counter
@@ -26,7 +27,7 @@ import httpx
 from django.conf import settings
 
 from .cdx import ArchiveUnavailable, ResponseTooLarge, archive_get, closest_capture, new_client, raw_url
-from .content import PAGE, SCRIPT, STYLE, kind_of
+from .content import IMAGE, PAGE, SCRIPT, STYLE, kind_of
 from .ids import local_relpath
 from .models import WaybackFile, WaybackSnapshotPlan
 from .requisites import WAYBACK_PREFIX, extract_assets, extract_links
@@ -37,6 +38,9 @@ MAX_ATTEMPTS = 3
 MAX_REDIRECTS = 5
 FLUSH_EVERY = 50  # results
 FLUSH_SECONDS = 5.0
+UNREFERENCED = "unreferenced: no restored page, stylesheet or script uses it"
+# Image paths written as strings in scripts (rollovers, sliders): not attributes, so extract_assets misses them.
+SCRIPT_IMAGE = re.compile(r"""["']([^"'\s<>]+\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif))["']""", re.I)
 
 
 def raw_dir(plan: WaybackSnapshotPlan) -> Path:
@@ -223,25 +227,82 @@ def report_progress(plan, progress: "Progress") -> None:
     )
 
 
-def _pending_tasks(plan) -> list[FileTask]:
+def _is_image(row) -> bool:
+    return kind_of(row.original_url, row.mimetype) == IMAGE
+
+
+def _pending_tasks(plan, *, images: bool | None = None) -> list[FileTask]:
+    """images=False: everything but images; True: only images; None: all."""
     rows = (plan.files.filter(status=WaybackFile.Status.PENDING) | plan.files.filter(
         status=WaybackFile.Status.FAILED, attempts__lt=MAX_ATTEMPTS)).order_by("pk")  # fmt: skip
+    if images is not None:
+        rows = [r for r in rows if _is_image(r) == images]
     # Styles and scripts first, then pages, then the rest: a long run renders properly early on.
     rows = sorted(rows, key=lambda r: {STYLE: 0, SCRIPT: 0, PAGE: 1}.get(kind_of(r.original_url, r.mimetype), 2))
     return [FileTask(r.pk, r.file_id, r.original_url, r.timestamp, r.mimetype) for r in rows]
 
 
+def referenced_files(plan: WaybackSnapshotPlan, scope: Scope, root: Path) -> set[str]:
+    """File ids that the restored pages, stylesheets and scripts point to."""
+    found: set[str] = set()
+    for f in plan.files.filter(status=WaybackFile.Status.SAVED):
+        kind = kind_of(f.original_url, f.mimetype)
+        if kind not in (PAGE, STYLE, SCRIPT):
+            continue
+        path = root / local_relpath(f.file_id)
+        if path.is_dir():
+            path = path / "index.html"
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        base = WAYBACK_PREFIX.sub("", f.original_url)
+        urls = extract_assets(text, base) if kind != SCRIPT else []
+        for raw in SCRIPT_IMAGE.findall(text):
+            # a path in a script file is usually relative to the page that runs it, not to the script
+            urls += [urljoin(base, raw), urljoin(base, "/" + raw.lstrip("./"))]
+        found.update(scope.file_id(u) for u in urls)
+    return found
+
+
+def _skip_unreferenced_images(plan: WaybackSnapshotPlan, scope: Scope, root: Path) -> None:
+    """Archives list many images no page shows; skip those. Re-evaluated on every run."""
+    refs = referenced_files(plan, scope, root)
+    candidates = plan.files.filter(status__in=[WaybackFile.Status.PENDING, WaybackFile.Status.FAILED]) | (
+        plan.files.filter(status=WaybackFile.Status.SKIPPED, error=UNREFERENCED)
+    )
+    skip, revive = [], []
+    for f in candidates:
+        if not _is_image(f):
+            continue
+        if f.file_id in refs and f.status == WaybackFile.Status.SKIPPED:
+            revive.append(f.pk)
+        elif f.file_id not in refs and f.status != WaybackFile.Status.SKIPPED:
+            skip.append(f.pk)
+    WaybackFile.objects.filter(pk__in=skip).update(status=WaybackFile.Status.SKIPPED, error=UNREFERENCED)
+    WaybackFile.objects.filter(pk__in=revive).update(status=WaybackFile.Status.PENDING, attempts=0, error="")
+    log.info("wayback %s: %d unreferenced images skipped, %d brought back", plan.source_host, len(skip), len(revive))
+
+
 def run_download(plan: WaybackSnapshotPlan, *, on_progress=None) -> dict:
-    """Download pending files; transient failures get up to MAX_ATTEMPTS passes in the same run."""
+    """Download pending files; transient failures get up to MAX_ATTEMPTS passes in the same run.
+
+    With WAYBACK_ONLY_REFERENCED_IMAGES, pages, styles and scripts go first; images follow only if
+    something restored uses them.
+    """
     root = raw_dir(plan)
     root.mkdir(parents=True, exist_ok=True)
     scope = scope_for(plan)
     discovered: Counter[str] = Counter(plan.discovered_subdomains or {})
-    for _ in range(MAX_ATTEMPTS):
-        tasks = _pending_tasks(plan)
-        if not tasks:
-            break
-        _download_pass(plan, scope, root, tasks, discovered, on_progress)
+    phases = [False, True] if settings.WAYBACK_ONLY_REFERENCED_IMAGES else [None]
+    for images in phases:
+        if images:
+            _skip_unreferenced_images(plan, scope, root)
+        for _ in range(MAX_ATTEMPTS):
+            tasks = _pending_tasks(plan, images=images)
+            if not tasks:
+                break
+            _download_pass(plan, scope, root, tasks, discovered, on_progress)
     plan.discovered_subdomains = dict(discovered.most_common(50))
     plan.save(update_fields=["discovered_subdomains", "updated_at"])
     counts = {s: plan.files.filter(status=s).count() for s in WaybackFile.Status.values}
