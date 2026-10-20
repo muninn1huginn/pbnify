@@ -132,11 +132,19 @@ def prepare_server(server: Server) -> str:
 
 
 def provision_server(server: Server) -> str:
-    """Apply the site_node Ansible role. Idempotent by Ansible's nature."""
+    """Apply the site_node Ansible role, then audit the result. Idempotent by Ansible's nature.
+
+    The server only becomes active (eligible for sites) when the independent audit passes.
+    """
+    from .security import audit, failures
+
     if server.provider.is_fake:
         out = "fake provider: ansible skipped"
     else:
         out = run_ansible([server])
+    result = audit(server)
+    if not result["ok"]:
+        raise RuntimeError(f"{server.name}: security audit failed after setup: {failures(result)}")
     server.status = Server.Status.ACTIVE
     server.provisioned_at = timezone.now()
     server.save(update_fields=["status", "provisioned_at", "updated_at"])

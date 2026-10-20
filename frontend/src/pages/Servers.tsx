@@ -1,4 +1,4 @@
-import { Alert, Button, Code, CopyButton, Group, Modal, NumberInput, Progress, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Code, CopyButton, Group, Modal, Tooltip, NumberInput, Progress, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -13,7 +13,7 @@ function AddServer({ providers, onClose }: { providers: { value: string; label: 
   const add = useMutation({
     mutationFn: () => post<Server>("/servers/", { ...form, provider: Number(form.provider) }),
     onSuccess: (s) => {
-      notifyOk(`${s.name} added — press Prepare to set it up over SSH`);
+      notifyOk(`${s.name} added — hardening started (firewall, fail2ban, SSH, automatic updates)`);
       qc.invalidateQueries({ queryKey: ["servers"] });
       onClose();
     },
@@ -43,8 +43,10 @@ function AddServer({ providers, onClose }: { providers: { value: string; label: 
         </Group>
         <Alert variant="light">
           <Text size="sm" mb={6}>
-            Before Prepare: add this key to <b>/root/.ssh/authorized_keys</b> on the server (Debian 12 or Ubuntu 24.04).
-            Prepare then installs Caddy, the firewall and the deploy user with Ansible.
+            First add this key to <b>/root/.ssh/authorized_keys</b> on the server (Debian 12 or Ubuntu 24.04). Adding the
+            server then sets it up right away: nftables firewall (only SSH, 80, 443 open), fail2ban on SSH, keys-only SSH,
+            automatic security updates, Caddy and the deploy user. An independent audit follows; the server takes sites
+            only once every check passes.
           </Text>
           <Group gap={6} wrap="nowrap" align="flex-start">
             <Code block style={{ flex: 1, wordBreak: "break-all", whiteSpace: "pre-wrap" }}>
@@ -72,6 +74,55 @@ function AddServer({ providers, onClose }: { providers: { value: string; label: 
   );
 }
 
+function Security({ server, onCheck, checking }: { server: Server; onCheck: () => void; checking: boolean }) {
+  const sec = server.security ?? {};
+  if (sec.fake)
+    return (
+      <Text size="xs" c="dimmed">
+        test node
+      </Text>
+    );
+  const failed = (sec.checks ?? []).filter((c) => !c.ok);
+  const badge = !sec.checked_at ? (
+    <Badge color="gray" variant="light" radius="sm">
+      not checked
+    </Badge>
+  ) : sec.ok ? (
+    <Badge color="teal" variant="light" radius="sm">
+      secure
+    </Badge>
+  ) : (
+    <Badge color="red" variant="light" radius="sm">
+      {sec.error ? "unreachable" : `${failed.length} issue${failed.length === 1 ? "" : "s"}`}
+    </Badge>
+  );
+  const details = (
+    <Stack gap={2}>
+      {sec.error && <Text size="xs">{sec.error}</Text>}
+      {(sec.checks ?? []).map((c) => (
+        <Text key={c.key} size="xs">
+          {c.ok ? "✓" : "✗"} {c.label}
+          {c.ok ? "" : ` — ${c.hint}`}
+        </Text>
+      ))}
+      {sec.listening_ports && <Text size="xs">Listening: {sec.listening_ports.join(", ")} (firewall allows 22, 80, 443)</Text>}
+      {sec.checked_at && <Text size="xs">Checked {fmtDate(sec.checked_at)}</Text>}
+    </Stack>
+  );
+  return (
+    <Group gap={4} wrap="nowrap">
+      <Tooltip label={details} multiline w={360} disabled={!sec.checked_at}>
+        {badge}
+      </Tooltip>
+      {server.provider_type === "manual" && (
+        <Button size="compact-xs" variant="subtle" onClick={onCheck} loading={checking}>
+          Check
+        </Button>
+      )}
+    </Group>
+  );
+}
+
 export default function ServersPage() {
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
@@ -88,6 +139,13 @@ export default function ServersPage() {
     mutationFn: (id: number) => post<Job>(`/servers/${id}/prepare/`),
     onSuccess: (j) => {
       notifyOk(`Prepare job #${j.id}: ${j.status}${j.error ? ` — ${j.error}` : ""}`);
+      qc.invalidateQueries({ queryKey: ["servers"] });
+    },
+  });
+  const audit = useMutation({
+    mutationFn: (id: number) => post<Server>(`/servers/${id}/audit/`),
+    onSuccess: (s) => {
+      notifyOk(`${s.name}: ${s.security.ok ? "all security checks pass" : "security issues found"}`);
       qc.invalidateQueries({ queryKey: ["servers"] });
     },
   });
@@ -120,6 +178,7 @@ export default function ServersPage() {
                 <Table.Th>IPv4</Table.Th>
                 <Table.Th>Region</Table.Th>
                 <Table.Th>Status</Table.Th>
+                <Table.Th>Security</Table.Th>
                 <Table.Th w={160}>Load</Table.Th>
                 <Table.Th>$/month</Table.Th>
                 <Table.Th>Created</Table.Th>
@@ -142,6 +201,9 @@ export default function ServersPage() {
                   <Table.Td>{s.region || "—"}</Table.Td>
                   <Table.Td>
                     <StatusBadge value={s.status} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Security server={s} onCheck={() => audit.mutate(s.id)} checking={audit.isPending && audit.variables === s.id} />
                   </Table.Td>
                   <Table.Td>
                     <Progress value={(100 * s.site_count) / Math.max(1, s.capacity)} size="sm" />

@@ -327,6 +327,14 @@ export interface Server {
   ipv6: string | null;
   ssh_host: string;
   provisioned_at: string | null;
+  security: {
+    checked_at?: string;
+    ok?: boolean;
+    fake?: boolean;
+    error?: string;
+    checks?: { key: string; label: string; ok: boolean; value: string; hint?: string }[];
+    listening_ports?: string[];
+  };
   region: string;
   asn: string;
   subnet24: string;

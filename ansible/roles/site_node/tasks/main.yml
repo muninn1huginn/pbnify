@@ -6,7 +6,8 @@
 
 - name: Base packages
   ansible.builtin.apt:
-    name: [ufw, fail2ban, rsync, debian-keyring, debian-archive-keyring, apt-transport-https, curl, python3-debian]
+    name: [nftables, fail2ban, python3-systemd, unattended-upgrades, apt-listchanges, rsync, debian-keyring,
+           debian-archive-keyring, apt-transport-https, curl, python3-debian]
     state: present
 
 - name: Caddy apt repository (deb822, key fetched and pinned by apt)
@@ -61,34 +62,81 @@
     mode: "0440"
     validate: visudo -cf %s
 
-- name: "SSH: keys only, no root password login"
-  ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?{{ item.key }} "
-    line: "{{ item.key }} {{ item.value }}"
-  loop:
-    - { key: PasswordAuthentication, value: "no" }
-    - { key: PermitRootLogin, value: prohibit-password }
+# --- Security -------------------------------------------------------------------------------
+# Every piece is verified independently by the platform afterwards (apps/infra/security.py); a server
+# that fails that audit never becomes active, so nothing is left half-protected.
+
+- name: "SSH: keys only, no passwords or keyboard-interactive, few auth attempts (drop-in wins: read first)"
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-pbonica.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
   notify: restart ssh
 
-- name: Firewall rules
-  community.general.ufw:
-    rule: allow
-    port: "{{ item }}"
-    proto: tcp
-  loop: ["{{ ssh_port }}", "80", "443"]
+- name: "Firewall: nftables (works inside LXC, unlike ufw which loads modules and writes /proc/sys)"
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    mode: "0755"
+    validate: /usr/sbin/nft -c -f %s
+  register: nft_conf
 
-- name: Enable firewall (deny incoming by default)
-  community.general.ufw:
-    state: enabled
-    policy: deny
-    direction: incoming
+- name: Firewall enabled now and on boot
+  ansible.builtin.service:
+    name: nftables
+    state: "{{ 'restarted' if nft_conf.changed else 'started' }}"
+    enabled: true
+
+- name: Old ufw out of the way (two firewalls would fight)
+  ansible.builtin.apt:
+    name: ufw
+    state: absent
+    purge: true
+
+- name: "fail2ban: SSH jail on the systemd journal (Debian 12 has no auth.log), bans via nftables"
+  ansible.builtin.template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    mode: "0644"
+  notify: restart fail2ban
 
 - name: fail2ban enabled
   ansible.builtin.service:
     name: fail2ban
     state: started
     enabled: true
+
+- name: Automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+    mode: "0644"
+
+- name: unattended-upgrades enabled
+  ansible.builtin.service:
+    name: unattended-upgrades
+    state: started
+    enabled: true
+
+- name: "Kernel network hardening (VMs only: containers share the host kernel and cannot set these)"
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-pbonica.conf
+    reload: true
+  loop:
+    - { key: net.ipv4.tcp_syncookies, value: "1" }
+    - { key: net.ipv4.conf.all.rp_filter, value: "1" }
+    - { key: net.ipv4.conf.all.accept_redirects, value: "0" }
+    - { key: net.ipv4.conf.all.send_redirects, value: "0" }
+    - { key: net.ipv4.conf.all.accept_source_route, value: "0" }
+    - { key: net.ipv6.conf.all.accept_redirects, value: "0" }
+    - { key: net.ipv4.icmp_echo_ignore_broadcasts, value: "1" }
+  when: ansible_virtualization_type not in ["lxc", "docker", "container", "podman", "openvz"]
 
 - name: Caddy enabled
   ansible.builtin.service:

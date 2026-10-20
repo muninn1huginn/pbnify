@@ -399,6 +399,17 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
         server = serializer.save(status=Server.Status.PROVISIONING)
         AuditLog.record(AuditLog.Kind.CONFIG, server, actor=self.request.user, action="server_added",
                         ipv4=server.ipv4, ssh_host=server.ssh_host)  # fmt: skip
+        # Hardening starts right away: firewall, fail2ban, SSH, automatic updates, then the audit.
+        _enqueue("prepare_server", server, self.request.user, "provisioning")
+
+    @action(detail=True, methods=["post"])
+    def audit(self, request, pk=None):
+        """Re-run the security audit (read-only) and return the server."""
+        from apps.infra.security import audit
+
+        server = self.get_object()
+        audit(server)
+        return Response(self.get_serializer(Server.objects.with_load().get(pk=server.pk)).data)
 
     @action(detail=False, methods=["get"], url_path="deploy_key")
     def deploy_key(self, request):

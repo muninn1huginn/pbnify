@@ -1,0 +1,24 @@
+#!/usr/sbin/nft -f
+# Managed by pbonica: everything inbound is dropped except SSH and the web.
+# Replace only our table: "flush ruleset" would also wipe fail2ban's own table and its active bans.
+table inet filter
+delete table inet filter
+
+table inet filter {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iif "lo" accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    tcp dport {{ ssh_port }} ct state new limit rate 15/minute accept
+    tcp dport { 80, 443 } accept
+    udp dport 443 accept  # HTTP/3
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+  }
+}
