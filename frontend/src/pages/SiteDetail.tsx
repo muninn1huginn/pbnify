@@ -1099,7 +1099,7 @@ export default function SiteDetailPage() {
 
   if (site.isLoading || !site.data) return <Loading />;
   const s = site.data;
-  const defaultTab = s.kind === "wayback" ? "wayback" : "brand";
+  const defaultTab = "overview";
   return (
     <Stack>
       <Group justify="space-between">
