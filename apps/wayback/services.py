@@ -181,7 +181,9 @@ def postprocess(plan: WaybackSnapshotPlan) -> dict:
     saved = plan.files.filter(status=WaybackFile.Status.SAVED)
     page_urls = {local_relpath(f.file_id): f.original_url for f in saved}
     out = plan_dir(plan) / "site"
-    report = process_site(raw_dir(plan), out, scope_for(plan), page_urls, plan.site.domain.name)
+    report = process_site(
+        raw_dir(plan), out, scope_for(plan), page_urls, plan.site.domain.name, outbound=plan.outbound_links
+    )
     plan.output_dir = str(out)
     plan.quality_report = {"postprocess": asdict(report)}
     plan.save(update_fields=["output_dir", "quality_report", "updated_at"])
@@ -205,6 +207,8 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
     reasons = []
     if not homepage:
         reasons.append("no homepage")
+    if post.get("external_leftovers"):
+        reasons.append(f"{len(post['external_leftovers'])} references to third-party resources remain (see report)")
     if post.get("leftovers"):
         reasons.append(f"archive.org leftovers in {len(post['leftovers'])} files")
     if len(html) < settings.WAYBACK_MIN_PAGES:

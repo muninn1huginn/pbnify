@@ -119,7 +119,7 @@ async def fetch_file(client: httpx.AsyncClient, task: FileTask, root: Path, scop
         page_url = WAYBACK_PREFIX.sub("", task.original_url)
         assets = tuple(
             a for a in extract_assets(text, page_url)
-            if scope.in_site(a) and scope.wanted(a) and scope.content_ok(a)
+            if scope.in_site_or_asset(a) and scope.wanted(a) and scope.content_ok(a)
         )  # fmt: skip
         # wmd-straw --recursive-subdomains style discovery: subdomains the pages link to.
         subdomains = tuple(h for h in (scope.subdomain_of_site(u) for u in extract_links(text, page_url)) if h)

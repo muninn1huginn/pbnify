@@ -46,6 +46,16 @@ class WaybackSnapshotPlan(TimeStamped):
         blank=True, default="", help_text="Skip URLs matching any of these (substring or /regex/i), one per line"
     )
     subdomains = models.JSONField(default=list, blank=True, help_text="Subdomains to restore with the main host")
+
+    class Outbound(models.TextChoices):
+        REMOVE = "remove", "Remove links (keep the text)"
+        NOFOLLOW = "nofollow", "Keep with rel=nofollow"
+        KEEP = "keep", "Keep as they were"
+
+    outbound_links = models.CharField(
+        max_length=10, choices=Outbound.choices, default=Outbound.REMOVE,
+        help_text="What to do with hyperlinks to other sites inherited from the archive",
+    )  # fmt: skip
     include_documents = models.BooleanField(
         default=False, help_text="Also download PDF/office documents linked from pages (media and archives never)"
     )

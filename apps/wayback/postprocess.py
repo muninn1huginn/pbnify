@@ -1,13 +1,19 @@
-"""Turn raw archived files into a clean static site (spec 5.6) and measure its quality.
+"""Turn raw archived files into a clean, self-contained static site (spec 5.6) and measure it.
 
 URL rewriting follows wmd-straw url_rewrite.rb (StrawberryMaster & contributors, MIT), extended to:
-produce paths relative to the current file, fix or drop broken internal links, strip trackers/ads,
-forms and dead scripts, normalise every page to UTF-8, generate directory indexes, sitemap and robots.
+produce paths relative to the current file, fix or drop broken internal links, normalise pages to UTF-8,
+generate directory indexes, sitemap and robots.
+
+Third-party policy (see sanitize.py): analytics/trackers/ads are removed wherever they hide; library
+CDN files are served locally from the archive; every other resource that a browser would fetch from
+another host is removed; outbound hyperlinks follow the plan's policy (remove / nofollow / keep). A
+final audit lists anything external that is left; the quality check sends such sites to review.
 """
 
 import posixpath
 import re
 import shutil
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -16,15 +22,18 @@ from selectolax.lexbor import LexborHTMLParser
 
 from .ids import local_relpath
 from .requisites import WAYBACK_PREFIX
+from .sanitize import (
+    DROP_LINK_RELS,
+    TRACKERS,
+    VERIFICATION_META,
+    audit_css,
+    audit_html,
+    host_of,
+    injects_external,
+    is_external,
+)
 from .scope import Scope
 
-TRACKERS = re.compile(
-    r"google-analytics\.com|googletagmanager\.com|gtag\(|\bga\(|_gaq|urchin\.js|adsbygoogle|googlesyndication|"
-    r"doubleclick\.net|mc\.yandex|metrika|yandex\.ru/watch|connect\.facebook\.net|fbevents|fbq\(|hotjar|"
-    r"statcounter|histats|liveinternet|top\.mail\.ru|top100\.ru|quantserve|scorecardresearch|addthis|sharethis|"
-    r"clicky\.com|woopra|mixpanel|chartbeat|criteo|taboola|outbrain|adnxs|amazon-adsystem|adform",
-    re.I,
-)
 ARCHIVE_LEFTOVER = re.compile(r"web\.archive\.org|archive\.org/web|wombat\.js|__wm\.|_wb_wombat|wm-ipp", re.I)
 URL_ATTRS = ("href", "src", "data-src", "data-url", "poster", "background")
 CSS_URL = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.I)
@@ -32,7 +41,10 @@ META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?([\w-]+)""", re.I)
 STYLE_BLOCK = re.compile(r"(<style[^>]*>)(.*?)(</style>)", re.I | re.S)
 META_CHARSET_TAG = re.compile(r"<meta[^>]+(?:charset\s*=|http-equiv\s*=\s*[\"']?content-type)[^>]*>", re.I)
 HEAD_OPEN = re.compile(r"<head[^>]*>", re.I)
-ASSET_TAGS = {"img", "script", "link", "source", "video", "audio", "iframe", "embed", "input"}
+ASSET_TAGS = {"img", "script", "link", "source", "video", "audio", "iframe", "embed", "input", "track"}
+PLUGIN_TAGS = "object, embed, applet"  # Flash/Java/ActiveX: dead technology, never restored
+EVENT_ATTR = re.compile(r"^on[a-z]+$")
+CSS_IMPORT_EXTERNAL = re.compile(r"@import\s+(?:url\()?\s*['\"]?((?:https?:)?//[^'\")\s;]+)['\"]?\)?[^;]*;?", re.I)
 
 
 @dataclass
@@ -43,11 +55,21 @@ class Report:
     broken_links_removed: int = 0
     missing_assets_removed: int = 0
     trackers_removed: int = 0
+    tracking_attributes_removed: int = 0
+    tracking_js_files_neutralized: int = 0
+    external_resources_removed: int = 0
+    embeds_removed: int = 0
+    verification_meta_removed: int = 0
     forms_removed: int = 0
     dead_scripts_removed: int = 0
     external_links: int = 0
+    outbound_links_removed: int = 0
+    outbound_links_nofollowed: int = 0
+    outbound_domains: dict = field(default_factory=dict)
+    localized_cdn_files: int = 0
     generated_indexes: list[str] = field(default_factory=list)
     leftovers: list[str] = field(default_factory=list)
+    external_leftovers: list[str] = field(default_factory=list)
 
 
 def decode_html(data: bytes) -> str:
@@ -65,23 +87,29 @@ def decode_html(data: bytes) -> str:
 
 
 class Rewriter:
-    def __init__(self, root: Path, scope: Scope, report: Report):
+    def __init__(self, root: Path, scope: Scope, report: Report, outbound: str = "remove"):
         self.root = root
         self.scope = scope
         self.report = report
+        self.outbound = outbound
+        self.site_hosts = scope.site_hosts()
+        self._outbound_domains: Counter[str] = Counter()
 
     def exists(self, rel: str) -> bool:
         p = self.root / rel
         return p.is_file() or (p / "index.html").is_file()
 
-    def resolve(self, url: str, page_url: str) -> tuple[str, str] | None:
-        """Archived/absolute/relative URL -> (local relpath, fragment) for same-site URLs, else None."""
+    def resolve(self, url: str, page_url: str, *, asset: bool = False) -> tuple[str, str] | None:
+        """Archived/absolute/relative URL -> (local relpath, fragment) for same-site URLs, else None.
+
+        With asset=True, files on library CDNs also resolve (to their localized /_ext/ copy).
+        """
         url = url.strip()
         if not url or url.startswith(("#", "data:", "mailto:", "tel:", "javascript:")):
             return None
         url = WAYBACK_PREFIX.sub("", url)
         absolute = urljoin(page_url, url)
-        if not self.scope.in_site(absolute):
+        if not (self.scope.in_site(absolute) or (asset and self.scope.is_localizable_asset(absolute))):
             return None
         fragment = urlsplit(absolute).fragment
         return local_relpath(self.scope.file_id(absolute.split("#")[0])), fragment
@@ -97,6 +125,23 @@ class Rewriter:
         if pretty:
             rel = "./" if rel == "." else rel.rstrip("/") + "/"
         return rel + (f"#{fragment}" if fragment else "")
+
+    def is_external(self, url: str, page_url: str) -> bool:
+        return is_external(WAYBACK_PREFIX.sub("", url.strip()), page_url, self.site_hosts)
+
+    def is_external_in_code(self, code: str, page_url: str) -> bool:
+        return injects_external(code, page_url, self.site_hosts)
+
+    def outbound_link(self, node, href: str, page_url: str, unwrap: list) -> None:
+        """Hyperlink to another site, handled by the plan's outbound policy."""
+        self.report.external_links += 1
+        self._outbound_domains[host_of(urljoin(page_url, href)).removeprefix("www.")] += 1
+        if self.outbound == "remove":
+            unwrap.append(node)  # the anchor text stays, the link goes
+            self.report.outbound_links_removed += 1
+        elif self.outbound == "nofollow":
+            node.attrs["rel"] = "nofollow noopener noreferrer"
+            self.report.outbound_links_nofollowed += 1
 
     def nearest_existing(self, rel: str) -> str | None:
         """Closest existing ancestor page, but never the homepage (a link to '/' would mislead)."""
@@ -119,34 +164,82 @@ def _remove_all(nodes, unwrap=()) -> None:
         node.decompose()
 
 
-def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
+def _strip_third_party(tree, page_url: str, rw: Rewriter) -> None:
+    """Remove trackers, injected third-party code, embeds, verification tags and old-owner plumbing."""
     report = rw.report
-    tree = LexborHTMLParser(decode_html(path.read_bytes()))
     doomed = []
     for node in tree.css("script"):
         src = node.attributes.get("src") or ""
         text = node.text() or ""
         if ARCHIVE_LEFTOVER.search(src) or ARCHIVE_LEFTOVER.search(text):
             doomed.append(node)
-        elif TRACKERS.search(src) or TRACKERS.search(text):
+        elif TRACKERS.search(src) or TRACKERS.search(text) or injects_external(text, page_url, rw.site_hosts):
             doomed.append(node)
             report.trackers_removed += 1
-        elif src and not rw.resolve(src, page_url):
-            doomed.append(node)  # third-party script from a dead era: not reproducible, possibly unsafe
+        elif src and not rw.resolve(src, page_url, asset=True):
+            doomed.append(node)  # third-party script: not reproducible, possibly unsafe
             report.dead_scripts_removed += 1
-    for node in tree.css("noscript, iframe, img, link"):
-        attrs = " ".join(v or "" for v in node.attributes.values())
-        if TRACKERS.search(attrs) or ARCHIVE_LEFTOVER.search(attrs):
+    for node in tree.css("noscript"):
+        inner = node.html or ""
+        if TRACKERS.search(inner) or "<img" in inner.lower() or "<iframe" in inner.lower():
+            doomed.append(node)  # tracking pixels / "enable JS" fallbacks of analytics
+            report.trackers_removed += 1
+    for node in tree.css("iframe, frame"):
+        src = node.attributes.get("src") or ""
+        if not src or rw.is_external(src, page_url) or TRACKERS.search(src):
+            doomed.append(node)  # video players, widgets, ads: third-party by definition
+            report.embeds_removed += 1
+    for node in tree.css(PLUGIN_TAGS):
+        doomed.append(node)
+        report.embeds_removed += 1
+    for node in tree.css("img"):
+        src = node.attributes.get("src") or ""
+        w, h = node.attributes.get("width") or "", node.attributes.get("height") or ""
+        pixel = w.strip() in ("0", "1") and h.strip() in ("0", "1")
+        if TRACKERS.search(src) or (pixel and rw.is_external(src, page_url)):
             doomed.append(node)
             report.trackers_removed += 1
+    for node in tree.css("link"):
+        rel = " ".join((node.attributes.get("rel") or "").lower().split())
+        href = node.attributes.get("href") or ""
+        if (
+            set(rel.split()) & DROP_LINK_RELS
+            or TRACKERS.search(href)
+            or ("alternate" in rel and rw.is_external(href, page_url))
+        ):
+            doomed.append(node)
+            report.external_resources_removed += 1
+    for node in tree.css("meta"):
+        key = " ".join(filter(None, (node.attributes.get(a) for a in ("name", "property", "http-equiv"))))
+        content = node.attributes.get("content") or ""
+        if VERIFICATION_META.search(key):
+            doomed.append(node)
+            report.verification_meta_removed += 1
+        elif key.lower() == "refresh" and rw.is_external(content.partition("url=")[2].strip(" '\""), page_url):
+            doomed.append(node)
+            report.external_resources_removed += 1
+    doomed += tree.css("base")  # would re-point every relative URL at the old host
     for node in tree.css("form"):
         doomed.append(node)
         report.forms_removed += 1
-    doomed += tree.css('[id^="wm-"], [id^="donato"]')
+    doomed += tree.css('[id^="wm-"], [id^="donato"], #fb-root, .fb-root')
     if tree.root is not None:
-        doomed += [n for n in tree.root.traverse(include_text=False)
-                   if n.tag == "-comment" and ARCHIVE_LEFTOVER.search(n.html or "")]  # fmt: skip
+        for n in tree.root.traverse(include_text=False):
+            if n.tag == "-comment" and (ARCHIVE_LEFTOVER.search(n.html or "") or TRACKERS.search(n.html or "")):
+                doomed.append(n)
     _remove_all(_dedupe(doomed))
+    # onclick="_gaq.push(...)", onload="ga('send', ...)" and the like
+    for node in tree.css("*"):
+        for attr, value in list(node.attributes.items()):
+            if EVENT_ATTR.match(attr) and value and (TRACKERS.search(value) or rw.is_external_in_code(value, page_url)):
+                del node.attrs[attr]
+                report.tracking_attributes_removed += 1
+
+
+def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
+    report = rw.report
+    tree = LexborHTMLParser(decode_html(path.read_bytes()))
+    _strip_third_party(tree, page_url, rw)
 
     doomed, unwrap = [], []
     for node in tree.css("*"):
@@ -154,17 +247,27 @@ def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
             value = node.attributes.get(attr)
             if not value:
                 continue
-            resolved = rw.resolve(value, page_url)
+            is_link = node.tag == "a" or node.tag == "area"
+            resolved = rw.resolve(value, page_url, asset=not is_link)
             if resolved is None:
-                if attr == "href" and value.startswith("http"):
-                    report.external_links += 1
+                if not rw.is_external(value, page_url):
+                    continue
+                if is_link:
+                    rw.outbound_link(node, value, page_url, unwrap)
+                elif node.tag in ASSET_TAGS or node.tag == "link":
+                    doomed.append(node)  # third-party resource that is not a known library: drop it
+                    report.external_resources_removed += 1
+                    break
+                else:
+                    del node.attrs[attr]
+                    report.external_resources_removed += 1
                 continue
             target, fragment = resolved
-            if node.tag == "a":
+            if is_link:
                 report.internal_links += 1
             if rw.exists(target):
                 node.attrs[attr] = rw.relative(rel, target, fragment)
-            elif node.tag == "a":
+            elif is_link:
                 fallback = rw.nearest_existing(target)
                 if fallback:
                     node.attrs[attr] = rw.relative(rel, fallback)
@@ -175,12 +278,13 @@ def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
             elif node.tag in ASSET_TAGS:
                 doomed.append(node)
                 report.missing_assets_removed += 1
+                break
             else:
                 node.attrs[attr] = rw.relative(rel, target, fragment)
         if node.attributes.get("srcset") is not None:
             del node.attrs["srcset"]  # src is already rewritten; srcset candidates are rarely all archived
         style = node.attributes.get("style")
-        if style and "url(" in style:
+        if style and ("url(" in style or "@import" in style):
             node.attrs["style"] = rewrite_css(style, rel, page_url, rw)
     _remove_all(_dedupe(doomed), unwrap)
 
@@ -214,8 +318,12 @@ def _dedupe(nodes):
 
 def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
     def repl(m):
-        resolved = rw.resolve(m.group(2), base_url)
+        value = m.group(2)
+        resolved = rw.resolve(value, base_url, asset=True)
         if resolved is None:
+            if rw.is_external(value, base_url):
+                rw.report.external_resources_removed += 1
+                return "url()"
             return m.group(0)
         target, _ = resolved
         if not rw.exists(target):
@@ -223,16 +331,28 @@ def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
             return "url()"
         return f'url("{rw.relative(rel, target)}")'
 
+    def drop_import(m):
+        if rw.resolve(m.group(1), base_url, asset=True) is None:
+            rw.report.external_resources_removed += 1
+            return ""
+        return m.group(0)
+
+    css = CSS_IMPORT_EXTERNAL.sub(drop_import, css)
     return CSS_URL.sub(repl, css)
 
 
-def process_site(raw: Path, out: Path, scope: Scope, page_urls: dict[str, str], domain: str) -> Report:
+def process_site(
+    raw: Path, out: Path, scope: Scope, page_urls: dict[str, str], domain: str, outbound: str = "remove"
+) -> Report:
     """raw -> out. page_urls maps output relpath -> original URL (for resolving relative links)."""
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(raw, out)
     report = Report()
-    rw = Rewriter(out, scope, report)
+    rw = Rewriter(out, scope, report, outbound)
+    report.localized_cdn_files = (
+        sum(1 for p in (out / "_ext").rglob("*") if p.is_file()) if (out / "_ext").exists() else 0
+    )
     for path in sorted(out.rglob("*")):
         if not path.is_file():
             continue
@@ -244,14 +364,34 @@ def process_site(raw: Path, out: Path, scope: Scope, page_urls: dict[str, str], 
         elif suffix == ".css":
             path.write_text(rewrite_css(decode_html(path.read_bytes()), rel, page_url, rw), encoding="utf-8")
         elif suffix == ".js":
-            path.write_text(WAYBACK_PREFIX.sub("", decode_html(path.read_bytes())), encoding="utf-8")
+            code = WAYBACK_PREFIX.sub("", decode_html(path.read_bytes()))
+            if not rel.startswith("_ext/") and (
+                TRACKERS.search(code) or injects_external(code, page_url, rw.site_hosts)
+            ):
+                code = "/* removed by pbonica: this file loaded analytics or third-party code */\n"
+                report.tracking_js_files_neutralized += 1
+            path.write_text(code, encoding="utf-8")
 
     generate_directory_indexes(out, report)
     write_meta_files(out, domain)
+    report.outbound_domains = dict(rw._outbound_domains.most_common(50))
     for path in out.rglob("*"):
-        if path.is_file() and path.suffix.lower() in (".html", ".htm", ".css", ".js"):
-            if ARCHIVE_LEFTOVER.search(path.read_text(encoding="utf-8", errors="ignore")):
-                report.leftovers.append(path.relative_to(out).as_posix())
+        if not path.is_file() or path.suffix.lower() not in (".html", ".htm", ".css", ".js"):
+            continue
+        rel = path.relative_to(out).as_posix()
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if ARCHIVE_LEFTOVER.search(text):
+            report.leftovers.append(rel)
+        # Final audit: anything a browser would still fetch from another host.
+        base = page_urls.get(rel, f"http://{scope.host}/{rel}")
+        if path.suffix.lower() in (".html", ".htm"):
+            found = audit_html(text, base, rw.site_hosts)
+        elif path.suffix.lower() == ".css" and not rel.startswith("_ext/"):
+            found = audit_css(text, base, rw.site_hosts)
+        else:
+            found = []
+        report.external_leftovers += [f"{rel}: {f}" for f in found[:5]]
+    report.external_leftovers = report.external_leftovers[:200]
     return report
 
 

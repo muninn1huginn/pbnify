@@ -132,6 +132,7 @@ export interface WaybackPlan {
   include_patterns: string;
   exclude_patterns: string;
   include_documents: boolean;
+  outbound_links: "remove" | "nofollow" | "keep";
   subdomains: string[];
   subdomain_prefixes: Record<string, string>;
   discovered_subdomains: Record<string, number>;
@@ -159,7 +160,21 @@ export interface WaybackPlan {
       threshold: number;
       review_reasons: string[];
     };
-    postprocess?: Record<string, unknown>;
+    postprocess?: {
+      trackers_removed?: number;
+      tracking_attributes_removed?: number;
+      tracking_js_files_neutralized?: number;
+      external_resources_removed?: number;
+      embeds_removed?: number;
+      verification_meta_removed?: number;
+      forms_removed?: number;
+      outbound_links_removed?: number;
+      outbound_links_nofollowed?: number;
+      outbound_domains?: Record<string, number>;
+      localized_cdn_files?: number;
+      external_leftovers?: string[];
+      [key: string]: unknown;
+    };
   };
   review_status: string;
   rights_ok: boolean;

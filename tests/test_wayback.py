@@ -90,7 +90,9 @@ def test_full_restore(archive, wb_site, admin_user):
     assert 'src="js/menu.js"' in home and 'src="img/logo.png"' in home
     assert "missing.png" not in home
     assert "gone.html" not in home and "Gone article" in home  # broken link unwrapped, text kept
-    assert 'href="https://other.example/"' in home
+    assert "other.example" not in home and "Partner" in home  # outbound link removed, text kept
+    post = plan.quality_report["postprocess"]
+    assert post["outbound_domains"]["other.example"] == 1 and post["external_leftovers"] == []
     assert home.count('charset="utf-8"') == 1 and "iso-8859-1" not in home
 
     about = (out / "about" / "index.html").read_text(encoding="utf-8")

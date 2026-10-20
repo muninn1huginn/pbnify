@@ -17,6 +17,7 @@ from django.conf import settings
 
 from .content import is_wanted_content
 from .ids import file_id_for, host_key, split_url
+from .sanitize import LIBRARY_CDNS
 
 REGEX_PATTERN = re.compile(r"^/(.+)/([imx]*)$", re.S)
 MAX_PATTERN_LEN = 300
@@ -62,6 +63,7 @@ class Scope:
     from_timestamp: str = ""
     include_documents: bool = False
     max_bytes: int = 5 * 1024 * 1024
+    asset_hosts: frozenset[str] = LIBRARY_CDNS
 
     def __post_init__(self):
         self.host = host_key(self.host)
@@ -75,17 +77,32 @@ class Scope:
         h = url_host(url)
         return h == self.host or h in self.prefixes
 
+    def site_hosts(self) -> set[str]:
+        return {self.host, *self.prefixes}
+
+    def is_localizable_asset(self, url: str) -> bool:
+        """A file on a well-known library CDN: restored from the archive and served locally."""
+        return url_host(url) in self.asset_hosts
+
+    def in_site_or_asset(self, url: str) -> bool:
+        return self.in_site(url) or self.is_localizable_asset(url)
+
     def is_main(self, url: str) -> bool:
         return url_host(url) == self.host
 
     def file_id(self, url: str) -> str:
-        prefix = self.prefixes.get(url_host(url), "")
+        host = url_host(url)
+        if host in self.asset_hosts:
+            return f"_ext/{host}/{file_id_for(url)}"
+        prefix = self.prefixes.get(host, "")
         fid = file_id_for(url)
         return prefix + fid if prefix else fid
 
     def wanted(self, url: str) -> bool:
         if self.is_main(url) and file_id_for(url) == "":
             return True
+        if self.is_localizable_asset(url):  # include filters are about the site's own URLs
+            return not any(p.matches(url) for p in self.exclude)
         if any(p.matches(url) for p in self.exclude):
             return False
         return not self.include or any(p.matches(url) for p in self.include)

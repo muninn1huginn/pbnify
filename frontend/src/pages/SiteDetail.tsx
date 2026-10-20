@@ -12,6 +12,7 @@ import {
   List,
   Modal,
   Progress,
+  ScrollArea,
   SegmentedControl,
   Select,
   SimpleGrid,
@@ -426,6 +427,7 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   const [exclude, setExclude] = useState(plan.exclude_patterns);
   const [subs, setSubs] = useState<string[]>(plan.subdomains);
   const [docs, setDocs] = useState(plan.include_documents);
+  const [outbound, setOutbound] = useState<string>(plan.outbound_links);
   const candidates = [...new Set([...plan.subdomains, ...Object.keys(plan.discovered_subdomains)])].sort();
   const save = useMutation({
     mutationFn: () =>
@@ -434,6 +436,7 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
         include_patterns: include,
         exclude_patterns: exclude,
         include_documents: docs,
+        outbound_links: outbound,
         subdomains: subs,
       }),
     onSuccess: () => {
@@ -481,6 +484,18 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
           (add <Code>i</Code> after the closing slash to ignore case): <Code>/tag/</Code> is the regex “tag”, not the
           folder — for the folder write <Code>tag/</Code>. The homepage is always kept.
         </Text>
+        <Select
+          label="Links to other sites"
+          description="Analytics, trackers, ads, embeds and third-party resources are always removed; this is about plain hyperlinks inherited from the old site. Add the ones you want back via editorial links."
+          data={[
+            { value: "remove", label: "Remove the links, keep the text (recommended)" },
+            { value: "nofollow", label: "Keep them with rel=nofollow" },
+            { value: "keep", label: "Keep them as they were" },
+          ]}
+          value={outbound}
+          onChange={(v) => setOutbound(v ?? "remove")}
+          maw={420}
+        />
         <Checkbox
           label="Also download documents (PDF, Word, Excel…) linked from pages"
           description="Pages, styles, scripts, images and fonts are always restored. Video, audio, archives and executables never are; anything over the size limit is skipped."
@@ -581,6 +596,59 @@ function RightsCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   );
 }
 
+function CleanupSummary({ post }: { post?: WaybackPlan["quality_report"]["postprocess"] }) {
+  if (!post) return null;
+  const rows: [string, number | undefined][] = [
+    ["Trackers & analytics removed", (post.trackers_removed ?? 0) + (post.tracking_attributes_removed ?? 0)],
+    ["Tracking JS files neutralized", post.tracking_js_files_neutralized],
+    ["Third-party resources removed", post.external_resources_removed],
+    ["Embeds removed (iframes, Flash)", post.embeds_removed],
+    ["Old owner verification tags removed", post.verification_meta_removed],
+    ["Forms removed", post.forms_removed],
+    ["Outbound links removed", post.outbound_links_removed],
+    ["Outbound links set to nofollow", post.outbound_links_nofollowed],
+    ["Library files served locally (CDN)", post.localized_cdn_files],
+  ];
+  const domains = Object.entries(post.outbound_domains ?? {});
+  const leftovers = post.external_leftovers ?? [];
+  return (
+    <Stack gap={6}>
+      <Text size="sm" fw={600}>
+        Third-party cleanup
+      </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing={4}>
+        {rows
+          .filter(([, v]) => v)
+          .map(([label, v]) => (
+            <Group key={label} justify="space-between" pr="md">
+              <Text size="xs">{label}</Text>
+              <Text size="xs" fw={600}>
+                {v}
+              </Text>
+            </Group>
+          ))}
+      </SimpleGrid>
+      {leftovers.length === 0 ? (
+        <Text size="xs" c="teal">
+          Audit: the site loads nothing from other hosts.
+        </Text>
+      ) : (
+        <Alert color="red" title={`Audit: ${leftovers.length} references to other hosts remain`}>
+          <ScrollArea.Autosize mah={160}>
+            <Code block>{leftovers.join("\n")}</Code>
+          </ScrollArea.Autosize>
+        </Alert>
+      )}
+      {domains.length > 0 && (
+        <Text size="xs" c="dimmed">
+          The old site linked to: {domains.slice(0, 15).map(([d, n]) => `${d} (${n})`).join(", ")}
+          {domains.length > 15 ? ` and ${domains.length - 15} more` : ""}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
 function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   const qc = useQueryClient();
   const invalidate = () => {
@@ -677,6 +745,7 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
               </Text>
             </div>
           </SimpleGrid>
+          <CleanupSummary post={plan.quality_report.postprocess} />
           {q.review_reasons.length > 0 && (
             <Alert color="orange" icon={<IconAlertTriangle size={18} />} title="Needs manual review">
               <List size="sm">

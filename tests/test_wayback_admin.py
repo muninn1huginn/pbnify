@@ -27,6 +27,7 @@ def test_operator_flow_in_admin(archive, fakes, admin_client):
     resp = admin_client.post(reverse("admin:wayback_waybacksnapshotplan_add"), {
         "site": site.pk, "source_host": "glow.test", "target_timestamp": "20160301",
         "timestamp_set_manually": "on", "rights_status": "unverified", "review_status": "pending",
+        "outbound_links": "remove",
         "selection_report": "{}", "cdx_stats": "{}", "quality_report": "{}",
     })  # fmt: skip
     assert resp.status_code == 302, resp.content[:2000]
@@ -39,7 +40,7 @@ def test_operator_flow_in_admin(archive, fakes, admin_client):
     resp = admin_client.post(reverse("admin:wayback_waybacksnapshotplan_change", args=[plan.pk]), {
         "site": site.pk, "source_host": "glow.test", "target_timestamp": "20160301",
         "timestamp_set_manually": "on", "rights_status": "verified", "rights_basis": "own_content",
-        "rights_evidence": "company archive", "review_status": "pending",
+        "rights_evidence": "company archive", "review_status": "pending", "outbound_links": "remove",
     })  # fmt: skip
     assert resp.status_code == 302, resp.content[:2000]
     plan.refresh_from_db()
