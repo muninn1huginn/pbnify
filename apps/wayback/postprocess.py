@@ -20,6 +20,8 @@ from urllib.parse import urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser
 
+from apps.core.links import broken_links
+
 from .ids import local_relpath
 from .requisites import WAYBACK_PREFIX
 from .sanitize import (
@@ -63,6 +65,7 @@ class Report:
     missing_assets: list[str] = field(default_factory=list)  # distinct files those references pointed to
     ie_conditionals_removed: int = 0
     comments_removed: int = 0
+    links_swept: int = 0  # broken internal links the final pass still found (already counted above too)
     trackers_removed: int = 0
     tracking_attributes_removed: int = 0
     tracking_js_files_neutralized: int = 0
@@ -405,6 +408,7 @@ def process_site(
 
     generate_directory_indexes(out, report)
     write_meta_files(out, domain)
+    sweep_broken_links(out, report)
     report.outbound_domains = dict(rw._outbound_domains.most_common(50))
     report.missing_assets = sorted(rw._missing)[:5000]
     for path in out.rglob("*"):
@@ -425,6 +429,36 @@ def process_site(
         report.external_leftovers += [f"{rel}: {f}" for f in found[:5]]
     report.external_leftovers = report.external_leftovers[:200]
     return report
+
+
+def sweep_broken_links(out: Path, report: Report) -> None:
+    """Final pass over the finished site: anything still pointing at a missing local file goes.
+
+    The earlier passes resolve links against the archive; this one checks the result with the same
+    resolver as the pre-publish build check, so a restored site never fails that check on a broken
+    internal link. Links are unwrapped (their text stays), images/scripts/stylesheets are removed.
+    """
+    for page in out.rglob("*.html"):
+        tree = LexborHTMLParser(page.read_text(encoding="utf-8", errors="ignore"))
+        hits = list(broken_links(out, page, tree))
+        unwrap, doomed, gone = [], [], set()  # gone: nodes already unwrapped/removed
+        for node, attr, _ in hits:
+            if node.mem_id in gone:
+                continue
+            report.links_swept += 1
+            if node.tag in ("a", "area"):
+                unwrap.append(node)
+                gone.add(node.mem_id)
+                report.broken_links_removed += 1
+            elif node.tag in ASSET_TAGS and attr in ("src", "href"):  # the resource itself is missing
+                doomed.append(node)
+                gone.add(node.mem_id)
+                report.missing_assets_removed += 1
+            else:  # a secondary attribute (poster, data-src): drop just that
+                del node.attrs[attr]
+        if hits:
+            _remove_all(_dedupe(doomed), unwrap)
+            page.write_text(tree.html or "", encoding="utf-8")
 
 
 def generate_directory_indexes(out: Path, report: Report) -> None:

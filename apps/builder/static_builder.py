@@ -8,7 +8,6 @@ rollback a matter of switching a symlink.
 import hashlib
 import html
 import json
-import re
 import shutil
 from dataclasses import dataclass, field
 from datetime import date
@@ -17,7 +16,9 @@ from pathlib import Path
 from django.conf import settings
 from django.utils import timezone
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from selectolax.lexbor import LexborHTMLParser
 
+from apps.core.links import broken_links
 from apps.sites.models import Article, Site, SiteCategory
 
 from .i18n import NICHE_LABELS, STARTER_CATEGORIES, STRINGS, lang
@@ -144,9 +145,6 @@ def build_site(site: Site, release: str | None = None) -> BuildResult:
     return result
 
 
-HREF_RE = re.compile(r'(?:href|src)="([^"]+)"')
-
-
 GENERATED_REQUIRED = ("index.html", "about/index.html", "privacy/index.html", "robots.txt", "sitemap.xml")
 WAYBACK_REQUIRED = ("index.html", "robots.txt", "sitemap.xml")
 
@@ -172,16 +170,8 @@ def validate_build(root: Path, required: tuple[str, ...] = GENERATED_REQUIRED) -
         text = page.read_text(encoding="utf-8", errors="replace")
         if "web.archive.org" in text or "archive.org/web" in text:
             problems.append(f"{page.relative_to(root)}: archive.org leftovers")
-        for href in HREF_RE.findall(text):
-            if re.match(r"^([a-z][a-z0-9+.-]*:|//|#)", href, re.I):
-                continue  # external, data:, mailto:, anchors
-            path = href.split("#")[0].split("?")[0]
-            if not path:
-                continue
-            base = root if path.startswith("/") else page.parent
-            target = (base / path.lstrip("/")).resolve()
-            if not (target.is_file() or (target / "index.html").is_file()):
-                problems.append(f"{page.relative_to(root)}: broken internal link {href}")
+        for _, _, href in broken_links(root, page, LexborHTMLParser(text)):
+            problems.append(f"{page.relative_to(root)}: broken internal link {href}")
     for name in required:
         if not (root / name).is_file():
             problems.append(f"missing {name}")
