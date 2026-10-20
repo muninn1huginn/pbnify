@@ -128,6 +128,17 @@ uv run python manage.py runserver 0.0.0.0:8000`. Без `RATE_LIMIT_BACKEND=memo
 аудит лише назв змінених полів, кнопка Check (безкоштовний read-only виклик; для хостингу ще найдешевший план),
 змінює лише superuser, невалідні значення → 400. Публічна IP для білих списків — з `PLATFORM_PUBLIC_IP`.
 
+### Зроблено 2026-10-20 (вечір)
+- ✅ Видалення сайту з UI (сервер → платформа → файли; домен і DNS лишаються), внизу Overview.
+- ✅ Зміна сервера сайту без простою (`move_site`) і зміна DNS-провайдера (`change_dns`) з картки сайту.
+- ✅ Реєстратор Hostinger (за офіційною OpenAPI): домени у власності, NS, доступність; купівля — в hPanel.
+- ✅ Власні сервери (тип «Own server (no API)»): додати вручну (публічна IP + SSH-адреса), Prepare через Ansible.
+
+### Тест на реальній інфраструктурі (наступний крок)
+Hostinger (домен) → Cloudflare (DNS) → власний LXC на Proxmox (сервер). Потрібно від замовника: API-токен Hostinger,
+Cloudflare API token + Account ID, LXC (Debian 12) з deploy-ключем у /root/.ssh/authorized_keys, проброс 80/443
+з публічної IP на LXC. Ризик: ufw у непривілейованому LXC може не працювати — тоді адаптувати роль.
+
 ### Інше відкрите
 - Повний шлях на реальній інфраструктурі ще не запускався. Потрібні від замовника: доступ до реєстратора (Dynadot та/або
   Namecheap; можливо Hostinger), Cloudflare API token + Account ID, Vultr або DigitalOcean API token, власний тестовий домен.
