@@ -123,7 +123,7 @@ export default function DomainsPage() {
         />
       </Group>
       {selected.length > 0 && (
-        <Card withBorder padding="sm" bg="var(--mantine-color-grape-light)">
+        <Card withBorder padding="sm" bg="var(--mantine-primary-color-light)">
           <Group>
             <Text size="sm" fw={600}>
               {selected.length} selected

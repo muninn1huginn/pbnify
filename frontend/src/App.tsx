@@ -61,11 +61,8 @@ function Shell() {
         <Group h="100%" px="md" justify="space-between">
           <Group gap="xs">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
-            <Text fw={700} size="lg" c="grape">
+            <Text fw={700} size="lg" c="var(--mantine-primary-color-filled)">
               Pbonica
-            </Text>
-            <Text size="sm" c="dimmed" visibleFrom="xs">
-              beauty network
             </Text>
           </Group>
           <Group gap="xs">

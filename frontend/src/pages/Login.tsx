@@ -1,4 +1,4 @@
-import { Button, Center, Paper, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
+import { Button, Center, Paper, PasswordInput, Stack, TextInput, Title } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
@@ -34,12 +34,9 @@ export default function LoginPage() {
         >
           <Stack>
             <div>
-              <Title order={3} c="grape">
+              <Title order={3} c="var(--mantine-primary-color-filled)">
                 Pbonica
               </Title>
-              <Text size="sm" c="dimmed">
-                Beauty network operations
-              </Text>
             </div>
             <TextInput label="Username" value={username} onChange={(e) => setUsername(e.currentTarget.value)} autoFocus required />
             <PasswordInput label="Password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} required />

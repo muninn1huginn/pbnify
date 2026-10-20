@@ -6,7 +6,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 
 from apps.api import preview
 
-admin.site.site_header = "Pbonica — beauty network"
+admin.site.site_header = "Pbonica"
 admin.site.site_title = "Pbonica"
 
 

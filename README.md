@@ -1,6 +1,6 @@
 # pbonica
 
-Pbonica — бюті-мережа: внутрішня платформа керування мережею брендованих косметичних сайтів (Django + Celery + PostgreSQL + Redis + Ansible + Caddy).
+Pbonica — внутрішня платформа керування мережею брендованих косметичних сайтів (Django + Celery + PostgreSQL + Redis + Ansible + Caddy).
 Стан робіт описано в [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ## Локальна розробка (fake-режим, без платних викликів)

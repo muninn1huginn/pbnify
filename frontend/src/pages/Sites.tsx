@@ -115,7 +115,7 @@ export default function SitesPage() {
         <Select placeholder="Type" clearable data={meta.data?.site_kinds ?? []} value={kind || null} onChange={(v) => setFilter("kind", v)} w={220} />
       </Group>
       {selected.length > 0 && (
-        <Card withBorder padding="sm" bg="var(--mantine-color-grape-light)">
+        <Card withBorder padding="sm" bg="var(--mantine-primary-color-light)">
           <Group>
             <Text size="sm" fw={600}>
               {selected.length} selected

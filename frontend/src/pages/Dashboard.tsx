@@ -87,7 +87,7 @@ export default function DashboardPage() {
           <Text fz={28} fw={700} lh={1.2}>
             {usedPct}%
           </Text>
-          <Progress value={usedPct} mt={6} color={usedPct > 85 ? "orange" : "grape"} />
+          <Progress value={usedPct} mt={6} color={usedPct > 85 ? "orange" : undefined} />
           <Text size="xs" c="dimmed" mt={4}>
             {data.servers.used} of {data.servers.capacity} slots
           </Text>
