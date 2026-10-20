@@ -1,0 +1,115 @@
+from decimal import Decimal
+
+import pytest
+
+from apps.core.jobs import create_job, reset_step, run_job
+from apps.core.models import AuditLog, Job
+from apps.core.paid import PaidOperationBlocked, ensure_paid_allowed
+from apps.deploy.services import rollback
+from apps.dns.models import DnsRecord
+from apps.domains.adapters import FakeRegistrar
+from apps.domains.models import Domain
+from apps.infra.models import Server
+from apps.sites.models import Site
+
+pytestmark = pytest.mark.django_db
+
+
+def launch(site):
+    job = create_job("launch_site", site)
+    result = run_job(job.pk)
+    job.refresh_from_db()
+    site.refresh_from_db()
+    return job, result
+
+
+def test_launch_end_to_end(make_site, settings):
+    site = make_site()
+    job, result = launch(site)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    assert site.status == Site.Status.LIVE
+    assert site.domain.status == Domain.Status.LIVE
+    assert DnsRecord.objects.filter(domain=site.domain).count() == 2
+    current = settings.LOCAL_DEPLOY_ROOT / site.server.name / "sites" / "glow.test" / "current"
+    assert (current / "index.html").is_file()
+    assert (current / "privacy" / "index.html").is_file()
+    assert not (current / "contacts").exists(), "no contacts provided -> page must not be invented"
+    assert AuditLog.objects.filter(kind=AuditLog.Kind.PURCHASE).count() == 1
+
+
+def test_rerun_does_not_buy_twice_or_duplicate_resources(make_site):
+    site = make_site()
+    launch(site)
+    job2 = create_job("launch_site", site)
+    assert run_job(job2.pk).status == Job.Status.SUCCEEDED
+    assert AuditLog.objects.filter(kind=AuditLog.Kind.PURCHASE).count() == 1
+    assert Server.objects.count() == 1
+    assert DnsRecord.objects.count() == 2
+
+
+def test_crash_after_purchase_is_logged_once(make_site):
+    site = make_site()
+    FakeRegistrar(site.domain.registrar).register(site.domain.name, max_price=Decimal("10"))  # bought, then crash
+    launch(site)
+    assert AuditLog.objects.filter(kind=AuditLog.Kind.PURCHASE).count() == 1
+
+
+def test_active_job_is_reused(make_site):
+    site = make_site()
+    assert create_job("launch_site", site).pk == create_job("launch_site", site).pk
+
+
+def test_unapproved_brand_blocks_launch(make_site):
+    site = make_site(approved=False)
+    job, result = launch(site)
+    assert result.status == Job.Status.FAILED
+    assert "не затверджено" in job.error
+    assert not AuditLog.objects.filter(kind=AuditLog.Kind.PURCHASE).exists()
+
+
+def test_unapproved_domain_is_not_bought(make_site):
+    site = make_site(status=Domain.Status.CANDIDATE)
+    job, result = launch(site)
+    assert result.status == Job.Status.FAILED
+    assert FakeRegistrar._owned == {}
+
+
+def test_retry_failed_step(make_site):
+    site = make_site(approved=False)
+    job, _ = launch(site)
+    site.brand.approval_status = "approved"
+    site.brand.save()
+    reset_step(job)
+    assert run_job(job.pk).status == Job.Status.SUCCEEDED
+    assert job.steps.get(name="validate").attempts == 2
+
+
+def test_placement_respects_capacity(make_site):
+    sites = [make_site(f"s{i}.test") for i in range(5)]
+    for s in sites:
+        launch(s)
+    counts = sorted(Server.objects.with_load().values_list("site_count", flat=True))
+    assert counts == [1, 2, 2]  # capacity=2 -> 3 servers
+
+
+def test_real_provider_blocked_without_flags(fakes, settings):
+    registrar = fakes["registrar"]
+    registrar.api_type = "porkbun"
+    with pytest.raises(PaidOperationBlocked):
+        ensure_paid_allowed(registrar, "test")
+    settings.PAID_OPERATIONS_ENABLED = True
+    with pytest.raises(PaidOperationBlocked):
+        ensure_paid_allowed(registrar, "test")
+    registrar.paid_operations_enabled = True
+    ensure_paid_allowed(registrar, "test")
+
+
+def test_redeploy_and_rollback(make_site):
+    site = make_site()
+    launch(site)
+    first = site.current_release
+    job = create_job("redeploy_site", site)
+    assert run_job(job.pk).status == Job.Status.SUCCEEDED
+    site.refresh_from_db()
+    assert site.current_release != first
+    assert rollback(site) == first

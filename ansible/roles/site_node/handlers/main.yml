@@ -1,0 +1,9 @@
+- name: reload caddy
+  ansible.builtin.service:
+    name: caddy
+    state: reloaded
+
+- name: restart ssh
+  ansible.builtin.service:
+    name: ssh
+    state: restarted

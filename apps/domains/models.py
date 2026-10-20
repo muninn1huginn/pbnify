@@ -1,0 +1,100 @@
+from django.conf import settings
+from django.db import models
+
+from apps.core.crypto import EncryptedJSONField
+from apps.core.models import TimeStamped
+
+
+class Registrar(TimeStamped):
+    class ApiType(models.TextChoices):
+        FAKE = "fake", "Fake (локальна розробка)"
+        PORKBUN = "porkbun", "Porkbun"
+        NAMECHEAP = "namecheap", "Namecheap"
+        DYNADOT = "dynadot", "Dynadot"
+
+    name = models.CharField(max_length=100, unique=True)
+    api_type = models.CharField(max_length=32, choices=ApiType.choices)
+    credentials = EncryptedJSONField(blank=True, help_text="JSON з ключами API; зберігається зашифровано")
+    balance = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    low_balance_threshold = models.DecimalField(max_digits=12, decimal_places=2, default=50)
+    is_active = models.BooleanField(default=True)
+    paid_operations_enabled = models.BooleanField(
+        default=False, help_text="Дозволити реальні покупки (додатково до PAID_OPERATIONS_ENABLED)"
+    )
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def is_fake(self) -> bool:
+        return self.api_type == self.ApiType.FAKE
+
+    def adapter(self):
+        from .adapters import get_registrar_adapter
+
+        return get_registrar_adapter(self)
+
+
+class Domain(TimeStamped):
+    class Status(models.TextChoices):
+        CANDIDATE = "candidate", "Кандидат"
+        CHECKED = "checked", "Перевірено"
+        APPROVED = "approved", "Схвалено"
+        PURCHASED = "purchased", "Куплено"
+        CONFIGURED = "configured", "Налаштовано"
+        LIVE = "live", "Живий"
+        SUSPENDED = "suspended", "Призупинено"
+        EXPIRED = "expired", "Протерміновано"
+
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Вручну"
+        CSV = "csv", "CSV-імпорт"
+        OWNED = "owned", "Вже у власності"
+
+    name = models.CharField(max_length=253, unique=True)
+    source = models.CharField(max_length=16, choices=Source.choices, default=Source.MANUAL)
+    registrar = models.ForeignKey(Registrar, null=True, blank=True, on_delete=models.PROTECT)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.CANDIDATE, db_index=True)
+    purchased_at = models.DateField(null=True, blank=True)
+    expires_at = models.DateField(null=True, blank=True, db_index=True)
+    auto_renew = models.BooleanField(default=True)
+    whois_privacy = models.BooleanField(default=True)
+    nameservers = models.JSONField(default=list, blank=True)
+    dns_provider = models.ForeignKey("dns.DnsProvider", null=True, blank=True, on_delete=models.PROTECT)
+    dns_zone_id = models.CharField(max_length=128, blank=True)
+    # Candidate metrics (stage 4); kept as plain fields for filtering in the admin.
+    metric_dr = models.FloatField(null=True, blank=True, verbose_name="DR")
+    metric_rd = models.IntegerField(null=True, blank=True, verbose_name="RD")
+    metric_trust = models.FloatField(null=True, blank=True)
+    spam_score = models.FloatField(null=True, blank=True)
+    score = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Підсумковий скор 0–100")
+    purchase_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    purchase_approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    purchase_approved_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        self.name = self.name.strip().lower().rstrip(".")
+        super().save(*args, **kwargs)
+
+
+class DomainCheck(models.Model):
+    domain = models.ForeignKey(Domain, related_name="checks", on_delete=models.CASCADE)
+    check_type = models.CharField(max_length=32)
+    result = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["domain", "check_type"])]
+
+    def __str__(self):
+        return f"{self.domain} {self.check_type}"

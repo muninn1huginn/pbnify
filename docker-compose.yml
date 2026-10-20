@@ -1,0 +1,62 @@
+x-app: &app
+  build: .
+  env_file: .env
+  volumes:
+    - data:/data
+  secrets:
+    - deploy_key
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: beautynet
+      POSTGRES_USER: beautynet
+      POSTGRES_PASSWORD: beautynet
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U beautynet"]
+      interval: 5s
+  redis:
+    image: redis:7
+  web:
+    <<: *app
+    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3"
+    ports: ["127.0.0.1:8000:8000"]  # expose only via VPN/reverse proxy
+  # Separate workers so mass generation never starves monitoring.
+  worker-provisioning:
+    <<: *app
+    command: celery -A config worker -Q default,provisioning -c 4 -n provisioning@%h
+  worker-deploy:
+    <<: *app
+    command: celery -A config worker -Q deploy -c 4 -n deploy@%h
+  worker-generation:
+    <<: *app
+    command: celery -A config worker -Q generation -c 4 -n generation@%h
+  worker-wayback:
+    <<: *app
+    command: celery -A config worker -Q wayback -c 2 -n wayback@%h
+  worker-monitoring:
+    <<: *app
+    command: celery -A config worker -Q monitoring -c 8 -n monitoring@%h
+  beat:
+    <<: *app
+    command: celery -A config beat -s /data/celerybeat-schedule
+  backup:
+    image: postgres:16
+    environment: { PGPASSWORD: beautynet }
+    volumes: [backups:/backups]
+    entrypoint: sh -c 'while true; do pg_dump -h db -U beautynet -Fc beautynet > /backups/beautynet-$$(date +%F).dump; find /backups -name "*.dump" -mtime +14 -delete; sleep 86400; done'
+    depends_on: [db]
+
+secrets:
+  deploy_key:
+    file: ./secrets/deploy_key
+
+volumes:
+  pgdata:
+  data:
+  backups:

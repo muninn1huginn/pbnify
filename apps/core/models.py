@@ -1,0 +1,133 @@
+from django.conf import settings
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
+from django.db import models
+from django.utils import timezone
+
+
+class TimeStamped(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        abstract = True
+
+
+class AuditLog(models.Model):
+    """Append-only journal: every money operation and every policy exception lands here."""
+
+    class Kind(models.TextChoices):
+        PURCHASE = "purchase", "Купівля"
+        RENEWAL = "renewal", "Продовження"
+        SERVER_CREATE = "server_create", "Створення сервера"
+        SERVER_DELETE = "server_delete", "Видалення сервера"
+        APPROVAL = "approval", "Підтвердження"
+        POLICY_EXCEPTION = "policy_exception", "Виняток з правил"
+        CONFIG = "config", "Зміна налаштувань"
+
+    kind = models.CharField(max_length=32, choices=Kind.choices, db_index=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    actor_label = models.CharField(max_length=150, blank=True, help_text="Ім'я користувача або 'system'")
+    content_type = models.ForeignKey(ContentType, null=True, blank=True, on_delete=models.SET_NULL)
+    object_id = models.CharField(max_length=64, blank=True)
+    target = GenericForeignKey("content_type", "object_id")
+    object_repr = models.CharField(max_length=255, blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    currency = models.CharField(max_length=3, default="USD")
+    reason = models.TextField(blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.created_at:%Y-%m-%d %H:%M} {self.kind} {self.object_repr} {self.amount or ''}"
+
+    @classmethod
+    def record(cls, kind, target=None, *, actor=None, amount=None, currency="USD", reason="", **details):
+        return cls.objects.create(
+            kind=kind,
+            actor=actor if getattr(actor, "pk", None) else None,
+            actor_label=getattr(actor, "username", None) or "system",
+            content_type=ContentType.objects.get_for_model(target) if target is not None else None,
+            object_id=str(target.pk) if target is not None else "",
+            object_repr=str(target)[:255] if target is not None else "",
+            amount=amount,
+            currency=currency,
+            reason=reason,
+            details=details,
+        )
+
+
+class Job(TimeStamped):
+    """A pipeline run over one object; made of ordered, individually retryable steps."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Очікує"
+        RUNNING = "running", "Виконується"
+        WAITING = "waiting", "Чекає (ліміт/ретрай)"
+        SUCCEEDED = "succeeded", "Успішно"
+        FAILED = "failed", "Помилка"
+        CANCELLED = "cancelled", "Скасовано"
+
+    job_type = models.CharField(max_length=64, db_index=True)
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.CharField(max_length=64)
+    target = GenericForeignKey("content_type", "object_id")
+    object_repr = models.CharField(max_length=255, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
+    params = models.JSONField(default=dict, blank=True)
+    error = models.TextField(blank=True)
+    log = models.TextField(blank=True)
+    started_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["content_type", "object_id"])]
+
+    def __str__(self):
+        return f"{self.job_type} #{self.pk} [{self.object_repr}]"
+
+    def append_log(self, message: str) -> None:
+        line = f"{timezone.now():%Y-%m-%d %H:%M:%S} {message}\n"
+        Job.objects.filter(pk=self.pk).update(log=models.functions.Concat("log", models.Value(line)))
+        self.log += line
+
+
+class JobStep(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Очікує"
+        RUNNING = "running", "Виконується"
+        DONE = "done", "Готово"
+        FAILED = "failed", "Помилка"
+        SKIPPED = "skipped", "Пропущено"
+
+    job = models.ForeignKey(Job, related_name="steps", on_delete=models.CASCADE)
+    order = models.PositiveSmallIntegerField()
+    name = models.CharField(max_length=64)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    output = models.JSONField(default=dict, blank=True)
+    error = models.TextField(blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["job", "order"]
+        constraints = [models.UniqueConstraint(fields=["job", "name"], name="uniq_job_step")]
+
+    def __str__(self):
+        return f"{self.order}. {self.name} ({self.status})"
+
+
+class ApiQuota(TimeStamped):
+    """Monthly spending cap per budget bucket (domains, servers, claude, metrics...)."""
+
+    bucket = models.CharField(max_length=32, unique=True)
+    monthly_limit = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.CharField(max_length=3, default="USD")
+
+    def __str__(self):
+        return f"{self.bucket}: {self.monthly_limit} {self.currency}/міс"

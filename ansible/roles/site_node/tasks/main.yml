@@ -1,0 +1,102 @@
+- name: Upgrade packages
+  ansible.builtin.apt:
+    update_cache: true
+    upgrade: dist
+    cache_valid_time: 3600
+
+- name: Base packages
+  ansible.builtin.apt:
+    name: [ufw, fail2ban, rsync, debian-keyring, debian-archive-keyring, apt-transport-https, curl, gnupg]
+    state: present
+
+- name: Caddy apt key
+  ansible.builtin.shell: >
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' |
+    gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  args:
+    creates: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+
+- name: Caddy apt repo
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [signed-by=/usr/share/keyrings/caddy-stable-archive-keyring.gpg]
+      https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main
+    filename: caddy-stable
+
+- name: Install Caddy
+  ansible.builtin.apt:
+    name: caddy
+    state: present
+    update_cache: true
+
+- name: Deploy user
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    shell: /bin/bash
+    create_home: true
+
+- name: Deploy user authorized key
+  ansible.posix.authorized_key:
+    user: "{{ deploy_user }}"
+    key: "{{ deploy_public_key }}"
+  when: deploy_public_key | length > 0
+
+- name: Sites root and Caddy snippets dir owned by deploy user
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0755"
+  loop:
+    - "{{ sites_root }}"
+    - /etc/caddy/sites
+
+- name: Main Caddyfile imports per-site snippets
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /etc/caddy/Caddyfile
+    mode: "0644"
+  notify: reload caddy
+
+- name: Deploy user may only reload Caddy via sudo
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/deploy-caddy
+    content: "{{ deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy\n"
+    mode: "0440"
+    validate: visudo -cf %s
+
+- name: SSH: keys only, no root password login
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?{{ item.key }} "
+    line: "{{ item.key }} {{ item.value }}"
+  loop:
+    - { key: PasswordAuthentication, value: "no" }
+    - { key: PermitRootLogin, value: prohibit-password }
+  notify: restart ssh
+
+- name: Firewall rules
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: ["{{ ssh_port }}", "80", "443"]
+
+- name: Enable firewall (deny incoming by default)
+  community.general.ufw:
+    state: enabled
+    policy: deny
+    direction: incoming
+
+- name: fail2ban enabled
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true
+
+- name: Caddy enabled
+  ansible.builtin.service:
+    name: caddy
+    state: started
+    enabled: true

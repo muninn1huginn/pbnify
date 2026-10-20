@@ -1,0 +1,187 @@
+"""launch_site pipeline: approved domain + BrandProfile -> live HTTPS site.
+
+Every step checks the current state first, so re-running a step (after a crash or "retry step")
+never buys a domain twice, never creates a second server, and never duplicates DNS records.
+"""
+
+from decimal import Decimal
+
+from django.db.models import Count
+from django.utils import timezone
+
+from apps.core.jobs import StepContext, StepRetry, register_pipeline
+from apps.core.models import AuditLog
+from apps.core.paid import ensure_budget, ensure_paid_allowed
+from apps.deploy import services as deploy
+from apps.dns.models import DnsProvider, DnsRecord
+from apps.domains.models import Domain
+from apps.infra.services import place_site
+from apps.sites.models import BrandProfile, Site
+
+HEALTH_MAX_ATTEMPTS = 10  # SSL issuance and DNS propagation may take several minutes
+
+
+def _site(ctx: StepContext) -> Site:
+    return Site.objects.select_related("domain", "server__provider", "brand").get(pk=ctx.job.object_id)
+
+
+def validate(ctx):
+    site = _site(ctx)
+    domain = site.domain
+    try:
+        brand = site.brand
+    except BrandProfile.DoesNotExist as exc:
+        raise ValueError("Немає BrandProfile — створіть картку бренду") from exc
+    missing = [f for f in ("brand_name", "cosmetic_niche", "market", "locale") if not getattr(brand, f)]
+    if missing:
+        raise ValueError(f"BrandProfile: не заповнено {', '.join(missing)}")
+    if brand.approval_status != BrandProfile.Approval.APPROVED:
+        raise ValueError("BrandProfile не затверджено оператором")
+    if domain.source != Domain.Source.OWNED and domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):
+        raise ValueError("Домен ще не схвалено до купівлі")
+    if domain.registrar_id is None:
+        raise ValueError("Не вказано реєстратора домену")
+    return {"domain": domain.name, "brand": brand.brand_name}
+
+
+def register_domain(ctx):
+    domain = _site(ctx).domain
+    if domain.source == Domain.Source.OWNED or domain.status != Domain.Status.APPROVED:
+        if domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED, Domain.Status.APPROVED):
+            domain.status = Domain.Status.PURCHASED
+            domain.save(update_fields=["status", "updated_at"])
+        return {"skipped": "домен вже у власності"}
+    if not domain.purchase_approved_at or domain.purchase_price is None:
+        raise ValueError("Купівля не підтверджена оператором (purchase_approved_at / purchase_price)")
+    registrar = domain.registrar
+    ensure_paid_allowed(registrar, f"Купівля {domain.name}")
+    adapter = registrar.adapter()
+    info = adapter.get_info(domain.name)
+    if not info.owned:
+        ensure_budget("domains", domain.purchase_price)
+        info = adapter.register(domain.name, privacy=domain.whois_privacy, max_price=domain.purchase_price)
+    # Logged even when the purchase happened in a crashed earlier attempt, but only once.
+    already_logged = AuditLog.objects.filter(
+        kind=AuditLog.Kind.PURCHASE, content_type__model="domain", object_id=str(domain.pk)
+    ).exists()
+    if not already_logged:
+        AuditLog.record(
+            AuditLog.Kind.PURCHASE,
+            domain,
+            actor=domain.purchase_approved_by,
+            amount=domain.purchase_price,
+            bucket="domains",
+            registrar=registrar.name,
+            job=ctx.job.pk,
+        )
+    domain.status = Domain.Status.PURCHASED
+    domain.purchased_at = domain.purchased_at or timezone.now().date()
+    domain.expires_at = info.expires_at or domain.expires_at
+    domain.save()
+    ctx.log(f"домен {domain.name} зареєстровано")
+    return {"purchase_logged_now": not already_logged}
+
+
+def _pick_dns_provider() -> DnsProvider:
+    providers = DnsProvider.objects.filter(is_active=True).annotate(n=Count("domain")).order_by("n")
+    for p in providers:
+        if p.max_zones is None or p.n < p.max_zones:
+            return p
+    raise ValueError("Немає DNS-провайдера з вільною квотою")
+
+
+def setup_dns_zone(ctx):
+    domain = _site(ctx).domain
+    provider = domain.dns_provider or _pick_dns_provider()
+    zone = provider.adapter().ensure_zone(domain.name)
+    domain.dns_provider = provider
+    domain.dns_zone_id = zone.zone_id
+    if zone.nameservers and sorted(domain.nameservers) != sorted(zone.nameservers):
+        domain.registrar.adapter().set_nameservers(domain.name, zone.nameservers)
+        domain.nameservers = zone.nameservers
+    domain.save()
+    return {"provider": provider.name, "zone_id": zone.zone_id, "nameservers": zone.nameservers}
+
+
+def assign_server(ctx):
+    site = _site(ctx)
+    server = place_site(site, user=ctx.job.started_by)
+    return {"server": server.name, "ipv4": server.ipv4}
+
+
+def dns_records(ctx):
+    site = _site(ctx)
+    domain, server = site.domain, site.server
+    adapter = domain.dns_provider.adapter()
+    wanted = [("A", domain.name, server.ipv4), ("A", f"www.{domain.name}", server.ipv4)]
+    if server.ipv6:
+        wanted += [("AAAA", domain.name, server.ipv6), ("AAAA", f"www.{domain.name}", server.ipv6)]
+    for rtype, name, content in wanted:
+        rid = adapter.upsert_record(domain.dns_zone_id, rtype, name, content)
+        DnsRecord.objects.update_or_create(
+            domain=domain, record_type=rtype, name=name, defaults={"content": content, "provider_record_id": rid}
+        )
+    domain.status = Domain.Status.CONFIGURED
+    domain.save(update_fields=["status", "updated_at"])
+    return {"records": [f"{n} {t} {c}" for t, n, c in wanted]}
+
+
+def build_and_upload(ctx):
+    site = _site(ctx)
+    release = deploy.build_and_upload(site)
+    site.status = Site.Status.CONTENT_READY
+    site.save(update_fields=["status", "updated_at"])
+    return {"release": release}
+
+
+def activate(ctx):
+    site = _site(ctx)
+    release = ctx.output_of("build_and_upload")["release"]
+    deploy.activate_release(site, release)
+    site.status = Site.Status.DEPLOYED
+    site.save(update_fields=["status", "updated_at"])
+    return {"release": release, "path": site.remote_path}
+
+
+def health(ctx):
+    site = _site(ctx)
+    result = deploy.health_check(site)
+    if not result["ok"]:
+        if ctx.step.attempts < HEALTH_MAX_ATTEMPTS:
+            raise StepRetry(f"health-check: {'; '.join(result['problems'])}", countdown=60)
+        site.status = Site.Status.ERROR
+        site.save(update_fields=["status", "updated_at"])
+        raise RuntimeError(f"health-check не пройдено: {result['problems']}")
+    site.status = Site.Status.LIVE
+    site.went_live_at = site.went_live_at or timezone.now()
+    site.save(update_fields=["status", "went_live_at", "updated_at"])
+    Domain.objects.filter(pk=site.domain_id).update(status=Domain.Status.LIVE)
+    return result
+
+
+@register_pipeline("launch_site")
+def launch_site_steps():
+    return [
+        ("validate", validate),
+        ("register_domain", register_domain),
+        ("setup_dns_zone", setup_dns_zone),
+        ("assign_server", assign_server),
+        ("dns_records", dns_records),
+        ("build_and_upload", build_and_upload),
+        ("activate", activate),
+        ("health_check", health),
+    ]
+
+
+@register_pipeline("redeploy_site")
+def redeploy_steps():
+    return [("build_and_upload", build_and_upload), ("activate", activate), ("health_check", health)]
+
+
+def approve_purchase(domain: Domain, user, max_price: Decimal) -> None:
+    domain.purchase_approved_by = user
+    domain.purchase_approved_at = timezone.now()
+    domain.purchase_price = max_price
+    domain.status = Domain.Status.APPROVED
+    domain.save()
+    AuditLog.record(AuditLog.Kind.APPROVAL, domain, actor=user, amount=max_price, action="approve_purchase")

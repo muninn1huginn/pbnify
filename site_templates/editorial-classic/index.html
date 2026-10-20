@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>{{ brand.brand_name }}</h1>
+  {% if brand.tagline %}<p class="lead">{{ brand.tagline }}</p>{% endif %}
+</section>
+<section class="categories">
+  {% for c in categories %}
+  <a class="card" href="/{{ c.slug }}/"><h2>{{ c.name }}</h2>{% if c.description %}<p>{{ c.description }}</p>{% endif %}</a>
+  {% endfor %}
+</section>
+{% if articles %}
+<section class="latest">
+  <h2>{{ t.latest }}</h2>
+  <ul class="article-list">
+  {% for a in articles[:12] %}
+    <li><a href="/{{ a.category_slug }}/{{ a.slug }}/">{{ a.title }}</a>{% if a.summary %}<p>{{ a.summary }}</p>{% endif %}</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

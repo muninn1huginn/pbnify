@@ -1,0 +1,180 @@
+"""Django settings for the beautynet platform.
+
+All environment-specific values come from environment variables; see .env.example.
+"""
+
+import os
+from pathlib import Path
+
+import dj_database_url
+from kombu import Queue
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def env_list(name: str, default: str = "") -> list[str]:
+    return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
+
+
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-insecure-secret-key-change-me")
+DEBUG = env_bool("DJANGO_DEBUG", False)
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "apps.core",
+    "apps.domains",
+    "apps.dns",
+    "apps.infra",
+    "apps.sites",
+    "apps.builder",
+    "apps.deploy",
+    "apps.pipeline",
+    "apps.monitoring",
+    "apps.editorial",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.core.middleware.AdminIPAllowlistMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+
+DATABASES = {
+    "default": dj_database_url.config(
+        default=os.environ.get("DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}"),
+        conn_max_age=60,
+    )
+}
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+LANGUAGE_CODE = "uk"
+TIME_ZONE = "Europe/Kyiv"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# --- Security ---------------------------------------------------------------
+# Key for encrypting secrets stored in the DB (Fernet, urlsafe base64, 32 bytes).
+FIELD_ENCRYPTION_KEY = os.environ.get("FIELD_ENCRYPTION_KEY", "")
+# Admin is reachable only from these networks (empty = no restriction, dev only).
+ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
+
+# --- Paid operations guard ---------------------------------------------------
+# Real purchases (domains, servers, paid API calls) are disabled unless explicitly enabled.
+# Even when enabled, each purchase still requires an operator approval recorded in the DB.
+PAID_OPERATIONS_ENABLED = env_bool("PAID_OPERATIONS_ENABLED", False)
+
+# --- Paths -------------------------------------------------------------------
+DATA_DIR = Path(os.environ.get("BEAUTYNET_DATA_DIR", BASE_DIR / "var"))
+BUILD_ROOT = DATA_DIR / "builds"
+# Deploy target for the "local" deployer (fake mode): sites are written here instead of remote nodes.
+LOCAL_DEPLOY_ROOT = DATA_DIR / "local_nodes"
+SITE_TEMPLATES_DIR = BASE_DIR / "site_templates"
+ANSIBLE_DIR = BASE_DIR / "ansible"
+
+# --- Deploy ------------------------------------------------------------------
+DEPLOY_SSH_USER = os.environ.get("DEPLOY_SSH_USER", "deploy")
+DEPLOY_SSH_KEY_PATH = os.environ.get("DEPLOY_SSH_KEY_PATH", "")
+DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
+DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
+HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
+
+# --- Celery ------------------------------------------------------------------
+CELERY_BROKER_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = None
+CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", False)
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TASK_QUEUES = [
+    Queue("default"),
+    Queue("provisioning"),
+    Queue("wayback"),
+    Queue("generation"),
+    Queue("deploy"),
+    Queue("monitoring"),
+]
+CELERY_TASK_ROUTES = {
+    "apps.pipeline.tasks.*": {"queue": "provisioning"},
+    "apps.deploy.tasks.*": {"queue": "deploy"},
+    "apps.builder.tasks.*": {"queue": "generation"},
+    "apps.monitoring.tasks.*": {"queue": "monitoring"},
+}
+CELERY_BEAT_SCHEDULE = {
+    "uptime-check-hourly": {
+        "task": "apps.monitoring.tasks.check_all_sites",
+        "schedule": 3600.0,
+    },
+    "domain-expiry-daily": {
+        "task": "apps.monitoring.tasks.check_domain_expiry",
+        "schedule": 86400.0,
+    },
+}
+
+# --- External API rate limits (calls per minute, enforced across all workers via Redis) ---
+API_RATE_LIMITS = {
+    "registrar": int(os.environ.get("RATE_LIMIT_REGISTRAR", "20")),
+    "dns": int(os.environ.get("RATE_LIMIT_DNS", "60")),
+    "hosting": int(os.environ.get("RATE_LIMIT_HOSTING", "30")),
+    "archive_org": int(os.environ.get("RATE_LIMIT_ARCHIVE_ORG", "30")),
+    "claude": int(os.environ.get("RATE_LIMIT_CLAUDE", "50")),
+    "metrics": int(os.environ.get("RATE_LIMIT_METRICS", "20")),
+}
+RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "redis")  # redis | memory
+
+# --- Alerts ------------------------------------------------------------------
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "INFO")},
+}

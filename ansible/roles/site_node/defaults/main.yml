@@ -1,0 +1,4 @@
+deploy_user: deploy
+sites_root: /srv/sites
+deploy_public_key: ""
+ssh_port: 22

@@ -1,0 +1,5 @@
+- name: Provision site node
+  hosts: all
+  become: true
+  roles:
+    - site_node

@@ -1,0 +1,42 @@
+[project]
+name = "beautynet"
+version = "0.1.0"
+description = "Internal platform for managing a portfolio of branded cosmetics sites"
+requires-python = ">=3.12"
+dependencies = [
+    "celery[redis]>=5.4",
+    "cryptography>=50.0.2",
+    "dj-database-url>=3.1.2",
+    "django>=5.1,<6",
+    "gunicorn>=26.2.0",
+    "httpx>=0.28.1",
+    "jinja2>=3.1.6",
+    "psycopg[binary]>=3.2",
+    "redis>=6.4.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-django>=4.14.0",
+    "ruff>=0.17.1",
+]
+ops = [
+    "ansible-core>=2.21.5",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["test_*.py"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
