@@ -7,6 +7,7 @@ Redirect handling follows wmd-straw's download_with_retry (StrawberryMaster & co
 
 import asyncio
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin
@@ -15,9 +16,10 @@ import httpx
 from django.conf import settings
 
 from .cdx import ArchiveUnavailable, archive_get, closest_capture, new_client, raw_url
-from .ids import file_id_for, is_html_path, local_relpath, same_site
+from .ids import is_html_path, local_relpath
 from .models import WaybackFile, WaybackSnapshotPlan
-from .requisites import WAYBACK_PREFIX, extract_assets
+from .requisites import WAYBACK_PREFIX, extract_assets, extract_links
+from .scope import Scope, scope_for
 
 log = logging.getLogger(__name__)
 BATCH = 100
@@ -32,6 +34,7 @@ class Outcome:
     size: int | None = None
     error: str = ""
     assets: tuple[str, ...] = ()
+    subdomains: tuple[str, ...] = ()
 
 
 def raw_dir(plan: WaybackSnapshotPlan) -> Path:
@@ -45,7 +48,7 @@ def _safe_target(root: Path, rel: str) -> Path:
     return target
 
 
-async def fetch_one(client: httpx.AsyncClient, f: WaybackFile, root: Path, host: str) -> Outcome:
+async def fetch_one(client: httpx.AsyncClient, f: WaybackFile, root: Path, scope: Scope) -> Outcome:
     url = raw_url(f.timestamp, f.original_url)
     try:
         for _ in range(MAX_REDIRECTS + 1):
@@ -73,21 +76,26 @@ async def fetch_one(client: httpx.AsyncClient, f: WaybackFile, root: Path, host:
     except (OSError, ValueError) as exc:
         return Outcome(f.pk, WaybackFile.Status.FAILED, error=f"write: {exc}"[:500])
     assets: tuple[str, ...] = ()
+    subdomains: tuple[str, ...] = ()
     mime = resp.headers.get("content-type", f.mimetype)
     if is_html_path(f.file_id, mime) or "css" in mime:
         text = resp.content.decode(resp.encoding or "utf-8", errors="replace")
         page_url = WAYBACK_PREFIX.sub("", f.original_url)
-        assets = tuple(a for a in extract_assets(text, page_url) if same_site(a, host))
-    return Outcome(f.pk, WaybackFile.Status.SAVED, size=len(resp.content), assets=assets)
+        assets = tuple(a for a in extract_assets(text, page_url) if scope.in_site(a) and scope.wanted(a))
+        # wmd-straw --recursive-subdomains style discovery: subdomains the pages link to.
+        subdomains = tuple(
+            h for h in (scope.subdomain_of_site(u) for u in extract_links(text, page_url)) if h is not None
+        )
+    return Outcome(f.pk, WaybackFile.Status.SAVED, size=len(resp.content), assets=assets, subdomains=subdomains)
 
 
-async def _run_batch(files: list[WaybackFile], root: Path, host: str) -> list[Outcome]:
+async def _run_batch(files: list[WaybackFile], root: Path, scope: Scope) -> list[Outcome]:
     sem = asyncio.Semaphore(settings.WAYBACK_CONCURRENCY)
     async with new_client() as client:
 
         async def guarded(f):
             async with sem:
-                return await fetch_one(client, f, root, host)
+                return await fetch_one(client, f, root, scope)
 
         return await asyncio.gather(*(guarded(f) for f in files))
 
@@ -109,6 +117,8 @@ def _pending(plan):
 def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run, on_progress=None) -> dict:
     root = raw_dir(plan)
     root.mkdir(parents=True, exist_ok=True)
+    scope = scope_for(plan)
+    discovered: Counter[str] = Counter(plan.discovered_subdomains or {})
     known = set(plan.files.values_list("file_id", flat=True))
     requisite_budget = settings.WAYBACK_MAX_REQUISITE_LOOKUPS - plan.files.filter(origin="requisite").count()
     looked_up: set[str] = set()
@@ -116,15 +126,16 @@ def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run, on_progress=N
         batch = list(_pending(plan).order_by("pk")[:BATCH])
         if not batch:
             break
-        outcomes = runner(_run_batch(batch, root, plan.source_host))
+        outcomes = runner(_run_batch(batch, root, scope))
         by_pk = {f.pk: f for f in batch}
         wanted_assets: dict[str, str] = {}
         for o in outcomes:
             f = by_pk[o.pk]
             f.status, f.size, f.error = o.status, o.size, o.error
             f.attempts += 1
+            discovered.update(o.subdomains)
             for asset in o.assets:
-                fid = file_id_for(asset)
+                fid = scope.file_id(asset)
                 if fid not in known and fid not in looked_up:
                     wanted_assets.setdefault(fid, asset)
         WaybackFile.objects.bulk_update(batch, ["status", "size", "error", "attempts"])
@@ -136,7 +147,7 @@ def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run, on_progress=N
             looked_up.update(fid for fid, _ in todo)
             requisite_budget -= len(todo)
             for url, cap in runner(_lookup_requisites([u for _, u in todo], plan.target_timestamp)):
-                fid = file_id_for(url)
+                fid = scope.file_id(url)
                 if cap is None:
                     continue
                 WaybackFile.objects.get_or_create(
@@ -145,5 +156,7 @@ def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run, on_progress=N
                               "mimetype": cap.mimetype, "origin": WaybackFile.Origin.REQUISITE},
                 )  # fmt: skip
                 known.add(fid)
+    plan.discovered_subdomains = dict(discovered.most_common(50))
+    plan.save(update_fields=["discovered_subdomains", "updated_at"])
     counts = {s: plan.files.filter(status=s).count() for s in WaybackFile.Status.values}
-    return {"files": counts, "dir": str(root)}
+    return {"files": counts, "dir": str(root), "discovered_subdomains": plan.discovered_subdomains}

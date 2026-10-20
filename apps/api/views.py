@@ -21,6 +21,7 @@ from apps.pipeline.services import launch_sites
 from apps.sites.models import BrandProfile, CosmeticNiche, Site, Template
 from apps.wayback.models import WaybackSnapshotPlan
 from apps.wayback.services import ensure_plan
+from apps.wayback.services import reset as reset_plan
 
 from . import serializers as s
 
@@ -274,6 +275,20 @@ class SiteViewSet(viewsets.ModelViewSet):
         if not ensure_plan(site).rights_ok:
             return Response({"detail": "Rights are not verified"}, status=status.HTTP_400_BAD_REQUEST)
         return Response(s.JobListSerializer(_enqueue("wayback_restore", site, request.user, "wayback")).data)
+
+    @action(detail=True, methods=["post"], url_path="wayback/reset")
+    def wayback_reset(self, request, pk=None):
+        site = self.get_object()
+        busy = Job.objects.filter(
+            content_type__model="site", object_id=str(site.pk), job_type__startswith="wayback",
+            status__in=[Job.Status.PENDING, Job.Status.RUNNING, Job.Status.WAITING],
+        ).exists()  # fmt: skip
+        if busy:
+            return Response({"detail": "A wayback job is still running"}, status=status.HTTP_409_CONFLICT)
+        plan = ensure_plan(site)
+        reset_plan(plan)
+        AuditLog.record(AuditLog.Kind.CONFIG, plan, actor=request.user, action="wayback_reset")
+        return Response(s.WaybackPlanSerializer(plan).data)
 
     @action(detail=True, methods=["post"], url_path="wayback/approve_quality")
     def wayback_approve_quality(self, request, pk=None):

@@ -11,15 +11,16 @@ import httpx
 from .cdx import Capture, archive_get, raw_url
 from .classify import classify_html
 from .ids import file_id_for, is_html_path
+from .scope import Scope
 
 MAX_HOMEPAGE_SAMPLES = 8
 MIN_TEXT_LEN = 200
 
 
-def cdx_stats(captures: list[Capture]) -> dict:
+def cdx_stats(captures: list[Capture], scope: Scope | None = None) -> dict:
     years = Counter(c.timestamp[:4] for c in captures)
     mimes = Counter(c.mimetype.split(";")[0] for c in captures)
-    urls = {file_id_for(c.original) for c in captures}
+    urls = {(scope.file_id(c.original) if scope else file_id_for(c.original)) for c in captures}
     return {
         "captures": len(captures),
         "unique_urls": len(urls),
@@ -114,18 +115,23 @@ async def select_snapshot(client: httpx.AsyncClient, captures: list[Capture]) ->
                             "samples": report, "bisect": bisect_log}  # fmt: skip
 
 
-def composite_file_list(captures: list[Capture], cutoff: str, max_files: int) -> list[Capture]:
+def composite_file_list(
+    captures: list[Capture], cutoff: str, max_files: int, scope: Scope | None = None
+) -> list[Capture]:
     """For each file id, the newest capture strictly before `cutoff` (wmd-straw's composite snapshot).
 
     Files that only exist after the cutoff belong to a later era of the domain and are skipped.
     An empty cutoff means the site never changed hands: newest capture of everything.
     HTML first, then CSS/JS, then everything else, so the cap drops images before pages.
+    The scope (if given) applies subdomain prefixes, URL filters and the lower date bound.
     """
     best: dict[str, Capture] = {}
     for c in captures:
         if cutoff and c.timestamp >= cutoff:
             continue
-        fid = file_id_for(c.original)
+        if scope is not None and not (scope.in_date_range(c.timestamp) and scope.wanted(c.original)):
+            continue
+        fid = scope.file_id(c.original) if scope else file_id_for(c.original)
         if fid not in best or c.timestamp > best[fid].timestamp:
             best[fid] = c
 

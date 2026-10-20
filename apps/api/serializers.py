@@ -1,10 +1,14 @@
+import re
+
 from rest_framework import serializers
 
 from apps.core.models import Job, JobStep
 from apps.domains.models import Domain, Registrar
 from apps.infra.models import Server
 from apps.sites.models import BrandProfile, Site, Template
+from apps.wayback.ids import host_key
 from apps.wayback.models import WaybackSnapshotPlan
+from apps.wayback.scope import parse_patterns
 
 
 class RegistrarSerializer(serializers.ModelSerializer):
@@ -50,12 +54,15 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
         model = WaybackSnapshotPlan
         fields = [
             "id", "source_host", "target_timestamp", "cutoff_timestamp", "timestamp_set_manually",
+            "from_timestamp", "include_patterns", "exclude_patterns", "subdomains", "subdomain_prefixes",
+            "discovered_subdomains",
             "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis", "rights_evidence",
             "approved_by_name", "approved_at", "quality_report", "review_status", "rights_ok", "quality_ok",
             "files_summary", "output_dir", "updated_at",
         ]  # fmt: skip
         read_only_fields = [
-            "cutoff_timestamp", "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis",
+            "cutoff_timestamp", "subdomain_prefixes", "discovered_subdomains",
+            "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis",
             "rights_evidence", "approved_at", "quality_report", "review_status", "output_dir", "updated_at",
         ]  # fmt: skip
 
@@ -68,6 +75,23 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
         ts = data.get("target_timestamp", getattr(self.instance, "target_timestamp", ""))
         if data.get("timestamp_set_manually") and (not ts.isdigit() or not 8 <= len(ts) <= 14):
             raise serializers.ValidationError({"target_timestamp": "Use YYYYMMDD[hhmmss]"})
+        frm = data.get("from_timestamp", "")
+        if frm and (not frm.isdigit() or not 4 <= len(frm) <= 14):
+            raise serializers.ValidationError({"from_timestamp": "Use YYYY[MMDD[hhmmss]]"})
+        for field in ("include_patterns", "exclude_patterns"):
+            try:
+                parse_patterns(data.get(field, ""))
+            except (ValueError, re.error) as exc:
+                raise serializers.ValidationError({field: f"Invalid pattern: {exc}"}) from exc
+        if "subdomains" in data:
+            main = host_key(data.get("source_host") or self.instance.source_host)
+            subs = data["subdomains"]
+            if not isinstance(subs, list) or not all(isinstance(h, str) for h in subs):
+                raise serializers.ValidationError({"subdomains": "List of host names"})
+            bad = [h for h in subs if not host_key(h).endswith("." + main)]
+            if bad:
+                raise serializers.ValidationError({"subdomains": f"Not subdomains of {main}: {', '.join(bad)}"})
+            data["subdomains"] = sorted({host_key(h) for h in subs})
         return data
 
 

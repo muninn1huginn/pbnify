@@ -9,9 +9,10 @@ from django.db import transaction
 
 from .cdx import Capture, new_client, site_captures_page
 from .downloader import raw_dir, run_download
-from .ids import file_id_for, is_html_path, local_relpath, same_site
+from .ids import file_id_for, host_key, is_html_path, local_relpath, same_site
 from .models import WaybackFile, WaybackSnapshotPlan
 from .postprocess import process_site
+from .scope import assign_prefixes, scope_for
 from .snapshot import cdx_stats, composite_file_list, select_snapshot
 
 log = logging.getLogger(__name__)
@@ -48,31 +49,52 @@ def _run(coro_factory):
     return asyncio.run(wrapper())
 
 
-def load_captures(plan) -> list[Capture]:
-    path = plan_dir(plan) / "cdx.json"
-    return [Capture(**row) for row in json.loads(path.read_text())] if path.exists() else []
+def _cdx_cache(plan, host: str) -> Path:
+    path = plan_dir(plan) / "cdx" / f"{host}.json"
+    legacy = plan_dir(plan) / "cdx.json"  # single-host cache from before subdomain support
+    if host == host_key(plan.source_host) and legacy.exists() and not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        legacy.rename(path)
+    return path
+
+
+def _hosts(plan) -> list[str]:
+    main = host_key(plan.source_host)
+    return [main, *sorted({host_key(h) for h in plan.subdomains or []} - {main})]
+
+
+def load_captures(plan, *, main_only: bool = False) -> list[Capture]:
+    captures: list[Capture] = []
+    for host in _hosts(plan)[:1] if main_only else _hosts(plan):
+        path = _cdx_cache(plan, host)
+        if path.exists():
+            captures.extend(Capture(**row) for row in json.loads(path.read_text()))
+    return captures
 
 
 def index_captures(plan: WaybackSnapshotPlan, *, refresh: bool = False, on_page=None, max_pages: int = 100) -> dict:
-    """CDX listing cached on disk (like wmd-straw's .cdx.json) so retries do not hit the API again.
+    """CDX listing per host, cached on disk (like wmd-straw's .cdx.json) so retries do not hit the API again.
 
     Pages are fetched one by one from sync code so the caller can heartbeat (DB writes) between them.
+    Adding a subdomain later only fetches that subdomain.
     """
-    path = plan_dir(plan) / "cdx.json"
-    if refresh or not path.exists():
+    for host in _hosts(plan):
+        path = _cdx_cache(plan, host)
+        if path.exists() and not refresh:
+            continue
         captures: list[Capture] = []
         for page in range(max_pages):
-            rows = _run(lambda c, page=page: site_captures_page(c, plan.source_host, page))
+            rows = _run(lambda c, page=page, host=host: site_captures_page(c, host, page))
             if not rows:
                 break
             captures.extend(rows)
-            log.info("CDX %s: page %d -> %d rows (%d total)", plan.source_host, page, len(rows), len(captures))
+            log.info("CDX %s: page %d -> %d rows (%d total)", host, page, len(rows), len(captures))
             if on_page:
                 on_page(page, len(captures))
-        captures = [c for c in captures if same_site(c.original, plan.source_host)]
+        captures = [c for c in captures if same_site(c.original, host)]
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps([asdict(c) for c in captures]))
-    captures = load_captures(plan)
-    plan.cdx_stats = cdx_stats(captures)
+    plan.cdx_stats = cdx_stats(load_captures(plan), scope_for(plan))
     plan.save(update_fields=["cdx_stats", "updated_at"])
     return plan.cdx_stats
 
@@ -83,7 +105,8 @@ def choose_snapshot(plan: WaybackSnapshotPlan) -> dict:
         plan.cutoff_timestamp = str(int(plan.target_timestamp.ljust(14, "9")) + 1)
         plan.save(update_fields=["cutoff_timestamp", "updated_at"])
         return {"chosen": plan.target_timestamp, "cutoff": plan.cutoff_timestamp, "manual": True}
-    captures = load_captures(plan)
+    # The drop/topic change is judged on the main host's homepage only.
+    captures = load_captures(plan, main_only=True)
     chosen, cutoff, report = _run(lambda c: select_snapshot(c, captures))
     plan.selection_report = report
     if chosen:
@@ -98,8 +121,12 @@ def choose_snapshot(plan: WaybackSnapshotPlan) -> dict:
 def plan_files(plan: WaybackSnapshotPlan) -> dict:
     """Sync WaybackFile rows with the composite list for the target date; keep finished downloads."""
     require_rights(plan)
-    wanted = {file_id_for(c.original): c for c in composite_file_list(
-        load_captures(plan), plan.cutoff_timestamp, settings.WAYBACK_MAX_FILES)}  # fmt: skip
+    main_segments = {file_id_for(c.original).split("/", 1)[0] for c in load_captures(plan, main_only=True)}
+    plan.subdomain_prefixes = assign_prefixes(plan.source_host, plan.subdomains or [], main_segments - {""})
+    plan.save(update_fields=["subdomain_prefixes", "updated_at"])
+    scope = scope_for(plan)
+    wanted = {scope.file_id(c.original): c for c in composite_file_list(
+        load_captures(plan), plan.cutoff_timestamp, settings.WAYBACK_MAX_FILES, scope)}  # fmt: skip
     existing = {f.file_id: f for f in plan.files.filter(origin=WaybackFile.Origin.CDX)}
     with transaction.atomic():
         stale = [f.pk for fid, f in existing.items() if fid not in wanted]
@@ -119,7 +146,28 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
                                                     "error"], batch_size=500)  # fmt: skip
         plan.url_count = len(wanted)
         plan.save(update_fields=["url_count", "updated_at"])
-    return {"files": len(wanted), "new": len(to_create), "changed": len(to_update), "dropped": len(stale)}
+    return {"files": len(wanted), "new": len(to_create), "changed": len(to_update), "dropped": len(stale),
+            "subdomains": plan.subdomain_prefixes}  # fmt: skip
+
+
+def reset(plan: WaybackSnapshotPlan) -> None:
+    """Start over (wmd-straw --reset): drop cached listings, downloads, output and reports.
+
+    Keeps the operator's settings and the rights verification.
+    """
+    import shutil
+
+    plan.files.all().delete()
+    shutil.rmtree(settings.WAYBACK_ROOT / str(plan.pk), ignore_errors=True)
+    plan.cdx_stats, plan.selection_report, plan.quality_report = {}, {}, {}
+    plan.discovered_subdomains, plan.subdomain_prefixes = {}, {}
+    plan.url_count = 0
+    plan.output_dir = ""
+    plan.cutoff_timestamp = ""
+    if not plan.timestamp_set_manually:
+        plan.target_timestamp = ""
+    plan.review_status = WaybackSnapshotPlan.Review.PENDING
+    plan.save()
 
 
 def download(plan: WaybackSnapshotPlan, on_progress=None) -> dict:
@@ -132,7 +180,7 @@ def postprocess(plan: WaybackSnapshotPlan) -> dict:
     saved = plan.files.filter(status=WaybackFile.Status.SAVED)
     page_urls = {local_relpath(f.file_id): f.original_url for f in saved}
     out = plan_dir(plan) / "site"
-    report = process_site(raw_dir(plan), out, plan.source_host, page_urls, plan.site.domain.name)
+    report = process_site(raw_dir(plan), out, scope_for(plan), page_urls, plan.site.domain.name)
     plan.output_dir = str(out)
     plan.quality_report = {"postprocess": asdict(report)}
     plan.save(update_fields=["output_dir", "quality_report", "updated_at"])

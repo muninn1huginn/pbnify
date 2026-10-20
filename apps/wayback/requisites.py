@@ -45,3 +45,16 @@ def extract_assets(content: str, base_url: str) -> list[str]:
                 url = WAYBACK_PREFIX.sub("", url.strip())
                 found.append(urljoin(base_url, url))
     return list(dict.fromkeys(found))
+
+
+HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.I)
+
+
+def extract_links(content: str, base_url: str) -> list[str]:
+    """All hyperlinks (pages included), absolute; used to discover linked subdomains."""
+    out = []
+    for raw in HREF_RE.findall(content):
+        url = html.unescape(raw).strip()
+        if _valid(url):
+            out.append(urljoin(base_url, WAYBACK_PREFIX.sub("", url)))
+    return out

@@ -22,6 +22,7 @@ HOME = page(
     <a href="https://web.archive.org/web/2016id_/http://glow.test/articles/spf.html">SPF</a>
     <a href="/articles/gone.html">Gone article</a>
     <a href="https://other.example/">Partner</a>
+    <a href="http://blog.glow.test/">Our blog</a>
     <img src="/img/logo.png"><img src="/img/missing.png">
     <form action="/subscribe"><input name="email"></form>
     <script src="https://www.google-analytics.com/ga.js"></script>
@@ -49,6 +50,9 @@ CAPTURES = [
     ("20160301000006", "http://glow.test/js/menu.js", "application/javascript", "var m=1;"),
     ("20160301000007", "http://glow.test/articles/index-tracking.html?utm_source=x", "text/html",
      page("Dup", f"<p>{GOOD_TEXT}</p>")),
+    ("20160301000010", "http://blog.glow.test/", "text/html",
+     page("Glow blog", f"<p>{GOOD_TEXT}</p><a href='/post-1.html'>Post</a><a href='http://glow.test/about/'>About</a>")),
+    ("20160301000011", "http://blog.glow.test/post-1.html", "text/html", page("Post 1", f"<p>{GOOD_TEXT}</p>")),
     ("20200601000000", "http://glow.test/", "text/html", PARKED),
     ("20200601000001", "http://glow.test/casino.html", "text/html", page("Casino", "casino slots poker " * 10)),
 ]  # fmt: skip

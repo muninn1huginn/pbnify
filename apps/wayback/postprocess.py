@@ -14,8 +14,9 @@ from urllib.parse import urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser
 
-from .ids import file_id_for, local_relpath, same_site
+from .ids import local_relpath
 from .requisites import WAYBACK_PREFIX
+from .scope import Scope
 
 TRACKERS = re.compile(
     r"google-analytics\.com|googletagmanager\.com|gtag\(|\bga\(|_gaq|urchin\.js|adsbygoogle|googlesyndication|"
@@ -64,9 +65,9 @@ def decode_html(data: bytes) -> str:
 
 
 class Rewriter:
-    def __init__(self, root: Path, host: str, report: Report):
+    def __init__(self, root: Path, scope: Scope, report: Report):
         self.root = root
-        self.host = host
+        self.scope = scope
         self.report = report
 
     def exists(self, rel: str) -> bool:
@@ -80,10 +81,10 @@ class Rewriter:
             return None
         url = WAYBACK_PREFIX.sub("", url)
         absolute = urljoin(page_url, url)
-        if not same_site(absolute, self.host):
+        if not self.scope.in_site(absolute):
             return None
         fragment = urlsplit(absolute).fragment
-        return local_relpath(file_id_for(absolute.split("#")[0])), fragment
+        return local_relpath(self.scope.file_id(absolute.split("#")[0])), fragment
 
     @staticmethod
     def relative(from_rel: str, to_rel: str, fragment: str = "") -> str:
@@ -225,18 +226,18 @@ def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
     return CSS_URL.sub(repl, css)
 
 
-def process_site(raw: Path, out: Path, host: str, page_urls: dict[str, str], domain: str) -> Report:
+def process_site(raw: Path, out: Path, scope: Scope, page_urls: dict[str, str], domain: str) -> Report:
     """raw -> out. page_urls maps output relpath -> original URL (for resolving relative links)."""
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(raw, out)
     report = Report()
-    rw = Rewriter(out, host, report)
+    rw = Rewriter(out, scope, report)
     for path in sorted(out.rglob("*")):
         if not path.is_file():
             continue
         rel = path.relative_to(out).as_posix()
-        page_url = page_urls.get(rel, f"http://{host}/{rel}")
+        page_url = page_urls.get(rel, f"http://{scope.host}/{rel}")
         suffix = path.suffix.lower()
         if suffix in (".html", ".htm") or (rel.endswith("/index.html")) or rel == "index.html":
             process_html(path, rel, page_url, rw)

@@ -36,6 +36,20 @@ class WaybackSnapshotPlan(TimeStamped):
         help_text="First capture after the drop/topic change; files are taken only from before it",
     )
     timestamp_set_manually = models.BooleanField(default=False)
+    from_timestamp = models.CharField(
+        max_length=14, blank=True, default="", help_text="Ignore captures older than this (YYYYMMDD[hhmmss])"
+    )
+    include_patterns = models.TextField(
+        blank=True, default="", help_text="Only URLs matching one of these (substring or /regex/i), one per line"
+    )
+    exclude_patterns = models.TextField(
+        blank=True, default="", help_text="Skip URLs matching any of these (substring or /regex/i), one per line"
+    )
+    subdomains = models.JSONField(default=list, blank=True, help_text="Subdomains to restore with the main host")
+    subdomain_prefixes = models.JSONField(default=dict, blank=True, help_text="Computed: subdomain -> path prefix")
+    discovered_subdomains = models.JSONField(
+        default=dict, blank=True, help_text="Subdomains linked from restored pages: host -> references"
+    )
     selection_report = models.JSONField(default=dict, blank=True)
     cdx_stats = models.JSONField(default=dict, blank=True)
     url_count = models.PositiveIntegerField(default=0)
