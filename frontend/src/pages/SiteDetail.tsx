@@ -724,11 +724,17 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
             </div>
             <div>
               <Text size="xs" c="dimmed">
-                Assets missing
+                Resources restored
               </Text>
-              <Text fw={600}>
-                {q.assets_missing}/{q.assets_total}
+              <Text fw={600} c={q.assets_missing > 0 ? "orange" : undefined}>
+                {q.assets_restored ?? q.assets_total - q.assets_missing}/{q.assets_total}
               </Text>
+              {q.assets_missing > 0 && (
+                <Text size="xs" c="dimmed">
+                  {q.assets_missing} missing
+                  {q.assets_not_archived ? `, ${q.assets_not_archived} not in the archive` : ""}
+                </Text>
+              )}
             </div>
             <div>
               <Text size="xs" c="dimmed">
@@ -773,6 +779,25 @@ function ProgressPanel({ plan, running }: { plan: WaybackPlan; running: boolean 
   const isDownload = p.phase === "download" && p.files_total;
   const pct = isDownload ? (100 * (p.files_done ?? 0)) / Math.max(1, p.files_total ?? 1) : (100 * step) / PHASE_ORDER.length;
   const stale = p.updated_at ? Date.now() - new Date(p.updated_at).getTime() > 3 * 60_000 : false;
+  if (!running && p.phase !== "done")
+    return (
+      <Alert color="red" icon={<IconAlertTriangle size={18} />} title={`Restore stopped at step ${step} of ${PHASE_ORDER.length}: ${p.label ?? p.phase}`}>
+        {p.error && (
+          <Text size="sm" mb={6} style={{ wordBreak: "break-word" }}>
+            {p.error}
+          </Text>
+        )}
+        <Text size="sm">
+          {isDownload ? `${p.files_done} / ${p.files_total} files done. ` : ""}
+          Press Restore to continue: downloaded files are kept.{" "}
+          {p.job && (
+            <Anchor component={Link} to={`/jobs/${p.job}`} size="sm">
+              Job #{p.job}
+            </Anchor>
+          )}
+        </Text>
+      </Alert>
+    );
   return (
     <Card withBorder>
       <Group justify="space-between" mb={6}>
@@ -789,15 +814,9 @@ function ProgressPanel({ plan, running }: { plan: WaybackPlan; running: boolean 
             </Anchor>
           )}
         </Group>
-        {running ? (
-          <Badge variant="dot" color={stale ? "orange" : "teal"}>
-            {stale ? "no update for 3+ min" : "running"}
-          </Badge>
-        ) : (
-          <Badge variant="light" color="gray">
-            not running — open the job to retry
-          </Badge>
-        )}
+        <Badge variant="dot" color={stale ? "orange" : "teal"}>
+          {stale ? "no update for 3+ min" : "running"}
+        </Badge>
       </Group>
       <Progress value={pct} animated={running && !stale} size="lg" />
       <Group justify="space-between" mt={6}>

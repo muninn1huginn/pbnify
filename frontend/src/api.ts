@@ -154,7 +154,10 @@ export interface WaybackPlan {
       pages_total: number;
       pages_restored: number;
       assets_total: number;
+      assets_restored?: number;
       assets_missing: number;
+      assets_not_archived?: number;
+      third_party_removed?: number;
       broken_links_pct: number;
       score: number;
       threshold: number;
@@ -191,6 +194,7 @@ export interface WaybackPlan {
     by_status?: Record<string, number>;
     rate_per_min?: number;
     eta_min?: number | null;
+    error?: string;
     updated_at?: string;
   };
   updated_at: string;

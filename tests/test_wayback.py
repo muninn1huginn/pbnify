@@ -109,6 +109,10 @@ def test_full_restore(archive, wb_site, admin_user):
     assert validate_build(out, ("index.html", "robots.txt", "sitemap.xml")) == []
     summary = plan.quality_report["summary"]
     assert summary["pages_restored"] == summary["pages_total"]
+    # missing.png is referenced but was never archived: it counts as missing although no file row failed
+    assert "img/missing.png" in post["missing_assets"]
+    assert summary["assets_not_archived"] == 1 and summary["assets_missing"] >= 1
+    assert summary["assets_restored"] == summary["assets_total"] - summary["assets_missing"]
     assert plan.review_status == "passed"
     assert wb_site.__class__.objects.get(pk=wb_site.pk).status == "content_ready"
 
@@ -131,6 +135,7 @@ def test_low_quality_goes_to_manual_review(archive, wb_site, admin_user, setting
     assert result.status == Job.Status.FAILED and "manual review" in job.error
     plan.refresh_from_db()
     assert plan.review_status == "needs_review"
+    assert plan.progress["phase"] == "quality" and "manual review" in plan.progress["error"]  # shown in the UI
     plan.review_status = "approved"
     plan.save()
     reset_step(job)
@@ -295,6 +300,7 @@ def test_one_slow_file_does_not_stall_the_batch(settings, tmp_path, wb_site, adm
     settings.WAYBACK_ROOT = tmp_path / "wayback"
     settings.WAYBACK_MAX_BROKEN_LINKS = 0.6
     settings.WAYBACK_FILE_DEADLINE = 0.5
+    settings.WAYBACK_QUALITY_THRESHOLD = 0.7  # menu.js fails and missing.png was never archived: 2 of 5 resources
     fake = FakeArchive(slow={"js/menu.js": 30})
     cdx.TRANSPORT_OVERRIDE = fake.transport()
     try:

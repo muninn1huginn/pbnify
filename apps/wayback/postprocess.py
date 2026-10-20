@@ -54,7 +54,8 @@ class Report:
     internal_links: int = 0
     broken_links_fixed: int = 0
     broken_links_removed: int = 0
-    missing_assets_removed: int = 0
+    missing_assets_removed: int = 0  # references dropped, counted per page
+    missing_assets: list[str] = field(default_factory=list)  # distinct files those references pointed to
     trackers_removed: int = 0
     tracking_attributes_removed: int = 0
     tracking_js_files_neutralized: int = 0
@@ -95,6 +96,11 @@ class Rewriter:
         self.outbound = outbound
         self.site_hosts = scope.site_hosts()
         self._outbound_domains: Counter[str] = Counter()
+        self._missing: set[str] = set()
+
+    def missing_asset(self, rel: str) -> None:
+        self.report.missing_assets_removed += 1
+        self._missing.add(rel)
 
     def exists(self, rel: str) -> bool:
         p = self.root / rel
@@ -278,7 +284,7 @@ def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
                     report.broken_links_removed += 1
             elif node.tag in ASSET_TAGS:
                 doomed.append(node)
-                report.missing_assets_removed += 1
+                rw.missing_asset(target)
                 break
             else:
                 node.attrs[attr] = rw.relative(rel, target, fragment)
@@ -328,7 +334,7 @@ def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
             return m.group(0)
         target, _ = resolved
         if not rw.exists(target):
-            rw.report.missing_assets_removed += 1
+            rw.missing_asset(target)
             return "url()"
         return f'url("{rw.relative(rel, target)}")'
 
@@ -344,7 +350,7 @@ def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
             return m.group(0)
         target, _ = resolved
         if not rw.exists(target):
-            rw.report.missing_assets_removed += 1
+            rw.missing_asset(target)
             return ""
         return f'@import "{rw.relative(rel, target)}"{m.group(3)};'
 
@@ -387,6 +393,7 @@ def process_site(
     generate_directory_indexes(out, report)
     write_meta_files(out, domain)
     report.outbound_domains = dict(rw._outbound_domains.most_common(50))
+    report.missing_assets = sorted(rw._missing)[:5000]
     for path in out.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in (".html", ".htm", ".css", ".js"):
             continue

@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from .cdx import Capture, new_client, site_captures_page
+from .content import SITE_KINDS, kind_of
 from .downloader import raw_dir, run_download
 from .ids import file_id_for, host_key, is_html_path, local_relpath, same_site
 from .models import WaybackFile, WaybackSnapshotPlan
@@ -198,9 +199,16 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
     html = [f for f in files if is_html_path(f.file_id, f.mimetype) and f.origin == WaybackFile.Origin.CDX]
     assets = [f for f in files if f not in html]
     saved = WaybackFile.Status.SAVED
-    pages_ratio = sum(f.status == saved for f in html) / len(html) if html else 0.0
-    assets_ratio = sum(f.status == saved for f in assets) / len(assets) if assets else 1.0
     post = plan.quality_report.get("postprocess", {})
+    # Files the pages reference that never made it into the plan (not in the archive, or found too late):
+    # without them the file statuses alone report 0 missing for a site that renders without its styles.
+    # Media and oversize files are skipped on purpose and do not count.
+    planned = {local_relpath(f.file_id) for f in plan.files.all()}
+    not_archived = sum(rel not in planned and kind_of(rel) in SITE_KINDS for rel in post.get("missing_assets", []))
+    assets_restored = sum(f.status == saved for f in assets)
+    assets_needed = len(assets) + not_archived
+    pages_ratio = sum(f.status == saved for f in html) / len(html) if html else 0.0
+    assets_ratio = assets_restored / assets_needed if assets_needed else 1.0
     links = post.get("internal_links", 0)
     broken = post.get("broken_links_fixed", 0) + post.get("broken_links_removed", 0)
     broken_pct = broken / links if links else 0.0
@@ -223,8 +231,11 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
     result = {
         "pages_total": len(html),
         "pages_restored": sum(f.status == saved for f in html),
-        "assets_total": len(assets),
-        "assets_missing": sum(f.status != saved for f in assets),
+        "assets_total": assets_needed,
+        "assets_restored": assets_restored,
+        "assets_missing": assets_needed - assets_restored,  # failed downloads + not in the archive
+        "assets_not_archived": not_archived,
+        "third_party_removed": post.get("external_resources_removed", 0),
         "broken_links_pct": round(100 * broken_pct, 1),
         "score": score,
         "threshold": settings.WAYBACK_QUALITY_THRESHOLD,

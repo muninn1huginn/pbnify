@@ -90,8 +90,13 @@ def _phase(name, fn):
         # A new phase starts from a clean slate; the download keeps its counters when resuming.
         if name != "download":
             plan.progress = {}
+        plan.progress.pop("error", None)
         plan.set_progress(phase=name, label=PHASES[name], job=ctx.job.pk)
-        result = fn(ctx)
+        try:
+            result = fn(ctx)
+        except Exception as exc:
+            plan.set_progress(error=str(exc)[:500])  # the UI shows where and why the restore stopped
+            raise
         if name == "quality":
             plan.set_progress(phase="done", label="Finished")
         return result
