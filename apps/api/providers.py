@@ -41,7 +41,8 @@ CREDENTIAL_FIELDS = {
     ],
     "cloudflare": [
         {"name": "api_token", "label": "API token", "secret": True, "required": True,
-         "help": "Permissions: Zone → Zone: Edit, Zone → DNS: Edit (account resources)."},
+         "help": "Custom token with Zone → Zone → Edit (creates zones for new domains) and Zone → DNS → Edit; "
+                 "Zone resources: Include → All zones from your account."},
         {"name": "account_id", "label": "Account ID", "secret": False, "required": True},
     ],
     "vultr": [{"name": "api_token", "label": "API key", "secret": True, "required": True,

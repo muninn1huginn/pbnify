@@ -180,11 +180,26 @@ def test_cloudflare_verify_zone_and_records(transport):
     transport(handler)
     cf = CloudflareDns(DnsProvider.objects.create(name="cf", api_type="cloudflare",
                                                   credentials={"api_token": "t", "account_id": "acc"}))  # fmt: skip
-    assert cf.verify() == {"account": "Pbonica", "token_status": "active"}
+    assert cf.verify() == {"account": "Pbonica", "token_status": "active", "zones": 0}
     zone = cf.ensure_zone("glow.com")
     assert zone.status == "pending" and zone.nameservers[0] == "ada.ns.cloudflare.com"
     assert created[0]["account"] == {"id": "acc"}
     assert cf.upsert_record("z1", "A", "glow.com", "203.0.113.5") == "r1"
+
+
+def test_cloudflare_check_works_without_account_settings_permission(transport):
+    def handler(req):
+        if req.url.path.endswith("/user/tokens/verify"):
+            return httpx.Response(200, json={"success": True, "result": {"status": "active"}})
+        if req.url.path.endswith("/zones"):
+            assert req.url.params["account.id"] == "acc"
+            return httpx.Response(200, json={"success": True, "result": [{"id": "z1"}]})
+        return httpx.Response(403, json={"success": False, "errors": [{"code": 9109, "message": "Unauthorized"}]})
+
+    transport(handler)
+    cf = CloudflareDns(DnsProvider.objects.create(name="cf", api_type="cloudflare",
+                                                  credentials={"api_token": "t", "account_id": "acc"}))  # fmt: skip
+    assert cf.verify() == {"token_status": "active", "zones": 1, "account": "acc"}
 
 
 def test_cloudflare_bad_token(transport):

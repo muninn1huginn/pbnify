@@ -77,8 +77,14 @@ class CloudflareDns(DnsAdapter):
 
     def verify(self):
         token = self._req("GET", "/user/tokens/verify")
-        account = self._req("GET", f"/accounts/{self.credentials['account_id']}")
-        return {"account": account.get("name"), "token_status": token.get("status")}
+        account_id = self.credentials["account_id"]
+        zones = self._req("GET", "/zones", params={"account.id": account_id, "per_page": 50})
+        result = {"token_status": token.get("status"), "zones": len(zones)}
+        try:  # the account name needs Account Settings: Read, which the platform does not otherwise use
+            result["account"] = self._req("GET", f"/accounts/{account_id}").get("name")
+        except DnsError:
+            result["account"] = account_id
+        return result
 
     def ensure_zone(self, domain):
         found = self._req("GET", "/zones", params={"name": domain})
