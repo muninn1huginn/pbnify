@@ -49,6 +49,8 @@ def rejection_reasons(info: dict, baseline: str | None = None) -> list[str]:
         reasons.append(info["error"])
     if info.get("parked"):
         reasons.append("parking / domain for sale")
+    if info.get("retired"):
+        reasons.append("site retired / moved notice")
     if info.get("spam"):
         reasons.append("spam: " + ", ".join(info["spam"]))
     if not info.get("error") and info.get("text_len", 0) < MIN_TEXT_LEN:
@@ -58,8 +60,30 @@ def rejection_reasons(info: dict, baseline: str | None = None) -> list[str]:
     return reasons
 
 
-def choose(samples: list[tuple[Capture, dict]], year_weights: Counter) -> tuple[str | None, list[dict], str | None]:
-    """Pure decision over classified samples (newest first) -> (chosen timestamp, report, baseline language)."""
+ERA_GAP_YEARS = 2  # no homepage capture for longer than this = the domain changed hands
+
+
+def split_eras(samples: list[tuple[Capture, dict]]) -> list[list[tuple[Capture, dict]]]:
+    """Newest-first samples -> eras (newest first); a new era starts after a multi-year capture gap."""
+    eras: list[list[tuple[Capture, dict]]] = []
+    for cap, info in samples:
+        if eras and int(eras[-1][-1][0].timestamp[:4]) - int(cap.timestamp[:4]) > ERA_GAP_YEARS:
+            eras.append([])
+        if not eras:
+            eras.append([])
+        eras[-1].append((cap, info))
+    return eras
+
+
+def choose(
+    samples: list[tuple[Capture, dict]], year_weights: Counter
+) -> tuple[str | None, list[dict], str | None, str]:
+    """Pure decision over classified samples (newest first).
+
+    -> (chosen timestamp, report, baseline language, era cutoff).
+    The site's main era is the one with the most captures; a later era after a long gap (e.g. the
+    domain now serving someone else's content) is cut off even if it looks clean.
+    """
     good = [(cap, info) for cap, info in samples if not rejection_reasons(info)]
     baseline = None
     if good:
@@ -67,13 +91,28 @@ def choose(samples: list[tuple[Capture, dict]], year_weights: Counter) -> tuple[
         for cap, info in good:
             lang_weight[info["lang"]] += year_weights.get(cap.timestamp[:4], 1)
         baseline = max(lang_weight, key=lang_weight.get)
-    report = [
-        {"timestamp": cap.timestamp, **{k: v for k, v in info.items() if k != "error"},
-         "rejected": rejection_reasons(info, baseline)}
-        for cap, info in samples
-    ]  # fmt: skip
-    chosen = next((row["timestamp"] for row in report if not row["rejected"]), None)
-    return chosen, report, baseline
+
+    eras = split_eras(samples)
+
+    def era_weight(era):
+        years = range(int(era[-1][0].timestamp[:4]), int(era[0][0].timestamp[:4]) + 1)
+        return sum(year_weights.get(str(y), 0) for y in years)
+
+    candidates = [i for i, era in enumerate(eras) if any(not rejection_reasons(info, baseline) for _, info in era)]
+    main = max(candidates, key=lambda i: era_weight(eras[i])) if candidates else None
+    era_of = {cap.timestamp: i for i, era in enumerate(eras) for cap, _ in era}
+    report = []
+    for cap, info in samples:
+        reasons = rejection_reasons(info, baseline)
+        if main is not None and era_of[cap.timestamp] < main and not reasons:
+            reasons = [f"later era after a >{ERA_GAP_YEARS}-year gap (domain changed hands)"]
+        report.append({"timestamp": cap.timestamp, **{k: v for k, v in info.items() if k != "error"},
+                       "rejected": reasons})  # fmt: skip
+    if main is None:
+        return None, report, baseline, ""
+    chosen = next(cap.timestamp for cap, info in eras[main] if not rejection_reasons(info, baseline))
+    era_cutoff = eras[main - 1][-1][0].timestamp if main > 0 else ""
+    return chosen, report, baseline, era_cutoff
 
 
 async def _classify(client, cap: Capture) -> dict:
@@ -85,13 +124,16 @@ async def select_snapshot(client: httpx.AsyncClient, captures: list[Capture]) ->
     """-> (last good homepage timestamp, cutoff timestamp or '' if the site never changed, report)."""
     samples = [(cap, await _classify(client, cap)) for cap in homepage_samples(captures)]
     weights = Counter(c.timestamp[:4] for c in captures)
-    chosen, report, baseline = choose(samples, weights)
+    chosen, report, baseline, era_cutoff = choose(samples, weights)
     if not chosen:
         return None, "", {"chosen": None, "samples": report}
     # First content-based rejection newer than the chosen sample = the drop happened before it.
     newer_bad = [r["timestamp"] for r in report
                  if r["timestamp"] > chosen and r["rejected"] and "HTTP" not in " ".join(r["rejected"])]  # fmt: skip
+    if era_cutoff:
+        newer_bad.append(era_cutoff)
     cutoff = min(newer_bad) if newer_bad else ""
+
     bisect_log = []
     if cutoff:
         homepage = sorted(

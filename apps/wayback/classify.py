@@ -19,6 +19,14 @@ SPAM_TERMS = {
     "replica": r"\breplica (watch|bag)|\bcheap (jerseys|ugg|nike)",
 }
 PARKED_RE = re.compile("|".join(PARKED_PATTERNS), re.I)
+# Retirement/move notices: the original site is gone even though the page is "clean".
+RETIRED_RE = re.compile(
+    r"(this|our) (web)?site (has been|was|is being) (retired|archived|decommissioned|discontinued|shut down)"
+    r"|(has|have) (been )?(moved|migrated) to (a new|our new|www\.|https?://)"
+    r"|is no longer (available|maintained|being updated)"
+    r"|(сайт|ресурс) (більше не|закрито|переїхав)",
+    re.I,
+)
 SPAM_RE = {k: re.compile(v, re.I) for k, v in SPAM_TERMS.items()}
 STOPWORDS = {
     "en": {"the", "and", "of", "to", "in", "is", "for", "with", "that", "on"},
@@ -82,5 +90,6 @@ def classify_html(html: str) -> dict:
         "text_len": len(text),
         "lang": detect_language(sample),
         "parked": bool(PARKED_RE.search(sample)) and len(text) < 3000,
+        "retired": bool(RETIRED_RE.search(sample)) and len(text) < 3000,
         "spam": spam,
     }

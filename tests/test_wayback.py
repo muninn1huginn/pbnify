@@ -169,7 +169,7 @@ def test_choose_rejects_language_change():
 
     from collections import Counter
 
-    chosen, report, _ = choose([(C("2021"), ja), (C("2015"), good_en), (C("2013"), good_en)],
+    chosen, report, _, _ = choose([(C("2021"), ja), (C("2015"), good_en), (C("2013"), good_en)],
                             Counter({"2015": 50, "2013": 40, "2021": 5}))  # fmt: skip
     assert chosen == "2015"
     assert "language" in report[0]["rejected"][0]
@@ -235,3 +235,40 @@ def test_archive_outage_page_is_retried_not_saved(settings, tmp_path, wb_site, a
     plan = WaybackSnapshotPlan.objects.get(site=wb_site)
     for path in Path(plan.output_dir).rglob("*.html"):
         assert "Temporarily Offline" not in path.read_text(errors="ignore"), path
+
+
+def _samples(*rows):
+    class C:
+        def __init__(self, ts):
+            self.timestamp = ts
+
+    info = {"lang": "en", "text_len": 900, "parked": False, "spam": []}
+    return [(C(ts), {**info, "title": title}) for ts, title in rows]
+
+
+def test_later_era_after_long_gap_is_cut_off():
+    """pandemicflu.gov: the real site lived 2006-2012; in 2025 the domain serves CDC content."""
+    from collections import Counter
+
+    samples = _samples(("20250220054840", "Pandemic Flu | CDC"), ("20120412053933", "Home | Flu.gov"),
+                       ("20111217154615", "Flu.gov"), ("20081223010025", "PandemicFlu.gov"))  # fmt: skip
+    weights = Counter({"2025": 30, "2012": 4000, "2011": 6000, "2008": 9000, "2009": 8000, "2010": 7000})
+    chosen, report, _, era_cutoff = choose(samples, weights)
+    assert chosen == "20120412053933"
+    assert era_cutoff == "20250220054840"
+    assert "later era" in report[0]["rejected"][0]
+    assert not report[1]["rejected"]  # the 2008->2009 rebrand is not a gap
+
+
+def test_small_recent_era_does_not_win_over_main_site():
+    from collections import Counter
+
+    samples = _samples(("20240101000000", "New owner"), ("20230101000000", "New owner"),
+                       ("20150101000000", "Original"), ("20140101000000", "Original"))  # fmt: skip
+    weights = Counter({"2024": 10, "2023": 10, "2015": 500, "2014": 500})
+    assert choose(samples, weights)[0] == "20150101000000"
+
+
+def test_retired_notice_is_rejected():
+    html = "<title>girlshealth.gov</title><body>This website has been retired. Visit womenshealth.gov.</body>"
+    assert classify_html(html)["retired"]
