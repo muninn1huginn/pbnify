@@ -106,7 +106,7 @@ def _pending(plan):
     )
 
 
-def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run) -> dict:
+def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run, on_progress=None) -> dict:
     root = raw_dir(plan)
     root.mkdir(parents=True, exist_ok=True)
     known = set(plan.files.values_list("file_id", flat=True))
@@ -128,6 +128,8 @@ def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run) -> dict:
                 if fid not in known and fid not in looked_up:
                     wanted_assets.setdefault(fid, asset)
         WaybackFile.objects.bulk_update(batch, ["status", "size", "error", "attempts"])
+        if on_progress:
+            on_progress(len(batch))
         # Assets referenced by pages but absent from the composite list: closest capture in time.
         todo = list(wanted_assets.items())[: max(0, requisite_budget)]
         if todo:

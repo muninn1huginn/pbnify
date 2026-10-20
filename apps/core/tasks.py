@@ -1,6 +1,6 @@
 from celery import shared_task
 
-from .jobs import run_job
+from .jobs import reap_stale_jobs, run_job
 
 
 @shared_task(bind=True, max_retries=None, acks_late=True)
@@ -9,6 +9,13 @@ def run_job_task(self, job_id: int):
     if result.retry_in is not None:
         raise self.retry(countdown=result.retry_in)
     return result.status
+
+
+@shared_task
+def reap_stale_jobs_task():
+    from django.conf import settings
+
+    return reap_stale_jobs(settings.JOB_STALE_AFTER)
 
 
 def enqueue_job(job, queue: str = "provisioning") -> None:

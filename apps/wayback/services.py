@@ -1,17 +1,20 @@
 import asyncio
 import json
+import logging
 from dataclasses import asdict
 from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
 
-from .cdx import Capture, new_client, site_captures
+from .cdx import Capture, new_client, site_captures_page
 from .downloader import raw_dir, run_download
-from .ids import file_id_for, is_html_path, local_relpath
+from .ids import file_id_for, is_html_path, local_relpath, same_site
 from .models import WaybackFile, WaybackSnapshotPlan
 from .postprocess import process_site
 from .snapshot import cdx_stats, composite_file_list, select_snapshot
+
+log = logging.getLogger(__name__)
 
 
 class RightsNotVerified(Exception):
@@ -50,11 +53,23 @@ def load_captures(plan) -> list[Capture]:
     return [Capture(**row) for row in json.loads(path.read_text())] if path.exists() else []
 
 
-def index_captures(plan: WaybackSnapshotPlan, *, refresh: bool = False) -> dict:
-    """CDX listing cached on disk (like wmd-straw's .cdx.json) so retries do not hit the API again."""
+def index_captures(plan: WaybackSnapshotPlan, *, refresh: bool = False, on_page=None, max_pages: int = 100) -> dict:
+    """CDX listing cached on disk (like wmd-straw's .cdx.json) so retries do not hit the API again.
+
+    Pages are fetched one by one from sync code so the caller can heartbeat (DB writes) between them.
+    """
     path = plan_dir(plan) / "cdx.json"
     if refresh or not path.exists():
-        captures = _run(lambda c: site_captures(c, plan.source_host))
+        captures: list[Capture] = []
+        for page in range(max_pages):
+            rows = _run(lambda c, page=page: site_captures_page(c, plan.source_host, page))
+            if not rows:
+                break
+            captures.extend(rows)
+            log.info("CDX %s: page %d -> %d rows (%d total)", plan.source_host, page, len(rows), len(captures))
+            if on_page:
+                on_page(page, len(captures))
+        captures = [c for c in captures if same_site(c.original, plan.source_host)]
         path.write_text(json.dumps([asdict(c) for c in captures]))
     captures = load_captures(plan)
     plan.cdx_stats = cdx_stats(captures)
@@ -107,9 +122,9 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
     return {"files": len(wanted), "new": len(to_create), "changed": len(to_update), "dropped": len(stale)}
 
 
-def download(plan: WaybackSnapshotPlan) -> dict:
+def download(plan: WaybackSnapshotPlan, on_progress=None) -> dict:
     require_rights(plan)
-    return run_download(plan)
+    return run_download(plan, on_progress=on_progress)
 
 
 def postprocess(plan: WaybackSnapshotPlan) -> dict:

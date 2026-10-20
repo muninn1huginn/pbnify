@@ -151,7 +151,13 @@ CELERY_TASK_ROUTES = {
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
     "apps.wayback.tasks.*": {"queue": "wayback"},
 }
+# A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
+JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
 CELERY_BEAT_SCHEDULE = {
+    "reap-stale-jobs": {
+        "task": "apps.core.tasks.reap_stale_jobs_task",
+        "schedule": 300.0,
+    },
     "uptime-check-hourly": {
         "task": "apps.monitoring.tasks.check_all_sites",
         "schedule": 3600.0,

@@ -113,3 +113,29 @@ def test_redeploy_and_rollback(make_site):
     site.refresh_from_db()
     assert site.current_release != first
     assert rollback(site) == first
+
+
+def test_stale_running_job_is_reaped_and_resumable(make_site):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.core.jobs import reap_stale_jobs
+    from apps.core.models import JobStep
+
+    site = make_site()
+    job = create_job("launch_site", site)
+    # Simulate a worker killed in the middle of a step.
+    Job.objects.filter(pk=job.pk).update(status=Job.Status.RUNNING, heartbeat_at=timezone.now() - timedelta(hours=1))
+    job.steps.filter(name="validate").update(status=JobStep.Status.RUNNING)
+    fresh = create_job("redeploy_site", make_site("fresh.test"))
+    Job.objects.filter(pk=fresh.pk).update(status=Job.Status.RUNNING, heartbeat_at=timezone.now())
+
+    assert reap_stale_jobs(stale_after=900) == [job.pk]
+    job.refresh_from_db()
+    assert job.status == Job.Status.FAILED and "interrupted" in job.error
+    assert job.steps.get(name="validate").status == JobStep.Status.FAILED
+    assert Job.objects.get(pk=fresh.pk).status == Job.Status.RUNNING, "live job untouched"
+
+    reset_step(job)
+    assert run_job(job.pk).status == Job.Status.SUCCEEDED

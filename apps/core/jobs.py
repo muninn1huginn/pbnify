@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from .models import Job, JobStep
@@ -36,6 +36,10 @@ class StepContext:
 
     def output_of(self, step_name: str) -> dict:
         return self.job.steps.get(name=step_name).output
+
+    def heartbeat(self, *_args) -> None:
+        """Call from long-running steps so the stale-job reaper knows the worker is alive."""
+        Job.objects.filter(pk=self.job.pk).update(heartbeat_at=timezone.now())
 
     def log(self, message: str) -> None:
         log.info("[job %s/%s] %s", self.job.pk, self.step.name, message)
@@ -95,7 +99,8 @@ def run_job(job_id: int) -> RunResult:
             return RunResult(job.status)
         job.status = Job.Status.RUNNING
         job.error = ""
-        job.save(update_fields=["status", "error", "updated_at"])
+        job.heartbeat_at = timezone.now()
+        job.save(update_fields=["status", "error", "heartbeat_at", "updated_at"])
 
     funcs = dict(PIPELINES[job.job_type]())
     for step in job.steps.order_by("order"):
@@ -107,6 +112,7 @@ def run_job(job_id: int) -> RunResult:
         step.error = ""
         step.save()
         ctx = StepContext(job=job, step=step)
+        ctx.heartbeat()
         try:
             output = funcs[step.name](ctx) or {}
         except (StepRetry, RateLimited) as exc:
@@ -155,3 +161,34 @@ def reset_step(job: Job, step_name: str | None = None) -> None:
     job.error = ""
     job.finished_at = None
     job.save(update_fields=["status", "error", "finished_at", "updated_at"])
+
+
+def reap_stale_jobs(stale_after: float) -> list[int]:
+    """Mark RUNNING jobs whose worker went silent as FAILED ("interrupted") so they can be retried.
+
+    Under Celery a lost worker's task is redelivered (acks_late) and simply resumes; this covers the
+    cases where nothing will ever pick it up again (killed process, purged queue, eager/dev runs).
+    """
+    from datetime import timedelta
+
+    cutoff = timezone.now() - timedelta(seconds=stale_after)
+    reaped = []
+    for job in Job.objects.filter(status=Job.Status.RUNNING).filter(
+        models.Q(heartbeat_at__lt=cutoff) | models.Q(heartbeat_at__isnull=True, updated_at__lt=cutoff)
+    ):
+        with transaction.atomic():
+            job = Job.objects.select_for_update().get(pk=job.pk)
+            if job.status != Job.Status.RUNNING:
+                continue
+            last = job.heartbeat_at or job.updated_at
+            msg = f"interrupted: no heartbeat since {last:%Y-%m-%d %H:%M:%S} (worker lost)"
+            job.steps.filter(status=JobStep.Status.RUNNING).update(
+                status=JobStep.Status.FAILED, error=msg, finished_at=timezone.now()
+            )
+            job.status = Job.Status.FAILED
+            job.error = msg
+            job.finished_at = timezone.now()
+            job.save(update_fields=["status", "error", "finished_at", "updated_at"])
+            job.append_log(msg)
+            reaped.append(job.pk)
+    return reaped

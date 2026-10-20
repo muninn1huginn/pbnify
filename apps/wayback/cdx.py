@@ -109,29 +109,42 @@ def _parse_rows(resp: httpx.Response) -> list[Capture]:
     return [Capture(*row[:4]) for row in rows if len(row) >= 4]
 
 
-async def site_captures(
-    client: httpx.AsyncClient, host: str, *, to: str | None = None, from_: str | None = None, max_pages: int = 100
-) -> list[Capture]:
-    """All successful captures of the host (www and :80 variants included).
-
-    Like wmd-straw (see its issue #6): a bare host is queried as url=<host>&matchType=prefix, because
-    url=<host>/* combined with paged results returns only the root URL for some domains. Pages are read
-    until an empty page or HTTP 400; showNumPages is not used. Prefix matching can pick up other hosts
-    (e.g. <host>.example), so results are filtered to the same site here.
-
-    collapse=digest (instead of collapse=urlkey) keeps every *distinct* version of each URL, which is
-    needed to pick the capture nearest to the target date for each file.
-    """
+def _site_params(host: str, to: str | None, from_: str | None) -> dict:
     params = {"url": host, "matchType": "prefix", "output": "json", "fl": FIELDS,
               "filter": "statuscode:200", "collapse": "digest"}  # fmt: skip
     if to:
         params["to"] = to
     if from_:
         params["from"] = from_
+    return params
+
+
+async def site_captures_page(
+    client: httpx.AsyncClient, host: str, page: int, *, to: str | None = None, from_: str | None = None
+) -> list[Capture]:
+    """One page of the site-wide listing; an empty list means there are no more pages.
+
+    Like wmd-straw (see its issue #6): a bare host is queried as url=<host>&matchType=prefix, because
+    url=<host>/* combined with paged results returns only the root URL for some domains. Pages are read
+    until an empty page or HTTP 400; showNumPages is not used. Prefix matching can pick up other hosts
+    (e.g. <host>.example), so callers filter results to the same site.
+
+    collapse=digest (instead of collapse=urlkey) keeps every *distinct* version of each URL, which is
+    needed to pick the capture nearest to the target date for each file.
+    """
+    params = _site_params(host, to, from_)
+    if page:
+        params["page"] = str(page)
+    return _parse_rows(await archive_get(client, CDX_URL, params))
+
+
+async def site_captures(
+    client: httpx.AsyncClient, host: str, *, to: str | None = None, from_: str | None = None, max_pages: int = 100
+) -> list[Capture]:
+    """All successful captures of the host (www and :80 variants included), filtered to the same site."""
     captures: list[Capture] = []
     for page in range(max_pages):
-        page_params = {**params, "page": str(page)} if page else params
-        rows = _parse_rows(await archive_get(client, CDX_URL, page_params))
+        rows = await site_captures_page(client, host, page, to=to, from_=from_)
         if not rows:
             break
         captures.extend(rows)

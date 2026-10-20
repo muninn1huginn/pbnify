@@ -24,7 +24,7 @@ def _archive(fn):
 
 @_archive
 def cdx_index(ctx):
-    return services.index_captures(_plan(ctx), refresh=ctx.job.params.get("refresh_cdx", False))
+    return services.index_captures(_plan(ctx), refresh=ctx.job.params.get("refresh_cdx", False), on_page=ctx.heartbeat)
 
 
 @_archive
@@ -48,7 +48,7 @@ def plan_files(ctx):
 
 @_archive
 def download(ctx):
-    result = services.download(_plan(ctx))
+    result = services.download(_plan(ctx), on_progress=ctx.heartbeat)
     ctx.log(f"files: {result['files']}")
     return result
 

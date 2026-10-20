@@ -82,6 +82,9 @@ class Job(TimeStamped):
     log = models.TextField(blank=True)
     started_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     finished_at = models.DateTimeField(null=True, blank=True)
+    heartbeat_at = models.DateTimeField(
+        null=True, blank=True, help_text="Last sign of life from the worker running this job"
+    )
 
     class Meta:
         ordering = ["-created_at"]
