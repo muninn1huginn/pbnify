@@ -7,6 +7,7 @@ shared limiter (family "archive_org") so every worker honours one budget.
 """
 
 import asyncio
+import logging
 import random
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,6 +19,8 @@ from django.conf import settings
 from apps.core import ratelimit
 
 from .ids import same_site
+
+log = logging.getLogger(__name__)
 
 CDX_URL = "https://web.archive.org/cdx/search/cdx"
 FIELDS = "timestamp,original,statuscode,mimetype"
@@ -132,6 +135,7 @@ async def site_captures(
         if not rows:
             break
         captures.extend(rows)
+        log.info("CDX %s: page %d -> %d rows (%d total)", host, page, len(rows), len(captures))
     return [c for c in captures if same_site(c.original, host)]
 
 
