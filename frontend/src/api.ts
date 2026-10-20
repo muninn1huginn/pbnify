@@ -218,6 +218,51 @@ export interface SiteDetail extends SiteRow {
   wayback_plan: WaybackPlan | null;
   /** Short-lived signed URLs; previews are served sandboxed and need no session cookie. */
   preview_urls: { wayback: string; build: string };
+  overview: SiteOverview;
+}
+
+export interface ProviderRef {
+  id: number;
+  name: string;
+  api_type: string;
+  is_active: boolean;
+}
+
+export interface SiteOverview {
+  domain: {
+    name: string;
+    status: string;
+    source: string;
+    registrar: ProviderRef | null;
+    purchased_at: string | null;
+    expires_at: string | null;
+    days_left: number | null;
+    expiry_warning: boolean;
+    auto_renew: boolean;
+    whois_privacy: boolean;
+    purchase_price: string | null;
+  };
+  dns: {
+    provider: ProviderRef | null;
+    zone_id: string;
+    dashboard_url: string;
+    nameservers: string[];
+    records: { type: string; name: string; content: string; ttl: number }[];
+  };
+  server: {
+    id: number;
+    name: string;
+    status: string;
+    provider: ProviderRef;
+    ipv4: string | null;
+    ipv6: string | null;
+    region: string;
+    asn: string;
+    site_count: number;
+    capacity: number;
+    monthly_cost: string;
+  } | null;
+  launch_path: { key: string; label: string; state: "done" | "pending" | "failed"; error?: string; job?: number }[];
 }
 
 export interface JobStep {

@@ -111,12 +111,18 @@ class SiteDetailSerializer(SiteListSerializer):
     wayback_plan = WaybackPlanSerializer(read_only=True, default=None)
     template_name = serializers.CharField(source="template.name", read_only=True, default=None)
     preview_urls = serializers.SerializerMethodField()
+    overview = serializers.SerializerMethodField()
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
             "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
-            "preview_urls",
+            "preview_urls", "overview",
         ]  # fmt: skip
+
+    def get_overview(self, site):
+        from .site_overview import site_overview
+
+        return site_overview(site)
 
     def get_preview_urls(self, site):
         from .preview import preview_url

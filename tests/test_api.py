@@ -148,3 +148,40 @@ def test_jobs_list_and_detail(api, make_site):
     assert len(detail["steps"]) == 9 and "done" in detail["log"]
     assert api.post(f"/api/jobs/{rows[0]['id']}/retry/").status_code == 400
     assert api.get("/api/servers/").json()["results"][0]["site_count"] == 1
+
+
+def test_site_overview_shows_domain_dns_server_and_launch_path(api, make_site, settings):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.dns.models import DnsProvider
+
+    site = make_site("glow.test")
+    site.domain.expires_at = timezone.localdate() + timedelta(days=10)
+    site.domain.save()
+    ov = api.get(f"/api/sites/{site.pk}/").json()["overview"]
+    assert ov["domain"]["registrar"]["name"] == "fr" and ov["domain"]["expiry_warning"] is True
+    assert ov["server"] is None and [p["state"] for p in ov["launch_path"]][2] == "pending"
+
+    job = create_job("launch_site", site)
+    assert run_job(job.pk).status == "succeeded"
+    ov = api.get(f"/api/sites/{site.pk}/").json()["overview"]
+    assert ov["server"]["site_count"] == 1 and ov["server"]["provider"]["name"] == "fh"
+    assert {r["type"] for r in ov["dns"]["records"]} == {"A"} and ov["dns"]["zone_id"]
+    assert all(p["state"] == "done" for p in ov["launch_path"]), ov["launch_path"]
+
+    # a failed launch points at its stage; Cloudflare zones link to the dashboard
+    cf = DnsProvider.objects.create(name="cf", api_type="cloudflare", credentials={"account_id": "acc1"})
+    site.domain.refresh_from_db()  # the launch filled in the zone
+    site.domain.dns_provider = cf
+    site.domain.save()
+    job = create_job("launch_site", site)
+    job.status = "failed"
+    job.save()
+    job.steps.filter(name="build_and_upload").update(status="failed", error="broken internal link /x.css\ntrace")
+    ov = api.get(f"/api/sites/{site.pk}/").json()["overview"]
+    release = next(p for p in ov["launch_path"] if p["key"] == "release")
+    assert release == {"key": "release", "label": "Release", "state": "failed",
+                       "error": "broken internal link /x.css", "job": job.pk}  # fmt: skip
+    assert ov["dns"]["dashboard_url"] == "https://dash.cloudflare.com/acc1/glow.test/dns/records"

@@ -24,12 +24,12 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { IconAlertTriangle, IconExternalLink } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { api, patch, post, put, type BrandProfile, type Job, type SiteDetail, type WaybackPlan } from "../api";
+import { api, patch, post, put, type BrandProfile, type Job, type SiteDetail, type SiteOverview, type WaybackPlan } from "../api";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMeta } from "../components/common";
 import { notifyOk } from "../components/notify";
 
@@ -88,7 +88,225 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
   );
 }
 
-function Overview({ site }: { site: SiteDetail }) {
+const STAGE_ICON = { done: IconCheck, failed: IconX, pending: IconCircleDashed };
+const STAGE_COLOR = { done: "teal", failed: "red", pending: "gray" };
+
+function LaunchPath({ path }: { path: SiteOverview["launch_path"] }) {
+  const failed = path.find((p) => p.state === "failed");
+  return (
+    <Stack gap={4}>
+      <Group gap={4} wrap="wrap">
+        {path.map((p, i) => {
+          const Icon = STAGE_ICON[p.state];
+          return (
+            <Group key={p.key} gap={4} wrap="nowrap">
+              {i > 0 && <IconChevronRight size={14} color="var(--mantine-color-dimmed)" />}
+              <Badge variant="light" color={STAGE_COLOR[p.state]} radius="sm" leftSection={<Icon size={12} />}>
+                {p.label}
+              </Badge>
+            </Group>
+          );
+        })}
+      </Group>
+      {failed && (
+        <Text size="xs" c="red" style={{ wordBreak: "break-word" }}>
+          {failed.label} failed
+          {failed.job && (
+            <>
+              {" "}
+              (
+              <Anchor component={Link} to={`/jobs/${failed.job}`} size="xs">
+                job #{failed.job}
+              </Anchor>
+              )
+            </>
+          )}
+          : {failed.error}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function Rows({ rows }: { rows: [string, React.ReactNode][] }) {
+  return (
+    <Table verticalSpacing={4}>
+      <Table.Tbody>
+        {rows.map(([k, v]) => (
+          <Table.Tr key={k}>
+            <Table.Th w={130} fw={500} c="dimmed">
+              {k}
+            </Table.Th>
+            <Table.Td>{v ?? "—"}</Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
+}
+
+function ProviderLink({ p }: { p: { name: string; api_type: string; is_active: boolean } | null }) {
+  if (!p) return <Text span c="dimmed">not set</Text>;
+  return (
+    <>
+      <Anchor component={Link} to="/providers">
+        {p.name}
+      </Anchor>{" "}
+      <Text span size="xs" c="dimmed">
+        {p.api_type}
+        {p.is_active ? "" : " · inactive"}
+      </Text>
+    </>
+  );
+}
+
+const yesNo = (v: boolean) => (v ? "yes" : "no");
+
+function DomainCard({ d }: { d: SiteOverview["domain"] }) {
+  return (
+    <Card withBorder>
+      <Text fw={600} mb="xs">
+        Domain & registrar
+      </Text>
+      <Rows
+        rows={[
+          ["Registrar", <ProviderLink p={d.registrar} />],
+          ["Status", <StatusBadge value={d.status} label={`${d.status} · ${d.source}`} />],
+          [
+            "Expires",
+            d.expires_at ? (
+              <Text span c={d.expiry_warning ? "red" : undefined} fw={d.expiry_warning ? 600 : undefined}>
+                {d.expires_at} ({d.days_left} days)
+              </Text>
+            ) : (
+              "—"
+            ),
+          ],
+          ["Purchased", d.purchased_at ?? "—"],
+          ["Auto-renew", yesNo(d.auto_renew)],
+          ["WHOIS privacy", yesNo(d.whois_privacy)],
+          ["Price", d.purchase_price ? `$${d.purchase_price}` : "—"],
+        ]}
+      />
+    </Card>
+  );
+}
+
+function DnsCard({ dns }: { dns: SiteOverview["dns"] }) {
+  return (
+    <Card withBorder>
+      <Group justify="space-between" mb="xs">
+        <Text fw={600}>DNS</Text>
+        {dns.dashboard_url && (
+          <Anchor href={dns.dashboard_url} target="_blank" size="xs">
+            Open in Cloudflare <IconExternalLink size={12} />
+          </Anchor>
+        )}
+      </Group>
+      <Rows
+        rows={[
+          ["Provider", <ProviderLink p={dns.provider} />],
+          ["Zone", dns.zone_id ? <Code>{dns.zone_id}</Code> : "not created"],
+          ["Nameservers", dns.nameservers.length ? dns.nameservers.join(", ") : "—"],
+        ]}
+      />
+      {dns.records.length > 0 ? (
+        <Table mt="xs" verticalSpacing={2} fz="xs">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Type</Table.Th>
+              <Table.Th>Name</Table.Th>
+              <Table.Th>Value</Table.Th>
+              <Table.Th>TTL</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {dns.records.map((r) => (
+              <Table.Tr key={`${r.type}-${r.name}`}>
+                <Table.Td>{r.type}</Table.Td>
+                <Table.Td>{r.name}</Table.Td>
+                <Table.Td style={{ wordBreak: "break-all" }}>{r.content}</Table.Td>
+                <Table.Td>{r.ttl}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      ) : (
+        <Text size="sm" c="dimmed" mt="xs">
+          No records yet.
+        </Text>
+      )}
+    </Card>
+  );
+}
+
+function ServerCard({ server }: { server: SiteOverview["server"] }) {
+  return (
+    <Card withBorder>
+      <Text fw={600} mb="xs">
+        Server
+      </Text>
+      {server ? (
+        <Rows
+          rows={[
+            ["Name", <Anchor component={Link} to="/servers">{server.name}</Anchor>],
+            ["Provider", <ProviderLink p={server.provider} />],
+            ["Status", <StatusBadge value={server.status} />],
+            ["IP", [server.ipv4, server.ipv6].filter(Boolean).join(" · ") || "—"],
+            ["Region / ASN", [server.region, server.asn].filter(Boolean).join(" · ") || "—"],
+            [
+              "Load",
+              <Stack gap={2}>
+                <Progress value={(100 * server.site_count) / Math.max(1, server.capacity)} size="sm" />
+                <Text size="xs" c="dimmed">
+                  {server.site_count} / {server.capacity} sites
+                </Text>
+              </Stack>,
+            ],
+            ["Cost", `$${server.monthly_cost}/month`],
+          ]}
+        />
+      ) : (
+        <Text size="sm" c="dimmed">
+          Not placed yet: Launch picks the cheapest server with free capacity.
+        </Text>
+      )}
+    </Card>
+  );
+}
+
+function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
+  const plan = site.wayback_plan;
+  const q = plan?.quality_report.summary;
+  return (
+    <Card withBorder>
+      <Text fw={600} mb="xs">
+        Content
+      </Text>
+      {site.kind === "wayback" ? (
+        <Rows
+          rows={[
+            ["Snapshot", plan?.target_timestamp ? fmtTs(plan.target_timestamp) : "not chosen yet"],
+            ["Pages", q ? `${q.pages_restored} / ${q.pages_total}` : "—"],
+            ["Resources", q ? `${q.assets_restored ?? q.assets_total - q.assets_missing} / ${q.assets_total}` : "—"],
+            ["Quality", q ? <StatusBadge value={plan!.review_status} label={`${plan!.review_status} · score ${q.score}`} /> : "—"],
+            ["", <Anchor component="button" size="sm" onClick={() => onOpen("wayback")}>Open Wayback tab</Anchor>],
+          ]}
+        />
+      ) : (
+        <Rows
+          rows={[
+            ["Template", site.template_name ?? "—"],
+            ["Brand", site.brand?.brand_name ?? "no brand profile yet"],
+            ["", <Anchor component="button" size="sm" onClick={() => onOpen("brand")}>Open brand profile</Anchor>],
+          ]}
+        />
+      )}
+    </Card>
+  );
+}
+
+function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
   const meta = useMeta();
   const qc = useQueryClient();
   const jobs = useSiteJobs(String(site.id));
@@ -183,6 +401,18 @@ function Overview({ site }: { site: SiteDetail }) {
           </Text>
           {jobs.data ? <JobsTable jobs={jobs.data.slice(0, 10)} /> : <Loading />}
         </Card>
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <DomainCard d={site.overview.domain} />
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <DnsCard dns={site.overview.dns} />
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <ServerCard server={site.overview.server} />
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <ContentCard site={site} onOpen={onOpen} />
       </Grid.Col>
     </Grid>
   );
@@ -879,9 +1109,10 @@ export default function SiteDetailPage() {
             <StatusBadge value={s.status} />
             {busy && <Badge variant="dot">job running</Badge>}
           </Group>
-          <Text c="dimmed" size="sm">
+          <Text c="dimmed" size="sm" mb={6}>
             {s.brand?.brand_name ?? (s.kind === "wayback" ? "Archive migration" : "No brand profile yet")}
           </Text>
+          <LaunchPath path={s.overview.launch_path} />
         </div>
         <Anchor href={`https://${s.domain_name}`} target="_blank" size="sm">
           https://{s.domain_name}
@@ -896,7 +1127,7 @@ export default function SiteDetailPage() {
           <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="md">
-          <Overview site={s} />
+          <Overview site={s} onOpen={setTab} />
         </Tabs.Panel>
         <Tabs.Panel value="brand" pt="md">
           <BrandTab site={s} />
