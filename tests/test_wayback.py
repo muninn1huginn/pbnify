@@ -209,8 +209,29 @@ def test_cdx_uses_prefix_match_paging_and_host_filter(archive, wb_site):
     plan = WaybackSnapshotPlan.objects.get(site=wb_site)
     assert plan.cdx_stats["unique_urls"] > 5, "regression: url=<host>/* returned only the homepage"
     cdx_calls = [c for c in archive.calls if "/cdx/" in c and "closest" not in c]
-    assert all("matchType=prefix" in c and "showNumPages" not in c for c in cdx_calls)
-    assert any("page=1" in c for c in cdx_calls), "second page fetched"
+    assert all("matchType=prefix" in c and "page=" not in c for c in cdx_calls)
+    assert any("resumeKey=k1" in c for c in cdx_calls), "second chunk fetched via resume key"
     from apps.wayback.services import load_captures
 
     assert not any("evil" in c.original for c in load_captures(plan))
+
+
+def test_archive_outage_page_is_retried_not_saved(settings, tmp_path, wb_site, admin_user, monkeypatch):
+    """archive.org's 'Temporarily Offline' page (even with HTTP 200) must never end up as site content."""
+    import asyncio
+
+    settings.WAYBACK_ROOT = tmp_path / "wayback"
+    settings.WAYBACK_MAX_BROKEN_LINKS = 0.6
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda s: real_sleep(0))
+    fake = FakeArchive(outage_requests=3)
+    cdx.TRANSPORT_OVERRIDE = fake.transport()
+    try:
+        verify(wb_site, admin_user)
+        job, result = run("wayback_restore", wb_site)
+    finally:
+        cdx.TRANSPORT_OVERRIDE = None
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    plan = WaybackSnapshotPlan.objects.get(site=wb_site)
+    for path in Path(plan.output_dir).rglob("*.html"):
+        assert "Temporarily Offline" not in path.read_text(errors="ignore"), path

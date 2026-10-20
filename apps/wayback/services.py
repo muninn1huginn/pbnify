@@ -83,14 +83,15 @@ def index_captures(plan: WaybackSnapshotPlan, *, refresh: bool = False, on_page=
         if path.exists() and not refresh:
             continue
         captures: list[Capture] = []
-        for page in range(max_pages):
-            rows = _run(lambda c, page=page, host=host: site_captures_page(c, host, page))
-            if not rows:
-                break
+        key = None
+        for chunk in range(max_pages):
+            rows, key = _run(lambda c, key=key, host=host: site_captures_page(c, host, key))
             captures.extend(rows)
-            log.info("CDX %s: page %d -> %d rows (%d total)", host, page, len(rows), len(captures))
+            log.info("CDX %s: +%d rows (%d total)%s", host, len(rows), len(captures), "" if key else ", done")
             if on_page:
-                on_page(page, len(captures))
+                on_page(chunk, len(captures))
+            if not key:
+                break
         captures = [c for c in captures if same_site(c.original, host)]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps([asdict(c) for c in captures]))

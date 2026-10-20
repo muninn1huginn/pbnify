@@ -70,6 +70,19 @@ def new_client(**kw) -> httpx.AsyncClient:
     )
 
 
+OUTAGE_MARKERS = (
+    b"<title>Internet Archive: Temporarily Offline</title>",
+    b"Internet Archive services are temporarily offline",
+)
+
+
+def is_archive_outage(resp: httpx.Response) -> bool:
+    if "text/html" not in resp.headers.get("content-type", ""):
+        return False
+    head = resp.content[:4096]
+    return any(marker in head for marker in OUTAGE_MARKERS)
+
+
 async def archive_get(client: httpx.AsyncClient, url: str, params=None) -> httpx.Response:
     """GET against archive.org with shared pacing, 429 cooldown and 5xx backoff."""
     max_retries = settings.WAYBACK_MAX_RETRIES
@@ -81,6 +94,12 @@ async def archive_get(client: httpx.AsyncClient, url: str, params=None) -> httpx
             if attempt > max_retries:
                 raise ArchiveUnavailable(f"archive.org unavailable: {exc}") from exc
             await asyncio.sleep(2 ** (attempt - 1) + random.random())
+            continue
+        if is_archive_outage(resp):
+            # archive.org's "Temporarily Offline" page can come with any status; never treat it as content.
+            if attempt > max_retries:
+                raise ArchiveUnavailable("archive.org is temporarily offline", retry_after=600)
+            await asyncio.sleep(min(60, 5 * 2**attempt) + random.random())
             continue
         if resp.status_code == 429:
             cooldown = retry_after_seconds(resp)
@@ -109,6 +128,9 @@ def _parse_rows(resp: httpx.Response) -> list[Capture]:
     return [Capture(*row[:4]) for row in rows if len(row) >= 4]
 
 
+CDX_PAGE_SIZE = 50_000
+
+
 def _site_params(host: str, to: str | None, from_: str | None) -> dict:
     params = {"url": host, "matchType": "prefix", "output": "json", "fl": FIELDS,
               "filter": "statuscode:200", "collapse": "digest"}  # fmt: skip
@@ -120,35 +142,55 @@ def _site_params(host: str, to: str | None, from_: str | None) -> dict:
 
 
 async def site_captures_page(
-    client: httpx.AsyncClient, host: str, page: int, *, to: str | None = None, from_: str | None = None
-) -> list[Capture]:
-    """One page of the site-wide listing; an empty list means there are no more pages.
+    client: httpx.AsyncClient,
+    host: str,
+    resume_key: str | None = None,
+    *,
+    to: str | None = None,
+    from_: str | None = None,
+    limit: int = CDX_PAGE_SIZE,
+) -> tuple[list[Capture], str | None]:
+    """One chunk of the site-wide listing -> (captures, resume key for the next chunk or None when done).
 
-    Like wmd-straw (see its issue #6): a bare host is queried as url=<host>&matchType=prefix, because
-    url=<host>/* combined with paged results returns only the root URL for some domains. Pages are read
-    until an empty page or HTTP 400; showNumPages is not used. Prefix matching can pick up other hosts
-    (e.g. <host>.example), so callers filter results to the same site.
+    Like wmd-straw (see its issue #6), a bare host is queried as url=<host>&matchType=prefix: url=<host>/*
+    returns only the root URL for some domains. Unlike wmd-straw's page=N loop, chunks are chained with
+    limit + showResumeKey/resumeKey: the first un-paged request already returns the whole listing, and
+    page=1..N then re-reads the index block by block, i.e. duplicates (~30 min per large domain).
+    Prefix matching can pick up other hosts (e.g. <host>.example), so callers filter to the same site.
 
     collapse=digest (instead of collapse=urlkey) keeps every *distinct* version of each URL, which is
     needed to pick the capture nearest to the target date for each file.
     """
-    params = _site_params(host, to, from_)
-    if page:
-        params["page"] = str(page)
-    return _parse_rows(await archive_get(client, CDX_URL, params))
+    params = {**_site_params(host, to, from_), "limit": str(limit), "showResumeKey": "true"}
+    if resume_key:
+        params["resumeKey"] = resume_key
+    resp = await archive_get(client, CDX_URL, params)
+    if resp.status_code == 400 or not resp.text.strip():
+        return [], None
+    resp.raise_for_status()
+    rows = resp.json()
+    if rows and rows[0] == FIELDS.split(","):
+        rows = rows[1:]
+    next_key = None
+    # With showResumeKey the JSON ends with an empty row followed by [resume_key].
+    if len(rows) >= 2 and rows[-2] == [] and len(rows[-1]) == 1:
+        next_key = rows[-1][0]
+        rows = rows[:-2]
+    return [Capture(*row[:4]) for row in rows if len(row) >= 4], next_key
 
 
 async def site_captures(
-    client: httpx.AsyncClient, host: str, *, to: str | None = None, from_: str | None = None, max_pages: int = 100
+    client: httpx.AsyncClient, host: str, *, to: str | None = None, from_: str | None = None, max_chunks: int = 100
 ) -> list[Capture]:
     """All successful captures of the host (www and :80 variants included), filtered to the same site."""
     captures: list[Capture] = []
-    for page in range(max_pages):
-        rows = await site_captures_page(client, host, page, to=to, from_=from_)
-        if not rows:
-            break
+    key = None
+    for _ in range(max_chunks):
+        rows, key = await site_captures_page(client, host, key, to=to, from_=from_)
         captures.extend(rows)
-        log.info("CDX %s: page %d -> %d rows (%d total)", host, page, len(rows), len(captures))
+        log.info("CDX %s: +%d rows (%d total)%s", host, len(rows), len(captures), "" if key else ", done")
+        if not key:
+            break
     return [c for c in captures if same_site(c.original, host)]
 
 

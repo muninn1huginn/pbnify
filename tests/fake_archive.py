@@ -63,9 +63,13 @@ HIDDEN = [("20170101000000", "http://glow.test/img/bg.png", "image/png", "BGDATA
 
 
 class FakeArchive:
-    def __init__(self, fail_first_cdx_with_429=False):
+    OUTAGE = (b"<html><head><title>Internet Archive: Temporarily Offline</title></head>"
+              b"<body>Internet Archive services are temporarily offline.</body></html>")  # fmt: skip
+
+    def __init__(self, fail_first_cdx_with_429=False, outage_requests=0):
         self.calls = []
         self.fail_429 = fail_first_cdx_with_429
+        self.outage_requests = outage_requests  # first N requests get the "Temporarily Offline" page (HTTP 200)
         self.all = CAPTURES + HIDDEN
 
     def transport(self):
@@ -79,6 +83,9 @@ class FakeArchive:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(str(request.url))
+        if self.outage_requests > 0:
+            self.outage_requests -= 1
+            return httpx.Response(200, content=self.OUTAGE, headers={"content-type": "text/html; charset=utf-8"})
         if request.url.path == "/cdx/search/cdx":
             if self.fail_429:
                 self.fail_429 = False
@@ -97,12 +104,15 @@ class FakeArchive:
             # Reproduces the real-world bug: wildcard + paging returns only the root URL.
             rows = [[t, u, "200", m] for t, u, m, _ in CAPTURES if self._norm(u) == "glow.test/"]
         elif q.get("matchType") == "prefix":
-            if q.get("page", "0") not in ("0", "1"):
-                return httpx.Response(400)
+            if "page" in q:
+                return httpx.Response(400, text="paged mode is not simulated: use resumeKey")
             listing = [[LISTING_TS_OVERRIDE.get(u, t), u, "200", m] for t, u, m, _ in CAPTURES]
             listing.append(["20160101000000", "http://glow.test.evil.example/", "200", "text/html"])
+            # limit + showResumeKey: two chunks chained by a resume key, like the real CDX server.
             half = len(listing) // 2
-            rows = listing[:half] if q.get("page", "0") == "0" else listing[half:]
+            if q.get("resumeKey") == "k1":
+                return httpx.Response(200, text=json.dumps([header, *listing[half:]]))
+            return httpx.Response(200, text=json.dumps([header, *listing[:half], [], ["k1"]]))
         else:
             key = self._norm(url)
             matches = [c for c in self.all if self._norm(c[1]) == key]
