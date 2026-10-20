@@ -667,6 +667,9 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
       <Grid.Col span={{ base: 12, md: 6 }}>
         <ReleasesCard siteId={site.id} releases={site.overview.releases} />
       </Grid.Col>
+      <Grid.Col span={12}>
+        <DeleteSite site={site} />
+      </Grid.Col>
     </Grid>
   );
 }
@@ -1377,7 +1380,7 @@ export default function SiteDetailPage() {
           {s.kind !== "wayback" && <Tabs.Tab value="brand">Brand profile</Tabs.Tab>}
           {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
-          <Tabs.Tab value="jobs">Jobs & delete</Tabs.Tab>
+          <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="md">
           <Overview site={s} onOpen={setTab} />
@@ -1392,15 +1395,7 @@ export default function SiteDetailPage() {
           <PreviewTab site={s} />
         </Tabs.Panel>
         <Tabs.Panel value="jobs" pt="md">
-          <Stack>
-            <Card withBorder>
-              <Text fw={600} mb="xs">
-                Jobs
-              </Text>
-              {jobs.data ? <JobsTable jobs={jobs.data} /> : <Loading />}
-            </Card>
-            <DeleteSite site={s} />
-          </Stack>
+          {jobs.data ? <JobsTable jobs={jobs.data} /> : <Loading />}
         </Tabs.Panel>
       </Tabs>
     </Stack>
