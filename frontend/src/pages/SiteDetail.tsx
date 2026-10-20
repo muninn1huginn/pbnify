@@ -27,7 +27,7 @@ import {
 import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api, patch, post, put, type BrandProfile, type Job, type SiteDetail, type SiteOverview, type WaybackPlan } from "../api";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMeta } from "../components/common";
@@ -506,10 +506,65 @@ function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string)
   );
 }
 
+function DeleteSite({ site }: { site: SiteDetail }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const remove = useMutation({
+    mutationFn: () => api(`/sites/${site.id}/?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" }),
+    onSuccess: () => {
+      notifyOk(`${site.domain_name} deleted`);
+      qc.removeQueries({ queryKey: ["site", String(site.id)] });
+      qc.invalidateQueries({ queryKey: ["sites"] });
+      navigate("/sites");
+    },
+  });
+  return (
+    <Card withBorder style={{ borderColor: "var(--mantine-color-red-4)" }}>
+      <Text fw={600} c="red" mb={4}>
+        Delete site
+      </Text>
+      <Text size="sm" c="dimmed" mb="sm">
+        Removes the site from its server ({site.server_name ?? "not deployed"}), its releases, restored archive,
+        uptime history and settings. The domain, its DNS zone and registrar stay, so a new site can be created on it.
+      </Text>
+      <Button color="red" variant="light" onClick={() => setOpen(true)}>
+        Delete {site.domain_name}
+      </Button>
+      <Modal opened={open} onClose={() => setOpen(false)} title={`Delete ${site.domain_name}?`}>
+        <Stack>
+          <Text size="sm">
+            This cannot be undone. {site.server_name ? "The site stops being served right away." : ""}
+          </Text>
+          <TextInput
+            label={`Type ${site.domain_name} to confirm`}
+            value={typed}
+            onChange={(e) => setTyped(e.currentTarget.value)}
+            data-autofocus
+          />
+          <Group justify="end">
+            <Button variant="default" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              color="red"
+              onClick={() => remove.mutate()}
+              loading={remove.isPending}
+              disabled={typed.trim().toLowerCase() !== site.domain_name}
+            >
+              Delete
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </Card>
+  );
+}
+
 function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
   const meta = useMeta();
   const qc = useQueryClient();
-  const jobs = useSiteJobs(String(site.id));
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
     qc.invalidateQueries({ queryKey: ["site-jobs", String(site.id)] });
@@ -592,14 +647,6 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
               Roll back
             </Button>
           </Group>
-        </Card>
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <Card withBorder>
-          <Text fw={600} mb="xs">
-            Recent jobs
-          </Text>
-          {jobs.data ? <JobsTable jobs={jobs.data.slice(0, 10)} /> : <Loading />}
         </Card>
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
@@ -1330,7 +1377,7 @@ export default function SiteDetailPage() {
           {s.kind !== "wayback" && <Tabs.Tab value="brand">Brand profile</Tabs.Tab>}
           {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
-          <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
+          <Tabs.Tab value="jobs">Jobs & delete</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="md">
           <Overview site={s} onOpen={setTab} />
@@ -1345,7 +1392,15 @@ export default function SiteDetailPage() {
           <PreviewTab site={s} />
         </Tabs.Panel>
         <Tabs.Panel value="jobs" pt="md">
-          {jobs.data ? <JobsTable jobs={jobs.data} /> : <Loading />}
+          <Stack>
+            <Card withBorder>
+              <Text fw={600} mb="xs">
+                Jobs
+              </Text>
+              {jobs.data ? <JobsTable jobs={jobs.data} /> : <Loading />}
+            </Card>
+            <DeleteSite site={s} />
+          </Stack>
         </Tabs.Panel>
       </Tabs>
     </Stack>

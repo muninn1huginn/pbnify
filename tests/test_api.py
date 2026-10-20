@@ -226,3 +226,49 @@ def test_release_history_and_rollback_to_a_chosen_release(api, make_site, settin
     assert r.status_code == 200 and r.json()["release"] == rel[1]["name"]
     rel = api.get(f"/api/sites/{site.pk}/").json()["overview"]["releases"]
     assert rel[1]["current"] and rel[0]["previous"] and rel[1]["activated_at"]
+
+
+def test_delete_site_everywhere_but_keep_the_domain(api, make_site, settings):
+    from apps.core.models import AuditLog
+    from apps.deploy.deployers import get_deployer
+    from apps.monitoring.alerts import open_alert
+    from apps.monitoring.models import Alert
+    from apps.sites.models import Site
+
+    site = make_site("glow.test")
+    assert run_job(create_job("launch_site", site).pk).status == "succeeded"
+    site.refresh_from_db()
+    node = get_deployer(site.server).site_root("glow.test")
+    assert node.exists() and (settings.BUILD_ROOT / "glow.test").exists()
+    open_alert(f"site:{site.pk}:down", "Site glow.test is down", ["glow.test"])
+
+    assert api.delete(f"/api/sites/{site.pk}/").status_code == 400  # no confirmation
+    busy = create_job("redeploy_site", site)
+    assert api.delete(f"/api/sites/{site.pk}/?confirm=glow.test").status_code == 409
+    busy.status = "cancelled"
+    busy.save()
+
+    r = api.delete(f"/api/sites/{site.pk}/?confirm=GLOW.test")
+    assert r.status_code == 200 and r.json()["undeployed"] is True, r.json()
+    assert not Site.objects.filter(pk=site.pk).exists()
+    assert not node.exists() and not (settings.BUILD_ROOT / "glow.test").exists()
+    assert not Alert.objects.filter(resolved_at__isnull=True).exists()
+    assert AuditLog.objects.filter(details__action="site_deleted", details__domain="glow.test").exists()
+    domain = Domain.objects.get(name="glow.test")
+    assert domain.status == "configured" and domain.dns_zone_id  # the domain and its zone stay
+
+
+def test_delete_refused_when_the_server_cannot_be_cleaned(api, make_site, monkeypatch):
+    from apps.deploy import deployers
+    from apps.sites.models import Site
+
+    site = make_site("glow.test")
+    assert run_job(create_job("launch_site", site).pk).status == "succeeded"
+
+    def boom(self, domain):
+        raise OSError("ssh: connect to host 192.0.2.10 port 22: Connection refused")
+
+    monkeypatch.setattr(deployers.LocalDeployer, "remove", boom)
+    r = api.delete(f"/api/sites/{site.pk}/?confirm=glow.test")
+    assert r.status_code == 502 and "nothing was deleted" in r.json()["detail"]
+    assert Site.objects.filter(pk=site.pk).exists()

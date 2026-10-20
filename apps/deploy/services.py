@@ -1,4 +1,7 @@
+import shutil
+
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from apps.builder.static_builder import build_site, build_wayback
@@ -79,3 +82,59 @@ def rollback(site, release: str | None = None) -> str:
     site.save(update_fields=["previous_release", "current_release", "updated_at"])
     _mark_active(site, target)
     return target
+
+
+class SiteBusy(Exception):
+    pass
+
+
+class UndeployFailed(Exception):
+    pass
+
+
+def delete_site(site, user) -> dict:
+    """Remove a site everywhere: from its server first (so nothing keeps serving it), then the platform.
+
+    The domain, its DNS zone and its registrar stay: a new site can be created on the domain later.
+    If the server cannot be cleaned up, nothing is deleted.
+    """
+    from apps.core.models import AuditLog, Job
+    from apps.domains.models import Domain
+    from apps.monitoring.models import Alert
+
+    active = Job.objects.filter(
+        content_type__model="site", object_id=str(site.pk),
+        status__in=[Job.Status.PENDING, Job.Status.RUNNING, Job.Status.WAITING],
+    )  # fmt: skip
+    if active.exists():
+        raise SiteBusy(f"Job #{active.first().pk} is still running for this site; wait or cancel it first")
+    domain = site.domain
+    undeployed = False
+    if site.server_id is not None:
+        try:
+            get_deployer(site.server).remove(domain.name)
+        except Exception as exc:  # noqa: BLE001 - SSH/IO errors of any kind: stop before touching the platform
+            raise UndeployFailed(str(exc)) from exc
+        undeployed = True
+    plan = getattr(site, "wayback_plan", None)
+    local_dirs = [settings.BUILD_ROOT / domain.name]
+    if plan is not None:
+        local_dirs.append(settings.WAYBACK_ROOT / str(plan.pk))
+    summary = {
+        "domain": domain.name,
+        "site_kind": site.kind,
+        "server": str(site.server or ""),
+        "undeployed": undeployed,
+    }
+    with transaction.atomic():
+        Alert.objects.filter(key__startswith=f"site:{site.pk}:", resolved_at__isnull=True).update(
+            resolved_at=timezone.now()
+        )
+        AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="site_deleted", **summary)
+        site.delete()
+        if domain.status == Domain.Status.LIVE:
+            domain.status = Domain.Status.CONFIGURED
+            domain.save(update_fields=["status", "updated_at"])
+    for path in local_dirs:  # after the commit: a failed delete must not lose the files
+        shutil.rmtree(path, ignore_errors=True)
+    return summary

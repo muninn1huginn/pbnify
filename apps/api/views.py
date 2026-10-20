@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from apps.core.jobs import create_job, reset_step
 from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
-from apps.deploy.services import BuildFailed, rollback
+from apps.deploy.services import BuildFailed, SiteBusy, UndeployFailed, delete_site, rollback
 from apps.domains.models import Domain, Registrar
 from apps.infra.models import Server
 from apps.pipeline.launch import approve_purchase
@@ -173,7 +173,23 @@ class DomainViewSet(viewsets.ModelViewSet):
 
 # --- sites ------------------------------------------------------------------------
 class SiteViewSet(viewsets.ModelViewSet):
-    http_method_names = ["get", "post", "put", "patch"]
+    http_method_names = ["get", "post", "put", "patch", "delete"]
+
+    def destroy(self, request, *args, **kwargs):
+        """Delete the site (server, platform data, files). ?confirm=<domain> guards against misclicks."""
+        site = self.get_object()
+        if request.query_params.get("confirm", "").strip().lower() != site.domain.name:
+            return Response({"detail": "Type the domain name to confirm"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            summary = delete_site(site, request.user)
+        except SiteBusy as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except UndeployFailed as exc:  # server unreachable etc.: nothing was deleted, say why
+            return Response(
+                {"detail": f"Could not remove the site from its server, nothing was deleted: {exc}"[:500]},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(summary)
 
     def get_serializer_class(self):
         return s.SiteDetailSerializer if self.action != "list" else s.SiteListSerializer
