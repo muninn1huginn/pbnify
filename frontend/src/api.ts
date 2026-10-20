@@ -1,0 +1,253 @@
+export class ApiError extends Error {
+  status: number;
+  body: unknown;
+  constructor(status: number, body: unknown) {
+    super(ApiError.describe(body) || `HTTP ${status}`);
+    this.status = status;
+    this.body = body;
+  }
+
+  static describe(body: unknown): string {
+    if (!body || typeof body !== "object") return "";
+    const b = body as Record<string, unknown>;
+    if (typeof b.detail === "string") return b.detail;
+    return Object.entries(b)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+      .join("; ");
+  }
+}
+
+function csrfToken(): string {
+  return document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1] ?? "";
+}
+
+export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const method = init.method ?? "GET";
+  const res = await fetch(`/api${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: {
+      Accept: "application/json",
+      ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(method !== "GET" ? { "X-CSRFToken": csrfToken() } : {}),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as T;
+}
+
+export const post = <T>(path: string, body: unknown = {}) => api<T>(path, { method: "POST", body });
+export const patch = <T>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body });
+export const put = <T>(path: string, body: unknown) => api<T>(path, { method: "PUT", body });
+
+export function qs(params: Record<string, string | number | undefined | null>): string {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "");
+  return entries.length ? "?" + new URLSearchParams(entries.map(([k, v]) => [k, String(v)])).toString() : "";
+}
+
+// --- types -------------------------------------------------------------------------
+export interface Page<T> {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: T[];
+}
+
+export interface Choice {
+  value: string;
+  label: string;
+}
+
+export interface Meta {
+  domain_statuses: Choice[];
+  domain_sources: Choice[];
+  site_statuses: Choice[];
+  site_kinds: Choice[];
+  niches: Choice[];
+  job_statuses: Choice[];
+  rights_bases: Choice[];
+  review_statuses: Choice[];
+  registrars: { id: number; name: string; api_type: string; balance: string | null }[];
+  templates: { id: number; name: string; engine: string }[];
+}
+
+export interface Me {
+  authenticated: boolean;
+  username?: string;
+  is_superuser?: boolean;
+}
+
+export interface Domain {
+  id: number;
+  name: string;
+  source: string;
+  status: string;
+  registrar: number | null;
+  registrar_name: string | null;
+  expires_at: string | null;
+  auto_renew: boolean;
+  metric_dr: number | null;
+  metric_rd: number | null;
+  spam_score: number | null;
+  score: number | null;
+  purchase_price: string | null;
+  purchase_approved_at: string | null;
+  site_id: number | null;
+  created_at: string;
+}
+
+export interface BrandProfile {
+  id?: number;
+  brand_name: string;
+  tagline: string;
+  cosmetic_niche: string;
+  market: string;
+  locale: string;
+  target_audience: string;
+  positioning: string;
+  tone_of_voice: string;
+  primary_color: string;
+  secondary_color: string;
+  accent_color: string;
+  font_heading: string;
+  font_body: string;
+  content_constraints: string;
+  contacts: Record<string, string>;
+  verified_business_facts: Record<string, string>;
+  legal_disclosures: string;
+  approval_status?: string;
+  approved_at?: string | null;
+}
+
+export interface WaybackPlan {
+  id: number;
+  source_host: string;
+  target_timestamp: string;
+  cutoff_timestamp: string;
+  timestamp_set_manually: boolean;
+  selection_report: {
+    chosen?: string | null;
+    cutoff?: string;
+    baseline_lang?: string;
+    samples?: { timestamp: string; title?: string; lang?: string; text_len?: number; rejected: string[] }[];
+  };
+  cdx_stats: { captures?: number; unique_urls?: number; first?: string; last?: string; by_year?: Record<string, number> };
+  url_count: number;
+  rights_status: string;
+  rights_basis: string;
+  rights_evidence: string;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  quality_report: {
+    summary?: {
+      pages_total: number;
+      pages_restored: number;
+      assets_total: number;
+      assets_missing: number;
+      broken_links_pct: number;
+      score: number;
+      threshold: number;
+      review_reasons: string[];
+    };
+    postprocess?: Record<string, unknown>;
+  };
+  review_status: string;
+  rights_ok: boolean;
+  quality_ok: boolean;
+  files_summary: Record<string, number>;
+  output_dir: string;
+  updated_at: string;
+}
+
+export interface SiteRow {
+  id: number;
+  domain: number;
+  domain_name: string;
+  kind: string;
+  status: string;
+  locale: string;
+  server: number | null;
+  server_name: string | null;
+  brand_name: string | null;
+  current_release: string;
+  went_live_at: string | null;
+  created_at: string;
+}
+
+export interface SiteDetail extends SiteRow {
+  template: number | null;
+  template_name: string | null;
+  previous_release: string;
+  remote_path: string;
+  last_health: { ok?: boolean; problems?: string[]; checked_at?: string; status_code?: number | null };
+  brand: BrandProfile | null;
+  wayback_plan: WaybackPlan | null;
+  /** Short-lived signed URLs; previews are served sandboxed and need no session cookie. */
+  preview_urls: { wayback: string; build: string };
+}
+
+export interface JobStep {
+  order: number;
+  name: string;
+  status: string;
+  attempts: number;
+  output: Record<string, unknown>;
+  error: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface Job {
+  id: number;
+  job_type: string;
+  status: string;
+  object_repr: string;
+  object_id: string;
+  target_model: string;
+  error: string;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface JobDetail extends Job {
+  params: Record<string, unknown>;
+  log: string;
+  steps: JobStep[];
+}
+
+export interface Server {
+  id: number;
+  name: string;
+  provider_name: string;
+  ipv4: string | null;
+  region: string;
+  asn: string;
+  subnet24: string;
+  status: string;
+  capacity: number;
+  site_count: number;
+  monthly_cost: string;
+  paid_until: string | null;
+  created_at: string;
+}
+
+export interface Dashboard {
+  domains_by_status: Record<string, number>;
+  sites_by_status: Record<string, number>;
+  sites_by_kind: Record<string, number>;
+  jobs: { running: number; waiting: number; failed_24h: number };
+  servers: {
+    total: number;
+    capacity: number;
+    used: number;
+    empty: number;
+    monthly_cost: string;
+    by_provider: Record<string, number>;
+  };
+  spend_this_month: Record<string, string>;
+  domains_expiring_30d: number;
+  wayback_review: number;
+}

@@ -137,6 +137,8 @@ class DomainViewSet(viewsets.ModelViewSet):
             qs = qs.filter(status__in=p["status"].split(","))
         if p.get("source"):
             qs = qs.filter(source=p["source"])
+        if p.get("has_site") in ("true", "false"):
+            qs = qs.filter(site__isnull=p["has_site"] == "false")
         if p.get("q"):
             qs = qs.filter(name__icontains=p["q"].strip().lower())
         return qs

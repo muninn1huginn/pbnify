@@ -84,10 +84,12 @@ def test_generated_site_flow(api, fakes):
     api.put(f"/api/sites/{site['id']}/brand/", {**brand, "tagline": "new"}, format="json")
     assert api.get(f"/api/sites/{site['id']}/brand/").json()["approval_status"] == "proposed"
     # build preview: absolute links rewritten under the preview prefix, sandboxed
-    r = api.get(f"/preview/sites/{site['id']}/build/")
+    url = detail["preview_urls"]["build"]
+    r = APIClient().get(url)  # no session: the signed token is the credential
     html = r.content.decode()
     assert r.status_code == 200 and "sandbox" in r["Content-Security-Policy"]
-    assert f'href="/preview/sites/{site["id"]}/build/assets/style.css"' in html
+    assert f'href="{url}assets/style.css"' in html
+    assert APIClient().get(url + "assets/style.css").status_code == 200
     dash = api.get("/api/dashboard/").json()
     assert dash["sites_by_status"] == {"live": 1} and dash["servers"]["used"] == 1
 
@@ -110,18 +112,38 @@ def test_wayback_flow_and_preview_security(api, fakes, archive):
     plan = api.get(f"/api/sites/{site['id']}/wayback/").json()
     assert plan["review_status"] == "passed" and plan["files_summary"]["saved"] >= 5
 
-    r = api.get(f"/preview/sites/{site['id']}/wayback/")
+    url = api.get(f"/api/sites/{site['id']}/").json()["preview_urls"]["wayback"]
+    anon = APIClient()  # no session: the signed token is the credential
+    r = anon.get(url)
     assert r.status_code == 200 and b"Glow Notes" in b"".join(r.streaming_content)
-    assert (
-        r["Content-Security-Policy"].startswith("sandbox") and "allow-same-origin" not in r["Content-Security-Policy"]
-    )
-    assert api.get(f"/preview/sites/{site['id']}/wayback/about/").status_code == 200
-    assert api.get(f"/preview/sites/{site['id']}/wayback/../../../../etc/passwd").status_code == 404
-    assert api.get(f"/preview/sites/{site['id']}/wayback/%2e%2e/%2e%2e/cdx.json").status_code == 404
-    assert APIClient().get(f"/preview/sites/{site['id']}/wayback/").status_code == 403
+    csp = r["Content-Security-Policy"]
+    assert csp.startswith("sandbox") and "allow-same-origin" not in csp
+    assert anon.get(url + "about/").status_code == 200
+    assert anon.get(url + "css/site.css").status_code == 200
+    assert anon.get(url + "../../../../etc/passwd").status_code == 404
+    assert anon.get(url + "%2e%2e/%2e%2e/cdx.json").status_code == 404
+    assert anon.get(f"/preview/sites/{site['id']}/wayback/").status_code == 404  # unsigned path
+    token = url.split("/")[2]
+    assert anon.get(url.replace(token, token[:-2] + "xx")).status_code == 404  # forged signature
 
     revoked = api.post(f"/api/sites/{site['id']}/wayback/rights/", {"revoke": True}, format="json").json()
     assert not revoked["rights_ok"]
+
+
+def test_preview_token_expires(api, make_site, settings):
+    from django.core import signing
+
+    from apps.api import preview
+
+    token = signing.dumps({"s": 1, "k": "wayback"}, salt=preview.SALT, compress=True)
+    import time
+
+    real = time.time
+    try:
+        time.time = lambda: real() + preview.TOKEN_MAX_AGE + 5
+        assert APIClient().get(f"/preview/{token}/").status_code == 404
+    finally:
+        time.time = real
 
 
 def test_jobs_list_and_detail(api, make_site):

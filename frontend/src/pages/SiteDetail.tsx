@@ -1,0 +1,671 @@
+import {
+  Alert,
+  Anchor,
+  Badge,
+  Button,
+  Card,
+  ColorInput,
+  Grid,
+  Group,
+  List,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Stack,
+  Table,
+  Tabs,
+  Text,
+  Textarea,
+  TextInput,
+  Title,
+} from "@mantine/core";
+import { IconAlertTriangle, IconExternalLink, IconShieldCheck } from "@tabler/icons-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+
+import { api, patch, post, put, type BrandProfile, type Job, type SiteDetail, type WaybackPlan } from "../api";
+import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMeta } from "../components/common";
+import { notifyOk } from "../components/notify";
+
+const ACTIVE = ["pending", "running", "waiting"];
+
+function useSite(id: string) {
+  return useQuery({ queryKey: ["site", id], queryFn: () => api<SiteDetail>(`/sites/${id}/`) });
+}
+
+function useSiteJobs(id: string) {
+  return useQuery({
+    queryKey: ["site-jobs", id],
+    queryFn: () => api<Job[]>(`/sites/${id}/jobs/`),
+    refetchInterval: (q) => (q.state.data?.some((j) => ACTIVE.includes(j.status)) ? 3000 : false),
+  });
+}
+
+function JobsTable({ jobs }: { jobs: Job[] }) {
+  if (!jobs.length)
+    return (
+      <Text size="sm" c="dimmed">
+        No jobs yet
+      </Text>
+    );
+  return (
+    <Table verticalSpacing={4}>
+      <Table.Tbody>
+        {jobs.map((j) => (
+          <Table.Tr key={j.id}>
+            <Table.Td>
+              <Anchor component={Link} to={`/jobs/${j.id}`} size="sm">
+                #{j.id} {j.job_type}
+              </Anchor>
+            </Table.Td>
+            <Table.Td>
+              <StatusBadge value={j.status} />
+            </Table.Td>
+            <Table.Td>
+              <Text size="xs" c="dimmed">
+                {fmtDate(j.created_at)}
+              </Text>
+            </Table.Td>
+            <Table.Td>
+              <Text size="xs" c="red" lineClamp={1}>
+                {j.error}
+              </Text>
+            </Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
+}
+
+function Overview({ site }: { site: SiteDetail }) {
+  const meta = useMeta();
+  const qc = useQueryClient();
+  const jobs = useSiteJobs(String(site.id));
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
+    qc.invalidateQueries({ queryKey: ["site-jobs", String(site.id)] });
+  };
+  const run = useMutation({
+    mutationFn: (what: "launch" | "redeploy") => post<Job[]>(`/sites/${what}/`, { ids: [site.id] }),
+    onSuccess: (j) => (notifyOk(`Job #${j[0]?.id}: ${j[0]?.status}`), refresh()),
+  });
+  const rollback = useMutation({
+    mutationFn: () => post<{ release: string }>(`/sites/${site.id}/rollback/`),
+    onSuccess: (r) => (notifyOk(`Rolled back to ${r.release}`), refresh()),
+  });
+  const health = site.last_health;
+  return (
+    <Grid>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <Card withBorder>
+          <Table verticalSpacing={6}>
+            <Table.Tbody>
+              <Table.Tr>
+                <Table.Th w={150}>Status</Table.Th>
+                <Table.Td>
+                  <StatusBadge value={site.status} label={labelOf(meta.data?.site_statuses, site.status)} />
+                </Table.Td>
+              </Table.Tr>
+              <Table.Tr>
+                <Table.Th>Type</Table.Th>
+                <Table.Td>{labelOf(meta.data?.site_kinds, site.kind)}</Table.Td>
+              </Table.Tr>
+              <Table.Tr>
+                <Table.Th>Server</Table.Th>
+                <Table.Td>{site.server_name ?? "not placed yet"}</Table.Td>
+              </Table.Tr>
+              <Table.Tr>
+                <Table.Th>Release</Table.Th>
+                <Table.Td>
+                  {site.current_release || "—"}
+                  {site.previous_release && (
+                    <Text span size="xs" c="dimmed">
+                      {" "}
+                      (previous {site.previous_release})
+                    </Text>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+              <Table.Tr>
+                <Table.Th>Health</Table.Th>
+                <Table.Td>
+                  {health?.checked_at ? (
+                    <>
+                      <StatusBadge value={health.ok ? "passed" : "failed"} label={health.ok ? "OK" : "failing"} />{" "}
+                      <Text span size="xs" c="dimmed">
+                        {fmtDate(health.checked_at)}
+                      </Text>
+                      {health.problems?.map((p) => (
+                        <Text key={p} size="xs" c="red">
+                          {p}
+                        </Text>
+                      ))}
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </Table.Td>
+              </Table.Tr>
+              <Table.Tr>
+                <Table.Th>Live since</Table.Th>
+                <Table.Td>{fmtDate(site.went_live_at)}</Table.Td>
+              </Table.Tr>
+            </Table.Tbody>
+          </Table>
+          <Group mt="md">
+            <Button onClick={() => run.mutate("launch")} loading={run.isPending && run.variables === "launch"}>
+              Launch
+            </Button>
+            <Button variant="light" onClick={() => run.mutate("redeploy")} disabled={!site.server} loading={run.isPending && run.variables === "redeploy"}>
+              Rebuild & redeploy
+            </Button>
+            <Button variant="subtle" color="orange" onClick={() => rollback.mutate()} disabled={!site.previous_release} loading={rollback.isPending}>
+              Roll back
+            </Button>
+          </Group>
+        </Card>
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <Card withBorder>
+          <Text fw={600} mb="xs">
+            Recent jobs
+          </Text>
+          {jobs.data ? <JobsTable jobs={jobs.data.slice(0, 10)} /> : <Loading />}
+        </Card>
+      </Grid.Col>
+    </Grid>
+  );
+}
+
+const EMPTY_BRAND: BrandProfile = {
+  brand_name: "",
+  tagline: "",
+  cosmetic_niche: "skincare",
+  market: "",
+  locale: "en",
+  target_audience: "",
+  positioning: "",
+  tone_of_voice: "",
+  primary_color: "#7a4b5c",
+  secondary_color: "#f6efe9",
+  accent_color: "#c58b6b",
+  font_heading: "Playfair Display",
+  font_body: "Inter",
+  content_constraints: "",
+  contacts: {},
+  verified_business_facts: {},
+  legal_disclosures: "",
+};
+
+function kvToText(o: Record<string, string>) {
+  return Object.entries(o)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n");
+}
+
+function textToKv(t: string): Record<string, string> {
+  return Object.fromEntries(
+    t
+      .split("\n")
+      .map((l) => l.split(/:(.*)/s).map((x) => x.trim()))
+      .filter(([k, v]) => k && v)
+      .map(([k, v]) => [k, v]),
+  );
+}
+
+function BrandTab({ site }: { site: SiteDetail }) {
+  const meta = useMeta();
+  const qc = useQueryClient();
+  const [form, setForm] = useState<BrandProfile>(site.brand ?? { ...EMPTY_BRAND, locale: site.locale });
+  const [contacts, setContacts] = useState(kvToText(site.brand?.contacts ?? {}));
+  const [facts, setFacts] = useState(kvToText(site.brand?.verified_business_facts ?? {}));
+  const set = (k: keyof BrandProfile) => (v: string) => setForm({ ...form, [k]: v });
+  const ev = (k: keyof BrandProfile) => (e: { currentTarget: { value: string } }) => set(k)(e.currentTarget.value);
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
+  const save = useMutation({
+    mutationFn: () => put<BrandProfile>(`/sites/${site.id}/brand/`, { ...form, contacts: textToKv(contacts), verified_business_facts: textToKv(facts) }),
+    onSuccess: (b) => (setForm(b), notifyOk("Brand profile saved"), invalidate()),
+  });
+  const approve = useMutation({
+    mutationFn: () => post<BrandProfile>(`/sites/${site.id}/approve_brand/`),
+    onSuccess: (b) => (setForm(b), notifyOk("Brand profile approved"), invalidate()),
+  });
+  return (
+    <Stack>
+      <Group>
+        {form.approval_status && <StatusBadge value={form.approval_status} />}
+        {form.approved_at && (
+          <Text size="xs" c="dimmed">
+            approved {fmtDate(form.approved_at)}
+          </Text>
+        )}
+      </Group>
+      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
+        <TextInput label="Brand name" required value={form.brand_name} onChange={ev("brand_name")} />
+        <Select label="Cosmetic niche" data={meta.data?.niches ?? []} value={form.cosmetic_niche} onChange={(v) => set("cosmetic_niche")(v ?? "")} />
+        <TextInput label="Market (ISO)" required value={form.market} onChange={ev("market")} placeholder="UA, PL, DE…" />
+        <TextInput label="Locale" required value={form.locale} onChange={ev("locale")} />
+      </SimpleGrid>
+      <TextInput label="Tagline" value={form.tagline} onChange={ev("tagline")} />
+      <SimpleGrid cols={{ base: 1, md: 2 }}>
+        <Textarea label="Target audience" autosize minRows={2} value={form.target_audience} onChange={ev("target_audience")} />
+        <Textarea label="Positioning" autosize minRows={2} value={form.positioning} onChange={ev("positioning")} />
+      </SimpleGrid>
+      <TextInput label="Tone of voice" value={form.tone_of_voice} onChange={ev("tone_of_voice")} />
+      <SimpleGrid cols={{ base: 1, sm: 3, md: 5 }}>
+        <ColorInput label="Primary" value={form.primary_color} onChange={set("primary_color")} />
+        <ColorInput label="Secondary" value={form.secondary_color} onChange={set("secondary_color")} />
+        <ColorInput label="Accent" value={form.accent_color} onChange={set("accent_color")} />
+        <TextInput label="Heading font" value={form.font_heading} onChange={ev("font_heading")} />
+        <TextInput label="Body font" value={form.font_body} onChange={ev("font_body")} />
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, md: 2 }}>
+        <Textarea
+          label="Contacts"
+          description="Real contacts only, one per line as “Label: value”. Empty = no contacts page."
+          autosize
+          minRows={3}
+          value={contacts}
+          onChange={(e) => setContacts(e.currentTarget.value)}
+        />
+        <Textarea
+          label="Verified business facts"
+          description="“Fact: source” per line. Only these facts are ever published."
+          autosize
+          minRows={3}
+          value={facts}
+          onChange={(e) => setFacts(e.currentTarget.value)}
+        />
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, md: 2 }}>
+        <Textarea label="Content constraints" autosize minRows={2} value={form.content_constraints} onChange={ev("content_constraints")} />
+        <Textarea label="Legal disclosures" autosize minRows={2} value={form.legal_disclosures} onChange={ev("legal_disclosures")} />
+      </SimpleGrid>
+      <Group>
+        <Button onClick={() => save.mutate()} loading={save.isPending}>
+          Save
+        </Button>
+        <Button variant="light" color="teal" onClick={() => approve.mutate()} disabled={!form.id || form.approval_status === "approved"} loading={approve.isPending}>
+          Approve
+        </Button>
+        <Text size="xs" c="dimmed">
+          Editing an approved profile returns it to “proposed”; launch requires approval.
+        </Text>
+      </Group>
+    </Stack>
+  );
+}
+
+function SnapshotCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
+  const qc = useQueryClient();
+  const [mode, setMode] = useState(plan.timestamp_set_manually ? "manual" : "auto");
+  const [ts, setTs] = useState(plan.timestamp_set_manually ? plan.target_timestamp : "");
+  const [host, setHost] = useState(plan.source_host);
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
+    qc.invalidateQueries({ queryKey: ["site-jobs", String(site.id)] });
+  };
+  const save = useMutation({
+    mutationFn: () =>
+      patch<WaybackPlan>(`/sites/${site.id}/wayback/`, {
+        source_host: host,
+        timestamp_set_manually: mode === "manual",
+        ...(mode === "manual" ? { target_timestamp: ts.replace(/\D/g, "") } : {}),
+      }),
+    onSuccess: () => (notifyOk("Snapshot settings saved"), invalidate()),
+  });
+  const analyze = useMutation({
+    mutationFn: () => post<Job>(`/sites/${site.id}/wayback/analyze/`),
+    onSuccess: (j) => (notifyOk(`Analysis job #${j.id}: ${j.status}`), invalidate()),
+  });
+  const samples = plan.selection_report.samples ?? [];
+  return (
+    <Card withBorder>
+      <Text fw={600}>1. Snapshot</Text>
+      <Text size="xs" c="dimmed" mb="sm">
+        Metadata only — allowed before rights are verified.
+      </Text>
+      <Stack gap="sm">
+        <TextInput label="Host in the archive" value={host} onChange={(e) => setHost(e.currentTarget.value)} />
+        <SegmentedControl
+          value={mode}
+          onChange={setMode}
+          data={[
+            { value: "auto", label: "Detect automatically" },
+            { value: "manual", label: "Set date manually" },
+          ]}
+        />
+        {mode === "manual" && (
+          <TextInput
+            label="Snapshot date"
+            description="YYYYMMDD or YYYYMMDDhhmmss. Each file is taken at its newest version up to the end of this date."
+            placeholder="20160301"
+            value={ts}
+            onChange={(e) => setTs(e.currentTarget.value)}
+          />
+        )}
+        <Group>
+          <Button variant="light" onClick={() => save.mutate()} loading={save.isPending}>
+            Save
+          </Button>
+          <Button variant="outline" onClick={() => analyze.mutate()} loading={analyze.isPending}>
+            Analyze archive
+          </Button>
+        </Group>
+        <SimpleGrid cols={3}>
+          <div>
+            <Text size="xs" c="dimmed">
+              Chosen snapshot
+            </Text>
+            <Text fw={600}>{fmtTs(plan.target_timestamp)}</Text>
+          </div>
+          <div>
+            <Text size="xs" c="dimmed">
+              Drop / change detected
+            </Text>
+            <Text fw={600}>{plan.cutoff_timestamp ? fmtTs(plan.cutoff_timestamp) : "none"}</Text>
+          </div>
+          <div>
+            <Text size="xs" c="dimmed">
+              Captures / unique URLs
+            </Text>
+            <Text fw={600}>
+              {plan.cdx_stats.captures ?? "—"} / {plan.cdx_stats.unique_urls ?? "—"}
+            </Text>
+          </div>
+        </SimpleGrid>
+        {samples.length > 0 && (
+          <Table verticalSpacing={2} fz="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Homepage sample</Table.Th>
+                <Table.Th>Title</Table.Th>
+                <Table.Th>Lang</Table.Th>
+                <Table.Th>Verdict</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {samples.map((s) => (
+                <Table.Tr key={s.timestamp}>
+                  <Table.Td>
+                    <Anchor href={`https://web.archive.org/web/${s.timestamp}/${plan.source_host}`} target="_blank" size="xs">
+                      {fmtTs(s.timestamp)}
+                    </Anchor>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" lineClamp={1}>
+                      {s.title}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>{s.lang}</Table.Td>
+                  <Table.Td>{s.rejected.length ? <Text size="xs" c="red">{s.rejected.join("; ")}</Text> : <Badge color="teal" size="xs">ok</Badge>}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+      </Stack>
+    </Card>
+  );
+}
+
+function RightsCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
+  const meta = useMeta();
+  const qc = useQueryClient();
+  const [basis, setBasis] = useState<string | null>(plan.rights_basis || null);
+  const [evidence, setEvidence] = useState(plan.rights_evidence);
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
+  const verify = useMutation({
+    mutationFn: (revoke: boolean) => post<WaybackPlan>(`/sites/${site.id}/wayback/rights/`, revoke ? { revoke: true } : { basis, evidence }),
+    onSuccess: (_, revoke) => (notifyOk(revoke ? "Rights revoked" : "Rights verified"), invalidate()),
+  });
+  return (
+    <Card withBorder>
+      <Group justify="space-between">
+        <Text fw={600}>2. Rights to the content</Text>
+        <StatusBadge value={plan.rights_status} />
+      </Group>
+      <Text size="xs" c="dimmed" mb="sm">
+        Download and publishing are blocked until rights are verified. Being able to download is not permission to publish.
+      </Text>
+      {plan.rights_ok ? (
+        <Stack gap={4}>
+          <Group gap="xs">
+            <IconShieldCheck size={18} color="var(--mantine-color-teal-6)" />
+            <Text size="sm">
+              {labelOf(meta.data?.rights_bases, plan.rights_basis)} — verified by <b>{plan.approved_by_name}</b> {fmtDate(plan.approved_at)}
+            </Text>
+          </Group>
+          <Text size="xs" c="dimmed">
+            Evidence: {plan.rights_evidence}
+          </Text>
+          <Button size="xs" variant="subtle" color="red" w="fit-content" onClick={() => verify.mutate(true)} loading={verify.isPending}>
+            Revoke
+          </Button>
+        </Stack>
+      ) : (
+        <Stack gap="sm">
+          <Select label="Basis" data={meta.data?.rights_bases ?? []} value={basis} onChange={setBasis} />
+          <Textarea
+            label="Evidence"
+            description="Contract, written permission, licence link… Stored with your name in the audit log."
+            autosize
+            minRows={2}
+            value={evidence}
+            onChange={(e) => setEvidence(e.currentTarget.value)}
+          />
+          <Button onClick={() => verify.mutate(false)} disabled={!basis || evidence.trim().length < 5} loading={verify.isPending} w="fit-content">
+            Verify rights
+          </Button>
+        </Stack>
+      )}
+    </Card>
+  );
+}
+
+function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
+  const qc = useQueryClient();
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
+    qc.invalidateQueries({ queryKey: ["site-jobs", String(site.id)] });
+  };
+  const restore = useMutation({
+    mutationFn: () => post<Job>(`/sites/${site.id}/wayback/restore/`),
+    onSuccess: (j) => (notifyOk(`Restore job #${j.id}: ${j.status}`), invalidate()),
+  });
+  const approve = useMutation({
+    mutationFn: () => post<WaybackPlan>(`/sites/${site.id}/wayback/approve_quality/`),
+    onSuccess: () => (notifyOk("Quality approved — retry the quality step or launch the site"), invalidate()),
+  });
+  const q = plan.quality_report.summary;
+  const files = plan.files_summary;
+  return (
+    <Card withBorder>
+      <Group justify="space-between">
+        <Text fw={600}>3. Restore & quality</Text>
+        <StatusBadge value={plan.review_status} />
+      </Group>
+      <Text size="xs" c="dimmed" mb="sm">
+        Downloads the snapshot, strips archive leftovers, trackers, forms and dead scripts, fixes links, scores the result.
+      </Text>
+      <Group mb="sm">
+        <Button onClick={() => restore.mutate()} disabled={!plan.rights_ok} loading={restore.isPending}>
+          Restore
+        </Button>
+        {Object.keys(files).length > 0 && (
+          <Text size="sm" c="dimmed">
+            files: {Object.entries(files).map(([k, v]) => `${v} ${k}`).join(", ")}
+          </Text>
+        )}
+      </Group>
+      {q && (
+        <Stack gap="xs">
+          <SimpleGrid cols={{ base: 2, sm: 4 }}>
+            <div>
+              <Text size="xs" c="dimmed">
+                Pages
+              </Text>
+              <Text fw={600}>
+                {q.pages_restored}/{q.pages_total}
+              </Text>
+            </div>
+            <div>
+              <Text size="xs" c="dimmed">
+                Assets missing
+              </Text>
+              <Text fw={600}>
+                {q.assets_missing}/{q.assets_total}
+              </Text>
+            </div>
+            <div>
+              <Text size="xs" c="dimmed">
+                Broken links
+              </Text>
+              <Text fw={600}>{q.broken_links_pct}%</Text>
+            </div>
+            <div>
+              <Text size="xs" c="dimmed">
+                Score
+              </Text>
+              <Text fw={600} c={q.score >= q.threshold ? "teal" : "red"}>
+                {q.score} / {q.threshold}
+              </Text>
+            </div>
+          </SimpleGrid>
+          {q.review_reasons.length > 0 && (
+            <Alert color="orange" icon={<IconAlertTriangle size={18} />} title="Needs manual review">
+              <List size="sm">
+                {q.review_reasons.map((r) => (
+                  <List.Item key={r}>{r}</List.Item>
+                ))}
+              </List>
+              <Button size="xs" mt="sm" variant="light" onClick={() => approve.mutate()} loading={approve.isPending} disabled={plan.review_status === "approved"}>
+                Approve after reviewing the preview
+              </Button>
+            </Alert>
+          )}
+        </Stack>
+      )}
+    </Card>
+  );
+}
+
+function WaybackTab({ site }: { site: SiteDetail }) {
+  const plan = site.wayback_plan;
+  if (!plan) return <Loading />;
+  return (
+    <Grid>
+      <Grid.Col span={{ base: 12, lg: 6 }}>
+        <SnapshotCard site={site} plan={plan} />
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, lg: 6 }}>
+        <Stack>
+          <RightsCard site={site} plan={plan} />
+          <RestoreCard site={site} plan={plan} />
+        </Stack>
+      </Grid.Col>
+    </Grid>
+  );
+}
+
+function PreviewTab({ site }: { site: SiteDetail }) {
+  const hasRestore = Boolean(site.wayback_plan?.output_dir);
+  const [source, setSource] = useState(hasRestore ? "wayback" : "build");
+  const [nonce, setNonce] = useState(0);
+  const src = source === "wayback" ? site.preview_urls.wayback : site.preview_urls.build;
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <SegmentedControl
+          value={source}
+          onChange={setSource}
+          data={[
+            { value: "wayback", label: "Restored archive", disabled: !hasRestore },
+            { value: "build", label: "Latest build" },
+          ]}
+        />
+        <Group>
+          <Button variant="subtle" size="xs" onClick={() => setNonce(nonce + 1)}>
+            Reload
+          </Button>
+          <Button component="a" href={src} target="_blank" variant="subtle" size="xs" rightSection={<IconExternalLink size={14} />}>
+            Open in new tab
+          </Button>
+        </Group>
+      </Group>
+      <Text size="xs" c="dimmed">
+        Sandboxed: scripts from the page run in an isolated origin and cannot access your session.
+      </Text>
+      <iframe
+        key={`${source}-${nonce}`}
+        title="Site preview"
+        src={src}
+        sandbox="allow-scripts allow-popups"
+        style={{ width: "100%", height: "75vh", border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "white" }}
+      />
+    </Stack>
+  );
+}
+
+export default function SiteDetailPage() {
+  const { id = "" } = useParams();
+  const site = useSite(id);
+  const jobs = useSiteJobs(id);
+  const qc = useQueryClient();
+  const busy = jobs.data?.some((j) => ACTIVE.includes(j.status));
+  const [tab, setTab] = useState<string | null>(null);
+
+  // Refresh the site while one of its jobs is running.
+  useEffect(() => {
+    if (!busy) qc.invalidateQueries({ queryKey: ["site", id] });
+  }, [busy, id, qc]);
+
+  if (site.isLoading || !site.data) return <Loading />;
+  const s = site.data;
+  const defaultTab = s.kind === "wayback" ? "wayback" : "brand";
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <div>
+          <Group gap="xs">
+            <Title order={2}>{s.domain_name}</Title>
+            <StatusBadge value={s.status} />
+            {busy && <Badge variant="dot">job running</Badge>}
+          </Group>
+          <Text c="dimmed" size="sm">
+            {s.brand?.brand_name ?? (s.kind === "wayback" ? "Archive migration" : "No brand profile yet")}
+          </Text>
+        </div>
+        <Anchor href={`https://${s.domain_name}`} target="_blank" size="sm">
+          https://{s.domain_name}
+        </Anchor>
+      </Group>
+      <Tabs value={tab ?? defaultTab} onChange={setTab} keepMounted={false}>
+        <Tabs.List>
+          <Tabs.Tab value="overview">Overview</Tabs.Tab>
+          {s.kind !== "wayback" && <Tabs.Tab value="brand">Brand profile</Tabs.Tab>}
+          {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
+          <Tabs.Tab value="preview">Preview</Tabs.Tab>
+          <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="overview" pt="md">
+          <Overview site={s} />
+        </Tabs.Panel>
+        <Tabs.Panel value="brand" pt="md">
+          <BrandTab site={s} />
+        </Tabs.Panel>
+        <Tabs.Panel value="wayback" pt="md">
+          <WaybackTab site={s} />
+        </Tabs.Panel>
+        <Tabs.Panel value="preview" pt="md">
+          <PreviewTab site={s} />
+        </Tabs.Panel>
+        <Tabs.Panel value="jobs" pt="md">
+          {jobs.data ? <JobsTable jobs={jobs.data} /> : <Loading />}
+        </Tabs.Panel>
+      </Tabs>
+    </Stack>
+  );
+}

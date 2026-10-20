@@ -24,9 +24,7 @@ def spa(request, *args, **kwargs):
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/", include("apps.api.urls")),
-    path("preview/sites/<int:site_id>/wayback/", preview.wayback_preview),
-    path("preview/sites/<int:site_id>/wayback/<path:path>", preview.wayback_preview),
-    path("preview/sites/<int:site_id>/build/", preview.build_preview),
-    path("preview/sites/<int:site_id>/build/<path:path>", preview.build_preview),
+    path("preview/<str:token>/", preview.preview),
+    path("preview/<str:token>/<path:path>", preview.preview),
     re_path(r"^(?!api/|admin/|preview/|static/).*$", spa),
 ]

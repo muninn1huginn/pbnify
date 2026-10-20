@@ -1,9 +1,13 @@
-"""Authenticated previews of restored archives and built releases.
+"""Previews of restored archives and built releases.
 
 Archived pages may carry arbitrary third-party JS, and previews are served from the platform's own
-origin. Every response therefore carries `Content-Security-Policy: sandbox allow-scripts allow-popups`
-(no allow-same-origin): the browser treats the page as an opaque origin, so its scripts cannot read
-the operator's cookies or call the platform API.
+origin. Every response therefore carries `Content-Security-Policy: sandbox ...` without
+allow-same-origin: the browser treats the page as an opaque origin, so its scripts cannot read the
+operator's cookies or call the platform API.
+
+Because a sandboxed document is cross-site for cookie purposes, its CSS/images would not get the
+session cookie. Access is therefore granted by a short-lived signed token in the URL path, issued by
+the authenticated API (preview_urls on the site detail), instead of by the session.
 """
 
 import mimetypes
@@ -11,7 +15,8 @@ import re
 from pathlib import Path
 
 from django.conf import settings
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden
+from django.core import signing
+from django.http import FileResponse, Http404, HttpResponse
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from apps.sites.models import Site
@@ -35,9 +40,16 @@ def _resolve(root: Path, path: str) -> Path:
     return target
 
 
+SALT = "pbonica.preview"
+TOKEN_MAX_AGE = 12 * 3600
+
+
+def preview_url(site_id: int, source: str) -> str:
+    token = signing.dumps({"s": site_id, "k": source}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
 def _serve(request, root: Path, path: str, rewrite_prefix: str | None = None):
-    if not request.user.is_authenticated or not request.user.is_staff:
-        return HttpResponseForbidden("Login required")
     target = _resolve(root, path)
     ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
     if rewrite_prefix and ctype in ("text/html", "text/css"):
@@ -53,23 +65,34 @@ def _serve(request, root: Path, path: str, rewrite_prefix: str | None = None):
     return response
 
 
-@xframe_options_sameorigin
-def wayback_preview(request, site_id: int, path: str = ""):
+def _wayback_root(site_id: int) -> Path:
     site = Site.objects.filter(pk=site_id).select_related("wayback_plan").first()
     plan = getattr(site, "wayback_plan", None) if site else None
     if not plan or not plan.output_dir:
         raise Http404
-    return _serve(request, Path(plan.output_dir), path)
+    return Path(plan.output_dir)
 
 
-@xframe_options_sameorigin
-def build_preview(request, site_id: int, path: str = ""):
+def _build_root(site_id: int) -> Path:
     """Latest built release of the site (generated or restored), as it would be deployed."""
     site = Site.objects.filter(pk=site_id).select_related("domain").first()
     if site is None:
         raise Http404
     builds = settings.BUILD_ROOT / site.domain.name
     release = site.current_release or (max(p.name for p in builds.iterdir()) if builds.is_dir() else "")
-    if not release:
+    if not release or not (builds / release).is_dir():
         raise Http404
-    return _serve(request, builds / release, path, rewrite_prefix=f"/preview/sites/{site_id}/build/")
+    return builds / release
+
+
+@xframe_options_sameorigin
+def preview(request, token: str, path: str = ""):
+    try:
+        data = signing.loads(token, salt=SALT, max_age=TOKEN_MAX_AGE)
+    except signing.BadSignature as exc:  # includes SignatureExpired
+        raise Http404 from exc
+    if data["k"] == "wayback":
+        return _serve(request, _wayback_root(data["s"]), path)
+    if data["k"] == "build":
+        return _serve(request, _build_root(data["s"]), path, rewrite_prefix=f"/preview/{token}/")
+    raise Http404

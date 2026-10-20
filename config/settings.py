@@ -208,7 +208,8 @@ REST_FRAMEWORK = {
 }
 # Built SPA (npm run build in frontend/); Django serves index.html, whitenoise serves assets.
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
-STATICFILES_DIRS = [FRONTEND_DIST] if FRONTEND_DIST.exists() else []
+STATICFILES_DIRS = [FRONTEND_DIST]
+SILENCED_SYSTEM_CHECKS = ["staticfiles.W004"]  # dist/ is absent until the first `npm run build`
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG

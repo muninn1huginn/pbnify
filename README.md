@@ -14,6 +14,18 @@ uv run python manage.py createsuperuser && uv run python manage.py runserver   #
 ```
 Результат fake-деплою з'явиться у `var/local_nodes/<server>/sites/<domain>/current`.
 
+## Frontend (React SPA)
+The operator UI is a React + TypeScript app in `frontend/` talking to the REST API under `/api/`.
+Django admin stays available at `/admin/` for low-level edits.
+
+```bash
+cd frontend && npm ci
+npm run dev        # http://localhost:5173, proxies /api, /preview, /admin to Django on :8000
+npm run build      # production build into frontend/dist, served by Django at /
+```
+Previews of restored/built sites are served sandboxed (CSP `sandbox`, opaque origin) via short-lived
+signed URLs, so scripts from archived pages cannot reach the operator session or the API.
+
 ## Відновлення з Wayback (етап 2)
 1. Створіть Site з типом «Міграція архіву» і запустіть «Аналіз метаданих» у Wayback-плані (вибір знімка без викачки).
 2. Підтвердіть права в плані: статус «Підтверджено», підстава й докази. Без цього викачка й публікація заблоковані.
