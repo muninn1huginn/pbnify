@@ -1,5 +1,5 @@
 [project]
-name = "beautynet"
+name = "pbonica"
 version = "0.1.0"
 description = "Internal platform for managing a portfolio of branded cosmetics sites"
 requires-python = ">=3.12"

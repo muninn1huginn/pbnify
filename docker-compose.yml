@@ -13,12 +13,12 @@ services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_DB: beautynet
-      POSTGRES_USER: beautynet
-      POSTGRES_PASSWORD: beautynet
+      POSTGRES_DB: pbonica
+      POSTGRES_USER: pbonica
+      POSTGRES_PASSWORD: pbonica
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U beautynet"]
+      test: ["CMD-SHELL", "pg_isready -U pbonica"]
       interval: 5s
   redis:
     image: redis:7
@@ -47,9 +47,9 @@ services:
     command: celery -A config beat -s /data/celerybeat-schedule
   backup:
     image: postgres:16
-    environment: { PGPASSWORD: beautynet }
+    environment: { PGPASSWORD: pbonica }
     volumes: [backups:/backups]
-    entrypoint: sh -c 'while true; do pg_dump -h db -U beautynet -Fc beautynet > /backups/beautynet-$$(date +%F).dump; find /backups -name "*.dump" -mtime +14 -delete; sleep 86400; done'
+    entrypoint: sh -c 'while true; do pg_dump -h db -U pbonica -Fc pbonica > /backups/pbonica-$$(date +%F).dump; find /backups -name "*.dump" -mtime +14 -delete; sleep 86400; done'
     depends_on: [db]
 
 secrets:

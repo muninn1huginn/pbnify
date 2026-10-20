@@ -65,7 +65,7 @@ class FakeHosting(HostingAdapter):
 
 
 class HetznerHosting(HostingAdapter):
-    """Hetzner Cloud API. credentials: {"api_token": "...", "ssh_key_name": "beautynet-deploy"}"""
+    """Hetzner Cloud API. credentials: {"api_token": "...", "ssh_key_name": "pbonica-deploy"}"""
 
     BASE = "https://api.hetzner.cloud/v1"
 
@@ -103,7 +103,7 @@ class HetznerHosting(HostingAdapter):
             "image": image,
             "location": region,
             "ssh_keys": [self.credentials["ssh_key_name"]],
-            "labels": {"managed-by": "beautynet"},
+            "labels": {"managed-by": "pbonica"},
         }
         return self._info(self._req("POST", "/servers", json=body)["server"])
 

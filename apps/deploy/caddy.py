@@ -1,5 +1,5 @@
 def caddy_site_config(domain: str, root: str) -> str:
-    return f"""# managed by beautynet — do not edit by hand
+    return f"""# managed by pbonica — do not edit by hand
 {domain} {{
 \troot * {root}/current
 \tencode zstd gzip

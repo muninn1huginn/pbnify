@@ -1,6 +1,6 @@
-# beautynet
+# pbonica
 
-Внутрішня платформа керування мережею брендованих косметичних сайтів (Django + Celery + PostgreSQL + Redis + Ansible + Caddy).
+Pbonica — бюті-мережа: внутрішня платформа керування мережею брендованих косметичних сайтів (Django + Celery + PostgreSQL + Redis + Ansible + Caddy).
 Стан робіт описано в [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ## Локальна розробка (fake-режим, без платних викликів)
@@ -23,7 +23,7 @@ uv run ruff check . && uv run ruff format --check .
 ## Продакшн
 ```bash
 cp .env.example .env              # заповнити секрети, FIELD_ENCRYPTION_KEY, ADMIN_IP_ALLOWLIST
-mkdir -p secrets && cp ~/.ssh/beautynet_deploy secrets/deploy_key
+mkdir -p secrets && cp ~/.ssh/pbonica_deploy secrets/deploy_key
 docker compose up -d --build
 docker compose exec web python manage.py createsuperuser
 ```

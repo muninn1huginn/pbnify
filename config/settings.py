@@ -1,4 +1,4 @@
-"""Django settings for the beautynet platform.
+"""Django settings for the pbonica platform.
 
 All environment-specific values come from environment variables; see .env.example.
 """
@@ -109,7 +109,7 @@ ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
 PAID_OPERATIONS_ENABLED = env_bool("PAID_OPERATIONS_ENABLED", False)
 
 # --- Paths -------------------------------------------------------------------
-DATA_DIR = Path(os.environ.get("BEAUTYNET_DATA_DIR", BASE_DIR / "var"))
+DATA_DIR = Path(os.environ.get("PBONICA_DATA_DIR", BASE_DIR / "var"))
 BUILD_ROOT = DATA_DIR / "builds"
 # Deploy target for the "local" deployer (fake mode): sites are written here instead of remote nodes.
 LOCAL_DEPLOY_ROOT = DATA_DIR / "local_nodes"
