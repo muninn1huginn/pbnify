@@ -59,12 +59,13 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
             "discovered_subdomains",
             "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis", "rights_evidence",
             "approved_by_name", "approved_at", "quality_report", "review_status", "rights_ok", "quality_ok",
-            "files_summary", "output_dir", "updated_at",
+            "files_summary", "output_dir", "progress", "updated_at",
         ]  # fmt: skip
         read_only_fields = [
             "cutoff_timestamp", "subdomain_prefixes", "discovered_subdomains",
             "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis",
-            "rights_evidence", "approved_at", "quality_report", "review_status", "output_dir", "updated_at",
+            "rights_evidence", "approved_at", "quality_report", "review_status", "output_dir", "progress",
+            "updated_at",
         ]  # fmt: skip
 
     def get_files_summary(self, plan):

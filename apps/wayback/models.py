@@ -66,6 +66,9 @@ class WaybackSnapshotPlan(TimeStamped):
     approved_at = models.DateTimeField(null=True, blank=True)
 
     quality_report = models.JSONField(default=dict, blank=True)
+    progress = models.JSONField(
+        default=dict, blank=True, help_text="Live progress of the running restore: phase, counts, rate, ETA"
+    )
     review_status = models.CharField(max_length=16, choices=Review.choices, default=Review.PENDING)
     output_dir = models.CharField(max_length=500, blank=True, help_text="Post-processing output, ready to build")
 
@@ -84,6 +87,11 @@ class WaybackSnapshotPlan(TimeStamped):
     @property
     def quality_ok(self) -> bool:
         return self.review_status in (self.Review.PASSED, self.Review.APPROVED)
+
+    def set_progress(self, **fields) -> None:
+        """Record live progress for the UI (single writer: the job thread)."""
+        self.progress = {**(self.progress or {}), **fields, "updated_at": timezone.now().isoformat()}
+        WaybackSnapshotPlan.objects.filter(pk=self.pk).update(progress=self.progress)
 
     def verify_rights(self, user, basis: str, evidence: str) -> None:
         from apps.core.models import AuditLog

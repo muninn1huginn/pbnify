@@ -7,6 +7,16 @@ from . import services
 from .cdx import ArchiveUnavailable
 from .models import WaybackSnapshotPlan
 
+PHASES = {
+    "cdx_index": "Reading the archive listing",
+    "select_snapshot": "Choosing the snapshot",
+    "rights_gate": "Checking rights",
+    "plan_files": "Planning files",
+    "download": "Downloading",
+    "postprocess": "Cleaning up pages",
+    "quality": "Checking quality",
+}
+
 
 def _plan(ctx) -> WaybackSnapshotPlan:
     return services.ensure_plan(Site.objects.select_related("domain").get(pk=ctx.job.object_id))
@@ -24,7 +34,13 @@ def _archive(fn):
 
 @_archive
 def cdx_index(ctx):
-    return services.index_captures(_plan(ctx), refresh=ctx.job.params.get("refresh_cdx", False), on_page=ctx.heartbeat)
+    plan = _plan(ctx)
+
+    def on_page(chunk, rows):
+        ctx.heartbeat()
+        plan.set_progress(captures=rows)
+
+    return services.index_captures(plan, refresh=ctx.job.params.get("refresh_cdx", False), on_page=on_page)
 
 
 @_archive
@@ -68,20 +84,35 @@ def quality(ctx):
     return result
 
 
+def _phase(name, fn):
+    def step(ctx):
+        plan = _plan(ctx)
+        # A new phase starts from a clean slate; the download keeps its counters when resuming.
+        if name != "download":
+            plan.progress = {}
+        plan.set_progress(phase=name, label=PHASES[name], job=ctx.job.pk)
+        result = fn(ctx)
+        if name == "quality":
+            plan.set_progress(phase="done", label="Finished")
+        return result
+
+    return step
+
+
+def _steps(*names):
+    funcs = {
+        "cdx_index": cdx_index, "select_snapshot": select_snapshot, "rights_gate": rights_gate,
+        "plan_files": plan_files, "download": download, "postprocess": postprocess, "quality": quality,
+    }  # fmt: skip
+    return [(n, _phase(n, funcs[n])) for n in names]
+
+
 @register_pipeline("wayback_restore")
 def wayback_steps():
-    return [
-        ("cdx_index", cdx_index),
-        ("select_snapshot", select_snapshot),
-        ("rights_gate", rights_gate),
-        ("plan_files", plan_files),
-        ("download", download),
-        ("postprocess", postprocess),
-        ("quality", quality),
-    ]
+    return _steps("cdx_index", "select_snapshot", "rights_gate", "plan_files", "download", "postprocess", "quality")
 
 
 @register_pipeline("wayback_analyze")
 def wayback_analyze_steps():
     """Metadata only: allowed without rights verification."""
-    return [("cdx_index", cdx_index), ("select_snapshot", select_snapshot)]
+    return _steps("cdx_index", "select_snapshot")

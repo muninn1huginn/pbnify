@@ -38,12 +38,30 @@ class FileInline(admin.TabularInline):
 @admin.register(WaybackSnapshotPlan)
 class PlanAdmin(admin.ModelAdmin):
     form = PlanForm
-    list_display = ("site", "target_timestamp", "url_count", "rights_status", "review_status", "score")
+    list_display = ("site", "target_timestamp", "url_count", "rights_status", "review_status", "score", "progress_text")
     list_filter = ("rights_status", "review_status")
     search_fields = ("site__domain__name", "source_host")
-    readonly_fields = ("approved_by", "approved_at", "selection_report", "cdx_stats", "quality_report", "url_count",
-                       "output_dir")  # fmt: skip
+    readonly_fields = (
+        "approved_by", "approved_at", "progress", "selection_report", "cdx_stats", "quality_report", "url_count",
+        "output_dir",
+    )  # fmt: skip
     actions = ["analyze", "restore", "approve_quality"]
+
+    @admin.display(description="Progress")
+    def progress_text(self, obj):
+        p = obj.progress or {}
+        if not p:
+            return "—"
+        text = p.get("label") or p.get("phase", "")
+        if p.get("phase") == "download" and p.get("files_total"):
+            text += f": {p.get('files_done', 0)}/{p['files_total']}"
+            if p.get("rate_per_min"):
+                text += f", {p['rate_per_min']:.0f}/min"
+            if p.get("eta_min") is not None:
+                text += f", ~{p['eta_min']:.0f} min left"
+        elif p.get("captures"):
+            text += f": {p['captures']} captures"
+        return text
 
     @admin.display(description="Score")
     def score(self, obj):

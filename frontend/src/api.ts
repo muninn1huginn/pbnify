@@ -166,6 +166,18 @@ export interface WaybackPlan {
   quality_ok: boolean;
   files_summary: Record<string, number>;
   output_dir: string;
+  progress: {
+    phase?: string;
+    label?: string;
+    job?: number;
+    captures?: number;
+    files_total?: number;
+    files_done?: number;
+    by_status?: Record<string, number>;
+    rate_per_min?: number;
+    eta_min?: number | null;
+    updated_at?: string;
+  };
   updated_at: string;
 }
 

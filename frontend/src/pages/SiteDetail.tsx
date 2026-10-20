@@ -11,6 +11,7 @@ import {
   Group,
   List,
   Modal,
+  Progress,
   SegmentedControl,
   Select,
   SimpleGrid,
@@ -33,8 +34,12 @@ import { notifyOk } from "../components/notify";
 
 const ACTIVE = ["pending", "running", "waiting"];
 
-function useSite(id: string) {
-  return useQuery({ queryKey: ["site", id], queryFn: () => api<SiteDetail>(`/sites/${id}/`) });
+function useSite(id: string, live = false) {
+  return useQuery({
+    queryKey: ["site", id],
+    queryFn: () => api<SiteDetail>(`/sites/${id}/`),
+    refetchInterval: live ? 3000 : false,
+  });
 }
 
 function useSiteJobs(id: string) {
@@ -690,10 +695,72 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   );
 }
 
-function WaybackTab({ site }: { site: SiteDetail }) {
+const PHASE_ORDER = ["cdx_index", "select_snapshot", "rights_gate", "plan_files", "download", "postprocess", "quality"];
+
+function ProgressPanel({ plan, running }: { plan: WaybackPlan; running: boolean }) {
+  const p = plan.progress ?? {};
+  if (!p.phase || (p.phase === "done" && !running)) return null;
+  const step = PHASE_ORDER.indexOf(p.phase) + 1;
+  const isDownload = p.phase === "download" && p.files_total;
+  const pct = isDownload ? (100 * (p.files_done ?? 0)) / Math.max(1, p.files_total ?? 1) : (100 * step) / PHASE_ORDER.length;
+  const stale = p.updated_at ? Date.now() - new Date(p.updated_at).getTime() > 3 * 60_000 : false;
+  return (
+    <Card withBorder>
+      <Group justify="space-between" mb={6}>
+        <Group gap="xs">
+          <Text fw={600}>{p.label ?? p.phase}</Text>
+          {step > 0 && (
+            <Text size="xs" c="dimmed">
+              step {step} of {PHASE_ORDER.length}
+            </Text>
+          )}
+          {p.job && (
+            <Anchor component={Link} to={`/jobs/${p.job}`} size="xs">
+              job #{p.job}
+            </Anchor>
+          )}
+        </Group>
+        {running ? (
+          <Badge variant="dot" color={stale ? "orange" : "teal"}>
+            {stale ? "no update for 3+ min" : "running"}
+          </Badge>
+        ) : (
+          <Badge variant="light" color="gray">
+            not running — open the job to retry
+          </Badge>
+        )}
+      </Group>
+      <Progress value={pct} animated={running && !stale} size="lg" />
+      <Group justify="space-between" mt={6}>
+        <Text size="sm">
+          {isDownload
+            ? `${p.files_done} / ${p.files_total} files`
+            : p.phase === "cdx_index" && p.captures
+              ? `${p.captures.toLocaleString()} captures listed`
+              : ""}
+        </Text>
+        <Text size="sm" c="dimmed">
+          {isDownload && p.rate_per_min ? `${Math.round(p.rate_per_min)} files/min` : ""}
+          {isDownload && p.eta_min != null ? ` · ~${Math.max(1, Math.round(p.eta_min))} min left` : ""}
+        </Text>
+      </Group>
+      {isDownload && p.by_status && (
+        <Group gap={6} mt={6}>
+          {Object.entries(p.by_status).map(([k, v]) => (
+            <StatusBadge key={k} value={k} label={`${v} ${k}`} />
+          ))}
+        </Group>
+      )}
+    </Card>
+  );
+}
+
+function WaybackTab({ site, running }: { site: SiteDetail; running: boolean }) {
   const plan = site.wayback_plan;
   if (!plan) return <Loading />;
   return (
+    <Stack>
+    <ProgressPanel plan={plan} running={running} />
     <Grid>
       <Grid.Col span={{ base: 12, lg: 6 }}>
         <Stack>
@@ -708,6 +775,7 @@ function WaybackTab({ site }: { site: SiteDetail }) {
         </Stack>
       </Grid.Col>
     </Grid>
+    </Stack>
   );
 }
 
@@ -752,10 +820,10 @@ function PreviewTab({ site }: { site: SiteDetail }) {
 
 export default function SiteDetailPage() {
   const { id = "" } = useParams();
-  const site = useSite(id);
   const jobs = useSiteJobs(id);
+  const busy = Boolean(jobs.data?.some((j) => ACTIVE.includes(j.status)));
+  const site = useSite(id, busy);
   const qc = useQueryClient();
-  const busy = jobs.data?.some((j) => ACTIVE.includes(j.status));
   const [tab, setTab] = useState<string | null>(null);
 
   // Refresh the site while one of its jobs is running.
@@ -798,7 +866,7 @@ export default function SiteDetailPage() {
           <BrandTab site={s} />
         </Tabs.Panel>
         <Tabs.Panel value="wayback" pt="md">
-          <WaybackTab site={s} />
+          <WaybackTab site={s} running={busy} />
         </Tabs.Panel>
         <Tabs.Panel value="preview" pt="md">
           <PreviewTab site={s} />

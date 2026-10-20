@@ -307,3 +307,22 @@ def test_one_slow_file_does_not_stall_the_batch(settings, tmp_path, wb_site, adm
     slow = WaybackFile.objects.get(file_id="js/menu.js")
     assert slow.status == "failed" and "no complete response" in slow.error
     assert WaybackFile.objects.filter(status="saved").count() >= 5
+
+
+def test_progress_is_reported_for_the_ui(archive, wb_site, admin_user):
+    from apps.wayback.downloader import Progress, report_progress
+
+    plan = verify(wb_site, admin_user)
+    job, result = run("wayback_restore", wb_site)
+    plan.refresh_from_db()
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    assert plan.progress["phase"] == "done" and plan.progress["job"] == job.pk
+
+    WaybackFile.objects.filter(plan=plan, file_id="js/menu.js").update(status="pending")
+    p = Progress(total=4, done=2)
+    report_progress(plan, p)
+    plan.refresh_from_db()
+    pr = plan.progress
+    assert pr["phase"] == "download" and pr["files_total"] == plan.files.count()
+    assert pr["files_done"] == pr["files_total"] - 1 and pr["by_status"]["pending"] == 1
+    assert pr["rate_per_min"] > 0 and pr["eta_min"] is not None

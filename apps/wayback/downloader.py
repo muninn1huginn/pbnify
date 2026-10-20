@@ -196,7 +196,31 @@ class Progress:
         rate = self.done / elapsed * 60
         left = max(0, self.total - self.done)
         eta = f"{left / rate:.0f} min" if rate else "?"
-        return f"{self.done}/{self.total} files {dict(self.by_status)}, {rate:.0f}/min, ETA {eta}"
+        return f"{self.done}/{self.total} files {self.statuses()}, {rate:.0f}/min, ETA {eta}"
+
+    def statuses(self) -> dict[str, int]:
+        return {str(k): v for k, v in self.by_status.items()}
+
+    def rate_per_min(self) -> float:
+        return self.done / max(1e-6, time.monotonic() - self.started) * 60
+
+
+def report_progress(plan, progress: "Progress") -> None:
+    """Overall numbers from the DB (they survive restarts) plus this run's rate for the ETA."""
+    from django.db.models import Count
+
+    counts = {str(k): v for k, v in plan.files.values_list("status").annotate(n=Count("id"))}
+    total = sum(counts.values())
+    left = counts.get(WaybackFile.Status.PENDING, 0)
+    rate = progress.rate_per_min()
+    plan.set_progress(
+        phase="download",
+        files_total=total,
+        files_done=total - left,
+        by_status=counts,
+        rate_per_min=round(rate, 1),
+        eta_min=round(left / rate, 1) if rate > 0 else None,
+    )
 
 
 def _pending_tasks(plan) -> list[FileTask]:
@@ -247,6 +271,7 @@ def _download_pass(plan, scope: Scope, root: Path, tasks: list[FileTask], discov
             WaybackFile.objects.bulk_update(rows.values(), ["status", "size", "error", "attempts"])
             buffer = []
         last_flush = time.monotonic()
+        report_progress(plan, progress)
         if on_progress:
             on_progress(progress.done)
         if time.monotonic() - progress.last_log > 30:
