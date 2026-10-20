@@ -128,6 +128,12 @@ export interface WaybackPlan {
   target_timestamp: string;
   cutoff_timestamp: string;
   timestamp_set_manually: boolean;
+  from_timestamp: string;
+  include_patterns: string;
+  exclude_patterns: string;
+  subdomains: string[];
+  subdomain_prefixes: Record<string, string>;
+  discovered_subdomains: Record<string, number>;
   selection_report: {
     chosen?: string | null;
     cutoff?: string;

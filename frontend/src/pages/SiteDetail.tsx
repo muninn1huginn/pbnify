@@ -4,10 +4,13 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
+  Code,
   ColorInput,
   Grid,
   Group,
   List,
+  Modal,
   SegmentedControl,
   Select,
   SimpleGrid,
@@ -411,6 +414,106 @@ function SnapshotCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   );
 }
 
+function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
+  const qc = useQueryClient();
+  const [from, setFrom] = useState(plan.from_timestamp);
+  const [include, setInclude] = useState(plan.include_patterns);
+  const [exclude, setExclude] = useState(plan.exclude_patterns);
+  const [subs, setSubs] = useState<string[]>(plan.subdomains);
+  const candidates = [...new Set([...plan.subdomains, ...Object.keys(plan.discovered_subdomains)])].sort();
+  const save = useMutation({
+    mutationFn: () =>
+      patch<WaybackPlan>(`/sites/${site.id}/wayback/`, {
+        from_timestamp: from.replace(/\D/g, ""),
+        include_patterns: include,
+        exclude_patterns: exclude,
+        subdomains: subs,
+      }),
+    onSuccess: () => {
+      notifyOk("Scope saved — run Restore to apply");
+      qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
+    },
+  });
+  return (
+    <Card withBorder>
+      <Text fw={600}>Scope</Text>
+      <Text size="xs" c="dimmed" mb="sm">
+        What to restore. Changes apply on the next Restore; already downloaded files are reused.
+      </Text>
+      <Stack gap="sm">
+        <TextInput
+          label="Ignore captures before"
+          description="YYYY, YYYYMMDD or YYYYMMDDhhmmss (optional)"
+          placeholder="2012"
+          value={from}
+          onChange={(e) => setFrom(e.currentTarget.value)}
+          maw={260}
+        />
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <Textarea
+            label="Only URLs matching"
+            description="One per line, any line may match. Empty = everything."
+            placeholder={"/articles/\n/\\.html$/i"}
+            autosize
+            minRows={3}
+            value={include}
+            onChange={(e) => setInclude(e.currentTarget.value)}
+          />
+          <Textarea
+            label="Skip URLs matching"
+            description="One per line. Typical: tag/, /feed, ?replytocom, /wp-json"
+            placeholder={"tag/\nfeed\n/\\?replytocom=/"}
+            autosize
+            minRows={3}
+            value={exclude}
+            onChange={(e) => setExclude(e.currentTarget.value)}
+          />
+        </SimpleGrid>
+        <Text size="xs" c="dimmed">
+          Plain text matches anywhere in the URL, case-insensitive. Text wrapped in slashes is a regular expression
+          (add <Code>i</Code> after the closing slash to ignore case): <Code>/tag/</Code> is the regex “tag”, not the
+          folder — for the folder write <Code>tag/</Code>. The homepage is always kept.
+        </Text>
+        <div>
+          <Text size="sm" fw={500}>
+            Subdomains
+          </Text>
+          {candidates.length === 0 ? (
+            <Text size="xs" c="dimmed">
+              None found yet. After a restore, subdomains linked from the pages show up here.
+            </Text>
+          ) : (
+            <Stack gap={4} mt={4}>
+              {candidates.map((h) => (
+                <Group key={h} gap="xs">
+                  <Checkbox
+                    label={h}
+                    checked={subs.includes(h)}
+                    onChange={(e) => setSubs(e.currentTarget.checked ? [...subs, h] : subs.filter((x) => x !== h))}
+                  />
+                  {plan.discovered_subdomains[h] !== undefined && (
+                    <Text size="xs" c="dimmed">
+                      linked {plan.discovered_subdomains[h]}×
+                    </Text>
+                  )}
+                  {plan.subdomain_prefixes[h] && (
+                    <Text size="xs" c="dimmed">
+                      → /{plan.subdomain_prefixes[h]}
+                    </Text>
+                  )}
+                </Group>
+              ))}
+            </Stack>
+          )}
+        </div>
+        <Button variant="light" onClick={() => save.mutate()} loading={save.isPending} w="fit-content">
+          Save scope
+        </Button>
+      </Stack>
+    </Card>
+  );
+}
+
 function RightsCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   const meta = useMeta();
   const qc = useQueryClient();
@@ -475,6 +578,15 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
     mutationFn: () => post<Job>(`/sites/${site.id}/wayback/restore/`),
     onSuccess: (j) => (notifyOk(`Restore job #${j.id}: ${j.status}`), invalidate()),
   });
+  const [confirmReset, setConfirmReset] = useState(false);
+  const reset = useMutation({
+    mutationFn: () => post<WaybackPlan>(`/sites/${site.id}/wayback/reset/`),
+    onSuccess: () => {
+      setConfirmReset(false);
+      notifyOk("Restore reset — listings, downloads and reports were removed");
+      invalidate();
+    },
+  });
   const approve = useMutation({
     mutationFn: () => post<WaybackPlan>(`/sites/${site.id}/wayback/approve_quality/`),
     onSuccess: () => (notifyOk("Quality approved — retry the quality step or launch the site"), invalidate()),
@@ -499,7 +611,25 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
             files: {Object.entries(files).map(([k, v]) => `${v} ${k}`).join(", ")}
           </Text>
         )}
+        <Button variant="subtle" color="red" size="xs" ml="auto" onClick={() => setConfirmReset(true)}>
+          Start over
+        </Button>
       </Group>
+      <Modal opened={confirmReset} onClose={() => setConfirmReset(false)} title="Start over?">
+        <Text size="sm">
+          Removes the cached archive listing, all downloaded files, the processed site and the reports for this
+          domain. Your snapshot date, scope and rights verification are kept. The next Restore fetches everything from
+          archive.org again.
+        </Text>
+        <Group justify="end" mt="md">
+          <Button variant="default" onClick={() => setConfirmReset(false)}>
+            Cancel
+          </Button>
+          <Button color="red" onClick={() => reset.mutate()} loading={reset.isPending}>
+            Start over
+          </Button>
+        </Group>
+      </Modal>
       {q && (
         <Stack gap="xs">
           <SimpleGrid cols={{ base: 2, sm: 4 }}>
@@ -558,7 +688,10 @@ function WaybackTab({ site }: { site: SiteDetail }) {
   return (
     <Grid>
       <Grid.Col span={{ base: 12, lg: 6 }}>
-        <SnapshotCard site={site} plan={plan} />
+        <Stack>
+          <SnapshotCard site={site} plan={plan} />
+          <ScopeCard key={plan.updated_at} site={site} plan={plan} />
+        </Stack>
       </Grid.Col>
       <Grid.Col span={{ base: 12, lg: 6 }}>
         <Stack>
