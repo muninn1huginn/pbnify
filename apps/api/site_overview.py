@@ -127,6 +127,25 @@ def _uptime(site: Site) -> dict:
     return {"last": site.last_health or None, "windows": windows, "ssl_days_left": ssl, "open_alerts": alerts}
 
 
+RELEASES_SHOWN = 15
+
+
+def _releases(site: Site) -> list[dict]:
+    return [
+        {
+            "name": r.name,
+            "created_at": r.created_at,
+            "activated_at": r.activated_at,
+            "files": r.files,
+            "size_bytes": r.size_bytes,
+            "on_server": not r.pruned,
+            "current": r.name == site.current_release,
+            "previous": r.name == site.previous_release,
+        }  # fmt: skip
+        for r in site.releases.all()[:RELEASES_SHOWN]
+    ]
+
+
 def site_overview(site: Site) -> dict:
     domain = site.domain
     dns = _dns(domain)
@@ -135,5 +154,6 @@ def site_overview(site: Site) -> dict:
         "dns": dns,
         "server": _server(site),
         "uptime": _uptime(site),
+        "releases": _releases(site),
         "launch_path": _launch_path(site, domain, dns),
     }

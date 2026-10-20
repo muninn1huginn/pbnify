@@ -275,6 +275,16 @@ export interface SiteOverview {
     ssl_days_left: number | null;
     open_alerts: { severity: string; message: string; opened_at: string }[];
   };
+  releases: {
+    name: string;
+    created_at: string;
+    activated_at: string | null;
+    files: number;
+    size_bytes: number;
+    on_server: boolean;
+    current: boolean;
+    previous: boolean;
+  }[];
   launch_path: { key: string; label: string; state: "done" | "pending" | "failed"; error?: string; job?: number }[];
 }
 

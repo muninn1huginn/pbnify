@@ -209,3 +209,20 @@ def test_uptime_card_and_check_now(api, make_site):
     assert up["windows"]["7d"]["checks"] == 3 and up["windows"]["7d"]["uptime_pct"] == 66.67
     assert up["ssl_days_left"] == 60
     assert [a["message"] for a in up["open_alerts"]] == ["Site glow.test is down"]
+
+
+def test_release_history_and_rollback_to_a_chosen_release(api, make_site, settings):
+    settings.DEPLOY_KEEP_RELEASES = 2
+    site = make_site("glow.test")
+    assert run_job(create_job("launch_site", site).pk).status == "succeeded"
+    for _ in range(2):
+        assert run_job(create_job("redeploy_site", site).pk).status == "succeeded"
+    rel = api.get(f"/api/sites/{site.pk}/").json()["overview"]["releases"]
+    assert len(rel) == 3 and rel[0]["current"] and rel[1]["previous"] and rel[0]["files"] > 0
+    assert [r["on_server"] for r in rel] == [True, True, False]  # the node keeps the newest 2
+    r = api.post(f"/api/sites/{site.pk}/rollback/", {"release": rel[2]["name"]}, format="json")
+    assert r.status_code == 400 and "no longer on the server" in r.json()["detail"]
+    r = api.post(f"/api/sites/{site.pk}/rollback/", {"release": rel[1]["name"]}, format="json")
+    assert r.status_code == 200 and r.json()["release"] == rel[1]["name"]
+    rel = api.get(f"/api/sites/{site.pk}/").json()["overview"]["releases"]
+    assert rel[1]["current"] and rel[0]["previous"] and rel[1]["activated_at"]

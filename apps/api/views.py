@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from apps.core.jobs import create_job, reset_step
 from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
-from apps.deploy.services import rollback
+from apps.deploy.services import BuildFailed, rollback
 from apps.domains.models import Domain, Registrar
 from apps.infra.models import Server
 from apps.pipeline.launch import approve_purchase
@@ -207,8 +207,13 @@ class SiteViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def rollback(self, request, pk=None):
+        """Back to the previous release, or to a specific one ({"release": "..."}) still on the server."""
         site = self.get_object()
-        return Response({"release": rollback(site)})
+        try:
+            release = rollback(site, request.data.get("release") or None)
+        except BuildFailed as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"release": release})
 
     @action(detail=True, methods=["post"], url_path="dns_check")
     def dns_check(self, request, pk=None):

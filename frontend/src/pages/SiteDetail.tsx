@@ -405,6 +405,76 @@ function HttpsCard({ siteId, placed, up }: { siteId: number; placed: boolean; up
   );
 }
 
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 ** 2).toFixed(1)} MB`;
+}
+
+function ReleasesCard({ siteId, releases }: { siteId: number; releases: SiteOverview["releases"] }) {
+  const qc = useQueryClient();
+  const rollback = useMutation({
+    mutationFn: (release: string) => post<{ release: string }>(`/sites/${siteId}/rollback/`, { release }),
+    onSuccess: (r) => {
+      notifyOk(`Now serving ${r.release}`);
+      qc.invalidateQueries({ queryKey: ["site", String(siteId)] });
+    },
+  });
+  return (
+    <Card withBorder>
+      <Text fw={600} mb="xs">
+        Releases
+      </Text>
+      {releases.length ? (
+        <Table verticalSpacing={4} fz="xs">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Release</Table.Th>
+              <Table.Th>Built</Table.Th>
+              <Table.Th>Files</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {releases.map((r) => (
+              <Table.Tr key={r.name}>
+                <Table.Td>
+                  <Code>{r.name.slice(0, 14)}</Code>{" "}
+                  {r.current && <Badge size="xs" color="teal" variant="light">current</Badge>}
+                  {r.previous && <Badge size="xs" variant="light">previous</Badge>}
+                </Table.Td>
+                <Table.Td>{fmtDate(r.created_at)}</Table.Td>
+                <Table.Td>{r.files ? `${r.files} · ${fmtBytes(r.size_bytes)}` : "—"}</Table.Td>
+                <Table.Td>
+                  {r.current ? null : r.on_server ? (
+                    <Button
+                      size="compact-xs"
+                      variant="subtle"
+                      color="orange"
+                      onClick={() => rollback.mutate(r.name)}
+                      loading={rollback.isPending && rollback.variables === r.name}
+                    >
+                      Switch to
+                    </Button>
+                  ) : (
+                    <Text span size="xs" c="dimmed">
+                      removed from server
+                    </Text>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      ) : (
+        <Text size="sm" c="dimmed">
+          No releases yet: Launch builds and uploads the first one.
+        </Text>
+      )}
+    </Card>
+  );
+}
+
 function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
   const plan = site.wayback_plan;
   const q = plan?.quality_report.summary;
@@ -546,6 +616,9 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
         <ContentCard site={site} onOpen={onOpen} />
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <ReleasesCard siteId={site.id} releases={site.overview.releases} />
       </Grid.Col>
     </Grid>
   );
