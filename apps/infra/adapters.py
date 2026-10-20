@@ -246,7 +246,22 @@ class DigitalOceanHosting(_BearerApi):
         self._req("DELETE", f"/droplets/{provider_server_id}")
 
 
-ADAPTERS = {"fake": FakeHosting, "vultr": VultrHosting, "digitalocean": DigitalOceanHosting}
+class ManualHosting(HostingAdapter):
+    """Servers you already run (a Proxmox LXC, a VPS bought elsewhere): added by hand, prepared over SSH.
+
+    There is nothing to order or delete at a provider, so placement never creates servers here.
+    """
+
+    def verify(self):
+        return {"account": "own servers", "servers": self.provider.servers.exclude(status="deleted").count()}
+
+
+ADAPTERS = {
+    "fake": FakeHosting,
+    "vultr": VultrHosting,
+    "digitalocean": DigitalOceanHosting,
+    "manual": ManualHosting,
+}
 
 
 def get_hosting_adapter(provider) -> HostingAdapter:

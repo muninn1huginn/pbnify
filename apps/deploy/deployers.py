@@ -61,9 +61,9 @@ class LocalDeployer:
 
 class SshDeployer:
     def __init__(self, server):
-        if not server.ipv4:
-            raise DeployError(f"Server {server} has no IPv4")
-        self.host = f"{settings.DEPLOY_SSH_USER}@{server.ipv4}"
+        if not server.ssh_address:
+            raise DeployError(f"Server {server} has no IPv4 or SSH address")
+        self.host = f"{settings.DEPLOY_SSH_USER}@{server.ssh_address}"
         self.root = settings.DEPLOY_REMOTE_ROOT
         self.ssh_opts = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20"]
         if settings.DEPLOY_SSH_KEY_PATH:

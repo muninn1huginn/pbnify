@@ -123,14 +123,18 @@ def assign_server(ctx):
 PREPARE_MAX_ATTEMPTS = 40  # ~20 minutes at 30 s: VPS boot + first SSH can take a while
 
 
-def prepare_server(ctx):
-    site = _site(ctx)
+def _prepare(ctx, server):
     try:
-        output = infra.prepare_server(site.server)
+        return infra.prepare_server(server)
     except infra.ServerNotReady as exc:
         if ctx.step.attempts < PREPARE_MAX_ATTEMPTS:
             raise StepRetry(str(exc), countdown=30) from exc
         raise RuntimeError(f"server did not become ready: {exc}") from exc
+
+
+def prepare_server(ctx):
+    site = _site(ctx)
+    output = _prepare(ctx, site.server)
     return {"server": site.server.name, "ipv4": site.server.ipv4, "ansible": output[-500:]}
 
 
@@ -217,6 +221,20 @@ def launch_site_steps():
         ("activate", activate),
         ("health_check", health),
     ]
+
+
+def prepare_standalone_server(ctx):
+    from apps.infra.models import Server
+
+    server = Server.objects.get(pk=ctx.job.object_id)
+    output = _prepare(ctx, server)
+    return {"server": server.name, "ssh": server.ssh_address, "ansible": output[-1500:]}
+
+
+@register_pipeline("prepare_server")
+def prepare_server_steps():
+    """Set up a server before any site lands on it (e.g. one added by hand)."""
+    return [("prepare_server", prepare_standalone_server)]
 
 
 @register_pipeline("redeploy_site")

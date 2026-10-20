@@ -154,12 +154,23 @@ class JobDetailSerializer(JobListSerializer):
 
 class ServerSerializer(serializers.ModelSerializer):
     provider_name = serializers.CharField(source="provider.name", read_only=True)
-    site_count = serializers.IntegerField(read_only=True)
+    provider_type = serializers.CharField(source="provider.api_type", read_only=True)
+    site_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = Server
-        fields = ["id", "name", "provider_name", "ipv4", "region", "asn", "subnet24", "status", "capacity",
-                  "site_count", "monthly_cost", "paid_until", "created_at"]  # fmt: skip
+        fields = ["id", "name", "provider", "provider_name", "provider_type", "ipv4", "ipv6", "ssh_host", "region",
+                  "asn", "subnet24", "status", "capacity", "site_count", "monthly_cost", "paid_until",
+                  "provisioned_at", "created_at"]  # fmt: skip
+        read_only_fields = ["asn", "subnet24", "status", "provisioned_at", "created_at"]
+
+    def validate(self, data):
+        provider = data.get("provider") or getattr(self.instance, "provider", None)
+        if provider is not None and provider.api_type != "manual":
+            raise serializers.ValidationError({"provider": "Only 'Own server' providers take servers added by hand"})
+        if not data.get("ipv4", getattr(self.instance, "ipv4", None)):
+            raise serializers.ValidationError({"ipv4": "The public IPv4 is required: DNS points the sites at it"})
+        return data
 
 
 class TemplateSerializer(serializers.ModelSerializer):

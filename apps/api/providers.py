@@ -49,6 +49,7 @@ CREDENTIAL_FIELDS = {
     "digitalocean": [
         {"name": "api_token", "label": "Personal access token (read + write)", "secret": True, "required": True},
     ],
+    "manual": [],
     "fake": [],
 }  # fmt: skip
 
@@ -189,7 +190,7 @@ def provider_check(request, kind: str, pk: int):
     try:
         adapter = obj.adapter()
         result.update(ok=True, **adapter.verify())
-        if kind == "hosting":
+        if kind == "hosting" and obj.api_type != "manual":  # own servers have no plans
             region = (obj.regions or [""])[0]
             plan = adapter.cheapest_plan(region)
             result["cheapest_plan"] = {"region": region, "plan": plan.plan_id, "monthly_cost": str(plan.monthly_cost),

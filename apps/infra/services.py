@@ -42,6 +42,7 @@ def provider_for_new_server() -> HostingProvider:
 
     provider = (
         HostingProvider.objects.filter(is_active=True, auto_provision=True)
+        .exclude(api_type=HostingProvider.ApiType.MANUAL)
         .annotate(n=Count("servers", filter=~Q(servers__status=Server.Status.DELETED)))
         .order_by("monthly_cost", "n")
         .first()
@@ -113,7 +114,7 @@ def prepare_server(server: Server) -> str:
     """Wait until the new VPS is up (IP assigned, running, SSH open), then apply the site_node role."""
     if server.status == Server.Status.ACTIVE:
         return "already provisioned"
-    if not server.provider.is_fake:
+    if server.provider.has_api:
         info = server.provider.adapter().get_server(server.provider_server_id)
         if info is None:
             raise RuntimeError(f"{server.name}: the provider no longer knows this server")
@@ -122,8 +123,11 @@ def prepare_server(server: Server) -> str:
             server.save()  # IPs are often assigned a little after creation
         if info.status != "running" or not server.ipv4:
             raise ServerNotReady(f"{server.name}: provider status {info.status!r}, ip {server.ipv4 or 'pending'}")
-        if not _ssh_open(server.ipv4):
-            raise ServerNotReady(f"{server.name}: SSH on {server.ipv4}:22 not open yet")
+    if not server.provider.is_fake:
+        if not server.ssh_address:
+            raise RuntimeError(f"{server.name}: no IPv4 or SSH address")
+        if not _ssh_open(server.ssh_address):
+            raise ServerNotReady(f"{server.name}: SSH on {server.ssh_address}:22 not open yet")
     return provision_server(server)
 
 
@@ -142,7 +146,7 @@ def provision_server(server: Server) -> str:
 def run_ansible(servers: list[Server], playbook: str = "site_node.yml", extra_vars: dict | None = None) -> str:
     inventory = {
         "all": {
-            "hosts": {s.name: {"ansible_host": s.ipv4, "ansible_user": "root"} for s in servers},
+            "hosts": {s.name: {"ansible_host": s.ssh_address, "ansible_user": "root"} for s in servers},
             "vars": {
                 "deploy_user": settings.DEPLOY_SSH_USER,
                 "sites_root": settings.DEPLOY_REMOTE_ROOT,

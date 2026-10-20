@@ -320,8 +320,13 @@ export interface JobDetail extends Job {
 export interface Server {
   id: number;
   name: string;
+  provider: number;
   provider_name: string;
+  provider_type: string;
   ipv4: string | null;
+  ipv6: string | null;
+  ssh_host: string;
+  provisioned_at: string | null;
   region: string;
   asn: string;
   subnet24: string;

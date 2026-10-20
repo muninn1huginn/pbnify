@@ -10,6 +10,7 @@ class HostingProvider(TimeStamped):
         FAKE = "fake", "Fake (local development)"
         VULTR = "vultr", "Vultr"
         DIGITALOCEAN = "digitalocean", "DigitalOcean"
+        MANUAL = "manual", "Own server (no API)"
 
     name = models.CharField(max_length=100, unique=True)
     api_type = models.CharField(max_length=32, choices=ApiType.choices)
@@ -30,6 +31,11 @@ class HostingProvider(TimeStamped):
     @property
     def is_fake(self):
         return self.api_type == self.ApiType.FAKE
+
+    @property
+    def has_api(self) -> bool:
+        """False for fake and hand-added servers: nothing to order, poll or delete at a provider."""
+        return self.api_type not in (self.ApiType.FAKE, self.ApiType.MANUAL)
 
     def adapter(self):
         from .adapters import get_hosting_adapter
@@ -59,6 +65,9 @@ class Server(TimeStamped):
     provider_server_id = models.CharField(max_length=64, blank=True)
     ipv4 = models.GenericIPAddressField(protocol="IPv4", null=True, blank=True)
     ipv6 = models.GenericIPAddressField(protocol="IPv6", null=True, blank=True)
+    ssh_host = models.CharField(
+        max_length=253, blank=True, help_text="Address for SSH if it differs from the public IPv4 (e.g. a LAN IP)"
+    )
     asn = models.CharField(max_length=16, blank=True, db_index=True)
     subnet24 = models.CharField(max_length=18, blank=True, db_index=True)
     region = models.CharField(max_length=32, blank=True)
@@ -73,6 +82,10 @@ class Server(TimeStamped):
 
     def __str__(self):
         return f"{self.name} ({self.ipv4 or '—'})"
+
+    @property
+    def ssh_address(self) -> str | None:
+        return self.ssh_host or self.ipv4
 
     def save(self, *args, **kwargs):
         if self.ipv4 and not self.subnet24:

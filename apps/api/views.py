@@ -358,8 +358,40 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(s.JobDetailSerializer(job).data)
 
 
-class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
+    """Servers from providers are created by placement; 'Own server' ones are added here by hand."""
+
     serializer_class = s.ServerSerializer
+
+    def perform_create(self, serializer):
+        server = serializer.save(status=Server.Status.PROVISIONING)
+        AuditLog.record(AuditLog.Kind.CONFIG, server, actor=self.request.user, action="server_added",
+                        ipv4=server.ipv4, ssh_host=server.ssh_host)  # fmt: skip
+
+    @action(detail=False, methods=["get"], url_path="deploy_key")
+    def deploy_key(self, request):
+        """Public half of the platform's SSH key: goes into /root/.ssh/authorized_keys of own servers."""
+        from apps.infra.services import ensure_deploy_key
+
+        return Response({"public_key": ensure_deploy_key()})
+
+    @action(detail=True, methods=["post"])
+    def prepare(self, request, pk=None):
+        """Apply the site_node role over SSH (waits for SSH up to ~20 min)."""
+        return Response(
+            s.JobListSerializer(_enqueue("prepare_server", self.get_object(), request.user, "provisioning")).data
+        )
+
+    def destroy(self, request, pk=None):
+        server = self.get_object()
+        if server.provider.has_api:
+            return Response({"detail": "Provider servers are removed through the provider"}, status=400)
+        if server.sites.exists():
+            return Response({"detail": f"{server.sites.count()} sites still use this server; move them first"},
+                            status=status.HTTP_409_CONFLICT)  # fmt: skip
+        AuditLog.record(AuditLog.Kind.CONFIG, server, actor=request.user, action="server_removed", ipv4=server.ipv4)
+        server.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def get_queryset(self):
         qs = Server.objects.select_related("provider").with_load().order_by("name")
