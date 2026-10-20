@@ -1,7 +1,7 @@
 """Asset discovery in downloaded pages.
 
 Ported from wmd-straw page_requisites.rb (StrawberryMaster & contributors, MIT): href/src/data-src,
-CSS url(...) and srcset; navigation links to pages are not treated as assets.
+CSS url(...), CSS @import "..." and srcset; navigation links to pages are not treated as assets.
 """
 
 import html
@@ -13,6 +13,7 @@ ASSET_RE = re.compile(
     r"""(?:(href|src|data-src|data-url)\s*=\s*["']([^"']+)["'])|url\(\s*["']?([^"')]+)["']?\s*\)|srcset\s*=\s*["']([^"']+)["']""",
     re.I,
 )
+CSS_IMPORT = re.compile(r"""@import\s+["']([^"']+)["']""", re.I)  # string form; url(...) is covered above
 PAGE_EXTS = {
     ".html", ".htm", ".shtml", ".shtm", ".xhtml", ".asp", ".aspx", ".asa", ".ashx", ".asmx",
     ".php", ".php3", ".php4", ".php5", ".phtml", ".jsp", ".jspx", ".do", ".action", ".cgi", ".pl", ".cfm", ".dll",
@@ -32,7 +33,8 @@ def _valid(url: str) -> bool:
 
 def extract_assets(content: str, base_url: str) -> list[str]:
     found = []
-    for attr, attr_url, css_url, srcset in ASSET_RE.findall(content):
+    matches = ASSET_RE.findall(content) + [("", "", url, "") for url in CSS_IMPORT.findall(content)]
+    for attr, attr_url, css_url, srcset in matches:
         if srcset:
             candidates = [part.strip().split(" ")[0] for part in html.unescape(srcset).split(",")]
         else:

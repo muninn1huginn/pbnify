@@ -7,6 +7,7 @@ from apps.sites.models import Site
 from apps.wayback import cdx
 from apps.wayback.cdx import Capture
 from apps.wayback.content import DOCUMENT, FONT, IMAGE, OTHER, PAGE, SCRIPT, STYLE, kind_of
+from apps.wayback.requisites import extract_assets
 from apps.wayback.scope import Scope
 from apps.wayback.services import ensure_plan
 from apps.wayback.snapshot import composite_file_list
@@ -50,6 +51,23 @@ def test_composite_keeps_only_page_content_and_skips_giants_by_cdx_length():
     assert files == {"http://x.com/", "http://x.com/s.css", "http://x.com/old-cache-row.png"}
     with_docs = Scope(host="x.com", include_documents=True)
     assert "http://x.com/guide.pdf" in {c.original for c in composite_file_list(caps, "", 100, with_docs)}
+
+
+def test_cap_keeps_stylesheets_before_pages():
+    caps = [Capture("2016", f"http://x.com/p{i}.html", "200", "text/html") for i in range(5)]
+    caps += [Capture("2016", "http://x.com/css/main.css", "200", "unk"),
+             Capture("2016", "http://x.com/a.js", "200", "text/javascript")]  # fmt: skip
+    files = {c.original for c in composite_file_list(caps, "", 3, Scope(host="x.com"))}
+    assert {"http://x.com/css/main.css", "http://x.com/a.js"} <= files
+
+
+def test_css_string_imports_are_assets():
+    css = '@charset "UTF-8";\n@import \'main.css\';\n@import "/css/header.css" screen;\na{background:url(i.png)}'
+    assert extract_assets(css, "http://x.com/css/flu.css") == [
+        "http://x.com/css/i.png",
+        "http://x.com/css/main.css",
+        "http://x.com/css/header.css",
+    ]
 
 
 @pytest.fixture

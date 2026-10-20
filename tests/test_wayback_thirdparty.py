@@ -157,3 +157,17 @@ def test_cdn_library_is_restored_from_the_archive(settings, tmp_path, fakes, adm
     assert (out / "_ext/ajax.googleapis.com/ajax/libs/jquery/1.7.1/jquery.min.js").read_text() == "/*! jQuery v1.7.1 */"
     assert 'src="_ext/ajax.googleapis.com/ajax/libs/jquery/1.7.1/jquery.min.js"' in (out / "index.html").read_text()
     assert plan.quality_report["postprocess"]["external_leftovers"] == []
+
+
+def test_css_string_imports_are_relinked(tmp_path):
+    raw = tmp_path / "raw"
+    (raw / "css").mkdir(parents=True)
+    (raw / "index.html").write_text('<html><head><style>@import "/css/flu.css";</style></head><body>x</body></html>')
+    (raw / "css" / "flu.css").write_text("@import 'main.css';\n@import 'gone.css';\nbody{color:red}")
+    (raw / "css" / "main.css").write_text("p{margin:0}")
+    out = tmp_path / "out"
+    report, html = run(raw, out)
+    assert '@import "css/flu.css";' in html
+    css = (out / "css" / "flu.css").read_text()
+    assert '@import "main.css";' in css and "gone.css" not in css
+    assert report.missing_assets_removed == 1

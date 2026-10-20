@@ -44,6 +44,7 @@ HEAD_OPEN = re.compile(r"<head[^>]*>", re.I)
 ASSET_TAGS = {"img", "script", "link", "source", "video", "audio", "iframe", "embed", "input", "track"}
 PLUGIN_TAGS = "object, embed, applet"  # Flash/Java/ActiveX: dead technology, never restored
 EVENT_ATTR = re.compile(r"^on[a-z]+$")
+CSS_IMPORT_STRING = re.compile(r"""@import\s+(['"])([^'"]+)\1([^;]*);?""", re.I)
 CSS_IMPORT_EXTERNAL = re.compile(r"@import\s+(?:url\()?\s*['\"]?((?:https?:)?//[^'\")\s;]+)['\"]?\)?[^;]*;?", re.I)
 
 
@@ -337,7 +338,18 @@ def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
             return ""
         return m.group(0)
 
+    def rewrite_import(m):
+        resolved = rw.resolve(m.group(2), base_url, asset=True)
+        if resolved is None:
+            return m.group(0)
+        target, _ = resolved
+        if not rw.exists(target):
+            rw.report.missing_assets_removed += 1
+            return ""
+        return f'@import "{rw.relative(rel, target)}"{m.group(3)};'
+
     css = CSS_IMPORT_EXTERNAL.sub(drop_import, css)
+    css = CSS_IMPORT_STRING.sub(rewrite_import, css)
     return CSS_URL.sub(repl, css)
 
 

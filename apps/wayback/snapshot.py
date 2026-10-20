@@ -11,6 +11,7 @@ import httpx
 
 from .cdx import Capture, archive_get, raw_url
 from .classify import classify_html
+from .content import PAGE, SCRIPT, STYLE, kind_of
 from .ids import file_id_for, is_html_path
 from .scope import Scope
 
@@ -194,7 +195,8 @@ def composite_file_list(
 
     Files that only exist after the cutoff belong to a later era of the domain and are skipped.
     An empty cutoff means the site never changed hands: newest capture of everything.
-    HTML first, then CSS/JS, then everything else, so the cap drops images before pages.
+    CSS/JS first (few, small, and without them no page renders), then HTML, then everything else,
+    so the cap drops images before pages and never drops a stylesheet for a page.
     The scope (if given) applies subdomain prefixes, URL filters and the lower date bound.
     """
     best: dict[str, Capture] = {}
@@ -213,13 +215,7 @@ def composite_file_list(
 
     def rank(item):
         fid, cap = item
-        mime = cap.mimetype
-        if mime.startswith("text/html"):
-            group = 0
-        elif "css" in mime or "javascript" in mime:
-            group = 1
-        else:
-            group = 2
+        group = {STYLE: 0, SCRIPT: 0, PAGE: 1}.get(kind_of(cap.original, cap.mimetype), 2)
         return (group, fid.count("/"), fid)
 
     return [cap for _, cap in sorted(best.items(), key=rank)][:max_files]
