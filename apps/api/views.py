@@ -210,6 +210,15 @@ class SiteViewSet(viewsets.ModelViewSet):
         site = self.get_object()
         return Response({"release": rollback(site)})
 
+    @action(detail=True, methods=["post"], url_path="dns_check")
+    def dns_check(self, request, pk=None):
+        """Live DNS check (public DoH resolver): nameservers at the registrar, A records -> our server."""
+        from apps.dns.live import check_domain
+
+        site = self.get_object()
+        check_domain(site.domain, site.server.ipv4 if site.server_id else None)
+        return Response(s.SiteDetailSerializer(site).data)
+
     @action(detail=True, methods=["get", "put"])
     def brand(self, request, pk=None):
         site = self.get_object()

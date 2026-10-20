@@ -248,6 +248,13 @@ export interface SiteOverview {
     dashboard_url: string;
     nameservers: string[];
     records: { type: string; name: string; content: string; ttl: number }[];
+    live: {
+      checked_at: string;
+      ok: boolean;
+      problems: string[];
+      nameservers?: { expected: string[]; actual: string[]; ok: boolean };
+      a?: { name: string; expected: string | null; actual: string[]; ok: boolean }[];
+    } | null;
   };
   server: {
     id: number;

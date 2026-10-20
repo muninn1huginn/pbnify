@@ -3,6 +3,7 @@
 from django.utils import timezone
 
 from apps.core.models import Job
+from apps.dns.live import last_check
 from apps.domains.models import Domain
 from apps.infra.models import Server
 from apps.sites.models import Site
@@ -53,6 +54,7 @@ def _dns(domain: Domain) -> dict:
         "dashboard_url": dashboard,
         "nameservers": domain.nameservers or [],
         "records": [{"type": r.record_type, "name": r.name, "content": r.content, "ttl": r.ttl} for r in records],
+        "live": last_check(domain),
     }
 
 

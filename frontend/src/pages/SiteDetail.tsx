@@ -192,16 +192,65 @@ function DomainCard({ d }: { d: SiteOverview["domain"] }) {
   );
 }
 
-function DnsCard({ dns }: { dns: SiteOverview["dns"] }) {
+function LiveDns({ live }: { live: SiteOverview["dns"]["live"] }) {
+  if (!live)
+    return (
+      <Text size="xs" c="dimmed">
+        Not checked yet: Check now asks a public resolver what the internet sees.
+      </Text>
+    );
+  const mark = (ok: boolean) => (ok ? <IconCheck size={14} color="var(--mantine-color-teal-6)" /> : <IconX size={14} color="var(--mantine-color-red-6)" />);
+  return (
+    <Stack gap={4}>
+      <Group gap={6}>
+        <StatusBadge value={live.ok ? "passed" : "failed"} label={live.ok ? "live DNS OK" : "live DNS problems"} />
+        <Text size="xs" c="dimmed">
+          {fmtDate(live.checked_at)}
+        </Text>
+      </Group>
+      {live.nameservers && (
+        <Group gap={4} wrap="nowrap" align="flex-start">
+          {mark(live.nameservers.ok)}
+          <Text size="xs">NS live: {live.nameservers.actual.join(", ") || "none"}</Text>
+        </Group>
+      )}
+      {live.a?.map((a) => (
+        <Group key={a.name} gap={4} wrap="nowrap" align="flex-start">
+          {mark(a.ok)}
+          <Text size="xs">
+            {a.name} → {a.actual.join(", ") || "nothing"}
+          </Text>
+        </Group>
+      ))}
+      {live.problems.map((p) => (
+        <Text key={p} size="xs" c="red">
+          {p}
+        </Text>
+      ))}
+    </Stack>
+  );
+}
+
+function DnsCard({ siteId, dns }: { siteId: number; dns: SiteOverview["dns"] }) {
+  const qc = useQueryClient();
+  const check = useMutation({
+    mutationFn: () => post<SiteDetail>(`/sites/${siteId}/dns_check/`),
+    onSuccess: (site) => qc.setQueryData(["site", String(siteId)], site),
+  });
   return (
     <Card withBorder>
       <Group justify="space-between" mb="xs">
         <Text fw={600}>DNS</Text>
-        {dns.dashboard_url && (
-          <Anchor href={dns.dashboard_url} target="_blank" size="xs">
-            Open in Cloudflare <IconExternalLink size={12} />
-          </Anchor>
-        )}
+        <Group gap="xs">
+          {dns.dashboard_url && (
+            <Anchor href={dns.dashboard_url} target="_blank" size="xs">
+              Open in Cloudflare <IconExternalLink size={12} />
+            </Anchor>
+          )}
+          <Button size="xs" variant="light" onClick={() => check.mutate()} loading={check.isPending}>
+            Check now
+          </Button>
+        </Group>
       </Group>
       <Rows
         rows={[
@@ -236,6 +285,9 @@ function DnsCard({ dns }: { dns: SiteOverview["dns"] }) {
           No records yet.
         </Text>
       )}
+      <Card.Section withBorder inheritPadding py="xs" mt="sm">
+        <LiveDns live={dns.live} />
+      </Card.Section>
     </Card>
   );
 }
@@ -406,7 +458,7 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
         <DomainCard d={site.overview.domain} />
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
-        <DnsCard dns={site.overview.dns} />
+        <DnsCard siteId={site.id} dns={site.overview.dns} />
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
         <ServerCard server={site.overview.server} />

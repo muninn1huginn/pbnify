@@ -116,6 +116,8 @@ ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
 PAID_OPERATIONS_ENABLED = env_bool("PAID_OPERATIONS_ENABLED", False)
 # Outbound IP of the platform: shown on the providers page for API whitelists (Namecheap, Vultr).
 PLATFORM_PUBLIC_IP = os.environ.get("PLATFORM_PUBLIC_IP", "")
+# DNS-over-HTTPS JSON endpoint for live DNS checks (public view, not a local resolver cache).
+DNS_CHECK_DOH_URL = os.environ.get("DNS_CHECK_DOH_URL", "https://cloudflare-dns.com/dns-query")
 
 # --- Paths -------------------------------------------------------------------
 BUILD_ROOT = DATA_DIR / "builds"
