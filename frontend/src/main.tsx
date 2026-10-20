@@ -12,23 +12,23 @@ import { ApiError } from "./api";
 import App from "./App";
 import { notifyError } from "./components/notify";
 
-// Dark blue (navy) brand palette, lightest -> darkest.
-const navy: MantineColorsTuple = [
-  "#e8eef8",
-  "#cdd8ec",
-  "#a9bcdc",
-  "#839ecb",
-  "#6385bd",
-  "#4c72b3",
-  "#3c62a3",
-  "#2d4f88",
-  "#1f3c6c",
-  "#122a51",
+// Dark green brand palette, lightest -> darkest.
+const forest: MantineColorsTuple = [
+  "#e7f5ee",
+  "#c9e8d7",
+  "#a3d6bb",
+  "#78c29b",
+  "#52ae7e",
+  "#379b68",
+  "#2a8457",
+  "#1f6b46",
+  "#165536",
+  "#0d3f27",
 ];
 
 const theme = createTheme({
-  colors: { navy },
-  primaryColor: "navy",
+  colors: { forest },
+  primaryColor: "forest",
   primaryShade: { light: 8, dark: 5 },
   fontFamily: "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
   defaultRadius: "md",
