@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from apps.builder.static_builder import validate_build
 from apps.wayback.postprocess import process_site
 from apps.wayback.sanitize import audit_html
 from apps.wayback.scope import Scope
@@ -170,3 +171,30 @@ def test_css_string_imports_are_relinked(tmp_path):
     css = (out / "css" / "flu.css").read_text()
     assert '@import "main.css";' in css and "gone.css" not in css
     assert report.missing_assets_removed == 1
+
+
+def test_ie_conditional_comments_are_dropped_but_revealed_markup_kept(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "index.html").write_text(
+        "<html><head>"
+        '<!--[if lt IE 7]><link rel="stylesheet" href="/css/style_print.css"><![endif]-->'
+        '<!--[if !IE]><!--><link rel="stylesheet" href="/css/modern.css"><!--<![endif]-->'
+        "</head><body>x</body></html>"
+    )
+    (raw / "css").mkdir()
+    (raw / "css" / "modern.css").write_text("p{margin:0}")
+    out = tmp_path / "out"
+    report, html = run(raw, out)
+    assert "style_print" not in html and "[if" not in html and "endif" not in html
+    assert 'href="css/modern.css"' in html
+    assert report.ie_conditionals_removed == 1
+    assert validate_build(out, ("index.html",)) == []
+
+
+def test_file_names_ending_in_index_html_are_not_directories():
+    from apps.wayback.postprocess import Rewriter
+
+    assert Rewriter.relative("general/a.html", "general/workshopindex.html") == "workshopindex.html"
+    assert Rewriter.relative("general/a.html", "general/index.html") == "./"
+    assert Rewriter.relative("a.html", "general/index.html") == "general/"

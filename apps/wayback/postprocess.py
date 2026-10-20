@@ -44,6 +44,11 @@ HEAD_OPEN = re.compile(r"<head[^>]*>", re.I)
 ASSET_TAGS = {"img", "script", "link", "source", "video", "audio", "iframe", "embed", "input", "track"}
 PLUGIN_TAGS = "object, embed, applet"  # Flash/Java/ActiveX: dead technology, never restored
 EVENT_ATTR = re.compile(r"^on[a-z]+$")
+# IE conditional comments: no current browser reads them, and their links/scripts are never rewritten.
+# "Downlevel-revealed" ones (<!--[if !IE]><!--> ... <!--<![endif]-->) wrap markup meant for every
+# other browser, so only their markers go; "downlevel-hidden" ones go whole.
+IE_REVEALED_MARKER = re.compile(r"<!--\[if[^\]]*\]><!-->|<!--<!\[endif\]-->", re.I)
+IE_HIDDEN_BLOCK = re.compile(r"<!--\[if[^\]]*\]>.*?<!\[endif\]-->", re.I | re.S)
 CSS_IMPORT_STRING = re.compile(r"""@import\s+(['"])([^'"]+)\1([^;]*);?""", re.I)
 CSS_IMPORT_EXTERNAL = re.compile(r"@import\s+(?:url\()?\s*['\"]?((?:https?:)?//[^'\")\s;]+)['\"]?\)?[^;]*;?", re.I)
 
@@ -56,6 +61,8 @@ class Report:
     broken_links_removed: int = 0
     missing_assets_removed: int = 0  # references dropped, counted per page
     missing_assets: list[str] = field(default_factory=list)  # distinct files those references pointed to
+    ie_conditionals_removed: int = 0
+    comments_removed: int = 0
     trackers_removed: int = 0
     tracking_attributes_removed: int = 0
     tracking_js_files_neutralized: int = 0
@@ -125,7 +132,7 @@ class Rewriter:
     def relative(from_rel: str, to_rel: str, fragment: str = "") -> str:
         start = posixpath.dirname(from_rel) or "."
         target = to_rel
-        pretty = target.endswith("index.html")
+        pretty = posixpath.basename(target) == "index.html"  # not "workshopindex.html"
         if pretty:
             target = target[: -len("index.html")] or "."
         rel = posixpath.relpath(target, start)
@@ -230,10 +237,13 @@ def _strip_third_party(tree, page_url: str, rw: Rewriter) -> None:
         doomed.append(node)
         report.forms_removed += 1
     doomed += tree.css('[id^="wm-"], [id^="donato"], #fb-root, .fb-root')
+    # Comments are invisible but carry dead markup with old links, tracker ids and archive notes: drop them all.
+    # (Script bodies such as <script><!-- ... //--></script> are text, not comment nodes, and stay.)
     if tree.root is not None:
         for n in tree.root.traverse(include_text=False):
-            if n.tag == "-comment" and (ARCHIVE_LEFTOVER.search(n.html or "") or TRACKERS.search(n.html or "")):
+            if n.tag == "-comment":
                 doomed.append(n)
+                report.comments_removed += 1
     _remove_all(_dedupe(doomed))
     # onclick="_gaq.push(...)", onload="ga('send', ...)" and the like
     for node in tree.css("*"):
@@ -245,7 +255,10 @@ def _strip_third_party(tree, page_url: str, rw: Rewriter) -> None:
 
 def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
     report = rw.report
-    tree = LexborHTMLParser(decode_html(path.read_bytes()))
+    html = IE_REVEALED_MARKER.sub("", decode_html(path.read_bytes()))
+    html, n = IE_HIDDEN_BLOCK.subn("", html)
+    report.ie_conditionals_removed += n
+    tree = LexborHTMLParser(html)
     _strip_third_party(tree, page_url, rw)
 
     doomed, unwrap = [], []
