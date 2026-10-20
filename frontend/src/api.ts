@@ -68,7 +68,6 @@ export interface Meta {
   site_kinds: Choice[];
   niches: Choice[];
   job_statuses: Choice[];
-  rights_bases: Choice[];
   review_statuses: Choice[];
   registrars: { id: number; name: string; api_type: string; balance: string | null }[];
   templates: { id: number; name: string; engine: string }[];
@@ -144,11 +143,6 @@ export interface WaybackPlan {
   };
   cdx_stats: { captures?: number; unique_urls?: number; first?: string; last?: string; by_year?: Record<string, number> };
   url_count: number;
-  rights_status: string;
-  rights_basis: string;
-  rights_evidence: string;
-  approved_by_name: string | null;
-  approved_at: string | null;
   quality_report: {
     summary?: {
       pages_total: number;
@@ -180,7 +174,6 @@ export interface WaybackPlan {
     };
   };
   review_status: string;
-  rights_ok: boolean;
   quality_ok: boolean;
   files_summary: Record<string, number>;
   output_dir: string;

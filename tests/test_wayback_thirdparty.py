@@ -143,7 +143,6 @@ def test_cdn_library_is_restored_from_the_archive(settings, tmp_path, fakes, adm
     settings.WAYBACK_MAX_BROKEN_LINKS = 0.6
     domain = Domain.objects.create(name="glow.test", registrar=fakes["registrar"], source=Domain.Source.OWNED)
     plan = ensure_plan(Site.objects.create(domain=domain, kind=Site.Kind.WAYBACK))
-    plan.verify_rights(admin_user, "own_content", "company archive")
     cdx.TRANSPORT_OVERRIDE = WithCdn().transport()
     try:
         job = create_job("wayback_restore", plan.site)

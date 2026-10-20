@@ -103,10 +103,6 @@ def test_wayback_flow_and_preview_security(api, fakes, archive):
     assert bad.status_code == 400
     api.patch(f"/api/sites/{site['id']}/wayback/", {"target_timestamp": "20160301", "timestamp_set_manually": True},
               format="json")  # fmt: skip
-    assert api.post(f"/api/sites/{site['id']}/wayback/restore/").status_code == 400  # rights not verified
-    plan = api.post(f"/api/sites/{site['id']}/wayback/rights/",
-                    {"basis": "own_content", "evidence": "company archive"}, format="json").json()  # fmt: skip
-    assert plan["rights_ok"] and plan["approved_by_name"] == "op"
     job = api.post(f"/api/sites/{site['id']}/wayback/restore/").json()
     assert job["status"] == "succeeded", job["error"]
     plan = api.get(f"/api/sites/{site['id']}/wayback/").json()
@@ -125,9 +121,6 @@ def test_wayback_flow_and_preview_security(api, fakes, archive):
     assert anon.get(f"/preview/sites/{site['id']}/wayback/").status_code == 404  # unsigned path
     token = url.split("/")[2]
     assert anon.get(url.replace(token, token[:-2] + "xx")).status_code == 404  # forged signature
-
-    revoked = api.post(f"/api/sites/{site['id']}/wayback/rights/", {"revoke": True}, format="json").json()
-    assert not revoked["rights_ok"]
 
 
 def test_preview_token_expires(api, make_site, settings):

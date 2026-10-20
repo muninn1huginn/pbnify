@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from django.db import models
 
 from apps.builder.static_builder import validate_build
 from apps.core.jobs import create_job, reset_step, run_job
@@ -36,9 +37,7 @@ def wb_site(fakes):
 
 
 def verify(site, admin_user):
-    plan = ensure_plan(site)
-    plan.verify_rights(admin_user, WaybackSnapshotPlan.RightsBasis.OWN_CONTENT, "our old site, company archive")
-    return plan
+    return ensure_plan(site)
 
 
 def run(job_type, site):
@@ -48,12 +47,10 @@ def run(job_type, site):
     return job, result
 
 
-def test_without_rights_only_metadata(archive, wb_site):
-    job, result = run("wayback_restore", wb_site)
-    assert result.status == Job.Status.FAILED
-    assert job.steps.get(name="cdx_index").status == "done"
-    assert job.steps.get(name="select_snapshot").status == "done"
-    assert job.steps.get(name="rights_gate").status == "failed"
+def test_analysis_downloads_no_content(archive, wb_site):
+    job, result = run("wayback_analyze", wb_site)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    assert [s.name for s in job.steps.all()] == ["cdx_index", "select_snapshot"]
     assert not any("id_/" in c and "glow.test/css" in c for c in archive.calls), "no content downloads"
     assert not WaybackFile.objects.exists()
 
@@ -152,13 +149,14 @@ def test_launch_publishes_restored_site(archive, wb_site, admin_user, settings):
     assert "Glow Notes" in (current / "index.html").read_text()
 
 
-def test_launch_blocked_when_rights_revoked(archive, wb_site, admin_user):
+def test_launch_blocked_until_quality_passes(archive, wb_site, admin_user):
     plan = verify(wb_site, admin_user)
     run("wayback_restore", wb_site)
-    plan.rights_status = WaybackSnapshotPlan.Rights.REJECTED
+    plan.refresh_from_db()
+    plan.review_status = WaybackSnapshotPlan.Review.NEEDS_REVIEW
     plan.save()
     job, result = run("launch_site", wb_site)
-    assert result.status == Job.Status.FAILED and "Rights" in job.error
+    assert result.status == Job.Status.FAILED and "quality review" in job.error
 
 
 def test_ids_dedupe_and_safety():
@@ -334,3 +332,16 @@ def test_progress_is_reported_for_the_ui(archive, wb_site, admin_user):
     assert pr["phase"] == "download" and pr["files_total"] == plan.files.count()
     assert pr["files_done"] == pr["files_total"] - 1 and pr["by_status"]["pending"] == 1
     assert pr["rate_per_min"] > 0 and pr["eta_min"] is not None
+
+
+def test_old_job_with_a_removed_step_still_runs(archive, wb_site, admin_user):
+    from apps.core.models import JobStep
+
+    verify(wb_site, admin_user)
+    job = create_job("wayback_restore", wb_site)
+    JobStep.objects.filter(job=job).update(order=models.F("order") * 10)
+    JobStep.objects.create(job=job, name="rights_gate", order=25)  # a step that no longer exists
+    result = run_job(job.pk)
+    job.refresh_from_db()
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    assert job.steps.get(name="rights_gate").status == "skipped"

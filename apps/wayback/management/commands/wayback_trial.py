@@ -1,34 +1,23 @@
 import time
 
-from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 
 from apps.core.jobs import create_job, run_job
 from apps.core.models import Job
 from apps.domains.models import Domain, Registrar
 from apps.sites.models import Site
-from apps.wayback.models import WaybackSnapshotPlan
 from apps.wayback.services import ensure_plan
 
 
 class Command(BaseCommand):
-    help = (
-        "Trial restore of a list of domains through the regular wayback_restore pipeline (no deploy). "
-        "Rights are confirmed explicitly: --basis, --evidence and --approver are required."
-    )
+    help = "Trial restore of a list of domains through the regular wayback_restore pipeline (no deploy)."
 
     def add_arguments(self, parser):
         parser.add_argument("domains", nargs="+")
-        parser.add_argument("--basis", required=True, choices=WaybackSnapshotPlan.RightsBasis.values)
-        parser.add_argument("--evidence", required=True)
-        parser.add_argument("--approver", required=True, help="User confirming the rights")
         parser.add_argument("--max-waits", type=int, default=30)
 
-    def handle(self, *args, domains, basis, evidence, approver, max_waits, **opts):
-        user = get_user_model().objects.filter(username=approver).first()
-        if user is None:
-            raise CommandError(f"User {approver} does not exist")
+    def handle(self, *args, domains, max_waits, **opts):
         call_command("seed_fake", verbosity=0)
         registrar = Registrar.objects.get(api_type="fake")
         rows = []
@@ -38,9 +27,7 @@ class Command(BaseCommand):
             )
             site, _ = Site.objects.get_or_create(domain=domain, defaults={"kind": Site.Kind.WAYBACK})
             plan = ensure_plan(site)
-            if not plan.rights_ok:
-                plan.verify_rights(user, basis, evidence)
-            job = create_job("wayback_restore", site, user=user)
+            job = create_job("wayback_restore", site)
             started = time.monotonic()
             for _ in range(max_waits):
                 result = run_job(job.pk)

@@ -36,7 +36,6 @@ def plan(fakes, admin_user):
     domain = Domain.objects.create(name="glow.test", registrar=fakes["registrar"], source=Domain.Source.OWNED)
     site = Site.objects.create(domain=domain, kind=Site.Kind.WAYBACK)
     plan = ensure_plan(site)
-    plan.verify_rights(admin_user, "own_content", "company archive")
     return plan
 
 
@@ -131,7 +130,7 @@ def test_subdomain_discovery_then_opt_in(archive, plan):
     assert "https://glow.test/blog/post-1.html" in (out / "sitemap.xml").read_text()
 
 
-def test_reset_starts_over_but_keeps_rights_and_settings(archive, plan, admin_user, settings):
+def test_reset_starts_over_but_keeps_settings(archive, plan, admin_user, settings):
     plan.exclude_patterns = "spf.html"
     plan.save()
     restore(plan)
@@ -143,7 +142,7 @@ def test_reset_starts_over_but_keeps_rights_and_settings(archive, plan, admin_us
     plan.refresh_from_db()
     assert not plan.files.exists() and plan.output_dir == "" and plan.cdx_stats == {}
     assert not (settings.WAYBACK_ROOT / str(plan.pk)).exists()
-    assert plan.rights_ok and plan.exclude_patterns == "spf.html"
+    assert plan.exclude_patterns == "spf.html"
     before = len(archive.calls)
     restore(plan)
     assert any("/cdx/" in c for c in archive.calls[before:]), "listing fetched again after reset"

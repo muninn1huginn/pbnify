@@ -45,9 +45,7 @@ class BrandProfileSerializer(serializers.ModelSerializer):
 
 
 class WaybackPlanSerializer(serializers.ModelSerializer):
-    rights_ok = serializers.BooleanField(read_only=True)
     quality_ok = serializers.BooleanField(read_only=True)
-    approved_by_name = serializers.CharField(source="approved_by.username", read_only=True, default=None)
     files_summary = serializers.SerializerMethodField()
 
     class Meta:
@@ -58,14 +56,12 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
             "subdomains",
             "subdomain_prefixes",
             "discovered_subdomains",
-            "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis", "rights_evidence",
-            "approved_by_name", "approved_at", "quality_report", "review_status", "rights_ok", "quality_ok",
+            "selection_report", "cdx_stats", "url_count", "quality_report", "review_status", "quality_ok",
             "files_summary", "output_dir", "progress", "updated_at",
         ]  # fmt: skip
         read_only_fields = [
             "cutoff_timestamp", "subdomain_prefixes", "discovered_subdomains",
-            "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis",
-            "rights_evidence", "approved_at", "quality_report", "review_status", "output_dir", "progress",
+            "selection_report", "cdx_stats", "url_count", "quality_report", "review_status", "output_dir", "progress",
             "updated_at",
         ]  # fmt: skip
 
@@ -96,11 +92,6 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"subdomains": f"Not subdomains of {main}: {', '.join(bad)}"})
             data["subdomains"] = sorted({host_key(h) for h in subs})
         return data
-
-
-class RightsSerializer(serializers.Serializer):
-    basis = serializers.ChoiceField(choices=WaybackSnapshotPlan.RightsBasis.choices)
-    evidence = serializers.CharField(min_length=5)
 
 
 class SiteListSerializer(serializers.ModelSerializer):

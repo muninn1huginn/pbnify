@@ -19,10 +19,6 @@ from .snapshot import cdx_stats, composite_file_list, select_snapshot
 log = logging.getLogger(__name__)
 
 
-class RightsNotVerified(Exception):
-    pass
-
-
 def plan_dir(plan: WaybackSnapshotPlan) -> Path:
     path = settings.WAYBACK_ROOT / str(plan.pk)
     path.mkdir(parents=True, exist_ok=True)
@@ -32,14 +28,6 @@ def plan_dir(plan: WaybackSnapshotPlan) -> Path:
 def ensure_plan(site) -> WaybackSnapshotPlan:
     plan, _ = WaybackSnapshotPlan.objects.get_or_create(site=site, defaults={"source_host": site.domain.name})
     return plan
-
-
-def require_rights(plan: WaybackSnapshotPlan) -> None:
-    if not plan.rights_ok:
-        raise RightsNotVerified(
-            "Rights to the archived material are not verified (rights_status=verified, rights_basis, approved_by, "
-            "approved_at). Only metadata analysis is allowed; download and publishing are blocked."
-        )
 
 
 def _run(coro_factory):
@@ -122,7 +110,6 @@ def choose_snapshot(plan: WaybackSnapshotPlan) -> dict:
 
 def plan_files(plan: WaybackSnapshotPlan) -> dict:
     """Sync WaybackFile rows with the composite list for the target date; keep finished downloads."""
-    require_rights(plan)
     main_segments = {file_id_for(c.original).split("/", 1)[0] for c in load_captures(plan, main_only=True)}
     plan.subdomain_prefixes = assign_prefixes(plan.source_host, plan.subdomains or [], main_segments - {""})
     plan.save(update_fields=["subdomain_prefixes", "updated_at"])
@@ -157,7 +144,7 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
 def reset(plan: WaybackSnapshotPlan) -> None:
     """Start over (wmd-straw --reset): drop cached listings, downloads, output and reports.
 
-    Keeps the operator's settings and the rights verification.
+    Keeps the operator's settings.
     """
     import shutil
 
@@ -175,12 +162,10 @@ def reset(plan: WaybackSnapshotPlan) -> None:
 
 
 def download(plan: WaybackSnapshotPlan, on_progress=None) -> dict:
-    require_rights(plan)
     return run_download(plan, on_progress=on_progress)
 
 
 def postprocess(plan: WaybackSnapshotPlan) -> dict:
-    require_rights(plan)
     saved = plan.files.filter(status=WaybackFile.Status.SAVED)
     page_urls = {local_relpath(f.file_id): f.original_url for f in saved}
     out = plan_dir(plan) / "site"

@@ -24,7 +24,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { IconAlertTriangle, IconExternalLink, IconShieldCheck } from "@tabler/icons-react";
+import { IconAlertTriangle, IconExternalLink } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -334,7 +334,7 @@ function SnapshotCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
     <Card withBorder>
       <Text fw={600}>1. Snapshot</Text>
       <Text size="xs" c="dimmed" mb="sm">
-        Metadata only — allowed before rights are verified.
+        Metadata only — lists the archive and picks the snapshot, nothing is downloaded.
       </Text>
       <Stack gap="sm">
         <TextInput label="Host in the archive" value={host} onChange={(e) => setHost(e.currentTarget.value)} />
@@ -542,60 +542,6 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   );
 }
 
-function RightsCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
-  const meta = useMeta();
-  const qc = useQueryClient();
-  const [basis, setBasis] = useState<string | null>(plan.rights_basis || null);
-  const [evidence, setEvidence] = useState(plan.rights_evidence);
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
-  const verify = useMutation({
-    mutationFn: (revoke: boolean) => post<WaybackPlan>(`/sites/${site.id}/wayback/rights/`, revoke ? { revoke: true } : { basis, evidence }),
-    onSuccess: (_, revoke) => (notifyOk(revoke ? "Rights revoked" : "Rights verified"), invalidate()),
-  });
-  return (
-    <Card withBorder>
-      <Group justify="space-between">
-        <Text fw={600}>2. Rights to the content</Text>
-        <StatusBadge value={plan.rights_status} />
-      </Group>
-      <Text size="xs" c="dimmed" mb="sm">
-        Download and publishing are blocked until rights are verified. Being able to download is not permission to publish.
-      </Text>
-      {plan.rights_ok ? (
-        <Stack gap={4}>
-          <Group gap="xs">
-            <IconShieldCheck size={18} color="var(--mantine-color-teal-6)" />
-            <Text size="sm">
-              {labelOf(meta.data?.rights_bases, plan.rights_basis)} — verified by <b>{plan.approved_by_name}</b> {fmtDate(plan.approved_at)}
-            </Text>
-          </Group>
-          <Text size="xs" c="dimmed">
-            Evidence: {plan.rights_evidence}
-          </Text>
-          <Button size="xs" variant="subtle" color="red" w="fit-content" onClick={() => verify.mutate(true)} loading={verify.isPending}>
-            Revoke
-          </Button>
-        </Stack>
-      ) : (
-        <Stack gap="sm">
-          <Select label="Basis" data={meta.data?.rights_bases ?? []} value={basis} onChange={setBasis} />
-          <Textarea
-            label="Evidence"
-            description="Contract, written permission, licence link… Stored with your name in the audit log."
-            autosize
-            minRows={2}
-            value={evidence}
-            onChange={(e) => setEvidence(e.currentTarget.value)}
-          />
-          <Button onClick={() => verify.mutate(false)} disabled={!basis || evidence.trim().length < 5} loading={verify.isPending} w="fit-content">
-            Verify rights
-          </Button>
-        </Stack>
-      )}
-    </Card>
-  );
-}
-
 function CleanupSummary({ post }: { post?: WaybackPlan["quality_report"]["postprocess"] }) {
   if (!post) return null;
   const rows: [string, number | undefined][] = [
@@ -677,14 +623,14 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   return (
     <Card withBorder>
       <Group justify="space-between">
-        <Text fw={600}>3. Restore & quality</Text>
+        <Text fw={600}>2. Restore & quality</Text>
         <StatusBadge value={plan.review_status} />
       </Group>
       <Text size="xs" c="dimmed" mb="sm">
         Downloads the snapshot, strips archive leftovers, trackers, forms and dead scripts, fixes links, scores the result.
       </Text>
       <Group mb="sm">
-        <Button onClick={() => restore.mutate()} disabled={!plan.rights_ok} loading={restore.isPending}>
+        <Button onClick={() => restore.mutate()} loading={restore.isPending}>
           Restore
         </Button>
         {Object.keys(files).length > 0 && (
@@ -699,7 +645,7 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
       <Modal opened={confirmReset} onClose={() => setConfirmReset(false)} title="Start over?">
         <Text size="sm">
           Removes the cached archive listing, all downloaded files, the processed site and the reports for this
-          domain. Your snapshot date, scope and rights verification are kept. The next Restore fetches everything from
+          domain. Your snapshot date and scope are kept. The next Restore fetches everything from
           archive.org again.
         </Text>
         <Group justify="end" mt="md">
@@ -770,7 +716,7 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   );
 }
 
-const PHASE_ORDER = ["cdx_index", "select_snapshot", "rights_gate", "plan_files", "download", "postprocess", "quality"];
+const PHASE_ORDER = ["cdx_index", "select_snapshot", "plan_files", "download", "postprocess", "quality"];
 
 function ProgressPanel({ plan, running }: { plan: WaybackPlan; running: boolean }) {
   const p = plan.progress ?? {};
@@ -858,7 +804,6 @@ function WaybackTab({ site, running }: { site: SiteDetail; running: boolean }) {
       </Grid.Col>
       <Grid.Col span={{ base: 12, lg: 6 }}>
         <Stack>
-          <RightsCard site={site} plan={plan} />
           <RestoreCard site={site} plan={plan} />
         </Stack>
       </Grid.Col>

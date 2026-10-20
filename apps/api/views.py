@@ -84,7 +84,6 @@ def meta(request):
         "site_kinds": ch(Site.Kind.choices),
         "niches": ch(CosmeticNiche.choices),
         "job_statuses": ch(Job.Status.choices),
-        "rights_bases": ch(WaybackSnapshotPlan.RightsBasis.choices),
         "review_statuses": ch(WaybackSnapshotPlan.Review.choices),
         "registrars": s.RegistrarSerializer(Registrar.objects.filter(is_active=True), many=True).data,
         "templates": s.TemplateSerializer(Template.objects.filter(is_active=True), many=True).data,
@@ -249,20 +248,6 @@ class SiteViewSet(viewsets.ModelViewSet):
             plan = ser.save()
         return Response(s.WaybackPlanSerializer(plan).data)
 
-    @action(detail=True, methods=["post"], url_path="wayback/rights")
-    def wayback_rights(self, request, pk=None):
-        plan = ensure_plan(self.get_object())
-        if request.data.get("revoke"):
-            plan.rights_status = WaybackSnapshotPlan.Rights.REJECTED
-            plan.approved_by, plan.approved_at = None, None
-            plan.save()
-            AuditLog.record(AuditLog.Kind.APPROVAL, plan, actor=request.user, action="wayback_rights_revoked")
-        else:
-            ser = s.RightsSerializer(data=request.data)
-            ser.is_valid(raise_exception=True)
-            plan.verify_rights(request.user, ser.validated_data["basis"], ser.validated_data["evidence"])
-        return Response(s.WaybackPlanSerializer(plan).data)
-
     @action(detail=True, methods=["post"], url_path="wayback/analyze")
     def wayback_analyze(self, request, pk=None):
         return Response(
@@ -272,8 +257,7 @@ class SiteViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="wayback/restore")
     def wayback_restore(self, request, pk=None):
         site = self.get_object()
-        if not ensure_plan(site).rights_ok:
-            return Response({"detail": "Rights are not verified"}, status=status.HTTP_400_BAD_REQUEST)
+        ensure_plan(site)
         return Response(s.JobListSerializer(_enqueue("wayback_restore", site, request.user, "wayback")).data)
 
     @action(detail=True, methods=["post"], url_path="wayback/reset")

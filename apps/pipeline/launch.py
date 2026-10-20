@@ -31,13 +31,11 @@ def validate(ctx):
     domain = site.domain
     if site.kind == Site.Kind.WAYBACK:
         from apps.wayback.models import WaybackSnapshotPlan
-        from apps.wayback.services import require_rights
 
         try:
             plan = site.wayback_plan
         except WaybackSnapshotPlan.DoesNotExist as exc:
             raise ValueError("No restore plan — run wayback_restore first") from exc
-        require_rights(plan)
         if not plan.quality_ok:
             raise ValueError("Restored site has not passed quality review (manual review required)")
     else:

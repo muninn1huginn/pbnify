@@ -152,11 +152,8 @@ WAYBACK_REQUIRED = ("index.html", "robots.txt", "sitemap.xml")
 
 
 def build_wayback(site: Site, release: str | None = None) -> BuildResult:
-    """Release from a restored archive. Publishing requires verified rights and passed quality review."""
-    from apps.wayback.services import require_rights
-
+    """Release from a restored archive. Publishing requires a passed quality review."""
     plan = site.wayback_plan
-    require_rights(plan)
     if not plan.quality_ok or not plan.output_dir:
         raise ValueError("Restored site has not passed quality review or is not processed yet")
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")

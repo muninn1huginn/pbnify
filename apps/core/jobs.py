@@ -106,6 +106,10 @@ def run_job(job_id: int) -> RunResult:
     for step in job.steps.order_by("order"):
         if step.status in (JobStep.Status.DONE, JobStep.Status.SKIPPED):
             continue
+        if step.name not in funcs:  # removed from the pipeline after this job was created
+            step.status = JobStep.Status.SKIPPED
+            step.save(update_fields=["status"])
+            continue
         step.status = JobStep.Status.RUNNING
         step.attempts += 1
         step.started_at = timezone.now()

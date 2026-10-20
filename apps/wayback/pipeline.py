@@ -10,7 +10,6 @@ from .models import WaybackSnapshotPlan
 PHASES = {
     "cdx_index": "Reading the archive listing",
     "select_snapshot": "Choosing the snapshot",
-    "rights_gate": "Checking rights",
     "plan_files": "Planning files",
     "download": "Downloading",
     "postprocess": "Cleaning up pages",
@@ -46,16 +45,6 @@ def cdx_index(ctx):
 @_archive
 def select_snapshot(ctx):
     return services.choose_snapshot(_plan(ctx))
-
-
-def rights_gate(ctx):
-    plan = _plan(ctx)
-    services.require_rights(plan)
-    return {
-        "rights_basis": plan.rights_basis,
-        "approved_by": str(plan.approved_by),
-        "approved_at": str(plan.approved_at),
-    }
 
 
 def plan_files(ctx):
@@ -106,7 +95,7 @@ def _phase(name, fn):
 
 def _steps(*names):
     funcs = {
-        "cdx_index": cdx_index, "select_snapshot": select_snapshot, "rights_gate": rights_gate,
+        "cdx_index": cdx_index, "select_snapshot": select_snapshot,
         "plan_files": plan_files, "download": download, "postprocess": postprocess, "quality": quality,
     }  # fmt: skip
     return [(n, _phase(n, funcs[n])) for n in names]
@@ -114,10 +103,10 @@ def _steps(*names):
 
 @register_pipeline("wayback_restore")
 def wayback_steps():
-    return _steps("cdx_index", "select_snapshot", "rights_gate", "plan_files", "download", "postprocess", "quality")
+    return _steps("cdx_index", "select_snapshot", "plan_files", "download", "postprocess", "quality")
 
 
 @register_pipeline("wayback_analyze")
 def wayback_analyze_steps():
-    """Metadata only: allowed without rights verification."""
+    """Metadata only: listing and snapshot choice, no download."""
     return _steps("cdx_index", "select_snapshot")
