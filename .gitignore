@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 db.sqlite3
+.pytest_cache/
+.ruff_cache/
 var/
 staticfiles/
 .env
@@ -73,6 +75,8 @@ cover/
 *.log
 local_settings.py
 db.sqlite3
+.pytest_cache/
+.ruff_cache/
 db.sqlite3-journal
 
 # Flask stuff:

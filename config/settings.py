@@ -78,9 +78,11 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
+# Dev default: SQLite inside the data dir (var/), production uses DATABASE_URL (PostgreSQL).
+DATA_DIR = Path(os.environ.get("PBONICA_DATA_DIR", BASE_DIR / "var"))
 DATABASES = {
     "default": dj_database_url.config(
-        default=os.environ.get("DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}"),
+        default=os.environ.get("DATABASE_URL", f"sqlite:///{DATA_DIR / 'db.sqlite3'}"),
         conn_max_age=60,
     )
 }
@@ -114,7 +116,6 @@ ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
 PAID_OPERATIONS_ENABLED = env_bool("PAID_OPERATIONS_ENABLED", False)
 
 # --- Paths -------------------------------------------------------------------
-DATA_DIR = Path(os.environ.get("PBONICA_DATA_DIR", BASE_DIR / "var"))
 BUILD_ROOT = DATA_DIR / "builds"
 # Deploy target for the "local" deployer (fake mode): sites are written here instead of remote nodes.
 LOCAL_DEPLOY_ROOT = DATA_DIR / "local_nodes"
