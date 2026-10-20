@@ -176,7 +176,7 @@ API_RATE_LIMITS = {
     "registrar": int(os.environ.get("RATE_LIMIT_REGISTRAR", "20")),
     "dns": int(os.environ.get("RATE_LIMIT_DNS", "60")),
     "hosting": int(os.environ.get("RATE_LIMIT_HOSTING", "30")),
-    "archive_org": int(os.environ.get("RATE_LIMIT_ARCHIVE_ORG", "30")),
+    "archive_org": int(os.environ.get("RATE_LIMIT_ARCHIVE_ORG", "60")),
     "claude": int(os.environ.get("RATE_LIMIT_CLAUDE", "50")),
     "metrics": int(os.environ.get("RATE_LIMIT_METRICS", "20")),
 }

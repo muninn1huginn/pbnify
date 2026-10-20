@@ -32,7 +32,7 @@ signed URLs, so scripts from archived pages cannot reach the operator session or
 
 Пробний прогін списку доменів (реальний archive.org, без деплою):
 ```bash
-RATE_LIMIT_ARCHIVE_ORG=30 WAYBACK_CONCURRENCY=3 WAYBACK_MAX_FILES=60 \
+RATE_LIMIT_ARCHIVE_ORG=60 WAYBACK_CONCURRENCY=3 WAYBACK_MAX_FILES=60 \
 uv run python manage.py wayback_trial bam.gov girlshealth.gov ...
 ```
 
