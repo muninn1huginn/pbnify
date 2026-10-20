@@ -24,6 +24,9 @@ HOME = page(
     <a href="/articles/gone.html">Gone article</a>
     <a href="https://other.example/">Partner</a>
     <a href="http://blog.glow.test/">Our blog</a>
+    <a href="/docs/guide.pdf">Guide (PDF)</a>
+    <video src="/media/intro.mp4"></video>
+    <img src="/img/huge.jpg">
     <img src="/img/logo.png"><img src="/img/missing.png">
     <form action="/subscribe"><input name="email"></form>
     <script src="https://www.google-analytics.com/ga.js"></script>
@@ -57,6 +60,12 @@ CAPTURES = [
     ("20200601000000", "http://glow.test/", "text/html", PARKED),
     ("20200601000001", "http://glow.test/casino.html", "text/html", page("Casino", "casino slots poker " * 10)),
 ]  # fmt: skip
+BIG = b"x" * (6 * 1024 * 1024)  # above the default 5 MiB cap
+CAPTURES += [
+    ("20160301000020", "http://glow.test/docs/guide.pdf", "application/pdf", b"%PDF-1.4 guide"),
+    ("20160301000021", "http://glow.test/media/intro.mp4", "video/mp4", b"\x00" * 1000),
+    ("20160301000022", "http://glow.test/img/huge.jpg", "image/jpeg", BIG),
+]
 # The listing points at a timestamp without an exact body, so raw fetches get a 302 (as on archive.org).
 LISTING_TS_OVERRIDE = {"http://glow.test/articles/spf.html": "20160301000099"}
 # Not in the site-wide listing (e.g. outside the collapse window) but findable by closest lookup:

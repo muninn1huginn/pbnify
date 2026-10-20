@@ -13,6 +13,9 @@ collides with an existing top-level path of the main site, the full host name is
 import re
 from dataclasses import dataclass, field
 
+from django.conf import settings
+
+from .content import is_wanted_content
 from .ids import file_id_for, host_key, split_url
 
 REGEX_PATTERN = re.compile(r"^/(.+)/([imx]*)$", re.S)
@@ -57,6 +60,8 @@ class Scope:
     include: list[FilterPattern] = field(default_factory=list)
     exclude: list[FilterPattern] = field(default_factory=list)
     from_timestamp: str = ""
+    include_documents: bool = False
+    max_bytes: int = 5 * 1024 * 1024
 
     def __post_init__(self):
         self.host = host_key(self.host)
@@ -84,6 +89,12 @@ class Scope:
         if any(p.matches(url) for p in self.exclude):
             return False
         return not self.include or any(p.matches(url) for p in self.include)
+
+    def content_ok(self, url: str, mimetype: str = "", size: int | None = None) -> bool:
+        """Only what a page is made of (see content.py); documents if opted in; nothing too large."""
+        return is_wanted_content(
+            url, mimetype, size, include_documents=self.include_documents, max_bytes=self.max_bytes
+        )
 
     def in_date_range(self, timestamp: str) -> bool:
         return not self.from_timestamp or timestamp >= self.from_timestamp.ljust(14, "0")
@@ -117,4 +128,6 @@ def scope_for(plan) -> Scope:
         include=parse_patterns(plan.include_patterns),
         exclude=parse_patterns(plan.exclude_patterns),
         from_timestamp=plan.from_timestamp,
+        include_documents=plan.include_documents,
+        max_bytes=settings.WAYBACK_MAX_FILE_BYTES,
     )

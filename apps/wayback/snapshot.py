@@ -201,7 +201,11 @@ def composite_file_list(
     for c in captures:
         if cutoff and c.timestamp >= cutoff:
             continue
-        if scope is not None and not (scope.in_date_range(c.timestamp) and scope.wanted(c.original)):
+        if scope is not None and not (
+            scope.in_date_range(c.timestamp)
+            and scope.wanted(c.original)
+            and scope.content_ok(c.original, c.mimetype, c.size)
+        ):
             continue
         fid = scope.file_id(c.original) if scope else file_id_for(c.original)
         if fid not in best or c.timestamp > best[fid].timestamp:

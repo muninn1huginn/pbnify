@@ -189,7 +189,8 @@ def postprocess(plan: WaybackSnapshotPlan) -> dict:
 
 
 def assess_quality(plan: WaybackSnapshotPlan) -> dict:
-    files = list(plan.files.all())
+    # Files skipped by the content policy (media, documents, oversize) were never meant to be restored.
+    files = list(plan.files.exclude(status=WaybackFile.Status.SKIPPED))
     html = [f for f in files if is_html_path(f.file_id, f.mimetype) and f.origin == WaybackFile.Origin.CDX]
     assets = [f for f in files if f not in html]
     saved = WaybackFile.Status.SAVED

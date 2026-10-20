@@ -1,40 +1,42 @@
-"""Resumable downloader: WaybackFile rows are the queue, processed in batches.
+"""Resumable restore downloader.
 
-Network part is async (bounded concurrency, shared archive.org limiter); DB writes happen between
-batches in sync code, so the worker can be killed at any point and resumes from pending rows.
+Design:
+- Network side: an asyncio loop in its own thread with N workers pulling from one queue. A slow
+  file occupies one worker, never the whole run. No database access happens in this thread.
+- Database side: the calling (job) thread submits work, receives results through a thread-safe
+  queue, writes them in small batches, heartbeats and logs progress. WaybackFile rows are the source
+  of truth, so a killed worker resumes from the rows that are still pending.
+- Only what a page is made of is fetched (see content.py); bodies above the size cap are aborted
+  while streaming; every request has an overall deadline (see cdx.archive_get).
+
 Redirect handling follows wmd-straw's download_with_retry (StrawberryMaster & contributors, MIT).
 """
 
 import asyncio
 import logging
+import queue
+import threading
+import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx
 from django.conf import settings
 
-from .cdx import ArchiveUnavailable, archive_get, closest_capture, new_client, raw_url
-from .ids import is_html_path, local_relpath
+from .cdx import ArchiveUnavailable, ResponseTooLarge, archive_get, closest_capture, new_client, raw_url
+from .content import PAGE, STYLE, kind_of
+from .ids import local_relpath
 from .models import WaybackFile, WaybackSnapshotPlan
 from .requisites import WAYBACK_PREFIX, extract_assets, extract_links
 from .scope import Scope, scope_for
 
 log = logging.getLogger(__name__)
-BATCH = 100
 MAX_ATTEMPTS = 3
 MAX_REDIRECTS = 5
-
-
-@dataclass
-class Outcome:
-    pk: int
-    status: str
-    size: int | None = None
-    error: str = ""
-    assets: tuple[str, ...] = ()
-    subdomains: tuple[str, ...] = ()
+FLUSH_EVERY = 50  # results
+FLUSH_SECONDS = 5.0
 
 
 def raw_dir(plan: WaybackSnapshotPlan) -> Path:
@@ -48,115 +50,251 @@ def _safe_target(root: Path, rel: str) -> Path:
     return target
 
 
-async def fetch_one(client: httpx.AsyncClient, f: WaybackFile, root: Path, scope: Scope) -> Outcome:
-    url = raw_url(f.timestamp, f.original_url)
+# --- tasks and results (plain data: they cross the thread boundary) ----------------------------
+@dataclass(frozen=True)
+class FileTask:
+    pk: int
+    file_id: str
+    original_url: str
+    timestamp: str
+    mimetype: str
+
+
+@dataclass(frozen=True)
+class LookupTask:
+    file_id: str
+    url: str
+
+
+@dataclass
+class Outcome:
+    pk: int
+    status: str
+    size: int | None = None
+    error: str = ""
+    assets: tuple[str, ...] = ()
+    subdomains: tuple[str, ...] = ()
+
+
+@dataclass
+class Found:
+    task: LookupTask
+    capture: object | None
+
+
+async def fetch_file(client: httpx.AsyncClient, task: FileTask, root: Path, scope: Scope) -> Outcome:
+    url = raw_url(task.timestamp, task.original_url)
     try:
         for _ in range(MAX_REDIRECTS + 1):
-            resp = await archive_get(client, url)
+            resp = await archive_get(client, url, max_bytes=scope.max_bytes)
             if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
                 url = urljoin(url, resp.headers["location"])
                 continue
             break
         else:
-            return Outcome(f.pk, WaybackFile.Status.FAILED, error="too many redirects")
-    except ArchiveUnavailable:
-        raise
+            return Outcome(task.pk, WaybackFile.Status.FAILED, error="too many redirects")
+    except ResponseTooLarge as exc:
+        return Outcome(task.pk, WaybackFile.Status.SKIPPED, error=f"too large: {exc}")
     except httpx.HTTPError as exc:
-        return Outcome(f.pk, WaybackFile.Status.FAILED, error=str(exc)[:500])
+        return Outcome(task.pk, WaybackFile.Status.FAILED, error=str(exc)[:500])
     if resp.status_code == 404:
-        return Outcome(f.pk, WaybackFile.Status.MISSING, error="404 in archive")
+        return Outcome(task.pk, WaybackFile.Status.MISSING, error="404 in archive")
     if resp.status_code != 200:
-        return Outcome(f.pk, WaybackFile.Status.FAILED, error=f"HTTP {resp.status_code}")
+        return Outcome(task.pk, WaybackFile.Status.FAILED, error=f"HTTP {resp.status_code}")
+    mime = resp.headers.get("content-type", task.mimetype)
+    if not scope.content_ok(task.original_url, mime, len(resp.content)):
+        return Outcome(task.pk, WaybackFile.Status.SKIPPED, error=f"not page content: {mime[:60]}")
     try:
-        target = _safe_target(root, local_relpath(f.file_id))
+        target = _safe_target(root, local_relpath(task.file_id))
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_dir():  # a file id that is also a directory: keep the directory form
             target = target / "index.html"
         target.write_bytes(resp.content)
     except (OSError, ValueError) as exc:
-        return Outcome(f.pk, WaybackFile.Status.FAILED, error=f"write: {exc}"[:500])
+        return Outcome(task.pk, WaybackFile.Status.FAILED, error=f"write: {exc}"[:500])
     assets: tuple[str, ...] = ()
     subdomains: tuple[str, ...] = ()
-    mime = resp.headers.get("content-type", f.mimetype)
-    if is_html_path(f.file_id, mime) or "css" in mime:
+    if kind_of(task.original_url, mime) in (PAGE, STYLE):
         text = resp.content.decode(resp.encoding or "utf-8", errors="replace")
-        page_url = WAYBACK_PREFIX.sub("", f.original_url)
-        assets = tuple(a for a in extract_assets(text, page_url) if scope.in_site(a) and scope.wanted(a))
+        page_url = WAYBACK_PREFIX.sub("", task.original_url)
+        assets = tuple(
+            a for a in extract_assets(text, page_url)
+            if scope.in_site(a) and scope.wanted(a) and scope.content_ok(a)
+        )  # fmt: skip
         # wmd-straw --recursive-subdomains style discovery: subdomains the pages link to.
-        subdomains = tuple(
-            h for h in (scope.subdomain_of_site(u) for u in extract_links(text, page_url)) if h is not None
-        )
-    return Outcome(f.pk, WaybackFile.Status.SAVED, size=len(resp.content), assets=assets, subdomains=subdomains)
+        subdomains = tuple(h for h in (scope.subdomain_of_site(u) for u in extract_links(text, page_url)) if h)
+    return Outcome(task.pk, WaybackFile.Status.SAVED, size=len(resp.content), assets=assets, subdomains=subdomains)
 
 
-async def _run_batch(files: list[WaybackFile], root: Path, scope: Scope) -> list[Outcome]:
-    sem = asyncio.Semaphore(settings.WAYBACK_CONCURRENCY)
-    async with new_client() as client:
+class Engine:
+    """The async network side, running in its own thread; talks to the caller only through queues."""
 
-        async def guarded(f):
-            async with sem:
-                return await fetch_one(client, f, root, scope)
+    def __init__(self, root: Path, scope: Scope, lookup_timestamp: str, concurrency: int):
+        self.root, self.scope, self.lookup_timestamp, self.concurrency = root, scope, lookup_timestamp, concurrency
+        self.results: queue.Queue = queue.Queue()
+        self._ready = threading.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._queue: asyncio.Queue | None = None
+        self._workers: list[asyncio.Task] = []
+        self._thread = threading.Thread(target=lambda: asyncio.run(self._main()), name="wayback-engine", daemon=True)
 
-        return await asyncio.gather(*(guarded(f) for f in files))
+    def start(self) -> "Engine":
+        self._thread.start()
+        self._ready.wait()
+        return self
+
+    def submit(self, task) -> None:
+        self._loop.call_soon_threadsafe(self._queue.put_nowait, task)
+
+    def close(self, *, cancel: bool = False) -> None:
+        if cancel:
+            self._loop.call_soon_threadsafe(lambda: [w.cancel() for w in self._workers])
+        else:
+            for _ in range(self.concurrency):
+                self.submit(None)
+        self._thread.join(timeout=settings.WAYBACK_FILE_DEADLINE + 30)
+
+    async def _main(self):
+        self._loop = asyncio.get_running_loop()
+        self._queue = asyncio.Queue()
+        async with new_client() as client:
+            self._workers = [asyncio.create_task(self._worker(client)) for _ in range(self.concurrency)]
+            self._ready.set()
+            await asyncio.gather(*self._workers, return_exceptions=True)
+
+    async def _worker(self, client):
+        while True:
+            task = await self._queue.get()
+            if task is None:
+                return
+            try:
+                if isinstance(task, FileTask):
+                    result = await fetch_file(client, task, self.root, self.scope)
+                else:
+                    result = Found(task, await closest_capture(client, task.url, self.lookup_timestamp))
+            except ArchiveUnavailable as exc:
+                result = exc
+            except Exception as exc:  # noqa: BLE001 - never kill a worker; report the task as failed
+                log.exception("wayback worker error")
+                if isinstance(task, FileTask):
+                    result = Outcome(task.pk, WaybackFile.Status.FAILED, error=f"{type(exc).__name__}: {exc}"[:500])
+                else:
+                    result = Found(task, None)
+            self.results.put(result)
 
 
-async def _lookup_requisites(urls: list[str], timestamp: str):
-    async with new_client() as client:
-        results = []
-        for url in urls:  # sequential: CDX lookups are the scarcest archive.org resource
-            results.append((url, await closest_capture(client, url, timestamp)))
-        return results
+@dataclass
+class Progress:
+    total: int
+    started: float = field(default_factory=time.monotonic)
+    done: int = 0
+    by_status: Counter = field(default_factory=Counter)
+    last_log: float = 0.0
+
+    def line(self) -> str:
+        elapsed = max(1e-6, time.monotonic() - self.started)
+        rate = self.done / elapsed * 60
+        left = max(0, self.total - self.done)
+        eta = f"{left / rate:.0f} min" if rate else "?"
+        return f"{self.done}/{self.total} files {dict(self.by_status)}, {rate:.0f}/min, ETA {eta}"
 
 
-def _pending(plan):
-    return plan.files.filter(status=WaybackFile.Status.PENDING) | plan.files.filter(
-        status=WaybackFile.Status.FAILED, attempts__lt=MAX_ATTEMPTS
-    )
+def _pending_tasks(plan) -> list[FileTask]:
+    rows = (plan.files.filter(status=WaybackFile.Status.PENDING) | plan.files.filter(
+        status=WaybackFile.Status.FAILED, attempts__lt=MAX_ATTEMPTS)).order_by("pk")  # fmt: skip
+    return [FileTask(r.pk, r.file_id, r.original_url, r.timestamp, r.mimetype) for r in rows]
 
 
-def run_download(plan: WaybackSnapshotPlan, *, runner=asyncio.run, on_progress=None) -> dict:
+def run_download(plan: WaybackSnapshotPlan, *, on_progress=None) -> dict:
+    """Download pending files; transient failures get up to MAX_ATTEMPTS passes in the same run."""
     root = raw_dir(plan)
     root.mkdir(parents=True, exist_ok=True)
     scope = scope_for(plan)
     discovered: Counter[str] = Counter(plan.discovered_subdomains or {})
-    known = set(plan.files.values_list("file_id", flat=True))
-    requisite_budget = settings.WAYBACK_MAX_REQUISITE_LOOKUPS - plan.files.filter(origin="requisite").count()
-    looked_up: set[str] = set()
-    while True:
-        batch = list(_pending(plan).order_by("pk")[:BATCH])
-        if not batch:
+    for _ in range(MAX_ATTEMPTS):
+        tasks = _pending_tasks(plan)
+        if not tasks:
             break
-        outcomes = runner(_run_batch(batch, root, scope))
-        by_pk = {f.pk: f for f in batch}
-        wanted_assets: dict[str, str] = {}
-        for o in outcomes:
-            f = by_pk[o.pk]
-            f.status, f.size, f.error = o.status, o.size, o.error
-            f.attempts += 1
-            discovered.update(o.subdomains)
-            for asset in o.assets:
-                fid = scope.file_id(asset)
-                if fid not in known and fid not in looked_up:
-                    wanted_assets.setdefault(fid, asset)
-        WaybackFile.objects.bulk_update(batch, ["status", "size", "error", "attempts"])
-        if on_progress:
-            on_progress(len(batch))
-        # Assets referenced by pages but absent from the composite list: closest capture in time.
-        todo = list(wanted_assets.items())[: max(0, requisite_budget)]
-        if todo:
-            looked_up.update(fid for fid, _ in todo)
-            requisite_budget -= len(todo)
-            for url, cap in runner(_lookup_requisites([u for _, u in todo], plan.target_timestamp)):
-                fid = scope.file_id(url)
-                if cap is None:
-                    continue
-                WaybackFile.objects.get_or_create(
-                    plan=plan, file_id=fid,
-                    defaults={"original_url": cap.original, "timestamp": cap.timestamp,
-                              "mimetype": cap.mimetype, "origin": WaybackFile.Origin.REQUISITE},
-                )  # fmt: skip
-                known.add(fid)
+        _download_pass(plan, scope, root, tasks, discovered, on_progress)
     plan.discovered_subdomains = dict(discovered.most_common(50))
     plan.save(update_fields=["discovered_subdomains", "updated_at"])
     counts = {s: plan.files.filter(status=s).count() for s in WaybackFile.Status.values}
     return {"files": counts, "dir": str(root), "discovered_subdomains": plan.discovered_subdomains}
+
+
+def _download_pass(plan, scope: Scope, root: Path, tasks: list[FileTask], discovered: Counter, on_progress) -> None:
+    known = set(plan.files.values_list("file_id", flat=True))
+    lookup_budget = settings.WAYBACK_MAX_REQUISITE_LOOKUPS - plan.files.filter(origin="requisite").count()
+    progress = Progress(total=len(tasks))
+    engine = Engine(root, scope, plan.target_timestamp, settings.WAYBACK_CONCURRENCY).start()
+    outstanding = 0
+    buffer: list[Outcome] = []
+    last_flush = time.monotonic()
+
+    def submit(task):
+        nonlocal outstanding
+        engine.submit(task)
+        outstanding += 1
+
+    def flush():
+        nonlocal buffer, last_flush
+        if buffer:
+            rows = {f.pk: f for f in WaybackFile.objects.filter(pk__in=[o.pk for o in buffer])}
+            for o in buffer:
+                f = rows[o.pk]
+                f.status, f.size, f.error = o.status, o.size, o.error
+                f.attempts += 1
+            WaybackFile.objects.bulk_update(rows.values(), ["status", "size", "error", "attempts"])
+            buffer = []
+        last_flush = time.monotonic()
+        if on_progress:
+            on_progress(progress.done)
+        if time.monotonic() - progress.last_log > 30:
+            progress.last_log = time.monotonic()
+            log.info("wayback %s: %s", plan.source_host, progress.line())
+
+    for task in tasks:
+        submit(task)
+    try:
+        while outstanding:
+            try:
+                result = engine.results.get(timeout=1.0)
+            except queue.Empty:
+                if time.monotonic() - last_flush > FLUSH_SECONDS:
+                    flush()
+                continue
+            outstanding -= 1
+            if isinstance(result, ArchiveUnavailable):
+                raise result
+            if isinstance(result, Outcome):
+                buffer.append(result)
+                progress.done += 1
+                progress.by_status[result.status] += 1
+                discovered.update(result.subdomains)
+                for asset in result.assets:
+                    fid = scope.file_id(asset)
+                    if fid in known or lookup_budget <= 0:
+                        continue
+                    known.add(fid)
+                    lookup_budget -= 1
+                    submit(LookupTask(fid, asset))
+            elif isinstance(result, Found) and result.capture is not None:
+                cap = result.capture
+                if scope.content_ok(cap.original, cap.mimetype, cap.size):
+                    f, created = WaybackFile.objects.get_or_create(
+                        plan=plan, file_id=result.task.file_id,
+                        defaults={"original_url": cap.original, "timestamp": cap.timestamp,
+                                  "mimetype": cap.mimetype, "origin": WaybackFile.Origin.REQUISITE},
+                    )  # fmt: skip
+                    if created:
+                        progress.total += 1
+                        submit(FileTask(f.pk, f.file_id, f.original_url, f.timestamp, f.mimetype))
+            if len(buffer) >= FLUSH_EVERY or time.monotonic() - last_flush > FLUSH_SECONDS:
+                flush()
+    except BaseException:
+        flush()  # keep what finished; in-flight files stay pending and resume next time
+        engine.close(cancel=True)
+        raise
+    flush()
+    engine.close()
+    log.info("wayback %s: pass finished %s", plan.source_host, progress.line())

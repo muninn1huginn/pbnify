@@ -1,0 +1,118 @@
+import pytest
+
+from apps.core.jobs import create_job, run_job
+from apps.core.models import Job
+from apps.domains.models import Domain
+from apps.sites.models import Site
+from apps.wayback import cdx
+from apps.wayback.cdx import Capture
+from apps.wayback.content import DOCUMENT, FONT, IMAGE, OTHER, PAGE, SCRIPT, STYLE, kind_of
+from apps.wayback.scope import Scope
+from apps.wayback.services import ensure_plan
+from apps.wayback.snapshot import composite_file_list
+
+from .fake_archive import FakeArchive
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.mark.parametrize(
+    ("url", "mime", "kind"),
+    [
+        ("http://x.com/", "text/html", PAGE),
+        ("http://x.com/about", "unk", PAGE),  # archive mimetypes are often missing
+        ("http://x.com/page.php?id=1", "text/html", PAGE),
+        ("http://x.com/s.css", "text/css", STYLE),
+        ("http://x.com/a.js", "application/javascript", SCRIPT),
+        ("http://x.com/logo.PNG", "image/png", IMAGE),
+        ("http://x.com/f.woff2", "application/octet-stream", FONT),
+        ("http://x.com/guide.pdf", "application/pdf", DOCUMENT),
+        ("http://x.com/intro.mp4", "video/mp4", OTHER),
+        ("http://x.com/backup.zip", "application/zip", OTHER),
+        ("http://x.com/download", "application/octet-stream", OTHER),
+        ("http://x.com/pic.jpg", "text/html", IMAGE),  # the extension wins over a wrong mimetype
+    ],
+)
+def test_kind_of(url, mime, kind):
+    assert kind_of(url, mime) == kind
+
+
+def test_composite_keeps_only_page_content_and_skips_giants_by_cdx_length():
+    caps = [
+        Capture("2016", "http://x.com/", "200", "text/html", "4000"),
+        Capture("2016", "http://x.com/s.css", "200", "text/css", "900"),
+        Capture("2016", "http://x.com/guide.pdf", "200", "application/pdf", "40000"),
+        Capture("2016", "http://x.com/intro.mp4", "200", "video/mp4", "90000000"),
+        Capture("2016", "http://x.com/huge.jpg", "200", "image/jpeg", str(50 * 1024 * 1024)),
+        Capture("2016", "http://x.com/old-cache-row.png", "200", "image/png"),  # no length (old cache): kept
+    ]
+    files = {c.original for c in composite_file_list(caps, "", 100, Scope(host="x.com"))}
+    assert files == {"http://x.com/", "http://x.com/s.css", "http://x.com/old-cache-row.png"}
+    with_docs = Scope(host="x.com", include_documents=True)
+    assert "http://x.com/guide.pdf" in {c.original for c in composite_file_list(caps, "", 100, with_docs)}
+
+
+@pytest.fixture
+def plan(fakes, admin_user, settings, tmp_path):
+    settings.WAYBACK_ROOT = tmp_path / "wayback"
+    settings.WAYBACK_MAX_BROKEN_LINKS = 0.6
+    domain = Domain.objects.create(name="glow.test", registrar=fakes["registrar"], source=Domain.Source.OWNED)
+    plan = ensure_plan(Site.objects.create(domain=domain, kind=Site.Kind.WAYBACK))
+    plan.verify_rights(admin_user, "own_content", "company archive")
+    return plan
+
+
+def restore(plan, fake):
+    cdx.TRANSPORT_OVERRIDE = fake.transport()
+    try:
+        job = create_job("wayback_restore", plan.site)
+        result = run_job(job.pk)
+    finally:
+        cdx.TRANSPORT_OVERRIDE = None
+    job.refresh_from_db()
+    plan.refresh_from_db()
+    return job, result
+
+
+def test_restore_downloads_pages_not_media_documents_or_giants(plan):
+    fake = FakeArchive()
+    job, result = restore(plan, fake)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    raw_fetches = [c for c in fake.calls if "id_/" in c]
+    assert not any("intro.mp4" in c for c in raw_fetches), "media is never downloaded"
+    assert not any("guide.pdf" in c for c in raw_fetches), "documents are opt-in"
+    huge = plan.files.get(file_id="img/huge.jpg")  # listed without CDX length: aborted while streaming
+    assert huge.status == "skipped" and "too large" in huge.error
+    assert not (plan.files.filter(file_id__in=["media/intro.mp4", "docs/guide.pdf"]).exists())
+    assert plan.files.filter(status="saved").count() >= 5
+
+
+def test_documents_when_opted_in(plan):
+    plan.include_documents = True
+    plan.save()
+    fake = FakeArchive()
+    job, result = restore(plan, fake)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    assert plan.files.get(file_id="docs/guide.pdf").status == "saved"
+    assert not plan.files.filter(file_id="media/intro.mp4").exists()
+
+
+def test_transient_failure_is_retried_within_the_same_run(plan, settings):
+    """A file failing once (deadline) is retried in a later pass of the same run, not left failed."""
+    settings.WAYBACK_FILE_DEADLINE = 0.5
+
+    class FlakyArchive(FakeArchive):
+        stalls = 1
+
+        async def handle(self, request):
+            if "js/menu.js" in str(request.url) and "/web/" in str(request.url) and self.stalls:
+                self.stalls -= 1
+                import asyncio
+
+                await asyncio.sleep(5)
+            return await super().handle(request)
+
+    job, result = restore(plan, FlakyArchive())
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    menu = plan.files.get(file_id="js/menu.js")
+    assert menu.status == "saved" and menu.attempts == 2

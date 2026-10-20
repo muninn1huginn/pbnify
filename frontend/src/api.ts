@@ -131,6 +131,7 @@ export interface WaybackPlan {
   from_timestamp: string;
   include_patterns: string;
   exclude_patterns: string;
+  include_documents: boolean;
   subdomains: string[];
   subdomain_prefixes: Record<string, string>;
   discovered_subdomains: Record<string, number>;

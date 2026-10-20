@@ -54,7 +54,8 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
         model = WaybackSnapshotPlan
         fields = [
             "id", "source_host", "target_timestamp", "cutoff_timestamp", "timestamp_set_manually",
-            "from_timestamp", "include_patterns", "exclude_patterns", "subdomains", "subdomain_prefixes",
+            "from_timestamp", "include_patterns", "exclude_patterns", "include_documents", "subdomains",
+            "subdomain_prefixes",
             "discovered_subdomains",
             "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis", "rights_evidence",
             "approved_by_name", "approved_at", "quality_report", "review_status", "rights_ok", "quality_ok",

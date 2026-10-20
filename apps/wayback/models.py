@@ -46,6 +46,9 @@ class WaybackSnapshotPlan(TimeStamped):
         blank=True, default="", help_text="Skip URLs matching any of these (substring or /regex/i), one per line"
     )
     subdomains = models.JSONField(default=list, blank=True, help_text="Subdomains to restore with the main host")
+    include_documents = models.BooleanField(
+        default=False, help_text="Also download PDF/office documents linked from pages (media and archives never)"
+    )
     subdomain_prefixes = models.JSONField(default=dict, blank=True, help_text="Computed: subdomain -> path prefix")
     discovered_subdomains = models.JSONField(
         default=dict, blank=True, help_text="Subdomains linked from restored pages: host -> references"
@@ -101,6 +104,7 @@ class WaybackFile(models.Model):
         PENDING = "pending", "Pending"
         SAVED = "saved", "Saved"
         MISSING = "missing", "Not in archive"
+        SKIPPED = "skipped", "Skipped (type/size)"
         FAILED = "failed", "Failed"
 
     class Origin(models.TextChoices):

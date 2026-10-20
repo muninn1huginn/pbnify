@@ -33,6 +33,7 @@ const STATUS_COLORS: Record<string, string> = {
   expired: "red",
   suspended: "orange",
   missing: "orange",
+  skipped: "gray",
 };
 
 export function StatusBadge({ value, label }: { value: string; label?: string }) {

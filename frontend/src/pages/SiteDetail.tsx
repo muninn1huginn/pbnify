@@ -420,6 +420,7 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   const [include, setInclude] = useState(plan.include_patterns);
   const [exclude, setExclude] = useState(plan.exclude_patterns);
   const [subs, setSubs] = useState<string[]>(plan.subdomains);
+  const [docs, setDocs] = useState(plan.include_documents);
   const candidates = [...new Set([...plan.subdomains, ...Object.keys(plan.discovered_subdomains)])].sort();
   const save = useMutation({
     mutationFn: () =>
@@ -427,6 +428,7 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
         from_timestamp: from.replace(/\D/g, ""),
         include_patterns: include,
         exclude_patterns: exclude,
+        include_documents: docs,
         subdomains: subs,
       }),
     onSuccess: () => {
@@ -474,6 +476,12 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
           (add <Code>i</Code> after the closing slash to ignore case): <Code>/tag/</Code> is the regex “tag”, not the
           folder — for the folder write <Code>tag/</Code>. The homepage is always kept.
         </Text>
+        <Checkbox
+          label="Also download documents (PDF, Word, Excel…) linked from pages"
+          description="Pages, styles, scripts, images and fonts are always restored. Video, audio, archives and executables never are; anything over the size limit is skipped."
+          checked={docs}
+          onChange={(e) => setDocs(e.currentTarget.checked)}
+        />
         <div>
           <Text size="sm" fw={500}>
             Subdomains

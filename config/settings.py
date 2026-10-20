@@ -203,6 +203,8 @@ WAYBACK_QUALITY_THRESHOLD = float(os.environ.get("WAYBACK_QUALITY_THRESHOLD", "0
 # Hard limits on top of the score: a homepage-only restore with dead navigation must not pass.
 WAYBACK_MIN_PAGES = int(os.environ.get("WAYBACK_MIN_PAGES", "5"))
 WAYBACK_MAX_BROKEN_LINKS = float(os.environ.get("WAYBACK_MAX_BROKEN_LINKS", "0.2"))
+# Larger files are not part of a page; they are skipped (by CDX size) or aborted while streaming.
+WAYBACK_MAX_FILE_BYTES = int(os.environ.get("WAYBACK_MAX_FILE_BYTES", str(5 * 1024 * 1024)))
 # Overall per-request deadlines (seconds): bound slow trickling responses, not just idle sockets.
 WAYBACK_FILE_DEADLINE = float(os.environ.get("WAYBACK_FILE_DEADLINE", "120"))
 WAYBACK_CDX_DEADLINE = float(os.environ.get("WAYBACK_CDX_DEADLINE", "300"))

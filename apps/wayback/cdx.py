@@ -23,7 +23,7 @@ from .ids import same_site
 log = logging.getLogger(__name__)
 
 CDX_URL = "https://web.archive.org/cdx/search/cdx"
-FIELDS = "timestamp,original,statuscode,mimetype"
+FIELDS = "timestamp,original,statuscode,mimetype,length"
 DEFAULT_429_COOLDOWN = 30.0
 
 
@@ -41,6 +41,11 @@ class Capture:
     original: str
     statuscode: str
     mimetype: str
+    length: str = ""  # compressed WARC record size; a lower bound of the payload size
+
+    @property
+    def size(self) -> int | None:
+        return int(self.length) if str(self.length).isdigit() else None
 
 
 def retry_after_seconds(resp: httpx.Response) -> float | None:
@@ -87,21 +92,51 @@ class RequestTooSlow(httpx.TimeoutException):
     """No complete response within the overall deadline (e.g. archive.org trickling bytes)."""
 
 
-async def archive_get(
-    client: httpx.AsyncClient, url: str, params=None, *, deadline: float | None = None
-) -> httpx.Response:
-    """GET against archive.org with shared pacing, 429 cooldown, 5xx backoff and an overall deadline.
+class ResponseTooLarge(Exception):
+    """The body exceeds the size cap; the download is aborted instead of buffering it."""
 
-    httpx's read timeout applies per chunk, so a server trickling bytes never trips it and one slow file
-    could stall a whole batch. The deadline bounds the complete request; a request that misses it is not
-    retried here (the caller marks that one file failed and retries it later) so it cannot block others.
+
+_HOP_HEADERS = {"content-encoding", "content-length", "transfer-encoding"}
+
+
+async def _get_capped(client: httpx.AsyncClient, url: str, params, max_bytes: int | None) -> httpx.Response:
+    request = client.build_request("GET", url, params=params)
+    resp = await client.send(request, stream=True)
+    try:
+        declared = resp.headers.get("content-length", "")
+        if max_bytes and declared.isdigit() and int(declared) > max_bytes:
+            raise ResponseTooLarge(f"{int(declared) // 1024} KiB > {max_bytes // 1024} KiB")
+        body = bytearray()
+        async for chunk in resp.aiter_bytes():
+            body += chunk
+            if max_bytes and len(body) > max_bytes:
+                raise ResponseTooLarge(f"> {max_bytes // 1024} KiB")
+    finally:
+        await resp.aclose()
+    headers = [(k, v) for k, v in resp.headers.items() if k.lower() not in _HOP_HEADERS]
+    return httpx.Response(resp.status_code, headers=headers, content=bytes(body), request=request)
+
+
+async def archive_get(
+    client: httpx.AsyncClient,
+    url: str,
+    params=None,
+    *,
+    deadline: float | None = None,
+    max_bytes: int | None = None,
+) -> httpx.Response:
+    """GET against archive.org: shared pacing, 429 cooldown, 5xx backoff, overall deadline, size cap.
+
+    httpx's read timeout applies per chunk, so a server trickling bytes never trips it. The deadline
+    bounds the complete request, and a request that misses it is not retried here: the caller marks
+    that one file failed and moves on. Bodies above max_bytes are aborted while streaming.
     """
     max_retries = settings.WAYBACK_MAX_RETRIES
     deadline = deadline or settings.WAYBACK_FILE_DEADLINE
     for attempt in range(1, max_retries + 2):
         await ratelimit.wait_for_slot("archive_org")
         try:
-            resp = await asyncio.wait_for(client.get(url, params=params), timeout=deadline)
+            resp = await asyncio.wait_for(_get_capped(client, url, params, max_bytes), timeout=deadline)
         except TimeoutError as exc:
             raise RequestTooSlow(f"no complete response within {deadline:.0f}s: {url}") from exc
         except httpx.TransportError as exc:
@@ -137,9 +172,9 @@ def _parse_rows(resp: httpx.Response) -> list[Capture]:
         return []  # past the last page
     resp.raise_for_status()
     rows = resp.json()
-    if rows and rows[0] == FIELDS.split(","):
+    if rows and rows[0] and rows[0][0] == "timestamp":  # header row
         rows = rows[1:]
-    return [Capture(*row[:4]) for row in rows if len(row) >= 4]
+    return [Capture(*row[:5]) for row in rows if len(row) >= 4]
 
 
 CDX_PAGE_SIZE = 50_000
@@ -183,14 +218,14 @@ async def site_captures_page(
         return [], None
     resp.raise_for_status()
     rows = resp.json()
-    if rows and rows[0] == FIELDS.split(","):
+    if rows and rows[0] and rows[0][0] == "timestamp":  # header row
         rows = rows[1:]
     next_key = None
     # With showResumeKey the JSON ends with an empty row followed by [resume_key].
     if len(rows) >= 2 and rows[-2] == [] and len(rows[-1]) == 1:
         next_key = rows[-1][0]
         rows = rows[:-2]
-    return [Capture(*row[:4]) for row in rows if len(row) >= 4], next_key
+    return [Capture(*row[:5]) for row in rows if len(row) >= 4], next_key
 
 
 async def site_captures(
