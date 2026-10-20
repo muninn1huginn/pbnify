@@ -1,7 +1,10 @@
 """Provider settings for the UI: credentials are write-only, every change is audited (without values)."""
 
+from collections import Counter
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import ProtectedError
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
@@ -115,7 +118,7 @@ EDITABLE = {
 }
 
 
-@api_view(["PATCH"])
+@api_view(["PATCH", "DELETE"])
 def provider_detail(request, kind: str, pk: int):
     model = KINDS.get(kind)
     obj = model.objects.filter(pk=pk).first() if model else None
@@ -123,6 +126,8 @@ def provider_detail(request, kind: str, pk: int):
         return Response(status=status.HTTP_404_NOT_FOUND)
     if not request.user.is_superuser:
         return Response({"detail": "Only administrators manage providers"}, status=status.HTTP_403_FORBIDDEN)
+    if request.method == "DELETE":
+        return _delete(request, obj)
     changed = []
     for field in EDITABLE[kind]:
         if field in request.data:
@@ -150,6 +155,23 @@ def provider_detail(request, kind: str, pk: int):
         AuditLog.Kind.CONFIG, obj, actor=request.user, action="provider_updated", fields=sorted(set(changed))
     )
     return Response(_serialize(kind, obj))
+
+
+def _delete(request, obj):
+    try:
+        obj.delete()
+    except ProtectedError as exc:
+        users = Counter(row._meta for row in exc.protected_objects)
+        used_by = ", ".join(
+            f"{n} {meta.verbose_name if n == 1 else meta.verbose_name_plural}" for meta, n in users.items()
+        )
+        return Response(
+            {"detail": f"{obj.name} is used by {used_by}. Deactivate it instead, or move those first."},
+            status=status.HTTP_409_CONFLICT,
+        )
+    AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="provider_deleted", name=obj.name,
+                    api_type=obj.api_type)  # fmt: skip
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @api_view(["POST"])

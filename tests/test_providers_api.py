@@ -71,3 +71,17 @@ def test_check_records_result(admin_api, fakes):
     nc = Registrar.objects.create(name="nc", api_type="namecheap")  # no credentials yet
     check = admin_api.post(f"/api/providers/registrar/{nc.pk}/check/").json()["last_check"]
     assert check["ok"] is False and check["error"]
+
+
+def test_delete_unused_provider_but_not_one_in_use(admin_api, staff_api, fakes):
+    from apps.domains.models import Domain
+
+    Domain.objects.create(name="glow.test", registrar=fakes["registrar"])
+    r = admin_api.delete(f"/api/providers/registrar/{fakes['registrar'].pk}/")
+    assert r.status_code == 409 and "used by 1 domain." in r.json()["detail"] and "Deactivate" in r.json()["detail"]
+    assert Registrar.objects.filter(pk=fakes["registrar"].pk).exists()
+    spare = Registrar.objects.create(name="spare", api_type="dynadot")
+    assert staff_api.delete(f"/api/providers/registrar/{spare.pk}/").status_code == 403
+    assert admin_api.delete(f"/api/providers/registrar/{spare.pk}/").status_code == 204
+    assert not Registrar.objects.filter(pk=spare.pk).exists()
+    assert AuditLog.objects.filter(details__name="spare").exists()

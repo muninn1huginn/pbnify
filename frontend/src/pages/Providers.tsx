@@ -82,6 +82,16 @@ function EditModal({ provider, onClose }: { provider: Provider; onClose: () => v
     default_capacity: provider.default_capacity ?? 6,
     max_zones: provider.max_zones ?? "",
   });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api(`/providers/${provider.kind}/${provider.id}/`, { method: "DELETE" }),
+    onSuccess: () => {
+      notifyOk(`${provider.name} deleted`);
+      qc.invalidateQueries({ queryKey: ["providers"] });
+      onClose();
+    },
+    onSettled: () => setConfirmDelete(false),
+  });
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = { is_active: form.is_active, credentials: creds };
@@ -181,13 +191,30 @@ function EditModal({ provider, onClose }: { provider: Provider; onClose: () => v
             onChange={(v) => setForm({ ...form, max_zones: v === "" ? "" : Number(v) })}
           />
         )}
-        <Group justify="end">
-          <Button variant="default" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={() => save.mutate()} loading={save.isPending}>
-            Save
-          </Button>
+        <Group justify="space-between">
+          {confirmDelete ? (
+            <Group gap="xs">
+              <Text size="sm">Delete {provider.name}?</Text>
+              <Button color="red" size="xs" onClick={() => remove.mutate()} loading={remove.isPending}>
+                Delete
+              </Button>
+              <Button variant="default" size="xs" onClick={() => setConfirmDelete(false)}>
+                Keep
+              </Button>
+            </Group>
+          ) : (
+            <Button variant="subtle" color="red" onClick={() => setConfirmDelete(true)}>
+              Delete provider
+            </Button>
+          )}
+          <Group>
+            <Button variant="default" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={() => save.mutate()} loading={save.isPending}>
+              Save
+            </Button>
+          </Group>
         </Group>
       </Stack>
     </Modal>
