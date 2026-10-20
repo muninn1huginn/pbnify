@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import re
+import shutil
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -146,21 +147,45 @@ def build_site(site: Site, release: str | None = None) -> BuildResult:
 HREF_RE = re.compile(r'(?:href|src)="([^"]+)"')
 
 
-def validate_build(root: Path) -> list[str]:
+GENERATED_REQUIRED = ("index.html", "about/index.html", "privacy/index.html", "robots.txt", "sitemap.xml")
+WAYBACK_REQUIRED = ("index.html", "robots.txt", "sitemap.xml")
+
+
+def build_wayback(site: Site, release: str | None = None) -> BuildResult:
+    """Release from a restored archive. Publishing requires verified rights and passed quality review."""
+    from apps.wayback.services import require_rights
+
+    plan = site.wayback_plan
+    require_rights(plan)
+    if not plan.quality_ok or not plan.output_dir:
+        raise ValueError("Відновлений сайт не пройшов перевірку якості або ще не оброблений")
+    release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
+    out = settings.BUILD_ROOT / site.domain.name / release
+    shutil.copytree(plan.output_dir, out)
+    files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    manifest = {rel: hashlib.sha256((out / rel).read_bytes()).hexdigest() for rel in files}
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    return BuildResult(release=release, path=out, files=files, problems=validate_build(out, WAYBACK_REQUIRED))
+
+
+def validate_build(root: Path, required: tuple[str, ...] = GENERATED_REQUIRED) -> list[str]:
     """Pre-publish checks that need no network: internal links resolve, no archive.org leftovers."""
     problems = []
     for page in root.rglob("*.html"):
-        text = page.read_text(encoding="utf-8")
+        text = page.read_text(encoding="utf-8", errors="replace")
         if "web.archive.org" in text or "archive.org/web" in text:
             problems.append(f"{page.relative_to(root)}: залишки archive.org")
         for href in HREF_RE.findall(text):
-            if not href.startswith("/") or href.startswith("//"):
-                continue
+            if re.match(r"^([a-z][a-z0-9+.-]*:|//|#)", href, re.I):
+                continue  # external, data:, mailto:, anchors
             path = href.split("#")[0].split("?")[0]
-            target = root / path.lstrip("/")
+            if not path:
+                continue
+            base = root if path.startswith("/") else page.parent
+            target = (base / path.lstrip("/")).resolve()
             if not (target.is_file() or (target / "index.html").is_file()):
                 problems.append(f"{page.relative_to(root)}: бите внутрішнє посилання {href}")
-    for required in ("index.html", "about/index.html", "privacy/index.html", "robots.txt", "sitemap.xml"):
-        if not (root / required).is_file():
-            problems.append(f"відсутній {required}")
+    for name in required:
+        if not (root / name).is_file():
+            problems.append(f"відсутній {name}")
     return problems

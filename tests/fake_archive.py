@@ -1,0 +1,116 @@
+"""A small simulated archive.org (CDX + id_ raw files) for offline tests."""
+
+import json
+import re
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+
+GOOD_TEXT = "Our skincare notes explain how ingredients work and how to build a gentle routine for the skin. " * 6
+
+
+def page(title, body, extra_head=""):
+    return (f"<html><head><title>{title}</title>{extra_head}"
+            f'<link rel="stylesheet" href="/css/site.css"></head><body>{body}</body></html>')  # fmt: skip
+
+
+HOME = page(
+    "Glow Notes",
+    f"""<h1>Glow Notes</h1><p>{GOOD_TEXT}</p>
+    <a href="http://www.glow.test/about/">About</a>
+    <a href="/articles/retinol.html">Retinol</a>
+    <a href="https://web.archive.org/web/2016id_/http://glow.test/articles/spf.html">SPF</a>
+    <a href="/articles/gone.html">Gone article</a>
+    <a href="https://other.example/">Partner</a>
+    <img src="/img/logo.png"><img src="/img/missing.png">
+    <form action="/subscribe"><input name="email"></form>
+    <script src="https://www.google-analytics.com/ga.js"></script>
+    <script>var _gaq = _gaq || [];</script>
+    <script src="http://cdn.dead-widgets.example/w.js"></script>
+    <script src="/js/menu.js"></script>""",
+    '<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">',
+)
+PARKED = page("glow.test is for sale", "This domain may be for sale. Buy this domain at sedo.com today.")
+ABOUT_CP1251 = page("Про нас", "<p>Ми пишемо про догляд за шкірою.</p>" + "<p>Текст сторінки про нас.</p>" * 20).encode(
+    "cp1251"
+)
+
+# (timestamp, url, mimetype, body)
+CAPTURES = [
+    ("20120301000000", "http://glow.test/", "text/html", HOME),
+    ("20160301000000", "http://www.glow.test/", "text/html", HOME),
+    ("20160301000001", "http://glow.test/about/", "text/html", ABOUT_CP1251),
+    ("20160301000002", "http://glow.test/articles/retinol.html", "text/html",
+     page("Retinol", f"<p>{GOOD_TEXT}</p><a href='../about/'>about</a><a href='/articles/old/deep.html'>deep</a>")),
+    ("20160301000003", "http://glow.test/articles/spf.html", "text/html", page("SPF", f"<p>{GOOD_TEXT}</p>")),
+    ("20160301000004", "http://glow.test/css/site.css", "text/css",
+     "body{background:url(/img/bg.png)} .x{background:url('http://web.archive.org/web/2016im_/http://glow.test/img/logo.png')}"),
+    ("20160301000005", "http://glow.test/img/logo.png", "image/png", "PNGDATA"),
+    ("20160301000006", "http://glow.test/js/menu.js", "application/javascript", "var m=1;"),
+    ("20160301000007", "http://glow.test/articles/index-tracking.html?utm_source=x", "text/html",
+     page("Dup", f"<p>{GOOD_TEXT}</p>")),
+    ("20200601000000", "http://glow.test/", "text/html", PARKED),
+    ("20200601000001", "http://glow.test/casino.html", "text/html", page("Casino", "casino slots poker " * 10)),
+]  # fmt: skip
+# The listing points at a timestamp without an exact body, so raw fetches get a 302 (as on archive.org).
+LISTING_TS_OVERRIDE = {"http://glow.test/articles/spf.html": "20160301000099"}
+# Not in the site-wide listing (e.g. outside the collapse window) but findable by closest lookup:
+HIDDEN = [("20170101000000", "http://glow.test/img/bg.png", "image/png", "BGDATA")]
+
+
+class FakeArchive:
+    def __init__(self, fail_first_cdx_with_429=False):
+        self.calls = []
+        self.fail_429 = fail_first_cdx_with_429
+        self.all = CAPTURES + HIDDEN
+
+    def transport(self):
+        return httpx.MockTransport(self.handle)
+
+    @staticmethod
+    def _norm(url):
+        parts = urlsplit(url if "://" in url else "http://" + url)
+        host = (parts.hostname or "").removeprefix("www.")
+        return host + (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(str(request.url))
+        if request.url.path == "/cdx/search/cdx":
+            if self.fail_429:
+                self.fail_429 = False
+                return httpx.Response(429, headers={"Retry-After": "0"})
+            return self.cdx(parse_qs(request.url.query.decode()))
+        m = re.match(r"^/web/(\d+)id_/(.+)$", request.url.raw_path.decode())
+        if m:
+            return self.raw(m.group(1), m.group(2))
+        return httpx.Response(404)
+
+    def cdx(self, q):
+        q = {k: v[0] for k, v in q.items()}
+        if q.get("showNumPages"):
+            return httpx.Response(200, text="1")
+        header = ["timestamp", "original", "statuscode", "mimetype"]
+        url = q["url"]
+        if url.endswith("/*"):
+            if q.get("page", "0") != "0":
+                return httpx.Response(400)
+            rows = [[LISTING_TS_OVERRIDE.get(u, t), u, "200", m] for t, u, m, _ in CAPTURES]
+        else:
+            key = self._norm(url)
+            matches = [c for c in self.all if self._norm(c[1]) == key]
+            target = int(q.get("closest", "0"))
+            matches.sort(key=lambda c: abs(int(c[0]) - target))
+            rows = [[t, u, "200", m] for t, u, m, _ in matches[:1]]
+        return httpx.Response(200, text=json.dumps([header, *rows]) if rows else "")
+
+    def raw(self, ts, url):
+        key = self._norm(url)
+        exact = [c for c in self.all if c[0] == ts and self._norm(c[1]) == key]
+        if exact:
+            body = exact[0][3]
+            return httpx.Response(200, content=body if isinstance(body, bytes) else body.encode(),
+                                  headers={"content-type": exact[0][2]})  # fmt: skip
+        near = sorted((c for c in self.all if self._norm(c[1]) == key), key=lambda c: abs(int(c[0]) - int(ts)))
+        if near:
+            return httpx.Response(302, headers={"location": f"/web/{near[0][0]}id_/{near[0][1]}"})
+        return httpx.Response(404)

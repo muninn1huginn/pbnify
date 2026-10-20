@@ -1,0 +1,192 @@
+from pathlib import Path
+
+import pytest
+
+from apps.builder.static_builder import validate_build
+from apps.core.jobs import create_job, reset_step, run_job
+from apps.core.models import Job
+from apps.domains.models import Domain
+from apps.sites.models import Site
+from apps.wayback import cdx
+from apps.wayback.classify import classify_html
+from apps.wayback.ids import file_id_for, local_relpath
+from apps.wayback.models import WaybackFile, WaybackSnapshotPlan
+from apps.wayback.services import ensure_plan
+from apps.wayback.snapshot import choose
+
+from .fake_archive import FakeArchive
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def archive(settings, tmp_path):
+    settings.WAYBACK_ROOT = tmp_path / "wayback"
+    fake = FakeArchive(fail_first_cdx_with_429=True)
+    cdx.TRANSPORT_OVERRIDE = fake.transport()
+    yield fake
+    cdx.TRANSPORT_OVERRIDE = None
+
+
+@pytest.fixture
+def wb_site(fakes):
+    domain = Domain.objects.create(name="glow.test", registrar=fakes["registrar"], source=Domain.Source.OWNED)
+    return Site.objects.create(domain=domain, kind=Site.Kind.WAYBACK)
+
+
+def verify(site, admin_user):
+    plan = ensure_plan(site)
+    plan.verify_rights(admin_user, WaybackSnapshotPlan.RightsBasis.OWN_CONTENT, "наш старий сайт, архів компанії")
+    return plan
+
+
+def run(job_type, site):
+    job = create_job(job_type, site)
+    result = run_job(job.pk)
+    job.refresh_from_db()
+    return job, result
+
+
+def test_without_rights_only_metadata(archive, wb_site):
+    job, result = run("wayback_restore", wb_site)
+    assert result.status == Job.Status.FAILED
+    assert job.steps.get(name="cdx_index").status == "done"
+    assert job.steps.get(name="select_snapshot").status == "done"
+    assert job.steps.get(name="rights_gate").status == "failed"
+    assert not any("id_/" in c and "glow.test/css" in c for c in archive.calls), "no content downloads"
+    assert not WaybackFile.objects.exists()
+
+
+def test_snapshot_skips_parked_era(archive, wb_site):
+    run("wayback_analyze", wb_site)
+    plan = WaybackSnapshotPlan.objects.get(site=wb_site)
+    assert plan.target_timestamp.startswith("2016")
+    rejected = [s for s in plan.selection_report["samples"] if s["rejected"]]
+    assert rejected and rejected[0]["timestamp"].startswith("2020")
+    assert plan.cutoff_timestamp == "20200601000000"
+
+
+def test_full_restore(archive, wb_site, admin_user):
+    plan = verify(wb_site, admin_user)
+    job, result = run("wayback_restore", wb_site)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    plan.refresh_from_db()
+    out = Path(plan.output_dir)
+
+    files = {f.file_id: f.status for f in plan.files.all()}
+    assert "casino.html" not in files, "post-drop files must not be restored"
+    assert files["img/bg.png"] == "saved", "asset found by closest-capture lookup"
+    assert files["articles/spf.html"] == "saved", "archive redirect followed"
+    assert "articles/index-tracking.html" in files  # utm_* query dropped -> no __q suffix
+
+    home = (out / "index.html").read_text()
+    assert "archive.org" not in home
+    assert "google-analytics" not in home and "_gaq" not in home
+    assert "dead-widgets" not in home
+    assert "<form" not in home
+    assert 'href="about/"' in home and 'href="articles/spf.html"' in home
+    assert 'src="js/menu.js"' in home and 'src="img/logo.png"' in home
+    assert "missing.png" not in home
+    assert "gone.html" not in home and "Gone article" in home  # broken link unwrapped, text kept
+    assert 'href="https://other.example/"' in home
+    assert home.count('charset="utf-8"') == 1 and "iso-8859-1" not in home
+
+    about = (out / "about" / "index.html").read_text(encoding="utf-8")
+    assert "Ми пишемо про догляд" in about, "cp1251 page converted to UTF-8"
+    retinol = (out / "articles" / "retinol.html").read_text()
+    assert 'href="../about/"' in retinol
+    assert "deep.html" not in retinol  # no existing ancestor except homepage -> unwrapped
+    css = (out / "css" / "site.css").read_text()
+    assert 'url("../img/bg.png")' in css and 'url("../img/logo.png")' in css
+
+    assert (out / "articles" / "index.html").is_file(), "directory index generated"
+    assert "https://glow.test/articles/retinol.html" in (out / "sitemap.xml").read_text()
+    assert (out / "robots.txt").is_file()
+    assert validate_build(out, ("index.html", "robots.txt", "sitemap.xml")) == []
+    summary = plan.quality_report["summary"]
+    assert summary["pages_restored"] == summary["pages_total"]
+    assert plan.review_status == "passed"
+    assert wb_site.__class__.objects.get(pk=wb_site.pk).status == "content_ready"
+
+
+def test_resume_skips_saved_files(archive, wb_site, admin_user):
+    verify(wb_site, admin_user)
+    run("wayback_restore", wb_site)
+    before = len(archive.calls)
+    job, result = run("wayback_restore", wb_site)  # new job, same plan
+    assert result.status == Job.Status.SUCCEEDED
+    raw_fetches = [c for c in archive.calls[before:] if "id_/" in c and "/cdx/" not in c]
+    homepage_samples = [c for c in raw_fetches if c.rstrip("/").endswith(("glow.test", "www.glow.test"))]
+    assert len(raw_fetches) == len(homepage_samples), "only snapshot sampling re-fetches; files are not re-downloaded"
+
+
+def test_low_quality_goes_to_manual_review(archive, wb_site, admin_user, settings):
+    settings.WAYBACK_QUALITY_THRESHOLD = 0.999
+    plan = verify(wb_site, admin_user)
+    job, result = run("wayback_restore", wb_site)
+    assert result.status == Job.Status.FAILED and "ручний розгляд" in job.error
+    plan.refresh_from_db()
+    assert plan.review_status == "needs_review"
+    plan.review_status = "approved"
+    plan.save()
+    reset_step(job)
+    assert run_job(job.pk).status == Job.Status.SUCCEEDED
+
+
+def test_launch_publishes_restored_site(archive, wb_site, admin_user, settings):
+    verify(wb_site, admin_user)
+    run("wayback_restore", wb_site)
+    job, result = run("launch_site", wb_site)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    wb_site.refresh_from_db()
+    current = settings.LOCAL_DEPLOY_ROOT / wb_site.server.name / "sites" / "glow.test" / "current"
+    assert "Glow Notes" in (current / "index.html").read_text()
+
+
+def test_launch_blocked_when_rights_revoked(archive, wb_site, admin_user):
+    plan = verify(wb_site, admin_user)
+    run("wayback_restore", wb_site)
+    plan.rights_status = WaybackSnapshotPlan.Rights.REJECTED
+    plan.save()
+    job, result = run("launch_site", wb_site)
+    assert result.status == Job.Status.FAILED and "Права" in job.error
+
+
+def test_ids_dedupe_and_safety():
+    assert file_id_for("http://www.x.com/a/") == file_id_for("https://x.com/a") == "a"
+    assert file_id_for("http://x.com/p?utm_source=1&id=2") == file_id_for("http://x.com/p?id=2")
+    assert ".." not in local_relpath(file_id_for("http://x.com/../../etc/passwd"))
+
+
+def test_choose_rejects_language_change():
+    good_en = {"lang": "en", "text_len": 900, "parked": False, "spam": []}
+    ja = {"lang": "ja", "text_len": 900, "parked": False, "spam": []}
+
+    class C:
+        def __init__(self, ts):
+            self.timestamp = ts
+
+    from collections import Counter
+
+    chosen, report, _ = choose([(C("2021"), ja), (C("2015"), good_en), (C("2013"), good_en)],
+                            Counter({"2015": 50, "2013": 40, "2021": 5}))  # fmt: skip
+    assert chosen == "2015"
+    assert "мова" in report[0]["rejected"][0]
+
+
+def test_classifier_parked_and_spam():
+    assert classify_html("<title>Buy this domain</title><body>This domain is for sale</body>")["parked"]
+    assert classify_html("<body>" + "online casino slots " * 5 + "</body>")["spam"] == ["casino"]
+
+
+def test_429_without_retry_after_sets_shared_cooldown():
+    import httpx
+
+    from apps.core import ratelimit
+
+    resp = httpx.Response(429)
+    assert cdx.retry_after_seconds(resp) is None
+    assert cdx.retry_after_seconds(httpx.Response(429, headers={"Retry-After": "0"})) == 0.0
+    ratelimit.set_cooldown("archive_org", 30)
+    with pytest.raises(ratelimit.RateLimited):
+        ratelimit.acquire("archive_org")

@@ -1,0 +1,86 @@
+"""Cheap content signals for archived pages: parking pages, spam topics, dominant language."""
+
+import re
+from collections import Counter
+
+from selectolax.lexbor import LexborHTMLParser
+
+PARKED_PATTERNS = [
+    r"domain (name )?(is|may be) for sale", r"buy this domain", r"this domain (has expired|is parked)",
+    r"parked (free|domain)", r"sedo(parking)?\.com", r"parkingcrew", r"bodis\.com", r"dan\.com",
+    r"hugedomains", r"afternic", r"undeveloped\.com", r"godaddy\.com/park", r"domain(s)? for sale",
+    r"домен (продается|продається|продаётся)", r"цей домен", r"этот домен",
+]  # fmt: skip
+SPAM_TERMS = {
+    "casino": r"\bcasino|\bslots?\b|\bpoker\b|\bbetting\b|\bsportsbook|казино|ставки на спорт",
+    "pharma": r"\bviagra|\bcialis|\bpharmacy\b|\bpills?\b.*\bonline|\blevitra",
+    "adult": r"\bporn|\bescort|\bxxx\b|\bsex ?cams?\b",
+    "loans": r"\bpayday loans?|\bfast loans?|кредит онлайн|займ",
+    "replica": r"\breplica (watch|bag)|\bcheap (jerseys|ugg|nike)",
+}
+PARKED_RE = re.compile("|".join(PARKED_PATTERNS), re.I)
+SPAM_RE = {k: re.compile(v, re.I) for k, v in SPAM_TERMS.items()}
+STOPWORDS = {
+    "en": {"the", "and", "of", "to", "in", "is", "for", "with", "that", "on"},
+    "de": {"und", "der", "die", "das", "ist", "nicht", "mit", "für", "auf", "ein"},
+    "fr": {"le", "la", "les", "et", "des", "est", "pour", "dans", "une", "avec"},
+    "es": {"el", "la", "los", "las", "y", "es", "para", "con", "una", "por"},
+    "it": {"il", "di", "che", "è", "per", "una", "con", "non", "della", "sono"},
+    "pl": {"i", "w", "na", "się", "jest", "nie", "do", "z", "że", "to"},
+    "pt": {"o", "a", "os", "de", "e", "é", "para", "com", "não", "uma"},
+}
+
+
+def detect_language(text: str) -> str:
+    letters = [c for c in text if c.isalpha()]
+    if len(letters) < 40:
+        return "unknown"
+    count = Counter()
+    for c in letters:
+        o = ord(c)
+        if 0x0400 <= o <= 0x04FF:
+            count["cyr"] += 1
+        elif 0x3040 <= o <= 0x30FF:
+            count["kana"] += 1
+        elif 0x4E00 <= o <= 0x9FFF:
+            count["han"] += 1
+        elif 0xAC00 <= o <= 0xD7AF:
+            count["ko"] += 1
+        elif o < 0x250:
+            count["lat"] += 1
+    script, n = count.most_common(1)[0]
+    if script == "cyr":
+        lowered = text.lower()
+        return "uk" if sum(lowered.count(c) for c in "іїєґ") > n * 0.01 else "ru"
+    if script == "kana" or (script == "han" and count["kana"] > count["han"] * 0.1):
+        return "ja"
+    if script == "han":
+        return "zh"
+    if script == "ko":
+        return "ko"
+    words = Counter(re.findall(r"[a-zà-ÿąćęłńóśźż]+", text.lower()))
+    scores = {lang: sum(words[w] for w in sw) for lang, sw in STOPWORDS.items()}
+    best = max(scores, key=scores.get)
+    return best if scores[best] > 0 else "unknown"
+
+
+def visible_text(html: str) -> tuple[str, str]:
+    tree = LexborHTMLParser(html)
+    for node in tree.css("script, style, noscript"):
+        node.decompose()
+    title = tree.css_first("title")
+    body = tree.body
+    return (title.text(strip=True) if title else ""), (body.text(separator=" ", strip=True) if body else "")
+
+
+def classify_html(html: str) -> dict:
+    title, text = visible_text(html)
+    sample = f"{title} {text}"[:20000]
+    spam = sorted(k for k, rx in SPAM_RE.items() if len(rx.findall(sample)) >= 3)
+    return {
+        "title": title[:200],
+        "text_len": len(text),
+        "lang": detect_language(sample),
+        "parked": bool(PARKED_RE.search(sample)) and len(text) < 3000,
+        "spam": spam,
+    }

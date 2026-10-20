@@ -28,20 +28,32 @@ def _site(ctx: StepContext) -> Site:
 def validate(ctx):
     site = _site(ctx)
     domain = site.domain
-    try:
-        brand = site.brand
-    except BrandProfile.DoesNotExist as exc:
-        raise ValueError("Немає BrandProfile — створіть картку бренду") from exc
-    missing = [f for f in ("brand_name", "cosmetic_niche", "market", "locale") if not getattr(brand, f)]
-    if missing:
-        raise ValueError(f"BrandProfile: не заповнено {', '.join(missing)}")
-    if brand.approval_status != BrandProfile.Approval.APPROVED:
-        raise ValueError("BrandProfile не затверджено оператором")
+    if site.kind == Site.Kind.WAYBACK:
+        from apps.wayback.models import WaybackSnapshotPlan
+        from apps.wayback.services import require_rights
+
+        try:
+            plan = site.wayback_plan
+        except WaybackSnapshotPlan.DoesNotExist as exc:
+            raise ValueError("Немає плану відновлення — спершу запустіть wayback_restore") from exc
+        require_rights(plan)
+        if not plan.quality_ok:
+            raise ValueError("Відновлений сайт не пройшов перевірку якості (потрібен ручний розгляд)")
+    else:
+        try:
+            brand = site.brand
+        except BrandProfile.DoesNotExist as exc:
+            raise ValueError("Немає BrandProfile — створіть картку бренду") from exc
+        missing = [f for f in ("brand_name", "cosmetic_niche", "market", "locale") if not getattr(brand, f)]
+        if missing:
+            raise ValueError(f"BrandProfile: не заповнено {', '.join(missing)}")
+        if brand.approval_status != BrandProfile.Approval.APPROVED:
+            raise ValueError("BrandProfile не затверджено оператором")
     if domain.source != Domain.Source.OWNED and domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):
         raise ValueError("Домен ще не схвалено до купівлі")
     if domain.registrar_id is None:
         raise ValueError("Не вказано реєстратора домену")
-    return {"domain": domain.name, "brand": brand.brand_name}
+    return {"domain": domain.name, "kind": site.kind}
 
 
 def register_domain(ctx):

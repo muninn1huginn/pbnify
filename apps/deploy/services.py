@@ -1,6 +1,7 @@
 from django.utils import timezone
 
-from apps.builder.static_builder import build_site
+from apps.builder.static_builder import build_site, build_wayback
+from apps.sites.models import Site
 
 from .deployers import get_deployer
 from .health import http_health, local_health
@@ -11,7 +12,7 @@ class BuildFailed(Exception):
 
 
 def build_and_upload(site) -> str:
-    result = build_site(site)
+    result = build_wayback(site) if site.kind == Site.Kind.WAYBACK else build_site(site)
     if result.problems:
         raise BuildFailed("; ".join(result.problems[:20]))
     deployer = get_deployer(site.server)
