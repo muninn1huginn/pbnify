@@ -29,7 +29,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { api, patch, post, put, type BrandProfile, type Job, type SiteDetail, type SiteOverview, type WaybackPlan } from "../api";
+import {
+  api,
+  patch,
+  post,
+  put,
+  type BrandProfile,
+  type Job,
+  type Page,
+  type ProvidersResponse,
+  type Server,
+  type SiteDetail,
+  type SiteOverview,
+  type WaybackPlan,
+} from "../api";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMeta } from "../components/common";
 import { notifyOk } from "../components/notify";
 
@@ -231,8 +244,60 @@ function LiveDns({ live }: { live: SiteOverview["dns"]["live"] }) {
   );
 }
 
+function MoveModal({
+  title,
+  label,
+  options,
+  explain,
+  url,
+  field,
+  onClose,
+  siteId,
+}: {
+  title: string;
+  label: string;
+  options: { value: string; label: string; disabled?: boolean }[];
+  explain: string;
+  url: string;
+  field: string;
+  onClose: () => void;
+  siteId: number;
+}) {
+  const qc = useQueryClient();
+  const [target, setTarget] = useState<string | null>(null);
+  const start = useMutation({
+    mutationFn: () => post<Job>(url, { [field]: Number(target) }),
+    onSuccess: (j) => {
+      notifyOk(`Job #${j.id}: ${j.status}${j.error ? ` — ${j.error}` : ""}`);
+      qc.invalidateQueries({ queryKey: ["site", String(siteId)] });
+      qc.invalidateQueries({ queryKey: ["site-jobs", String(siteId)] });
+      onClose();
+    },
+  });
+  return (
+    <Modal opened onClose={onClose} title={title}>
+      <Stack>
+        <Select label={label} data={options} value={target} onChange={setTarget} placeholder={options.length ? "Choose" : "Nothing to choose from"} />
+        <Text size="sm" c="dimmed">
+          {explain}
+        </Text>
+        <Group justify="end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => start.mutate()} loading={start.isPending} disabled={!target}>
+            Start
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 function DnsCard({ siteId, dns }: { siteId: number; dns: SiteOverview["dns"] }) {
   const qc = useQueryClient();
+  const [moving, setMoving] = useState(false);
+  const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<ProvidersResponse>("/providers/"), enabled: moving });
   const check = useMutation({
     mutationFn: () => post<SiteDetail>(`/sites/${siteId}/dns_check/`),
     onSuccess: (site) => qc.setQueryData(["site", String(siteId)], site),
@@ -247,11 +312,28 @@ function DnsCard({ siteId, dns }: { siteId: number; dns: SiteOverview["dns"] }) 
               Open in Cloudflare <IconExternalLink size={12} />
             </Anchor>
           )}
+          <Button size="xs" variant="subtle" onClick={() => setMoving(true)}>
+            Change provider
+          </Button>
           <Button size="xs" variant="light" onClick={() => check.mutate()} loading={check.isPending}>
             Check now
           </Button>
         </Group>
       </Group>
+      {moving && (
+        <MoveModal
+          siteId={siteId}
+          title="Move DNS to another provider"
+          label="New DNS provider"
+          options={(providers.data?.providers ?? [])
+            .filter((p) => p.kind === "dns" && p.is_active)
+            .map((p) => ({ value: String(p.id), label: `${p.name} (${p.api_type})`, disabled: p.id === dns.provider?.id }))}
+          explain="Creates the zone at the new provider, copies the records and points the registrar's name servers at it. The old zone stays in place, so going back is quick. Name server changes can take hours to spread."
+          url={`/sites/${siteId}/change_dns/`}
+          field="dns_provider"
+          onClose={() => setMoving(false)}
+        />
+      )}
       <Rows
         rows={[
           ["Provider", <ProviderLink p={dns.provider} />],
@@ -292,12 +374,39 @@ function DnsCard({ siteId, dns }: { siteId: number; dns: SiteOverview["dns"] }) 
   );
 }
 
-function ServerCard({ server }: { server: SiteOverview["server"] }) {
+function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: boolean; server: SiteOverview["server"] }) {
+  const [moving, setMoving] = useState(false);
+  const servers = useQuery({
+    queryKey: ["servers", "active-for-move"],
+    queryFn: () => api<Page<Server>>("/servers/?status=active"),
+    enabled: moving,
+  });
   return (
     <Card withBorder>
-      <Text fw={600} mb="xs">
-        Server
-      </Text>
+      <Group justify="space-between" mb="xs">
+        <Text fw={600}>Server</Text>
+        {deployed && (
+          <Button size="xs" variant="subtle" onClick={() => setMoving(true)}>
+            Change server
+          </Button>
+        )}
+      </Group>
+      {moving && server && (
+        <MoveModal
+          siteId={siteId}
+          title="Move the site to another server"
+          label="New server"
+          options={(servers.data?.results ?? []).map((s) => ({
+            value: String(s.id),
+            label: `${s.name} · ${s.provider_name} · ${s.ipv4 ?? "no IP"} · ${s.site_count}/${s.capacity}`,
+            disabled: s.id === server.id || s.site_count >= s.capacity,
+          }))}
+          explain="Builds and deploys the site on the new server, points DNS at it and waits until it answers there; only then is the site removed from the old server, so visitors see no downtime."
+          url={`/sites/${siteId}/move/`}
+          field="server"
+          onClose={() => setMoving(false)}
+        />
+      )}
       {server ? (
         <Rows
           rows={[
@@ -656,7 +765,7 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
         <DnsCard siteId={site.id} dns={site.overview.dns} />
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
-        <ServerCard server={site.overview.server} />
+        <ServerCard siteId={site.id} deployed={Boolean(site.server && site.current_release)} server={site.overview.server} />
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
         <HttpsCard siteId={site.id} placed={Boolean(site.server)} up={site.overview.uptime} />

@@ -231,6 +231,38 @@ class SiteViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({"release": release})
 
+    @action(detail=True, methods=["post"])
+    def move(self, request, pk=None):
+        """Move the deployed site to another server: {"server": id}. No downtime; see apps.pipeline.move."""
+        from apps.pipeline.move import target_server
+
+        site = self.get_object()
+        if site.server_id is None or not site.current_release:
+            return Response({"detail": "The site is not deployed yet: Launch it instead"}, status=400)
+        try:
+            server = target_server(site, request.data.get("server"))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        job = create_job("move_site", site, user=request.user, params={"server_id": server.pk})
+        enqueue_job(job, queue="deploy")
+        job.refresh_from_db()
+        return Response(s.JobListSerializer(job).data)
+
+    @action(detail=True, methods=["post"], url_path="change_dns")
+    def change_dns(self, request, pk=None):
+        """Move the domain's zone to another DNS provider: {"dns_provider": id}."""
+        from apps.pipeline.move import target_dns
+
+        site = self.get_object()
+        try:
+            provider = target_dns(site, request.data.get("dns_provider"))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        job = create_job("change_dns", site, user=request.user, params={"dns_provider_id": provider.pk})
+        enqueue_job(job, queue="provisioning")
+        job.refresh_from_db()
+        return Response(s.JobListSerializer(job).data)
+
     @action(detail=True, methods=["post"], url_path="dns_check")
     def dns_check(self, request, pk=None):
         """Live DNS check (public DoH resolver): nameservers at the registrar, A records -> our server."""
