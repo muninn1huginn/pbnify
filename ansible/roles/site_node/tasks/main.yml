@@ -6,22 +6,17 @@
 
 - name: Base packages
   ansible.builtin.apt:
-    name: [ufw, fail2ban, rsync, debian-keyring, debian-archive-keyring, apt-transport-https, curl, gnupg]
+    name: [ufw, fail2ban, rsync, debian-keyring, debian-archive-keyring, apt-transport-https, curl, python3-debian]
     state: present
 
-- name: Caddy apt key
-  ansible.builtin.shell: >
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' |
-    gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-  args:
-    creates: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-
-- name: Caddy apt repo
-  ansible.builtin.apt_repository:
-    repo: >-
-      deb [signed-by=/usr/share/keyrings/caddy-stable-archive-keyring.gpg]
-      https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main
-    filename: caddy-stable
+- name: Caddy apt repository (deb822, key fetched and pinned by apt)
+  ansible.builtin.deb822_repository:
+    name: caddy-stable
+    types: deb
+    uris: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
+    suites: any-version
+    components: main
+    signed_by: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
 
 - name: Install Caddy
   ansible.builtin.apt:
@@ -66,7 +61,7 @@
     mode: "0440"
     validate: visudo -cf %s
 
-- name: SSH: keys only, no root password login
+- name: "SSH: keys only, no root password login"
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: "^#?{{ item.key }} "
