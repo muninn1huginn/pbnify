@@ -19,7 +19,7 @@ from apps.infra import services as infra
 from apps.infra.services import place_site
 from apps.sites.models import BrandProfile, Site
 
-HEALTH_MAX_ATTEMPTS = 10  # SSL issuance and DNS propagation may take several minutes
+HEALTH_MAX_ATTEMPTS = 60  # ~1 h at 60 s: NS changes at the registrar and certificate issuance take time
 
 
 def _site(ctx: StepContext) -> Site:
@@ -170,8 +170,28 @@ def activate(ctx):
     return {"release": release, "path": site.remote_path}
 
 
+def resolves_to(hostname: str, ip: str) -> tuple[bool, list[str]]:
+    import socket
+
+    try:
+        addresses = sorted({ai[4][0] for ai in socket.getaddrinfo(hostname, 443, proto=socket.IPPROTO_TCP)})
+    except socket.gaierror:
+        return False, []
+    return ip in addresses, addresses
+
+
 def health(ctx):
     site = _site(ctx)
+    if not site.server.provider.is_fake:
+        ok, seen = resolves_to(site.domain.name, site.server.ipv4)
+        if not ok:
+            # Typical right after the NS switch: the registry still serves the old name servers.
+            message = (
+                f"DNS for {site.domain.name} does not point at {site.server.ipv4} yet (resolves to {seen or 'nothing'})"
+            )
+            if ctx.step.attempts < HEALTH_MAX_ATTEMPTS:
+                raise StepRetry(message, countdown=60)
+            raise RuntimeError(message)
     result = deploy.health_check(site)
     if not result["ok"]:
         if ctx.step.attempts < HEALTH_MAX_ATTEMPTS:

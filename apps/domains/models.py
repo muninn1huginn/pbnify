@@ -8,7 +8,6 @@ from apps.core.models import TimeStamped
 class Registrar(TimeStamped):
     class ApiType(models.TextChoices):
         FAKE = "fake", "Fake (local development)"
-        PORKBUN = "porkbun", "Porkbun"
         NAMECHEAP = "namecheap", "Namecheap"
         DYNADOT = "dynadot", "Dynadot"
 

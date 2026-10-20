@@ -94,7 +94,7 @@ def test_placement_respects_capacity(make_site):
 
 def test_real_provider_blocked_without_flags(fakes, settings):
     registrar = fakes["registrar"]
-    registrar.api_type = "porkbun"
+    registrar.api_type = "namecheap"
     with pytest.raises(PaidOperationBlocked):
         ensure_paid_allowed(registrar, "test")
     settings.PAID_OPERATIONS_ENABLED = True

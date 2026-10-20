@@ -48,3 +48,4 @@ select = ["E", "F", "I", "B", "UP"]
 [tool.ruff.lint.per-file-ignores]
 "tests/test_wayback_thirdparty.py" = ["E501"]  # a realistic dirty page fixture
 "tests/test_hosting.py" = ["E501"]  # provider API payload fixtures
+"tests/test_registrars_dns.py" = ["E501"]  # provider API payload fixtures

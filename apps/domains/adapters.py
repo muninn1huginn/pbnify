@@ -1,12 +1,16 @@
-"""Registrar adapters. Adding a registrar = one new subclass + an entry in ADAPTERS."""
+"""Registrar adapters. Adding a registrar = one new subclass + an entry in ADAPTERS.
 
-from dataclasses import dataclass
-from datetime import date, timedelta
-from decimal import Decimal
+Every real adapter talks through apps.core.http so tests replay recorded API payloads. The operation
+the launch pipeline needs for owned domains is set_nameservers (point the domain at Cloudflare);
+register/renew are guarded by the paid-operations switches and operator approval upstream.
+"""
 
-import httpx
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
-from apps.core import ratelimit
+from apps.core import http
 
 
 @dataclass
@@ -20,18 +24,48 @@ class Availability:
 class DomainInfo:
     owned: bool
     expires_at: date | None = None
-    nameservers: list[str] | None = None
+    nameservers: list[str] = field(default_factory=list)
     auto_renew: bool | None = None
 
 
-class RegistrarError(Exception):
+class RegistrarError(http.ProviderError):
     pass
+
+
+# Multi-label public suffixes we are likely to meet; everything else splits at the first dot.
+MULTI_LABEL_TLDS = {
+    "co.uk", "org.uk", "me.uk", "ltd.uk", "plc.uk", "com.ua", "kiev.ua", "org.ua", "com.au", "net.au", "org.au",
+    "co.nz", "com.br", "com.mx", "com.tr", "com.pl", "co.za", "co.jp", "com.cn", "com.tw", "co.in", "co.il",
+}  # fmt: skip
+
+
+def split_domain(domain: str) -> tuple[str, str]:
+    """Registrable name -> (SLD, TLD): 'example.co.uk' -> ('example', 'co.uk'), 'example.com' -> ('example', 'com')."""
+    labels = domain.lower().strip(".").split(".")
+    if len(labels) >= 3 and ".".join(labels[-2:]) in MULTI_LABEL_TLDS:
+        return ".".join(labels[:-2]), ".".join(labels[-2:])
+    return ".".join(labels[:-1]), labels[-1]
+
+
+def _decimal(value) -> Decimal | None:
+    try:
+        return Decimal(str(value)) if value not in (None, "") else None
+    except InvalidOperation:
+        return None
+
+
+def _norm_ns(nameservers) -> list[str]:
+    return sorted(ns.lower().rstrip(".") for ns in nameservers if ns)
 
 
 class RegistrarAdapter:
     def __init__(self, registrar):
         self.registrar = registrar
         self.credentials = registrar.credentials or {}
+
+    def verify(self) -> dict:
+        """Cheap authenticated call proving the credentials work; returns account facts for the UI."""
+        raise NotImplementedError
 
     def check_available(self, domain: str) -> Availability:
         raise NotImplementedError
@@ -56,6 +90,9 @@ class FakeRegistrar(RegistrarAdapter):
     """In-memory registrar for dev/CI. Domains ending in '.taken' are unavailable."""
 
     _owned: dict[str, DomainInfo] = {}
+
+    def verify(self):
+        return {"account": "fake", "domains": len(self._owned)}
 
     def check_available(self, domain):
         if domain.endswith(".taken") or domain in self._owned:
@@ -84,31 +121,109 @@ class FakeRegistrar(RegistrarAdapter):
         return Decimal("1000.00")
 
 
-class PorkbunRegistrar(RegistrarAdapter):
-    """Porkbun JSON API v3. credentials: {"apikey": "...", "secretapikey": "..."}"""
+class NamecheapRegistrar(RegistrarAdapter):
+    """Namecheap XML API.
 
-    BASE = "https://api.porkbun.com/api/json/v3"
+    credentials: {"api_user": "...", "api_key": "...", "username": "<defaults to api_user>",
+                  "client_ip": "<public IP of this platform, whitelisted in Namecheap>",
+                  "sandbox": false, "contacts": {FirstName, LastName, Address1, City, StateProvince,
+                  PostalCode, Country, Phone (+NNN.NNNNNNNN), EmailAddress, [OrganizationName]}}
+    API access must be enabled in the Namecheap account and client_ip added to its whitelist.
+    """
 
-    def _call(self, path: str, **payload) -> dict:
-        ratelimit.acquire("registrar")
-        body = {
-            "apikey": self.credentials["apikey"],
-            "secretapikey": self.credentials["secretapikey"],
-            **payload,
-        }
-        resp = httpx.post(f"{self.BASE}/{path}", json=body, timeout=30)
-        data = resp.json()
-        if data.get("status") != "SUCCESS":
-            raise RegistrarError(f"Porkbun {path}: {data.get('message', resp.text)}")
-        return data
+    NS = {"nc": "http://api.namecheap.com/xml.response"}
+
+    @property
+    def base(self) -> str:
+        host = "api.sandbox.namecheap.com" if self.credentials.get("sandbox") else "api.namecheap.com"
+        return f"https://{host}/xml.response"
+
+    def _call(self, command: str, **params) -> ET.Element:
+        c = self.credentials
+        query = {
+            "ApiUser": c["api_user"], "ApiKey": c["api_key"], "UserName": c.get("username") or c["api_user"],
+            "ClientIp": c["client_ip"], "Command": command, **params,
+        }  # fmt: skip
+        # POST keeps long parameter lists (contacts) out of URLs and logs.
+        resp = http.request("registrar", "POST", self.base, data=query, timeout=60)
+        if resp.status_code >= 400:
+            raise RegistrarError(f"Namecheap {command}: HTTP {resp.status_code}")
+        try:
+            root = ET.fromstring(resp.content)
+        except ET.ParseError as exc:
+            raise RegistrarError(f"Namecheap {command}: unreadable response") from exc
+        if root.get("Status") != "OK":
+            errors = "; ".join(f"{e.get('Number')}: {e.text}" for e in root.iterfind("nc:Errors/nc:Error", self.NS))
+            raise RegistrarError(f"Namecheap {command}: {errors or 'error'}")
+        result = root.find("nc:CommandResponse", self.NS)
+        if result is None:
+            raise RegistrarError(f"Namecheap {command}: no CommandResponse")
+        return result
+
+    def _find(self, node: ET.Element, path: str) -> ET.Element:
+        found = node.find(path, self.NS)
+        if found is None:
+            raise RegistrarError(f"Namecheap: missing {path} in response")
+        return found
+
+    def verify(self):
+        res = self._find(self._call("namecheap.users.getBalances"), "nc:UserGetBalancesResult")
+        return {"account": self.credentials.get("username") or self.credentials["api_user"],
+                "balance": res.get("AvailableBalance"), "currency": res.get("Currency")}  # fmt: skip
+
+    def get_balance(self):
+        return _decimal(self.verify()["balance"])
 
     def check_available(self, domain):
-        data = self._call(f"domain/checkDomain/{domain}")["response"]
-        return Availability(
-            available=data.get("avail") == "yes",
-            price=Decimal(str(data["price"])) if data.get("price") else None,
-            premium=data.get("premium") == "yes",
+        res = self._find(self._call("namecheap.domains.check", DomainList=domain), "nc:DomainCheckResult")
+        available = res.get("Available", "").lower() == "true"
+        premium = res.get("IsPremiumName", "").lower() == "true"
+        price = _decimal(res.get("PremiumRegistrationPrice")) if premium else self._register_price(domain)
+        return Availability(available, price, premium)
+
+    def _register_price(self, domain: str) -> Decimal | None:
+        _, tld = split_domain(domain)
+        res = self._call("namecheap.users.getPricing", ProductType="DOMAIN", ActionName="REGISTER", ProductName=tld)
+        for price in res.iterfind(".//nc:Product/nc:Price", self.NS):
+            if price.get("Duration") == "1":
+                return _decimal(price.get("YourPrice") or price.get("Price"))
+        return None
+
+    def get_info(self, domain):
+        try:
+            res = self._find(self._call("namecheap.domains.getInfo", DomainName=domain), "nc:DomainGetInfoResult")
+        except RegistrarError as exc:
+            if "2019166" in str(exc) or "not found" in str(exc).lower():  # domain not in this account
+                return DomainInfo(False)
+            raise
+        expires = res.findtext("nc:DomainDetails/nc:ExpiredDate", namespaces=self.NS)
+        ns = [n.text for n in res.iterfind("nc:DnsDetails/nc:Nameserver", self.NS) if n.text]
+        return DomainInfo(
+            owned=res.get("IsOwner", "true").lower() == "true",
+            expires_at=datetime.strptime(expires, "%m/%d/%Y").date() if expires else None,
+            nameservers=_norm_ns(ns),
         )
+
+    def set_nameservers(self, domain, nameservers):
+        sld, tld = split_domain(domain)
+        res = self._find(
+            self._call("namecheap.domains.dns.setCustom", SLD=sld, TLD=tld, Nameservers=",".join(nameservers)),
+            "nc:DomainDNSSetCustomResult",
+        )
+        if res.get("Updated", "").lower() != "true":
+            raise RegistrarError(f"Namecheap: nameservers for {domain} were not updated")
+
+    def _contact_params(self) -> dict:
+        contacts = self.credentials.get("contacts") or {}
+        required = ["FirstName", "LastName", "Address1", "City", "StateProvince", "PostalCode", "Country", "Phone",
+                    "EmailAddress"]  # fmt: skip
+        missing = [k for k in required if not contacts.get(k)]
+        if missing:
+            raise RegistrarError(f"Namecheap: registrant contact incomplete ({', '.join(missing)}); real data required")
+        params = {}
+        for role in ("Registrant", "Tech", "Admin", "AuxBilling"):
+            params.update({f"{role}{k}": v for k, v in contacts.items()})
+        return params
 
     def register(self, domain, *, years=1, privacy=True, max_price):
         existing = self.get_info(domain)
@@ -119,34 +234,123 @@ class PorkbunRegistrar(RegistrarAdapter):
             raise RegistrarError(f"{domain} is not available for registration")
         if avail.price > max_price:
             raise RegistrarError(f"Price {avail.price} exceeds the approved {max_price}")
-        self._call(f"domain/create/{domain}", cost=int(avail.price * 100 * years), agreeToTerms="yes")
+        extra = {"AddFreeWhoisguard": "yes", "WGEnabled": "yes"} if privacy else {}
+        if avail.premium:
+            extra.update(IsPremiumDomain="true", PremiumPrice=str(avail.price))
+        res = self._find(
+            self._call(
+                "namecheap.domains.create", DomainName=domain, Years=str(years), **self._contact_params(), **extra
+            ),
+            "nc:DomainCreateResult",
+        )
+        if res.get("Registered", "").lower() != "true":
+            raise RegistrarError(f"Namecheap: {domain} was not registered")
         return self.get_info(domain)
 
-    def set_nameservers(self, domain, nameservers):
-        self._call(f"domain/updateNs/{domain}", ns=list(nameservers))
+    def renew(self, domain, *, years=1):
+        self._find(self._call("namecheap.domains.renew", DomainName=domain, Years=str(years)), "nc:DomainRenewResult")
+        return self.get_info(domain)
+
+
+class DynadotRegistrar(RegistrarAdapter):
+    """Dynadot API3 (JSON). credentials: {"api_key": "...", "sandbox": false}
+
+    Dynadot marks API3 for retirement in favour of its signed RESTful API; API3 is used here because its
+    commands are fully documented. Verify against the sandbox before production use.
+    Name servers must exist in the Dynadot account before set_ns accepts them, so they are added first.
+    """
+
+    @property
+    def base(self) -> str:
+        host = "api-sandbox.dynadot.com" if self.credentials.get("sandbox") else "api.dynadot.com"
+        return f"https://{host}/api3.json"
+
+    def _call(self, command: str, *, ok_errors: tuple[str, ...] = (), **params) -> dict:
+        resp = http.request("registrar", "GET", self.base, params={"key": self.credentials["api_key"],
+                            "command": command, **params}, timeout=60)  # fmt: skip
+        if resp.status_code >= 400:
+            raise RegistrarError(f"Dynadot {command}: HTTP {resp.status_code}")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise RegistrarError(f"Dynadot {command}: unreadable response") from exc
+        body = next(iter(data.values()), {}) if isinstance(data, dict) and len(data) == 1 else data
+        code = str(body.get("ResponseCode", body.get("SuccessCode", "")))
+        if code not in ("0", ""):
+            error = body.get("Error") or body.get("Status") or "error"
+            if any(marker in str(error).lower() for marker in ok_errors):
+                return body
+            raise RegistrarError(f"Dynadot {command}: {error}")
+        return body
+
+    def verify(self):
+        body = self._call("get_account_balance")
+        balances = body.get("BalanceList") or body.get("Balance") or []
+        if isinstance(balances, dict):
+            balances = [balances]
+        usd = next((b for b in balances if b.get("Currency") == "USD"), balances[0] if balances else {})
+        return {
+            "account": "dynadot",
+            "balance": usd.get("Value") or usd.get("Balance"),
+            "currency": usd.get("Currency"),
+        }
+
+    def get_balance(self):
+        return _decimal(self.verify().get("balance"))
+
+    def check_available(self, domain):
+        body = self._call("search", domain0=domain, show_price="1", currency="USD")
+        results = body.get("SearchResults") or []
+        hit = next((r for r in results if r.get("DomainName", "").lower() == domain.lower()), {})
+        price = hit.get("Price", "")
+        # Price comes as text such as "8.99 in USD" for available names.
+        amount = _decimal(price.split()[0]) if price else None
+        return Availability(str(hit.get("Available", "")).lower() == "yes", amount)
 
     def get_info(self, domain):
         try:
-            data = self._call(f"domain/getNs/{domain}")
-        except RegistrarError:
-            return DomainInfo(False)
-        return DomainInfo(True, nameservers=data.get("ns", []))
+            body = self._call("domain_info", domain=domain)
+        except RegistrarError as exc:
+            if "not found" in str(exc).lower() or "not own" in str(exc).lower():
+                return DomainInfo(False)
+            raise
+        info = body.get("DomainInfo") or {}
+        ns_settings = info.get("NameServerSettings") or {}
+        servers = [s.get("ServerName") for s in ns_settings.get("NameServers") or [] if s.get("ServerName")]
+        expiration = info.get("Expiration")
+        expires = datetime.fromtimestamp(int(expiration) / 1000, UTC).date() if str(expiration).isdigit() else None
+        return DomainInfo(True, expires, _norm_ns(servers), None)
+
+    def set_nameservers(self, domain, nameservers):
+        for ns in nameservers:  # register external NS in the account first (no-op if already there)
+            self._call("add_ns", host=ns, ok_errors=("already", "exist"))
+        params = {f"ns{i}": ns for i, ns in enumerate(nameservers)}
+        self._call("set_ns", domain=domain, **params)
+
+    def register(self, domain, *, years=1, privacy=True, max_price):
+        existing = self.get_info(domain)
+        if existing.owned:
+            return existing
+        avail = self.check_available(domain)
+        if not avail.available or avail.price is None:
+            raise RegistrarError(f"{domain} is not available for registration")
+        if avail.price > max_price:
+            raise RegistrarError(f"Price {avail.price} exceeds the approved {max_price}")
+        self._call("register", domain=domain, duration=str(years), currency="USD")
+        if privacy:
+            self._call("set_privacy", domain=domain, option="full", ok_errors=("already",))
+        return self.get_info(domain)
+
+    def renew(self, domain, *, years=1):
+        self._call("renew", domain=domain, duration=str(years), currency="USD")
+        return self.get_info(domain)
 
 
-class NotYetImplemented(RegistrarAdapter):
-    def __getattribute__(self, item):
-        if item in {"check_available", "register", "set_nameservers", "renew", "get_info"}:
-            raise RegistrarError(f"{object.__getattribute__(self, 'registrar').api_type} adapter — stage 6")
-        return object.__getattribute__(self, item)
-
-
-ADAPTERS = {
-    "fake": FakeRegistrar,
-    "porkbun": PorkbunRegistrar,
-    "namecheap": NotYetImplemented,
-    "dynadot": NotYetImplemented,
-}
+ADAPTERS = {"fake": FakeRegistrar, "namecheap": NamecheapRegistrar, "dynadot": DynadotRegistrar}
 
 
 def get_registrar_adapter(registrar) -> RegistrarAdapter:
-    return ADAPTERS[registrar.api_type](registrar)
+    try:
+        return ADAPTERS[registrar.api_type](registrar)
+    except KeyError as exc:
+        raise RegistrarError(f"Registrar adapter '{registrar.api_type}' is not implemented") from exc

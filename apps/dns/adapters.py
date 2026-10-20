@@ -2,12 +2,10 @@
 
 from dataclasses import dataclass
 
-import httpx
-
-from apps.core import ratelimit
+from apps.core import http
 
 
-class DnsError(Exception):
+class DnsError(http.ProviderError):
     pass
 
 
@@ -15,12 +13,16 @@ class DnsError(Exception):
 class Zone:
     zone_id: str
     nameservers: list[str]
+    status: str = "active"  # Cloudflare: "pending" until the registrar points the domain at its NS
 
 
 class DnsAdapter:
     def __init__(self, provider):
         self.provider = provider
         self.credentials = provider.credentials or {}
+
+    def verify(self) -> dict:
+        raise NotImplementedError
 
     def ensure_zone(self, domain: str) -> Zone:
         raise NotImplementedError
@@ -35,6 +37,9 @@ class DnsAdapter:
 
 class FakeDns(DnsAdapter):
     zones: dict[str, dict] = {}
+
+    def verify(self):
+        return {"account": "fake", "zones": len(self.zones)}
 
     def ensure_zone(self, domain):
         self.zones.setdefault(domain, {"records": {}})
@@ -58,18 +63,22 @@ class CloudflareDns(DnsAdapter):
     BASE = "https://api.cloudflare.com/client/v4"
 
     def _req(self, method, path, **kw):
-        ratelimit.acquire("dns")
-        resp = httpx.request(
-            method,
-            f"{self.BASE}{path}",
-            headers={"Authorization": f"Bearer {self.credentials['api_token']}"},
-            timeout=30,
-            **kw,
-        )
-        data = resp.json()
+        resp = http.request(
+            "dns", method, f"{self.BASE}{path}",
+            headers={"Authorization": f"Bearer {self.credentials['api_token']}"}, **kw,
+        )  # fmt: skip
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise DnsError(f"Cloudflare {method} {path}: HTTP {resp.status_code}") from exc
         if not data.get("success"):
             raise DnsError(f"Cloudflare {method} {path}: {data.get('errors')}")
         return data["result"]
+
+    def verify(self):
+        token = self._req("GET", "/user/tokens/verify")
+        account = self._req("GET", f"/accounts/{self.credentials['account_id']}")
+        return {"account": account.get("name"), "token_status": token.get("status")}
 
     def ensure_zone(self, domain):
         found = self._req("GET", "/zones", params={"name": domain})
@@ -82,7 +91,7 @@ class CloudflareDns(DnsAdapter):
                 json={"name": domain, "account": {"id": self.credentials["account_id"]}, "type": "full"},
             )
         )
-        return Zone(zone_id=zone["id"], nameservers=zone.get("name_servers", []))
+        return Zone(zone_id=zone["id"], nameservers=zone.get("name_servers", []), status=zone.get("status", ""))
 
     def upsert_record(self, zone_id, rtype, name, content, ttl=300):
         existing = self._req("GET", f"/zones/{zone_id}/dns_records", params={"type": rtype, "name": name})
