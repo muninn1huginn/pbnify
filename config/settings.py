@@ -43,15 +43,18 @@ INSTALLED_APPS = [
     "apps.monitoring",
     "apps.editorial",
     "apps.wayback",
+    "rest_framework",
+    "apps.api",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "apps.core.middleware.AdminIPAllowlistMiddleware",
+    "apps.core.middleware.IPAllowlistMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -101,7 +104,8 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # --- Security ---------------------------------------------------------------
 # Key for encrypting secrets stored in the DB (Fernet, urlsafe base64, 32 bytes).
 FIELD_ENCRYPTION_KEY = os.environ.get("FIELD_ENCRYPTION_KEY", "")
-# Admin is reachable only from these networks (empty = no restriction, dev only).
+# The whole platform (admin, API, SPA, previews) is reachable only from these networks
+# (empty = no restriction, dev only).
 ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
 
 # --- Paid operations guard ---------------------------------------------------
@@ -193,3 +197,18 @@ WAYBACK_QUALITY_THRESHOLD = float(os.environ.get("WAYBACK_QUALITY_THRESHOLD", "0
 WAYBACK_MIN_PAGES = int(os.environ.get("WAYBACK_MIN_PAGES", "5"))
 WAYBACK_MAX_BROKEN_LINKS = float(os.environ.get("WAYBACK_MAX_BROKEN_LINKS", "0.2"))
 WAYBACK_USER_AGENT = os.environ.get("WAYBACK_USER_AGENT", "pbonica-wayback/0.1 (+internal migration tool)")
+
+# --- API / frontend ----------------------------------------------------------------
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 50,
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+}
+# Built SPA (npm run build in frontend/); Django serves index.html, whitenoise serves assets.
+FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
+STATICFILES_DIRS = [FRONTEND_DIST] if FRONTEND_DIST.exists() else []
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG

@@ -4,15 +4,15 @@ from django.conf import settings
 from django.http import HttpResponseForbidden
 
 
-class AdminIPAllowlistMiddleware:
-    """Restricts /admin/ to ADMIN_IP_ALLOWLIST networks (VPN / office). Empty list = unrestricted."""
+class IPAllowlistMiddleware:
+    """Restricts the whole platform to ADMIN_IP_ALLOWLIST networks (VPN / office). Empty list = unrestricted."""
 
     def __init__(self, get_response):
         self.get_response = get_response
         self.networks = [ipaddress.ip_network(n, strict=False) for n in settings.ADMIN_IP_ALLOWLIST]
 
     def __call__(self, request):
-        if self.networks and request.path.startswith("/admin"):
+        if self.networks:
             try:
                 ip = ipaddress.ip_address(request.META.get("REMOTE_ADDR", ""))
             except ValueError:

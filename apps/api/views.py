@@ -1,0 +1,326 @@
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import authenticate, login, logout
+from django.db.models import Count, Q, Sum
+from django.utils import timezone
+from django.views.decorators.csrf import ensure_csrf_cookie
+from rest_framework import mixins, serializers, status, viewsets
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+
+from apps.core.jobs import create_job, reset_step
+from apps.core.models import AuditLog, Job
+from apps.core.tasks import enqueue_job
+from apps.deploy.services import rollback
+from apps.domains.models import Domain, Registrar
+from apps.infra.models import Server
+from apps.pipeline.launch import approve_purchase
+from apps.pipeline.services import launch_sites
+from apps.sites.models import BrandProfile, CosmeticNiche, Site, Template
+from apps.wayback.models import WaybackSnapshotPlan
+from apps.wayback.services import ensure_plan
+
+from . import serializers as s
+
+
+# --- auth -------------------------------------------------------------------------
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@ensure_csrf_cookie
+def me(request):
+    if not request.user.is_authenticated:
+        return Response({"authenticated": False}, status=status.HTTP_401_UNAUTHORIZED)
+    u = request.user
+    return Response({"authenticated": True, "username": u.username, "is_superuser": u.is_superuser})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def login_view(request):
+    user = authenticate(request, username=request.data.get("username"), password=request.data.get("password"))
+    if user is None or not user.is_staff:
+        return Response({"detail": "Invalid credentials"}, status=status.HTTP_400_BAD_REQUEST)
+    login(request, user)
+    return Response({"authenticated": True, "username": user.username, "is_superuser": user.is_superuser})
+
+
+@api_view(["POST"])
+def logout_view(request):
+    logout(request)
+    return Response({"authenticated": False})
+
+
+# --- helpers ----------------------------------------------------------------------
+class IdsSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(), min_length=1, max_length=5000)
+
+
+def _ids(request) -> list[int]:
+    ser = IdsSerializer(data=request.data)
+    ser.is_valid(raise_exception=True)
+    return ser.validated_data["ids"]
+
+
+def _enqueue(job_type, target, user, queue):
+    job = create_job(job_type, target, user=user)
+    enqueue_job(job, queue=queue)
+    job.refresh_from_db()
+    return job
+
+
+# --- meta / dashboard ---------------------------------------------------------------
+@api_view(["GET"])
+def meta(request):
+    def ch(choices):
+        return [{"value": v, "label": label} for v, label in choices]
+
+    return Response({
+        "domain_statuses": ch(Domain.Status.choices),
+        "domain_sources": ch(Domain.Source.choices),
+        "site_statuses": ch(Site.Status.choices),
+        "site_kinds": ch(Site.Kind.choices),
+        "niches": ch(CosmeticNiche.choices),
+        "job_statuses": ch(Job.Status.choices),
+        "rights_bases": ch(WaybackSnapshotPlan.RightsBasis.choices),
+        "review_statuses": ch(WaybackSnapshotPlan.Review.choices),
+        "registrars": s.RegistrarSerializer(Registrar.objects.filter(is_active=True), many=True).data,
+        "templates": s.TemplateSerializer(Template.objects.filter(is_active=True), many=True).data,
+    })  # fmt: skip
+
+
+@api_view(["GET"])
+def dashboard(request):
+    month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    servers = Server.objects.exclude(status=Server.Status.DELETED).with_load()
+    spend = (
+        AuditLog.objects.filter(created_at__gte=month_start, amount__isnull=False)
+        .values("kind").annotate(total=Sum("amount"))
+    )  # fmt: skip
+    return Response({
+        "domains_by_status": dict(Domain.objects.values_list("status").annotate(n=Count("id"))),
+        "sites_by_status": dict(Site.objects.values_list("status").annotate(n=Count("id"))),
+        "sites_by_kind": dict(Site.objects.values_list("kind").annotate(n=Count("id"))),
+        "jobs": {
+            "running": Job.objects.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
+            "waiting": Job.objects.filter(status=Job.Status.WAITING).count(),
+            "failed_24h": Job.objects.filter(status=Job.Status.FAILED,
+                                             updated_at__gte=timezone.now() - timedelta(hours=24)).count(),
+        },  # fmt: skip
+        "servers": {
+            "total": servers.count(),
+            "capacity": sum(x.capacity for x in servers),
+            "used": sum(x.site_count for x in servers),
+            "empty": sum(1 for x in servers if x.site_count == 0),
+            "monthly_cost": str(sum((x.monthly_cost for x in servers), Decimal("0"))),
+            "by_provider": dict(
+                Server.objects.exclude(status=Server.Status.DELETED).values_list("provider__name").annotate(n=Count("id"))
+            ),
+        },
+        "spend_this_month": {row["kind"]: str(row["total"]) for row in spend},
+        "domains_expiring_30d": Domain.objects.filter(
+            expires_at__lte=timezone.now().date() + timedelta(days=30)).count(),
+        "wayback_review": WaybackSnapshotPlan.objects.filter(review_status="needs_review").count(),
+    })  # fmt: skip
+
+
+# --- domains ----------------------------------------------------------------------
+class DomainViewSet(viewsets.ModelViewSet):
+    serializer_class = s.DomainSerializer
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    def get_queryset(self):
+        qs = Domain.objects.select_related("registrar", "site").order_by("name")
+        p = self.request.query_params
+        if p.get("status"):
+            qs = qs.filter(status__in=p["status"].split(","))
+        if p.get("source"):
+            qs = qs.filter(source=p["source"])
+        if p.get("q"):
+            qs = qs.filter(name__icontains=p["q"].strip().lower())
+        return qs
+
+    def perform_destroy(self, instance):
+        if instance.status not in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):
+            raise serializers.ValidationError("Only candidate/checked domains can be deleted")
+        instance.delete()
+
+    @action(detail=False, methods=["post"])
+    def bulk_create(self, request):
+        ser = s.BulkDomainCreateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        names = {n.strip().lower().rstrip(".") for n in d["names"] if n.strip()}
+        existing = set(Domain.objects.filter(name__in=names).values_list("name", flat=True))
+        Domain.objects.bulk_create(
+            [Domain(name=n, registrar=d.get("registrar"), source=d["source"]) for n in sorted(names - existing)]
+        )
+        return Response({"created": len(names - existing), "skipped_existing": sorted(existing)})
+
+    @action(detail=False, methods=["post"])
+    def approve_purchase(self, request):
+        max_price = Decimal(str(request.data.get("max_price", "15")))
+        qs = Domain.objects.filter(pk__in=_ids(request), status__in=[Domain.Status.CANDIDATE, Domain.Status.CHECKED])
+        n = 0
+        for domain in qs:
+            approve_purchase(domain, request.user, domain.purchase_price or max_price)
+            n += 1
+        return Response({"approved": n})
+
+
+# --- sites ------------------------------------------------------------------------
+class SiteViewSet(viewsets.ModelViewSet):
+    http_method_names = ["get", "post", "put", "patch"]
+
+    def get_serializer_class(self):
+        return s.SiteDetailSerializer if self.action != "list" else s.SiteListSerializer
+
+    def get_queryset(self):
+        qs = Site.objects.select_related("domain", "server", "brand", "template").order_by("domain__name")
+        p = self.request.query_params
+        if p.get("status"):
+            qs = qs.filter(status__in=p["status"].split(","))
+        if p.get("kind"):
+            qs = qs.filter(kind=p["kind"])
+        if p.get("q"):
+            qs = qs.filter(Q(domain__name__icontains=p["q"]) | Q(brand__brand_name__icontains=p["q"]))
+        return qs
+
+    def perform_create(self, serializer):
+        site = serializer.save()
+        if site.kind == Site.Kind.WAYBACK:
+            ensure_plan(site)
+
+    @action(detail=False, methods=["post"])
+    def launch(self, request):
+        jobs = launch_sites(Site.objects.filter(pk__in=_ids(request)).select_related("domain"), user=request.user)
+        return Response(s.JobListSerializer(jobs, many=True).data)
+
+    @action(detail=False, methods=["post"])
+    def redeploy(self, request):
+        jobs = [_enqueue("redeploy_site", site, request.user, "deploy")
+                for site in Site.objects.filter(pk__in=_ids(request)).exclude(server=None)]  # fmt: skip
+        return Response(s.JobListSerializer(jobs, many=True).data)
+
+    @action(detail=True, methods=["post"])
+    def rollback(self, request, pk=None):
+        site = self.get_object()
+        return Response({"release": rollback(site)})
+
+    @action(detail=True, methods=["get", "put"])
+    def brand(self, request, pk=None):
+        site = self.get_object()
+        instance = BrandProfile.objects.filter(site=site).first()
+        if request.method == "GET":
+            return Response(s.BrandProfileSerializer(instance).data if instance else None)
+        ser = s.BrandProfileSerializer(instance, data=request.data)
+        ser.is_valid(raise_exception=True)
+        if instance and instance.approval_status == BrandProfile.Approval.APPROVED:
+            ser.validated_data["approval_status"] = BrandProfile.Approval.PROPOSED  # edits need re-approval
+        brand = ser.save(site=site)
+        return Response(s.BrandProfileSerializer(brand).data)
+
+    @action(detail=True, methods=["post"])
+    def approve_brand(self, request, pk=None):
+        brand = BrandProfile.objects.get(site=self.get_object())
+        brand.approval_status = BrandProfile.Approval.APPROVED
+        brand.approved_by = request.user
+        brand.approved_at = timezone.now()
+        brand.save()
+        return Response(s.BrandProfileSerializer(brand).data)
+
+    @action(detail=True, methods=["get"])
+    def jobs(self, request, pk=None):
+        site = self.get_object()
+        jobs = Job.objects.filter(content_type__model="site", object_id=str(site.pk)).order_by("-created_at")[:50]
+        return Response(s.JobListSerializer(jobs, many=True).data)
+
+    # --- wayback ---
+    @action(detail=True, methods=["get", "patch"])
+    def wayback(self, request, pk=None):
+        plan = ensure_plan(self.get_object())
+        if request.method == "PATCH":
+            ser = s.WaybackPlanSerializer(plan, data=request.data, partial=True)
+            ser.is_valid(raise_exception=True)
+            plan = ser.save()
+        return Response(s.WaybackPlanSerializer(plan).data)
+
+    @action(detail=True, methods=["post"], url_path="wayback/rights")
+    def wayback_rights(self, request, pk=None):
+        plan = ensure_plan(self.get_object())
+        if request.data.get("revoke"):
+            plan.rights_status = WaybackSnapshotPlan.Rights.REJECTED
+            plan.approved_by, plan.approved_at = None, None
+            plan.save()
+            AuditLog.record(AuditLog.Kind.APPROVAL, plan, actor=request.user, action="wayback_rights_revoked")
+        else:
+            ser = s.RightsSerializer(data=request.data)
+            ser.is_valid(raise_exception=True)
+            plan.verify_rights(request.user, ser.validated_data["basis"], ser.validated_data["evidence"])
+        return Response(s.WaybackPlanSerializer(plan).data)
+
+    @action(detail=True, methods=["post"], url_path="wayback/analyze")
+    def wayback_analyze(self, request, pk=None):
+        return Response(
+            s.JobListSerializer(_enqueue("wayback_analyze", self.get_object(), request.user, "wayback")).data
+        )
+
+    @action(detail=True, methods=["post"], url_path="wayback/restore")
+    def wayback_restore(self, request, pk=None):
+        site = self.get_object()
+        if not ensure_plan(site).rights_ok:
+            return Response({"detail": "Rights are not verified"}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(s.JobListSerializer(_enqueue("wayback_restore", site, request.user, "wayback")).data)
+
+    @action(detail=True, methods=["post"], url_path="wayback/approve_quality")
+    def wayback_approve_quality(self, request, pk=None):
+        plan = ensure_plan(self.get_object())
+        if not plan.output_dir:
+            return Response({"detail": "Nothing restored yet"}, status=status.HTTP_400_BAD_REQUEST)
+        plan.review_status = WaybackSnapshotPlan.Review.APPROVED
+        plan.save(update_fields=["review_status", "updated_at"])
+        AuditLog.record(AuditLog.Kind.APPROVAL, plan, actor=request.user, action="wayback_quality_approved")
+        return Response(s.WaybackPlanSerializer(plan).data)
+
+
+# --- jobs / servers ---------------------------------------------------------------------
+class JobViewSet(viewsets.ReadOnlyModelViewSet):
+    def get_serializer_class(self):
+        return s.JobDetailSerializer if self.action == "retrieve" else s.JobListSerializer
+
+    def get_queryset(self):
+        qs = Job.objects.select_related("content_type").order_by("-created_at")
+        p = self.request.query_params
+        if p.get("status"):
+            qs = qs.filter(status__in=p["status"].split(","))
+        if p.get("job_type"):
+            qs = qs.filter(job_type=p["job_type"])
+        if p.get("q"):
+            qs = qs.filter(object_repr__icontains=p["q"])
+        if self.action == "retrieve":
+            qs = qs.prefetch_related("steps")
+        return qs
+
+    @action(detail=True, methods=["post"])
+    def retry(self, request, pk=None):
+        job = self.get_object()
+        if job.status not in (Job.Status.FAILED, Job.Status.WAITING):
+            return Response(
+                {"detail": "Only failed or waiting jobs can be retried"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        reset_step(job, request.data.get("step"))
+        queue = "wayback" if job.job_type.startswith("wayback") else "provisioning"
+        enqueue_job(job, queue=queue)
+        job.refresh_from_db()
+        return Response(s.JobDetailSerializer(job).data)
+
+
+class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    serializer_class = s.ServerSerializer
+
+    def get_queryset(self):
+        qs = Server.objects.select_related("provider").with_load().order_by("name")
+        if self.request.query_params.get("status"):
+            qs = qs.filter(status=self.request.query_params["status"])
+        return qs

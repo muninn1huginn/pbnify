@@ -1,0 +1,137 @@
+from rest_framework import serializers
+
+from apps.core.models import Job, JobStep
+from apps.domains.models import Domain, Registrar
+from apps.infra.models import Server
+from apps.sites.models import BrandProfile, Site, Template
+from apps.wayback.models import WaybackSnapshotPlan
+
+
+class RegistrarSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Registrar
+        fields = ["id", "name", "api_type", "balance", "is_active"]
+
+
+class DomainSerializer(serializers.ModelSerializer):
+    registrar_name = serializers.CharField(source="registrar.name", read_only=True, default=None)
+    site_id = serializers.IntegerField(source="site.id", read_only=True, default=None)
+
+    class Meta:
+        model = Domain
+        fields = [
+            "id", "name", "source", "status", "registrar", "registrar_name", "expires_at", "auto_renew",
+            "whois_privacy", "metric_dr", "metric_rd", "spam_score", "score", "purchase_price",
+            "purchase_approved_at", "notes", "site_id", "created_at",
+        ]  # fmt: skip
+        read_only_fields = ["status", "expires_at", "purchase_approved_at", "score", "created_at"]
+
+
+class BulkDomainCreateSerializer(serializers.Serializer):
+    names = serializers.ListField(child=serializers.CharField(max_length=253), min_length=1, max_length=5000)
+    registrar = serializers.PrimaryKeyRelatedField(queryset=Registrar.objects.all(), required=False, allow_null=True)
+    source = serializers.ChoiceField(choices=Domain.Source.choices, default=Domain.Source.MANUAL)
+
+
+class BrandProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BrandProfile
+        exclude = ["site", "logo_asset", "approved_by"]
+        read_only_fields = ["slug", "approval_status", "approved_at", "created_at", "updated_at"]
+
+
+class WaybackPlanSerializer(serializers.ModelSerializer):
+    rights_ok = serializers.BooleanField(read_only=True)
+    quality_ok = serializers.BooleanField(read_only=True)
+    approved_by_name = serializers.CharField(source="approved_by.username", read_only=True, default=None)
+    files_summary = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WaybackSnapshotPlan
+        fields = [
+            "id", "source_host", "target_timestamp", "cutoff_timestamp", "timestamp_set_manually",
+            "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis", "rights_evidence",
+            "approved_by_name", "approved_at", "quality_report", "review_status", "rights_ok", "quality_ok",
+            "files_summary", "output_dir", "updated_at",
+        ]  # fmt: skip
+        read_only_fields = [
+            "cutoff_timestamp", "selection_report", "cdx_stats", "url_count", "rights_status", "rights_basis",
+            "rights_evidence", "approved_at", "quality_report", "review_status", "output_dir", "updated_at",
+        ]  # fmt: skip
+
+    def get_files_summary(self, plan):
+        from django.db.models import Count
+
+        return {row["status"]: row["n"] for row in plan.files.values("status").annotate(n=Count("id"))}
+
+    def validate(self, data):
+        ts = data.get("target_timestamp", getattr(self.instance, "target_timestamp", ""))
+        if data.get("timestamp_set_manually") and (not ts.isdigit() or not 8 <= len(ts) <= 14):
+            raise serializers.ValidationError({"target_timestamp": "Use YYYYMMDD[hhmmss]"})
+        return data
+
+
+class RightsSerializer(serializers.Serializer):
+    basis = serializers.ChoiceField(choices=WaybackSnapshotPlan.RightsBasis.choices)
+    evidence = serializers.CharField(min_length=5)
+
+
+class SiteListSerializer(serializers.ModelSerializer):
+    domain_name = serializers.CharField(source="domain.name", read_only=True)
+    server_name = serializers.CharField(source="server.name", read_only=True, default=None)
+    brand_name = serializers.CharField(source="brand.brand_name", read_only=True, default=None)
+
+    class Meta:
+        model = Site
+        fields = ["id", "domain", "domain_name", "kind", "status", "locale", "server", "server_name", "brand_name",
+                  "current_release", "went_live_at", "created_at"]  # fmt: skip
+        read_only_fields = ["status", "server", "current_release", "went_live_at", "created_at"]
+
+
+class SiteDetailSerializer(SiteListSerializer):
+    brand = BrandProfileSerializer(read_only=True, default=None)
+    wayback_plan = WaybackPlanSerializer(read_only=True, default=None)
+    template_name = serializers.CharField(source="template.name", read_only=True, default=None)
+
+    class Meta(SiteListSerializer.Meta):
+        fields = SiteListSerializer.Meta.fields + [
+            "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
+        ]  # fmt: skip
+
+
+class JobStepSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobStep
+        fields = ["order", "name", "status", "attempts", "output", "error", "started_at", "finished_at"]
+
+
+class JobListSerializer(serializers.ModelSerializer):
+    target_model = serializers.CharField(source="content_type.model", read_only=True)
+
+    class Meta:
+        model = Job
+        fields = ["id", "job_type", "status", "object_repr", "object_id", "target_model", "error", "created_at",
+                  "finished_at"]  # fmt: skip
+
+
+class JobDetailSerializer(JobListSerializer):
+    steps = JobStepSerializer(many=True, read_only=True)
+
+    class Meta(JobListSerializer.Meta):
+        fields = JobListSerializer.Meta.fields + ["params", "log", "steps"]
+
+
+class ServerSerializer(serializers.ModelSerializer):
+    provider_name = serializers.CharField(source="provider.name", read_only=True)
+    site_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Server
+        fields = ["id", "name", "provider_name", "ipv4", "region", "asn", "subnet24", "status", "capacity",
+                  "site_count", "monthly_cost", "paid_until", "created_at"]  # fmt: skip
+
+
+class TemplateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Template
+        fields = ["id", "name", "engine", "layout", "is_active"]

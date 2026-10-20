@@ -1,0 +1,135 @@
+import pytest
+from django.contrib.auth import get_user_model
+from rest_framework.test import APIClient
+
+from apps.core.jobs import create_job, run_job
+from apps.domains.models import Domain
+from apps.wayback import cdx
+from apps.wayback.models import WaybackSnapshotPlan
+
+from .fake_archive import FakeArchive
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def staff(db):
+    return get_user_model().objects.create_user("op", password="pw-12345", is_staff=True)
+
+
+@pytest.fixture
+def api(staff):
+    c = APIClient()
+    c.force_authenticate(staff)
+    c.force_login(staff)  # session too, for preview views
+    return c
+
+
+@pytest.fixture
+def archive(settings, tmp_path):
+    settings.WAYBACK_ROOT = tmp_path / "wayback"
+    settings.WAYBACK_MAX_BROKEN_LINKS = 0.5
+    cdx.TRANSPORT_OVERRIDE = FakeArchive().transport()
+    yield
+    cdx.TRANSPORT_OVERRIDE = None
+
+
+def test_auth_required_and_login(staff):
+    c = APIClient(enforce_csrf_checks=True)
+    assert c.get("/api/domains/").status_code == 403
+    assert c.get("/api/auth/me/").status_code == 401
+    csrf = c.cookies["csrftoken"].value
+    assert c.post("/api/auth/login/", {"username": "op", "password": "bad"}, HTTP_X_CSRFTOKEN=csrf).status_code == 400
+    r = c.post("/api/auth/login/", {"username": "op", "password": "pw-12345"}, format="json", HTTP_X_CSRFTOKEN=csrf)
+    assert r.status_code == 200 and r.json()["username"] == "op"
+    assert c.get("/api/domains/").status_code == 200
+
+
+def test_non_staff_cannot_login(db):
+    get_user_model().objects.create_user("viewer", password="pw-12345")
+    r = APIClient().post("/api/auth/login/", {"username": "viewer", "password": "pw-12345"}, format="json")
+    assert r.status_code == 400
+
+
+def test_domains_bulk_create_filter_approve(api, fakes):
+    payload = {"names": ["A.test", "b.test", "a.test."], "registrar": fakes["registrar"].pk}
+    r = api.post("/api/domains/bulk_create/", payload, format="json")
+    assert r.json()["created"] == 2
+    assert api.post("/api/domains/bulk_create/", {"names": ["b.test", "c.test"]}, format="json").json() == {
+        "created": 1, "skipped_existing": ["b.test"]}  # fmt: skip
+    rows = api.get("/api/domains/?q=a.test").json()["results"]
+    assert [d["name"] for d in rows] == ["a.test"]
+    ids = [d["id"] for d in api.get("/api/domains/").json()["results"]]
+    assert api.post("/api/domains/approve_purchase/", {"ids": ids, "max_price": "12"}, format="json").json() == {
+        "approved": 3
+    }
+    assert set(Domain.objects.values_list("status", flat=True)) == {"approved"}
+
+
+def test_generated_site_flow(api, fakes):
+    domain = Domain.objects.create(name="glow.test", registrar=fakes["registrar"], status="approved",
+                                   purchase_price=10, purchase_approved_at="2026-10-01T00:00:00Z")  # fmt: skip
+    site = api.post("/api/sites/", {"domain": domain.pk, "kind": "generated", "locale": "en"}, format="json").json()
+    brand = {"brand_name": "Glow Notes", "cosmetic_niche": "skincare", "market": "PL", "locale": "en"}
+    assert api.put(f"/api/sites/{site['id']}/brand/", brand, format="json").status_code == 200
+    jobs = api.post("/api/sites/launch/", {"ids": [site["id"]]}, format="json").json()
+    assert jobs[0]["status"] == "failed" and "not approved" in jobs[0]["error"]
+    api.post(f"/api/sites/{site['id']}/approve_brand/")
+    retried = api.post(f"/api/jobs/{jobs[0]['id']}/retry/").json()
+    assert retried["status"] == "succeeded", retried["error"]
+    assert [st["status"] for st in retried["steps"]] == ["done"] * 8
+    detail = api.get(f"/api/sites/{site['id']}/").json()
+    assert detail["status"] == "live" and detail["brand"]["brand_name"] == "Glow Notes"
+    # editing an approved brand requires re-approval
+    api.put(f"/api/sites/{site['id']}/brand/", {**brand, "tagline": "new"}, format="json")
+    assert api.get(f"/api/sites/{site['id']}/brand/").json()["approval_status"] == "proposed"
+    # build preview: absolute links rewritten under the preview prefix, sandboxed
+    r = api.get(f"/preview/sites/{site['id']}/build/")
+    html = r.content.decode()
+    assert r.status_code == 200 and "sandbox" in r["Content-Security-Policy"]
+    assert f'href="/preview/sites/{site["id"]}/build/assets/style.css"' in html
+    dash = api.get("/api/dashboard/").json()
+    assert dash["sites_by_status"] == {"live": 1} and dash["servers"]["used"] == 1
+
+
+def test_wayback_flow_and_preview_security(api, fakes, archive):
+    domain = Domain.objects.create(name="glow.test", registrar=fakes["registrar"], source="owned")
+    site = api.post("/api/sites/", {"domain": domain.pk, "kind": "wayback"}, format="json").json()
+    assert WaybackSnapshotPlan.objects.filter(site_id=site["id"]).exists(), "plan auto-created"
+    bad = api.patch(f"/api/sites/{site['id']}/wayback/", {"target_timestamp": "2016", "timestamp_set_manually": True},
+                    format="json")  # fmt: skip
+    assert bad.status_code == 400
+    api.patch(f"/api/sites/{site['id']}/wayback/", {"target_timestamp": "20160301", "timestamp_set_manually": True},
+              format="json")  # fmt: skip
+    assert api.post(f"/api/sites/{site['id']}/wayback/restore/").status_code == 400  # rights not verified
+    plan = api.post(f"/api/sites/{site['id']}/wayback/rights/",
+                    {"basis": "own_content", "evidence": "company archive"}, format="json").json()  # fmt: skip
+    assert plan["rights_ok"] and plan["approved_by_name"] == "op"
+    job = api.post(f"/api/sites/{site['id']}/wayback/restore/").json()
+    assert job["status"] == "succeeded", job["error"]
+    plan = api.get(f"/api/sites/{site['id']}/wayback/").json()
+    assert plan["review_status"] == "passed" and plan["files_summary"]["saved"] >= 5
+
+    r = api.get(f"/preview/sites/{site['id']}/wayback/")
+    assert r.status_code == 200 and b"Glow Notes" in b"".join(r.streaming_content)
+    assert (
+        r["Content-Security-Policy"].startswith("sandbox") and "allow-same-origin" not in r["Content-Security-Policy"]
+    )
+    assert api.get(f"/preview/sites/{site['id']}/wayback/about/").status_code == 200
+    assert api.get(f"/preview/sites/{site['id']}/wayback/../../../../etc/passwd").status_code == 404
+    assert api.get(f"/preview/sites/{site['id']}/wayback/%2e%2e/%2e%2e/cdx.json").status_code == 404
+    assert APIClient().get(f"/preview/sites/{site['id']}/wayback/").status_code == 403
+
+    revoked = api.post(f"/api/sites/{site['id']}/wayback/rights/", {"revoke": True}, format="json").json()
+    assert not revoked["rights_ok"]
+
+
+def test_jobs_list_and_detail(api, make_site):
+    site = make_site()
+    run_job(create_job("launch_site", site).pk)
+    rows = api.get("/api/jobs/?status=succeeded").json()["results"]
+    assert len(rows) == 1 and rows[0]["target_model"] == "site"
+    detail = api.get(f"/api/jobs/{rows[0]['id']}/").json()
+    assert len(detail["steps"]) == 8 and "done" in detail["log"]
+    assert api.post(f"/api/jobs/{rows[0]['id']}/retry/").status_code == 400
+    assert api.get("/api/servers/").json()["results"][0]["site_count"] == 1
