@@ -22,6 +22,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture
 def archive(settings, tmp_path):
     settings.WAYBACK_ROOT = tmp_path / "wayback"
+    settings.WAYBACK_MAX_BROKEN_LINKS = 0.5  # the fake site has 2 of 6 links broken on purpose
     fake = FakeArchive(fail_first_cdx_with_429=True)
     cdx.TRANSPORT_OVERRIDE = fake.transport()
     yield fake
@@ -190,3 +191,26 @@ def test_429_without_retry_after_sets_shared_cooldown():
     ratelimit.set_cooldown("archive_org", 30)
     with pytest.raises(ratelimit.RateLimited):
         ratelimit.acquire("archive_org")
+
+
+def test_homepage_only_restore_needs_review(archive, wb_site, admin_user, settings):
+    """Regression: 1 page + all links dead scored exactly 0.8 and passed."""
+    settings.WAYBACK_MIN_PAGES = 50
+    verify(wb_site, admin_user)
+    job, result = run("wayback_restore", wb_site)
+    plan = WaybackSnapshotPlan.objects.get(site=wb_site)
+    assert result.status == Job.Status.FAILED
+    assert plan.review_status == "needs_review"
+    assert any("замало сторінок" in r for r in plan.quality_report["summary"]["review_reasons"])
+
+
+def test_cdx_uses_prefix_match_paging_and_host_filter(archive, wb_site):
+    run("wayback_analyze", wb_site)
+    plan = WaybackSnapshotPlan.objects.get(site=wb_site)
+    assert plan.cdx_stats["unique_urls"] > 5, "regression: url=<host>/* returned only the homepage"
+    cdx_calls = [c for c in archive.calls if "/cdx/" in c and "closest" not in c]
+    assert all("matchType=prefix" in c and "showNumPages" not in c for c in cdx_calls)
+    assert any("page=1" in c for c in cdx_calls), "second page fetched"
+    from apps.wayback.services import load_captures
+
+    assert not any("evil" in c.original for c in load_captures(plan))

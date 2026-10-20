@@ -142,6 +142,11 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
         reasons.append("немає головної сторінки")
     if post.get("leftovers"):
         reasons.append(f"залишки archive.org у {len(post['leftovers'])} файлах")
+    if len(html) < settings.WAYBACK_MIN_PAGES:
+        reasons.append(f"замало сторінок: {len(html)} < {settings.WAYBACK_MIN_PAGES}")
+    if broken_pct > settings.WAYBACK_MAX_BROKEN_LINKS:
+        limit = settings.WAYBACK_MAX_BROKEN_LINKS
+        reasons.append(f"битих внутрішніх посилань {100 * broken_pct:.0f}% > {100 * limit:.0f}%")
     if score < settings.WAYBACK_QUALITY_THRESHOLD:
         reasons.append(f"скор {score} < порогу {settings.WAYBACK_QUALITY_THRESHOLD}")
     result = {

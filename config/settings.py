@@ -189,4 +189,7 @@ WAYBACK_MAX_FILES = int(os.environ.get("WAYBACK_MAX_FILES", "5000"))
 WAYBACK_MAX_REQUISITE_LOOKUPS = int(os.environ.get("WAYBACK_MAX_REQUISITE_LOOKUPS", "300"))
 # Share of HTML pages restored + share of resources present; below this the site goes to manual review.
 WAYBACK_QUALITY_THRESHOLD = float(os.environ.get("WAYBACK_QUALITY_THRESHOLD", "0.8"))
+# Hard limits on top of the score: a homepage-only restore with dead navigation must not pass.
+WAYBACK_MIN_PAGES = int(os.environ.get("WAYBACK_MIN_PAGES", "5"))
+WAYBACK_MAX_BROKEN_LINKS = float(os.environ.get("WAYBACK_MAX_BROKEN_LINKS", "0.2"))
 WAYBACK_USER_AGENT = os.environ.get("WAYBACK_USER_AGENT", "pbonica-wayback/0.1 (+internal migration tool)")

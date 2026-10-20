@@ -87,14 +87,18 @@ class FakeArchive:
 
     def cdx(self, q):
         q = {k: v[0] for k, v in q.items()}
-        if q.get("showNumPages"):
-            return httpx.Response(200, text="1")
         header = ["timestamp", "original", "statuscode", "mimetype"]
         url = q["url"]
         if url.endswith("/*"):
-            if q.get("page", "0") != "0":
+            # Reproduces the real-world bug: wildcard + paging returns only the root URL.
+            rows = [[t, u, "200", m] for t, u, m, _ in CAPTURES if self._norm(u) == "glow.test/"]
+        elif q.get("matchType") == "prefix":
+            if q.get("page", "0") not in ("0", "1"):
                 return httpx.Response(400)
-            rows = [[LISTING_TS_OVERRIDE.get(u, t), u, "200", m] for t, u, m, _ in CAPTURES]
+            listing = [[LISTING_TS_OVERRIDE.get(u, t), u, "200", m] for t, u, m, _ in CAPTURES]
+            listing.append(["20160101000000", "http://glow.test.evil.example/", "200", "text/html"])
+            half = len(listing) // 2
+            rows = listing[:half] if q.get("page", "0") == "0" else listing[half:]
         else:
             key = self._norm(url)
             matches = [c for c in self.all if self._norm(c[1]) == key]

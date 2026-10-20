@@ -17,6 +17,8 @@ from django.conf import settings
 
 from apps.core import ratelimit
 
+from .ids import same_site
+
 CDX_URL = "https://web.archive.org/cdx/search/cdx"
 FIELDS = "timestamp,original,statuscode,mimetype"
 DEFAULT_429_COOLDOWN = 30.0
@@ -105,30 +107,32 @@ def _parse_rows(resp: httpx.Response) -> list[Capture]:
 
 
 async def site_captures(
-    client: httpx.AsyncClient, host: str, *, to: str | None = None, from_: str | None = None, max_pages: int = 50
+    client: httpx.AsyncClient, host: str, *, to: str | None = None, from_: str | None = None, max_pages: int = 100
 ) -> list[Capture]:
-    """All successful captures under the host (www and non-www share one SURT key in the CDX index).
+    """All successful captures of the host (www and :80 variants included).
+
+    Like wmd-straw (see its issue #6): a bare host is queried as url=<host>&matchType=prefix, because
+    url=<host>/* combined with paged results returns only the root URL for some domains. Pages are read
+    until an empty page or HTTP 400; showNumPages is not used. Prefix matching can pick up other hosts
+    (e.g. <host>.example), so results are filtered to the same site here.
 
     collapse=digest (instead of collapse=urlkey) keeps every *distinct* version of each URL, which is
     needed to pick the capture nearest to the target date for each file.
     """
-    params = {"url": f"{host}/*", "output": "json", "fl": FIELDS, "filter": "statuscode:200", "collapse": "digest"}
+    params = {"url": host, "matchType": "prefix", "output": "json", "fl": FIELDS,
+              "filter": "statuscode:200", "collapse": "digest"}  # fmt: skip
     if to:
         params["to"] = to
     if from_:
         params["from"] = from_
-    pages_resp = await archive_get(client, CDX_URL, {**params, "showNumPages": "true"})
-    try:
-        pages = max(1, int(pages_resp.text.strip()))
-    except ValueError:
-        pages = 1
     captures: list[Capture] = []
-    for page in range(min(pages, max_pages)):
-        rows = _parse_rows(await archive_get(client, CDX_URL, {**params, "page": str(page)}))
+    for page in range(max_pages):
+        page_params = {**params, "page": str(page)} if page else params
+        rows = _parse_rows(await archive_get(client, CDX_URL, page_params))
         if not rows:
             break
         captures.extend(rows)
-    return captures
+    return [c for c in captures if same_site(c.original, host)]
 
 
 async def closest_capture(client: httpx.AsyncClient, url: str, timestamp: str) -> Capture | None:
