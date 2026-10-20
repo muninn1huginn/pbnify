@@ -138,10 +138,18 @@ def provision_server(server: Server) -> str:
     """
     from .security import audit, failures
 
+    host_vars = {}
+    if server.uses_tunnel:
+        from .tunnel import ensure_tunnel, sync_ingress
+
+        if server.tunnel_provider is None:
+            raise RuntimeError(f"{server.name}: a Cloudflare Tunnel server needs a Cloudflare provider")
+        host_vars = {"web_inbound": False, "cloudflared_token": ensure_tunnel(server)}
+        sync_ingress(server)
     if server.provider.is_fake:
         out = "fake provider: ansible skipped"
     else:
-        out = run_ansible([server])
+        out = run_ansible([server], host_vars={server.name: host_vars})
     result = audit(server)
     if not result["ok"]:
         raise RuntimeError(f"{server.name}: security audit failed after setup: {failures(result)}")
@@ -151,10 +159,20 @@ def provision_server(server: Server) -> str:
     return out
 
 
-def run_ansible(servers: list[Server], playbook: str = "site_node.yml", extra_vars: dict | None = None) -> str:
+def run_ansible(
+    servers: list[Server],
+    playbook: str = "site_node.yml",
+    extra_vars: dict | None = None,
+    host_vars: dict[str, dict] | None = None,
+) -> str:
+    """The inventory file holds per-host secrets (tunnel token): it is created 0600 and removed afterwards."""
+    host_vars = host_vars or {}
     inventory = {
         "all": {
-            "hosts": {s.name: {"ansible_host": s.ssh_address, "ansible_user": "root"} for s in servers},
+            "hosts": {
+                s.name: {"ansible_host": s.ssh_address, "ansible_user": "root", **host_vars.get(s.name, {})}
+                for s in servers
+            },
             "vars": {
                 "deploy_user": settings.DEPLOY_SSH_USER,
                 "sites_root": settings.DEPLOY_REMOTE_ROOT,

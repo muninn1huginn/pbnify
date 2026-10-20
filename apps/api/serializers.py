@@ -159,16 +159,25 @@ class ServerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Server
-        fields = ["id", "name", "provider", "provider_name", "provider_type", "ipv4", "ipv6", "ssh_host", "region",
+        fields = ["id", "name", "provider", "provider_name", "provider_type", "ingress", "tunnel_provider", "tunnel_id",
+                  "ipv4", "ipv6", "ssh_host", "region",
                   "asn", "subnet24", "status", "capacity", "site_count", "monthly_cost", "paid_until",
                   "provisioned_at", "security", "created_at"]  # fmt: skip
-        read_only_fields = ["asn", "subnet24", "status", "provisioned_at", "security", "created_at"]
+        read_only_fields = ["asn", "subnet24", "status", "provisioned_at", "security", "tunnel_id", "created_at"]
 
     def validate(self, data):
         provider = data.get("provider") or getattr(self.instance, "provider", None)
         if provider is not None and provider.api_type != "manual":
             raise serializers.ValidationError({"provider": "Only 'Own server' providers take servers added by hand"})
-        if not data.get("ipv4", getattr(self.instance, "ipv4", None)):
+        ingress = data.get("ingress", getattr(self.instance, "ingress", Server.Ingress.DIRECT))
+        ipv4 = data.get("ipv4", getattr(self.instance, "ipv4", None))
+        if ingress == Server.Ingress.TUNNEL:
+            tunnel = data.get("tunnel_provider", getattr(self.instance, "tunnel_provider", None))
+            if tunnel is None or tunnel.api_type not in ("cloudflare", "fake"):
+                raise serializers.ValidationError({"tunnel_provider": "Choose the Cloudflare account for the tunnel"})
+            if not ipv4 and not data.get("ssh_host", getattr(self.instance, "ssh_host", "")):
+                raise serializers.ValidationError({"ssh_host": "Give the address the platform reaches it on by SSH"})
+        elif not ipv4:
             raise serializers.ValidationError({"ipv4": "The public IPv4 is required: DNS points the sites at it"})
         return data
 

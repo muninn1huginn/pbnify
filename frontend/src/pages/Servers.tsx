@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Code, CopyButton, Group, Modal, Tooltip, NumberInput, Progress, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Code, CopyButton, Group, Modal, SegmentedControl, Tooltip, NumberInput, Progress, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -7,11 +7,35 @@ import { api, post, qs, type Job, type Page, type ProvidersResponse, type Server
 import { Loading, Pager, StatusBadge, fmtDate } from "../components/common";
 import { notifyOk } from "../components/notify";
 
-function AddServer({ providers, onClose }: { providers: { value: string; label: string }[]; onClose: () => void }) {
+function AddServer({
+  providers,
+  cloudflare,
+  onClose,
+}: {
+  providers: { value: string; label: string }[];
+  cloudflare: { value: string; label: string }[];
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
-  const [form, setForm] = useState({ provider: providers[0]?.value ?? null, name: "", ipv4: "", ssh_host: "", region: "", capacity: 6 });
+  const [form, setForm] = useState({
+    provider: providers[0]?.value ?? null,
+    name: "",
+    ingress: "direct",
+    tunnel_provider: cloudflare[0]?.value ?? null,
+    ipv4: "",
+    ssh_host: "",
+    region: "",
+    capacity: 6,
+  });
+  const tunnel = form.ingress === "cloudflare_tunnel";
   const add = useMutation({
-    mutationFn: () => post<Server>("/servers/", { ...form, provider: Number(form.provider) }),
+    mutationFn: () =>
+      post<Server>("/servers/", {
+        ...form,
+        provider: Number(form.provider),
+        tunnel_provider: tunnel ? Number(form.tunnel_provider) : null,
+        ipv4: form.ipv4 || null,
+      }),
     onSuccess: (s) => {
       notifyOk(`${s.name} added — hardening started (firewall, fail2ban, SSH, automatic updates)`);
       qc.invalidateQueries({ queryKey: ["servers"] });
@@ -25,15 +49,39 @@ function AddServer({ providers, onClose }: { providers: { value: string; label: 
       <Stack>
         <Select label="Provider" data={providers} value={form.provider} onChange={(v) => set("provider", v)} allowDeselect={false} />
         <TextInput label="Name" placeholder="lxc-demo-1" value={form.name} onChange={(e) => set("name", e.currentTarget.value)} />
-        <TextInput
-          label="Public IPv4"
-          description="Where the sites' DNS A records point (behind NAT: the public IP with 80/443 forwarded to this server)"
-          value={form.ipv4}
-          onChange={(e) => set("ipv4", e.currentTarget.value)}
+        <SegmentedControl
+          value={form.ingress}
+          onChange={(v) => set("ingress", v)}
+          data={[
+            { value: "direct", label: "Public IP" },
+            { value: "cloudflare_tunnel", label: "Cloudflare Tunnel (behind NAT)" },
+          ]}
         />
+        {tunnel ? (
+          <>
+            <Select
+              label="Cloudflare account"
+              description="The tunnel is created there; the sites' DNS must be on the same Cloudflare provider"
+              data={cloudflare}
+              value={form.tunnel_provider}
+              onChange={(v) => set("tunnel_provider", v)}
+              allowDeselect={false}
+            />
+            <Text size="xs" c="dimmed">
+              No ports to forward: the server connects out to Cloudflare (TCP 7844), and only SSH stays open inbound.
+            </Text>
+          </>
+        ) : (
+          <TextInput
+            label="Public IPv4"
+            description="Where the sites' DNS A records point (behind NAT: the public IP with 80/443 forwarded to this server)"
+            value={form.ipv4}
+            onChange={(e) => set("ipv4", e.currentTarget.value)}
+          />
+        )}
         <TextInput
-          label="SSH address (optional)"
-          description="If the platform reaches the server on another address, e.g. its LAN IP 10.0.60.20"
+          label={tunnel ? "SSH address" : "SSH address (optional)"}
+          description={tunnel ? "Where the platform reaches it, e.g. its LAN IP 10.0.60.20" : "If the platform reaches the server on another address, e.g. its LAN IP 10.0.60.20"}
           value={form.ssh_host}
           onChange={(e) => set("ssh_host", e.currentTarget.value)}
         />
@@ -65,7 +113,7 @@ function AddServer({ providers, onClose }: { providers: { value: string; label: 
           <Button variant="default" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => add.mutate()} loading={add.isPending} disabled={!form.provider || !form.name || !form.ipv4}>
+          <Button onClick={() => add.mutate()} loading={add.isPending} disabled={!form.provider || !form.name || (tunnel ? !form.ssh_host || !form.tunnel_provider : !form.ipv4)}>
             Add
           </Button>
         </Group>
@@ -132,6 +180,9 @@ export default function ServersPage() {
     queryFn: () => api<Page<Server>>(`/servers/${qs({ page })}`),
   });
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<ProvidersResponse>("/providers/") });
+  const cloudflare = (providers.data?.providers ?? [])
+    .filter((p) => p.kind === "dns" && ["cloudflare", "fake"].includes(p.api_type) && p.is_active)
+    .map((p) => ({ value: String(p.id), label: `${p.name} (${p.api_type})` }));
   const own = (providers.data?.providers ?? [])
     .filter((p) => p.kind === "hosting" && p.api_type === "manual")
     .map((p) => ({ value: String(p.id), label: p.name }));
@@ -191,6 +242,11 @@ export default function ServersPage() {
                   <Table.Td fw={500}>{s.name}</Table.Td>
                   <Table.Td>{s.provider_name}</Table.Td>
                   <Table.Td>
+                    {s.ingress === "cloudflare_tunnel" ? (
+                      <Badge size="xs" variant="light" color="orange" mr={4}>
+                        tunnel
+                      </Badge>
+                    ) : null}
                     {s.ipv4 ?? "—"}
                     {s.ssh_host && (
                       <Text size="xs" c="dimmed">
@@ -232,7 +288,7 @@ export default function ServersPage() {
         </Table.ScrollContainer>
       )}
       {data && <Pager count={data.count} page={page} onChange={setPage} />}
-      {adding && <AddServer providers={own} onClose={() => setAdding(false)} />}
+      {adding && <AddServer providers={own} cloudflare={cloudflare} onClose={() => setAdding(false)} />}
     </Stack>
   );
 }

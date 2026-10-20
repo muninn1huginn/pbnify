@@ -71,6 +71,7 @@ def _server(site: Site) -> dict | None:
         "provider": _provider(server.provider),
         "ipv4": server.ipv4, "ipv6": server.ipv6, "region": server.region, "asn": server.asn,
         "site_count": server.site_count, "capacity": server.capacity, "monthly_cost": server.monthly_cost,
+        "ingress": server.ingress, "tunnel_id": server.tunnel_id,
     }  # fmt: skip
 
 

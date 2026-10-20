@@ -27,12 +27,29 @@ class DnsAdapter:
     def ensure_zone(self, domain: str) -> Zone:
         raise NotImplementedError
 
-    def upsert_record(self, zone_id: str, rtype: str, name: str, content: str, ttl: int = 300) -> str:
+    def upsert_record(
+        self, zone_id: str, rtype: str, name: str, content: str, ttl: int = 300, proxied: bool = False
+    ) -> str:
         """Create or update a record, return provider record id."""
+        raise NotImplementedError
+
+    def clear_address_records(self, zone_id: str, name: str, keep: set[str]) -> None:
+        """Remove A/AAAA/CNAME records at `name` whose type is not in `keep` (a name has a CNAME or addresses)."""
         raise NotImplementedError
 
     def list_records(self, zone_id: str) -> list[dict]:
         raise NotImplementedError
+
+    # Cloudflare Tunnel (remotely managed): only providers that have it implement these.
+    def ensure_tunnel(self, name: str) -> dict:
+        """{"id": ..., "token": ...} of the tunnel with this name, created if missing."""
+        raise NotImplementedError
+
+    def set_tunnel_ingress(self, tunnel_id: str, hostnames: list[str], service: str) -> None:
+        raise NotImplementedError
+
+
+ADDRESS_TYPES = ("A", "AAAA", "CNAME")
 
 
 class FakeDns(DnsAdapter):
@@ -45,10 +62,26 @@ class FakeDns(DnsAdapter):
         self.zones.setdefault(domain, {"records": {}})
         return Zone(zone_id=f"fake-{domain}", nameservers=["ns1.fake-dns.test", "ns2.fake-dns.test"])
 
-    def upsert_record(self, zone_id, rtype, name, content, ttl=300):
+    tunnels: dict[str, dict] = {}
+
+    def upsert_record(self, zone_id, rtype, name, content, ttl=300, proxied=False):
         domain = zone_id.removeprefix("fake-")
         self.zones.setdefault(domain, {"records": {}})["records"][(rtype, name)] = content
         return f"{rtype}:{name}"
+
+    def clear_address_records(self, zone_id, name, keep):
+        records = self.zones.get(zone_id.removeprefix("fake-"), {}).get("records", {})
+        for key in [k for k in records if k[1] == name and k[0] in ADDRESS_TYPES and k[0] not in keep]:
+            del records[key]
+
+    def ensure_tunnel(self, name):
+        tunnel = self.tunnels.setdefault(name, {"id": f"tun-{len(self.tunnels) + 1}", "ingress": []})
+        return {"id": tunnel["id"], "token": f"fake-token-{tunnel['id']}"}
+
+    def set_tunnel_ingress(self, tunnel_id, hostnames, service):
+        for tunnel in self.tunnels.values():
+            if tunnel["id"] == tunnel_id:
+                tunnel["ingress"] = [{"hostname": h, "service": service} for h in hostnames]
 
     def list_records(self, zone_id):
         domain = zone_id.removeprefix("fake-")
@@ -103,18 +136,41 @@ class CloudflareDns(DnsAdapter):
         )
         return Zone(zone_id=zone["id"], nameservers=zone.get("name_servers", []), status=zone.get("status", ""))
 
-    def upsert_record(self, zone_id, rtype, name, content, ttl=300):
+    def upsert_record(self, zone_id, rtype, name, content, ttl=300, proxied=False):
         existing = self._req("GET", f"/zones/{zone_id}/dns_records", params={"type": rtype, "name": name})
-        body = {"type": rtype, "name": name, "content": content, "ttl": ttl, "proxied": False}
+        ttl = 1 if proxied else ttl  # proxied records always use "automatic" TTL
+        body = {"type": rtype, "name": name, "content": content, "ttl": ttl, "proxied": proxied}
         if existing:
             rec = existing[0]
-            if rec["content"] == content and rec.get("ttl") == ttl:
+            if rec["content"] == content and rec.get("ttl") == ttl and bool(rec.get("proxied")) == proxied:
                 return rec["id"]
             return self._req("PUT", f"/zones/{zone_id}/dns_records/{rec['id']}", json=body)["id"]
         return self._req("POST", f"/zones/{zone_id}/dns_records", json=body)["id"]
 
     def list_records(self, zone_id):
         return self._req("GET", f"/zones/{zone_id}/dns_records", params={"per_page": 500})
+
+    def clear_address_records(self, zone_id, name, keep):
+        for rec in self._req("GET", f"/zones/{zone_id}/dns_records", params={"name": name}):
+            if rec["type"] in ADDRESS_TYPES and rec["type"] not in keep:
+                self._req("DELETE", f"/zones/{zone_id}/dns_records/{rec['id']}")
+
+    # --- Cloudflare Tunnel (needs Account > Cloudflare Tunnel > Edit on the token) ---------------
+    def _tunnels(self) -> str:
+        return f"/accounts/{self.credentials['account_id']}/cfd_tunnel"
+
+    def ensure_tunnel(self, name):
+        found = self._req("GET", self._tunnels(), params={"name": name, "is_deleted": "false"})
+        if found:
+            tunnel_id = found[0]["id"]
+            return {"id": tunnel_id, "token": self._req("GET", f"{self._tunnels()}/{tunnel_id}/token")}
+        created = self._req("POST", self._tunnels(), json={"name": name, "config_src": "cloudflare"})
+        token = created.get("token") or self._req("GET", f"{self._tunnels()}/{created['id']}/token")
+        return {"id": created["id"], "token": token}
+
+    def set_tunnel_ingress(self, tunnel_id, hostnames, service):
+        rules = [{"hostname": h, "service": service} for h in hostnames] + [{"service": "http_status:404"}]
+        self._req("PUT", f"{self._tunnels()}/{tunnel_id}/configurations", json={"config": {"ingress": rules}})
 
 
 ADAPTERS = {"fake": FakeDns, "cloudflare": CloudflareDns}

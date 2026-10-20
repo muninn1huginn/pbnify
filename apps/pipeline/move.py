@@ -60,6 +60,10 @@ def cleanup_old_server(ctx):
     site = _site(ctx)
     old = Server.objects.select_related("provider").get(pk=ctx.output_of("move_validate")["from_server_id"])
     get_deployer(old).remove(site.domain.name)
+    if old.uses_tunnel:
+        from apps.infra.tunnel import sync_ingress
+
+        sync_ingress(old)  # the site is no longer on it: drop its hostnames from that tunnel
     return {"removed_from": old.name}
 
 

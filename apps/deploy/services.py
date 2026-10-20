@@ -109,6 +109,7 @@ def delete_site(site, user) -> dict:
     if active.exists():
         raise SiteBusy(f"Job #{active.first().pk} is still running for this site; wait or cancel it first")
     domain = site.domain
+    server = site.server
     undeployed = False
     if site.server_id is not None:
         try:
@@ -137,4 +138,11 @@ def delete_site(site, user) -> dict:
             domain.save(update_fields=["status", "updated_at"])
     for path in local_dirs:  # after the commit: a failed delete must not lose the files
         shutil.rmtree(path, ignore_errors=True)
+    if server is not None and server.uses_tunnel:
+        from apps.infra.tunnel import sync_ingress
+
+        try:
+            sync_ingress(server)
+        except Exception as exc:  # noqa: BLE001 - the site is gone; a stale hostname only answers 404
+            summary["tunnel_sync_error"] = str(exc)[:200]
     return summary

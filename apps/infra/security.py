@@ -19,6 +19,7 @@ echo "ssh_kbd=$(sshd -T 2>/dev/null | awk '/^kbdinteractiveauthentication /{prin
 echo "ssh_root=$(sshd -T 2>/dev/null | awk '/^permitrootlogin /{print $2}')"
 echo "updates_enabled=$(systemctl is-enabled unattended-upgrades 2>/dev/null)"
 echo "updates_periodic=$(apt-config dump 2>/dev/null | grep -c 'APT::Periodic::Unattended-Upgrade "1"')"
+echo "cloudflared=$(systemctl is-active cloudflared 2>/dev/null)"
 echo "listening=$(ss -Hltn 2>/dev/null | awk '{n=split($4,a,":"); print a[n]}' | sort -un | paste -sd, -)"
 """
 
@@ -40,10 +41,16 @@ CHECKS = {
 }  # fmt: skip
 
 
-def parse(output: str) -> dict:
+TUNNEL_CHECKS = {
+    "cloudflared": ("Cloudflare Tunnel connector running", lambda v: v == "active",
+                    "cloudflared service is not active"),
+}  # fmt: skip
+
+
+def parse(output: str, *, tunnel: bool = False) -> dict:
     values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
     checks = []
-    for key, (label, test, hint) in CHECKS.items():
+    for key, (label, test, hint) in (CHECKS | (TUNNEL_CHECKS if tunnel else {})).items():
         value = values.get(key, "").strip()
         ok = test(value)
         checks.append({"key": key, "label": label, "ok": ok, "value": value, **({} if ok else {"hint": hint})})
@@ -70,7 +77,7 @@ def audit(server) -> dict:
         result = {"checked_at": timezone.now().isoformat(), "ok": True, "checks": [], "fake": True}
     else:
         try:
-            result = parse(_ssh_root(server, PROBE))
+            result = parse(_ssh_root(server, PROBE), tunnel=server.uses_tunnel)
         except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
             result = {"checked_at": timezone.now().isoformat(), "ok": False, "checks": [], "error": str(exc)[:300]}
     server.security = result

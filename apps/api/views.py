@@ -269,7 +269,8 @@ class SiteViewSet(viewsets.ModelViewSet):
         from apps.dns.live import check_domain
 
         site = self.get_object()
-        check_domain(site.domain, site.server.ipv4 if site.server_id else None)
+        server = site.server
+        check_domain(site.domain, server.ipv4 if server else None, via_tunnel=bool(server and server.uses_tunnel))
         return Response(s.SiteDetailSerializer(site).data)
 
     @action(detail=True, methods=["post"], url_path="health_check")

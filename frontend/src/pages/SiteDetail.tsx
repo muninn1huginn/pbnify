@@ -413,7 +413,12 @@ function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: bo
             ["Name", <Anchor component={Link} to="/servers">{server.name}</Anchor>],
             ["Provider", <ProviderLink p={server.provider} />],
             ["Status", <StatusBadge value={server.status} />],
-            ["IP", [server.ipv4, server.ipv6].filter(Boolean).join(" · ") || "—"],
+            [
+              "Reached via",
+              server.ingress === "cloudflare_tunnel"
+                ? `Cloudflare Tunnel${server.tunnel_id ? ` ${server.tunnel_id.slice(0, 8)}…` : ""} (LAN ${server.ipv4 ?? "—"})`
+                : [server.ipv4, server.ipv6].filter(Boolean).join(" · ") || "—",
+            ],
             ["Region / ASN", [server.region, server.asn].filter(Boolean).join(" · ") || "—"],
             [
               "Load",

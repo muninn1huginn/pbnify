@@ -60,8 +60,21 @@ class Server(TimeStamped):
         DELETED = "deleted", "Deleted"
         ERROR = "error", "Error"
 
+    class Ingress(models.TextChoices):
+        DIRECT = "direct", "Public IP"
+        TUNNEL = "cloudflare_tunnel", "Cloudflare Tunnel"
+
     provider = models.ForeignKey(HostingProvider, related_name="servers", on_delete=models.PROTECT)
     name = models.CharField(max_length=100, unique=True)
+    ingress = models.CharField(
+        max_length=20, choices=Ingress.choices, default=Ingress.DIRECT,
+        help_text="How visitors reach it: its public IP, or a Cloudflare Tunnel (no inbound ports, works behind NAT)",
+    )  # fmt: skip
+    tunnel_provider = models.ForeignKey(
+        "dns.DnsProvider", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+        help_text="Cloudflare account that owns the tunnel (sites' DNS must be on it too)",
+    )  # fmt: skip
+    tunnel_id = models.CharField(max_length=64, blank=True)
     provider_server_id = models.CharField(max_length=64, blank=True)
     ipv4 = models.GenericIPAddressField(protocol="IPv4", null=True, blank=True)
     ipv6 = models.GenericIPAddressField(protocol="IPv6", null=True, blank=True)
@@ -83,6 +96,10 @@ class Server(TimeStamped):
 
     def __str__(self):
         return f"{self.name} ({self.ipv4 or '—'})"
+
+    @property
+    def uses_tunnel(self) -> bool:
+        return self.ingress == self.Ingress.TUNNEL
 
     @property
     def ssh_address(self) -> str | None:

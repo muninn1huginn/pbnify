@@ -12,8 +12,12 @@ table inet filter {
     iif "lo" accept
     meta l4proto { icmp, ipv6-icmp } accept
     tcp dport {{ ssh_port }} ct state new limit rate 15/minute accept
+{% if web_inbound | bool %}
     tcp dport { 80, 443 } accept
     udp dport 443 accept  # HTTP/3
+{% else %}
+    # web traffic arrives through the Cloudflare Tunnel (outbound connection): no inbound web ports
+{% endif %}
   }
   chain forward {
     type filter hook forward priority filter; policy drop;

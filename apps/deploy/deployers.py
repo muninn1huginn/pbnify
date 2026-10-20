@@ -22,6 +22,7 @@ class LocalDeployer:
     """Fake-mode deployer: a directory per fake server under LOCAL_DEPLOY_ROOT."""
 
     def __init__(self, server):
+        self.server = server
         self.node_root = settings.LOCAL_DEPLOY_ROOT / server.name
 
     def site_root(self, domain: str) -> Path:
@@ -44,7 +45,8 @@ class LocalDeployer:
     def configure_web(self, domain: str) -> None:
         caddy_dir = self.node_root / "caddy"
         caddy_dir.mkdir(parents=True, exist_ok=True)
-        (caddy_dir / f"{domain}.caddy").write_text(caddy_site_config(domain, str(self.site_root(domain))))
+        conf = caddy_site_config(domain, str(self.site_root(domain)), behind_tunnel=self.server.uses_tunnel)
+        (caddy_dir / f"{domain}.caddy").write_text(conf)
 
     def remove(self, domain: str) -> None:
         shutil.rmtree(self.site_root(domain), ignore_errors=True)
@@ -63,6 +65,7 @@ class SshDeployer:
     def __init__(self, server):
         if not server.ssh_address:
             raise DeployError(f"Server {server} has no IPv4 or SSH address")
+        self.server = server
         self.host = f"{settings.DEPLOY_SSH_USER}@{server.ssh_address}"
         self.root = settings.DEPLOY_REMOTE_ROOT
         self.ssh_opts = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20"]
@@ -105,7 +108,7 @@ class SshDeployer:
         )
 
     def configure_web(self, domain: str) -> None:
-        conf = caddy_site_config(domain, self.site_root(domain))
+        conf = caddy_site_config(domain, self.site_root(domain), behind_tunnel=self.server.uses_tunnel)
         # deploy user may write only /etc/caddy/sites and reload caddy (sudoers from the Ansible role)
         self.ssh(f"cat > /etc/caddy/sites/{shlex.quote(domain)}.caddy && sudo /usr/bin/systemctl reload caddy", conf)
 

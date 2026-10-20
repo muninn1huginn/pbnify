@@ -137,7 +137,7 @@ def test_prepare_server_waits_for_boot_then_ssh(api, monkeypatch, settings, tmp_
         "server_status": "ok" if state["status"] == "running" else "installingbooting", "region": "ewr"}})})  # fmt: skip
     ssh = {"open": False}
     monkeypatch.setattr(services, "_ssh_open", lambda ip, timeout=5: ssh["open"])
-    monkeypatch.setattr(services, "run_ansible", lambda servers: "ansible ok")
+    monkeypatch.setattr(services, "run_ansible", lambda servers, **kw: "ansible ok")
     from apps.infra import security
 
     monkeypatch.setattr(security, "audit", lambda server: {"ok": True, "checks": []})

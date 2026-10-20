@@ -139,17 +139,43 @@ def prepare_server(ctx):
 
 
 def dns_records(ctx):
+    """A/AAAA to the server's IP, or (Cloudflare Tunnel servers) a proxied CNAME to the tunnel.
+
+    A name holds either a CNAME or addresses, so records of the other kind are removed first: this is
+    what lets a site move between a direct and a tunnel server in both directions.
+    """
     site = _site(ctx)
     domain, server = site.domain, site.server
     adapter = domain.dns_provider.adapter()
-    wanted = [("A", domain.name, server.ipv4), ("A", f"www.{domain.name}", server.ipv4)]
-    if server.ipv6:
-        wanted += [("AAAA", domain.name, server.ipv6), ("AAAA", f"www.{domain.name}", server.ipv6)]
+    names = [domain.name, f"www.{domain.name}"]
+    if server.uses_tunnel:
+        from apps.infra.tunnel import cname_target, sync_ingress
+
+        if domain.dns_provider_id != server.tunnel_provider_id:
+            raise ValueError(
+                f"{server.name} serves sites through a Cloudflare Tunnel of '{server.tunnel_provider}': "
+                f"{domain.name} must use that DNS provider (now '{domain.dns_provider}'); change DNS first"
+            )
+        wanted = [("CNAME", n, cname_target(server)) for n in names]
+        proxied = True
+    else:
+        wanted = [("A", n, server.ipv4) for n in names] + (
+            [("AAAA", n, server.ipv6) for n in names] if server.ipv6 else []
+        )
+        proxied = False
+    keep = {t for t, _, _ in wanted}
+    for name in names:
+        adapter.clear_address_records(domain.dns_zone_id, name, keep)
+        DnsRecord.objects.filter(domain=domain, name=name, record_type__in=["A", "AAAA", "CNAME"]).exclude(
+            record_type__in=keep
+        ).delete()
     for rtype, name, content in wanted:
-        rid = adapter.upsert_record(domain.dns_zone_id, rtype, name, content)
+        rid = adapter.upsert_record(domain.dns_zone_id, rtype, name, content, proxied=proxied)
         DnsRecord.objects.update_or_create(
             domain=domain, record_type=rtype, name=name, defaults={"content": content, "provider_record_id": rid}
         )
+    if server.uses_tunnel:
+        sync_ingress(server)
     domain.status = Domain.Status.CONFIGURED
     domain.save(update_fields=["status", "updated_at"])
     return {"records": [f"{n} {t} {c}" for t, n, c in wanted]}
@@ -184,7 +210,7 @@ def resolves_to(hostname: str, ip: str) -> tuple[bool, list[str]]:
 
 def health(ctx):
     site = _site(ctx)
-    if not site.server.provider.is_fake:
+    if not site.server.provider.is_fake and not site.server.uses_tunnel:  # tunnel: resolves to Cloudflare
         ok, seen = resolves_to(site.domain.name, site.server.ipv4)
         if not ok:
             # Typical right after the NS switch: the registry still serves the old name servers.

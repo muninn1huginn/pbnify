@@ -28,8 +28,12 @@ def _query(client: httpx.Client, name: str, rtype: str) -> tuple[int, list[str]]
     return data.get("Status", 2), answers
 
 
-def check_domain(domain: Domain, server_ip: str | None) -> dict:
-    """Run the check, store it as a DomainCheck and return the result."""
+def check_domain(domain: Domain, server_ip: str | None, *, via_tunnel: bool = False) -> dict:
+    """Run the check, store it as a DomainCheck and return the result.
+
+    via_tunnel: the site sits behind a Cloudflare Tunnel, so its names resolve to Cloudflare's proxy,
+    not to a server IP; any answer counts.
+    """
     result = {"checked_at": timezone.now().isoformat(), "problems": []}
     problems = result["problems"]
     kw = {"transport": TRANSPORT_OVERRIDE} if TRANSPORT_OVERRIDE is not None else {}
@@ -54,10 +58,15 @@ def check_domain(domain: Domain, server_ip: str | None) -> dict:
             result["a"] = []
             for name in (domain.name, f"www.{domain.name}"):
                 _, ips = _query(client, name, "A")
-                ok = bool(server_ip) and ips == [server_ip]
-                result["a"].append({"name": name, "expected": server_ip, "actual": ips, "ok": ok})
-                if server_ip and not ok:
-                    problems.append(f"{name} points to {', '.join(ips) or 'nothing'}, expected {server_ip}")
+                if via_tunnel:
+                    ok, expected = bool(ips), "Cloudflare proxy (tunnel)"
+                    if not ok:
+                        problems.append(f"{name} does not resolve yet (expected the Cloudflare proxy)")
+                else:
+                    ok, expected = bool(server_ip) and ips == [server_ip], server_ip
+                    if server_ip and not ok:
+                        problems.append(f"{name} points to {', '.join(ips) or 'nothing'}, expected {server_ip}")
+                result["a"].append({"name": name, "expected": expected, "actual": ips, "ok": ok})
     except (httpx.HTTPError, ValueError) as exc:
         problems.append(f"DNS lookup failed: {type(exc).__name__}: {exc}"[:300])
     result["ok"] = not problems

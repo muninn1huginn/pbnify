@@ -138,6 +138,38 @@
     - { key: net.ipv4.icmp_echo_ignore_broadcasts, value: "1" }
   when: ansible_virtualization_type not in ["lxc", "docker", "container", "podman", "openvz"]
 
+# --- Cloudflare Tunnel (servers without their own public IP) ----------------------------------
+- name: cloudflared apt repository
+  ansible.builtin.deb822_repository:
+    name: cloudflared
+    types: deb
+    uris: https://pkg.cloudflare.com/cloudflared
+    suites: any
+    components: main
+    signed_by: https://pkg.cloudflare.com/cloudflare-main.gpg
+  when: cloudflared_token | length > 0
+
+- name: Install cloudflared
+  ansible.builtin.apt:
+    name: cloudflared
+    state: present
+    update_cache: true
+  when: cloudflared_token | length > 0
+
+- name: cloudflared runs the tunnel as a service (token kept out of logs)
+  ansible.builtin.command: cloudflared service install {{ cloudflared_token }}
+  args:
+    creates: /etc/systemd/system/cloudflared.service
+  no_log: true
+  when: cloudflared_token | length > 0
+
+- name: cloudflared enabled
+  ansible.builtin.service:
+    name: cloudflared
+    state: started
+    enabled: true
+  when: cloudflared_token | length > 0
+
 - name: Caddy enabled
   ansible.builtin.service:
     name: caddy

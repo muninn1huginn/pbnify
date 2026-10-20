@@ -268,6 +268,8 @@ export interface SiteOverview {
     site_count: number;
     capacity: number;
     monthly_cost: string;
+    ingress: "direct" | "cloudflare_tunnel";
+    tunnel_id: string;
   } | null;
   uptime: {
     last: { ok?: boolean; status_code?: number | null; response_ms?: number | null; problems?: string[]; checked_at?: string; mode?: string } | null;
@@ -323,6 +325,9 @@ export interface Server {
   provider: number;
   provider_name: string;
   provider_type: string;
+  ingress: "direct" | "cloudflare_tunnel";
+  tunnel_provider: number | null;
+  tunnel_id: string;
   ipv4: string | null;
   ipv6: string | null;
   ssh_host: string;
