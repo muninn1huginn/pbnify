@@ -85,3 +85,12 @@ def test_delete_unused_provider_but_not_one_in_use(admin_api, staff_api, fakes):
     assert admin_api.delete(f"/api/providers/registrar/{spare.pk}/").status_code == 204
     assert not Registrar.objects.filter(pk=spare.pk).exists()
     assert AuditLog.objects.filter(details__name="spare").exists()
+
+
+def test_swapped_cloudflare_fields_are_caught(admin_api):
+    pk = admin_api.post(
+        "/api/providers/", {"kind": "dns", "name": "cf", "api_type": "cloudflare"}, format="json"
+    ).json()["id"]
+    swapped = {"api_token": "0123456789abcdef0123456789abcdef", "account_id": "cfat_abcdefghijklmnopqrstuvwxyz"}
+    r = admin_api.patch(f"/api/providers/dns/{pk}/", {"credentials": swapped}, format="json")
+    assert r.status_code == 400 and "swapped" in r.json()["detail"]

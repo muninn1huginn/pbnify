@@ -76,8 +76,12 @@ class CloudflareDns(DnsAdapter):
         return data["result"]
 
     def verify(self):
-        token = self._req("GET", "/user/tokens/verify")
         account_id = self.credentials["account_id"]
+        # User tokens verify at /user/tokens/verify; account-owned tokens (cfat_...) only under the account.
+        try:
+            token = self._req("GET", "/user/tokens/verify")
+        except DnsError:
+            token = self._req("GET", f"/accounts/{account_id}/tokens/verify")
         zones = self._req("GET", "/zones", params={"account.id": account_id, "per_page": 50})
         result = {"token_status": token.get("status"), "zones": len(zones)}
         try:  # the account name needs Account Settings: Read, which the platform does not otherwise use

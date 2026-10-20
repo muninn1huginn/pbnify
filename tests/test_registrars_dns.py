@@ -257,3 +257,21 @@ def test_hostinger_info_nameservers_and_errors(transport):
     with pytest.raises(RegistrarError, match="HTTP 422: Validation failed"):
         hs._call("DELETE", "/portfolio/glow.com/domain-lock")
     assert all(c.url.host == "developers.hostinger.com" for c in calls)
+
+
+def test_cloudflare_account_owned_token_verifies_under_the_account(transport):
+    def handler(req):
+        if req.url.path.endswith("/user/tokens/verify"):
+            return httpx.Response(
+                401, json={"success": False, "errors": [{"code": 1000, "message": "Invalid API Token"}]}
+            )
+        if req.url.path.endswith("/accounts/acc/tokens/verify"):
+            return httpx.Response(200, json={"success": True, "result": {"status": "active"}})
+        if req.url.path.endswith("/zones"):
+            return httpx.Response(200, json={"success": True, "result": []})
+        return httpx.Response(403, json={"success": False, "errors": [{"code": 9109, "message": "Unauthorized"}]})
+
+    transport(handler)
+    cf = CloudflareDns(DnsProvider.objects.create(name="cf", api_type="cloudflare",
+                                                  credentials={"api_token": "cfat_x", "account_id": "acc"}))  # fmt: skip
+    assert cf.verify()["token_status"] == "active"

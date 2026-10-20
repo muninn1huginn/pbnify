@@ -1,5 +1,6 @@
 """Provider settings for the UI: credentials are write-only, every change is audited (without values)."""
 
+import re
 from collections import Counter
 
 from django.conf import settings
@@ -150,6 +151,13 @@ def provider_detail(request, kind: str, pk: int):
         elif value not in (None, ""):  # empty = keep the stored secret
             creds[key] = str(value).strip()
         changed.append(f"credentials.{key}")
+    if (
+        obj.api_type == "cloudflare"
+        and re.fullmatch(r"[0-9a-f]{32}", creds.get("api_token", ""))
+        and not re.fullmatch(r"[0-9a-f]{32}", creds.get("account_id", ""))
+    ):
+        return Response({"detail": "The API token looks like an Account ID (32 hex characters): are the two fields "
+                                   "swapped?"}, status=status.HTTP_400_BAD_REQUEST)  # fmt: skip
     obj.credentials = creds
     try:
         obj.full_clean(exclude=["credentials"])  # also converts "6" -> 6 for numeric fields
