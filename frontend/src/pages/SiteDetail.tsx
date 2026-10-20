@@ -852,20 +852,23 @@ function PreviewTab({ site }: { site: SiteDetail }) {
   const hasRestore = Boolean(site.wayback_plan?.output_dir);
   const [source, setSource] = useState(hasRestore ? "wayback" : "build");
   const [nonce, setNonce] = useState(0);
-  const src = source === "wayback" ? site.preview_urls.wayback : site.preview_urls.build;
+  const urlFor = (s: string) => (s === "wayback" ? site.preview_urls.wayback : site.preview_urls.build);
+  // The site is polled while a job runs and every response carries a freshly signed URL: keep the one the
+  // iframe loaded until the operator switches the source or presses Reload, or the preview reloads every 3 s.
+  const [src, setSrc] = useState(() => urlFor(source));
   return (
     <Stack>
       <Group justify="space-between">
         <SegmentedControl
           value={source}
-          onChange={setSource}
+          onChange={(value) => (setSource(value), setSrc(urlFor(value)))}
           data={[
             { value: "wayback", label: "Restored archive", disabled: !hasRestore },
             { value: "build", label: "Latest build" },
           ]}
         />
         <Group>
-          <Button variant="subtle" size="xs" onClick={() => setNonce(nonce + 1)}>
+          <Button variant="subtle" size="xs" onClick={() => (setSrc(urlFor(source)), setNonce(nonce + 1))}>
             Reload
           </Button>
           <Button component="a" href={src} target="_blank" variant="subtle" size="xs" rightSection={<IconExternalLink size={14} />}>
