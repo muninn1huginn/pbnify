@@ -197,3 +197,48 @@ def test_cloudflare_bad_token(transport):
                                                   credentials={"api_token": "bad", "account_id": "acc"}))  # fmt: skip
     with pytest.raises(DnsError, match="Invalid API Token"):
         cf.verify()
+
+
+def hostinger():
+    from apps.domains.adapters import HostingerRegistrar
+
+    reg = Registrar.objects.update_or_create(name="hs", api_type="hostinger",
+                                             defaults={"credentials": {"api_token": "tok"}})[0]  # fmt: skip
+    return HostingerRegistrar(reg)
+
+
+def test_hostinger_info_nameservers_and_errors(transport):
+    def handler(req):
+        assert req.headers["Authorization"] == "Bearer tok"
+        path = req.url.path
+        if req.method == "GET" and path.endswith("/portfolio"):
+            return httpx.Response(200, json=[{"id": 1, "domain": "glow.com", "status": "active"},
+                                             {"id": 2, "domain": "old.com", "status": "expired"}])  # fmt: skip
+        if req.method == "GET" and path.endswith("/portfolio/glow.com"):
+            return httpx.Response(200, json={"domain": "glow.com", "status": "active",
+                                             "name_servers": {"ns1": "ns1.dns-parking.com", "ns2": "NS2.dns-parking.com."},
+                                             "expires_at": "2027-03-01T10:00:00Z"})  # fmt: skip
+        if req.method == "GET":
+            return httpx.Response(404, json={"message": "Not found"})
+        if req.method == "PUT" and path.endswith("/portfolio/glow.com/nameservers"):
+            assert json.loads(req.content) == {"ns1": "ada.ns.cloudflare.com", "ns2": "bob.ns.cloudflare.com"}
+            return httpx.Response(200, json={"message": "Request accepted"})
+        if req.method == "POST" and path.endswith("/availability"):
+            assert json.loads(req.content)["tlds"] == ["co.uk"]
+            return httpx.Response(200, json=[{"domain": "glow.co.uk", "is_available": True}])
+        return httpx.Response(422, json={"message": "Validation failed"})
+
+    calls = transport(handler)
+    hs = hostinger()
+    assert hs.verify() == {"account": "hostinger", "domains": 2, "active": 1}
+    info = hs.get_info("glow.com")
+    assert info.owned and info.nameservers == ["ns1.dns-parking.com", "ns2.dns-parking.com"]
+    assert str(info.expires_at) == "2027-03-01"
+    assert hs.get_info("someone-else.com").owned is False
+    hs.set_nameservers("glow.com", ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"])
+    assert hs.check_available("glow.co.uk").available
+    with pytest.raises(RegistrarError, match="2 to 4"):
+        hs.set_nameservers("glow.com", ["only.one"])
+    with pytest.raises(RegistrarError, match="HTTP 422: Validation failed"):
+        hs._call("DELETE", "/portfolio/glow.com/domain-lock")
+    assert all(c.url.host == "developers.hostinger.com" for c in calls)

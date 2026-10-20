@@ -10,6 +10,7 @@ class Registrar(TimeStamped):
         FAKE = "fake", "Fake (local development)"
         NAMECHEAP = "namecheap", "Namecheap"
         DYNADOT = "dynadot", "Dynadot"
+        HOSTINGER = "hostinger", "Hostinger"
 
     name = models.CharField(max_length=100, unique=True)
     api_type = models.CharField(max_length=32, choices=ApiType.choices)

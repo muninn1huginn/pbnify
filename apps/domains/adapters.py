@@ -346,7 +346,79 @@ class DynadotRegistrar(RegistrarAdapter):
         return self.get_info(domain)
 
 
-ADAPTERS = {"fake": FakeRegistrar, "namecheap": NamecheapRegistrar, "dynadot": DynadotRegistrar}
+class HostingerRegistrar(RegistrarAdapter):
+    """Hostinger public API (developers.hostinger.com, OpenAPI). credentials: {"api_token": "..."}
+
+    Covers what owned domains need: list/inspect domains and point them at Cloudflare. Buying through
+    this API needs a catalog item id and a stored payment method, so purchases stay in hPanel.
+    """
+
+    BASE = "https://developers.hostinger.com/api/domains/v1"
+
+    def _call(self, method: str, path: str, **kwargs):
+        resp = http.request("registrar", method, f"{self.BASE}{path}", timeout=60,
+                            headers={"Authorization": f"Bearer {self.credentials['api_token']}"}, **kwargs)  # fmt: skip
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            try:
+                message = resp.json().get("message") or resp.text[:200]
+            except ValueError:
+                message = resp.text[:200]
+            raise RegistrarError(f"Hostinger {method} {path}: HTTP {resp.status_code}: {message}")
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise RegistrarError(f"Hostinger {method} {path}: unreadable response") from exc
+
+    @staticmethod
+    def _date(value) -> date | None:
+        try:
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00")).date() if value else None
+        except ValueError:
+            return None
+
+    def verify(self):
+        domains = self._call("GET", "/portfolio") or []
+        return {"account": "hostinger", "domains": len(domains),
+                "active": sum(d.get("status") == "active" for d in domains)}  # fmt: skip
+
+    def list_domains(self) -> list[dict]:
+        return self._call("GET", "/portfolio") or []
+
+    def check_available(self, domain):
+        sld, tld = split_domain(domain)
+        rows = self._call("POST", "/availability", json={"domain": sld, "tlds": [tld], "with_alternatives": False})
+        hit = next((r for r in rows or [] if r.get("domain", "").lower() == domain.lower()), {})
+        return Availability(bool(hit.get("is_available")))
+
+    def get_info(self, domain):
+        data = self._call("GET", f"/portfolio/{domain}")
+        if not data or data.get("status") in ("deleted", "failed"):
+            return DomainInfo(False)
+        servers = (data.get("name_servers") or {}).values()
+        return DomainInfo(True, self._date(data.get("expires_at")), _norm_ns(servers), None)
+
+    def set_nameservers(self, domain, nameservers):
+        if not 2 <= len(nameservers) <= 4:
+            raise RegistrarError(f"Hostinger accepts 2 to 4 name servers, got {len(nameservers)}")
+        body = {f"ns{i}": ns for i, ns in enumerate(nameservers, start=1)}
+        if self._call("PUT", f"/portfolio/{domain}/nameservers", json=body) is None:
+            raise RegistrarError(f"Hostinger: {domain} is not in this account")
+
+    def register(self, domain, *, years=1, privacy=True, max_price):
+        raise NotImplementedError("Buy Hostinger domains in hPanel, then add them here as already owned")
+
+    def renew(self, domain, *, years=1):
+        raise NotImplementedError("Hostinger renewals are managed in hPanel (auto-renew)")
+
+
+ADAPTERS = {
+    "fake": FakeRegistrar,
+    "namecheap": NamecheapRegistrar,
+    "dynadot": DynadotRegistrar,
+    "hostinger": HostingerRegistrar,
+}
 
 
 def get_registrar_adapter(registrar) -> RegistrarAdapter:

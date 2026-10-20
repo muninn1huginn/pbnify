@@ -35,6 +35,10 @@ CREDENTIAL_FIELDS = {
         {"name": "sandbox", "label": "Sandbox", "secret": False, "required": False, "type": "bool",
          "help": "Dynadot sandbox is pre-funded; test here first."},
     ],
+    "hostinger": [
+        {"name": "api_token", "label": "API token", "secret": True, "required": True,
+         "help": "hPanel → Profile → API → create a token. Used for your domains' name servers; buy in hPanel."},
+    ],
     "cloudflare": [
         {"name": "api_token", "label": "API token", "secret": True, "required": True,
          "help": "Permissions: Zone → Zone: Edit, Zone → DNS: Edit (account resources)."},
