@@ -1,11 +1,15 @@
 """Everything the site Overview shows about where the site lives: domain, registrar, DNS, server, launch path."""
 
+from datetime import timedelta
+
+from django.db.models import Avg, Count, Q
 from django.utils import timezone
 
 from apps.core.models import Job
 from apps.dns.live import last_check
 from apps.domains.models import Domain
 from apps.infra.models import Server
+from apps.monitoring.models import Alert, SiteCheck
 from apps.sites.models import Site
 
 EXPIRY_WARNING_DAYS = 30
@@ -96,6 +100,33 @@ def _launch_path(site: Site, domain: Domain, dns: dict) -> list[dict]:
     return path
 
 
+UPTIME_WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+
+
+def _uptime(site: Site) -> dict:
+    now = timezone.now()
+    checks = SiteCheck.objects.filter(site=site)
+    windows = {}
+    for label, span in UPTIME_WINDOWS.items():
+        agg = checks.filter(checked_at__gte=now - span).aggregate(
+            total=Count("id"), ok=Count("id", filter=Q(ok=True)), avg_ms=Avg("response_ms")
+        )
+        windows[label] = {
+            "checks": agg["total"],
+            "uptime_pct": round(100 * agg["ok"] / agg["total"], 2) if agg["total"] else None,
+            "avg_response_ms": round(agg["avg_ms"]) if agg["avg_ms"] is not None else None,
+        }
+    ssl = checks.exclude(ssl_days_left=None).order_by("-checked_at").values_list("ssl_days_left", flat=True).first()
+    # Few alerts are open at a time: matching in Python keeps this portable (no JSON lookups on SQLite).
+    name = site.domain.name
+    alerts = [
+        {"severity": a.severity, "message": a.message, "opened_at": a.opened_at}
+        for a in Alert.objects.filter(resolved_at__isnull=True)
+        if a.key.startswith(f"site:{site.pk}:") or a.key == f"server:{site.server_id}:down" or name in a.affected
+    ]
+    return {"last": site.last_health or None, "windows": windows, "ssl_days_left": ssl, "open_alerts": alerts}
+
+
 def site_overview(site: Site) -> dict:
     domain = site.domain
     dns = _dns(domain)
@@ -103,5 +134,6 @@ def site_overview(site: Site) -> dict:
         "domain": _domain(domain),
         "dns": dns,
         "server": _server(site),
+        "uptime": _uptime(site),
         "launch_path": _launch_path(site, domain, dns),
     }

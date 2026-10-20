@@ -185,3 +185,27 @@ def test_site_overview_shows_domain_dns_server_and_launch_path(api, make_site, s
     assert release == {"key": "release", "label": "Release", "state": "failed",
                        "error": "broken internal link /x.css", "job": job.pk}  # fmt: skip
     assert ov["dns"]["dashboard_url"] == "https://dash.cloudflare.com/acc1/glow.test/dns/records"
+
+
+def test_uptime_card_and_check_now(api, make_site):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.monitoring.alerts import open_alert
+    from apps.monitoring.models import SiteCheck
+
+    site = make_site("glow.test")
+    assert api.post(f"/api/sites/{site.pk}/health_check/").status_code == 400  # not placed yet
+    job = create_job("launch_site", site)
+    assert run_job(job.pk).status == "succeeded"
+    old = SiteCheck.objects.create(site=site, ok=False, response_ms=900)
+    SiteCheck.objects.filter(pk=old.pk).update(checked_at=timezone.now() - timedelta(days=3))
+    SiteCheck.objects.create(site=site, ok=True, response_ms=100, ssl_days_left=60)
+    open_alert(f"site:{site.pk}:down", "Site glow.test is down", ["glow.test"])
+    up = api.post(f"/api/sites/{site.pk}/health_check/").json()["overview"]["uptime"]  # adds an OK local probe
+    assert up["last"]["ok"] is True
+    assert up["windows"]["24h"]["checks"] == 2 and up["windows"]["24h"]["uptime_pct"] == 100.0
+    assert up["windows"]["7d"]["checks"] == 3 and up["windows"]["7d"]["uptime_pct"] == 66.67
+    assert up["ssl_days_left"] == 60
+    assert [a["message"] for a in up["open_alerts"]] == ["Site glow.test is down"]

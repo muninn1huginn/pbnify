@@ -12,6 +12,20 @@ from .alerts import open_alert, resolve_alert
 from .models import SiteCheck
 
 
+def check_site(site) -> dict:
+    """One health probe, kept as a SiteCheck row (the uptime history) and as site.last_health."""
+    result = health_check(site)
+    SiteCheck.objects.create(
+        site=site,
+        ok=result["ok"],
+        status_code=result.get("status_code"),
+        response_ms=result.get("response_ms"),
+        ssl_days_left=result.get("ssl_days_left"),
+        error="; ".join(result.get("problems", []))[:500],
+    )
+    return result
+
+
 @shared_task
 def check_all_sites():
     """Hourly probe of live sites; failures are grouped by server so one dead node = one alert.
@@ -21,16 +35,8 @@ def check_all_sites():
     failed_by_server = defaultdict(list)
     totals = defaultdict(int)
     for site in Site.objects.filter(status=Site.Status.LIVE).select_related("server__provider", "domain"):
-        result = health_check(site)
+        result = check_site(site)
         totals[site.server_id] += 1
-        SiteCheck.objects.create(
-            site=site,
-            ok=result["ok"],
-            status_code=result.get("status_code"),
-            response_ms=result.get("response_ms"),
-            ssl_days_left=result.get("ssl_days_left"),
-            error="; ".join(result.get("problems", []))[:500],
-        )
         key = f"site:{site.pk}:down"
         if result["ok"]:
             resolve_alert(key)

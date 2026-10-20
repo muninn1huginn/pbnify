@@ -269,6 +269,12 @@ export interface SiteOverview {
     capacity: number;
     monthly_cost: string;
   } | null;
+  uptime: {
+    last: { ok?: boolean; status_code?: number | null; response_ms?: number | null; problems?: string[]; checked_at?: string; mode?: string } | null;
+    windows: Record<"24h" | "7d" | "30d", { checks: number; uptime_pct: number | null; avg_response_ms: number | null }>;
+    ssl_days_left: number | null;
+    open_alerts: { severity: string; message: string; opened_at: string }[];
+  };
   launch_path: { key: string; label: string; state: "done" | "pending" | "failed"; error?: string; job?: number }[];
 }
 

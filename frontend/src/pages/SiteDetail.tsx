@@ -327,6 +327,84 @@ function ServerCard({ server }: { server: SiteOverview["server"] }) {
   );
 }
 
+function HttpsCard({ siteId, placed, up }: { siteId: number; placed: boolean; up: SiteOverview["uptime"] }) {
+  const qc = useQueryClient();
+  const check = useMutation({
+    mutationFn: () => post<SiteDetail>(`/sites/${siteId}/health_check/`),
+    onSuccess: (site) => qc.setQueryData(["site", String(siteId)], site),
+  });
+  const last = up.last;
+  const pct = (w: SiteOverview["uptime"]["windows"]["24h"]) =>
+    w.uptime_pct == null ? "—" : `${w.uptime_pct}%`;
+  return (
+    <Card withBorder>
+      <Group justify="space-between" mb="xs">
+        <Text fw={600}>HTTPS & uptime</Text>
+        <Button size="xs" variant="light" onClick={() => check.mutate()} loading={check.isPending} disabled={!placed}>
+          Check now
+        </Button>
+      </Group>
+      <Rows
+        rows={[
+          [
+            "Last check",
+            last?.checked_at ? (
+              <>
+                <StatusBadge value={last.ok ? "passed" : "failed"} label={last.ok ? "OK" : "failing"} />{" "}
+                <Text span size="xs" c="dimmed">
+                  {fmtDate(last.checked_at)}
+                  {last.status_code ? ` · HTTP ${last.status_code}` : ""}
+                  {last.response_ms != null ? ` · ${last.response_ms} ms` : ""}
+                  {last.mode === "local" ? " · local test node" : ""}
+                </Text>
+                {last.problems?.map((p) => (
+                  <Text key={p} size="xs" c="red">
+                    {p}
+                  </Text>
+                ))}
+              </>
+            ) : (
+              "never"
+            ),
+          ],
+          [
+            "SSL certificate",
+            up.ssl_days_left == null ? "—" : (
+              <Text span c={up.ssl_days_left < 14 ? "red" : undefined}>
+                {up.ssl_days_left} days left
+              </Text>
+            ),
+          ],
+          ["Uptime", `24h ${pct(up.windows["24h"])} · 7d ${pct(up.windows["7d"])} · 30d ${pct(up.windows["30d"])}`],
+          [
+            "Avg response",
+            up.windows["7d"].avg_response_ms == null ? "—" : `${up.windows["7d"].avg_response_ms} ms (7 days, ${up.windows["7d"].checks} checks)`,
+          ],
+          [
+            "Open alerts",
+            up.open_alerts.length ? (
+              <Stack gap={2}>
+                {up.open_alerts.map((a) => (
+                  <Text key={a.message} size="xs" c={a.severity === "critical" ? "red" : "orange"}>
+                    {a.message} · since {fmtDate(a.opened_at)}
+                  </Text>
+                ))}
+              </Stack>
+            ) : (
+              "none"
+            ),
+          ],
+        ]}
+      />
+      {!placed && (
+        <Text size="xs" c="dimmed" mt="xs">
+          Checks start once the site is placed on a server; live sites are probed every hour.
+        </Text>
+      )}
+    </Card>
+  );
+}
+
 function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
   const plan = site.wayback_plan;
   const q = plan?.quality_report.summary;
@@ -462,6 +540,9 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
         <ServerCard server={site.overview.server} />
+      </Grid.Col>
+      <Grid.Col span={{ base: 12, md: 6 }}>
+        <HttpsCard siteId={site.id} placed={Boolean(site.server)} up={site.overview.uptime} />
       </Grid.Col>
       <Grid.Col span={{ base: 12, md: 6 }}>
         <ContentCard site={site} onOpen={onOpen} />

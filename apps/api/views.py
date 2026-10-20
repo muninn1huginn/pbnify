@@ -219,6 +219,17 @@ class SiteViewSet(viewsets.ModelViewSet):
         check_domain(site.domain, site.server.ipv4 if site.server_id else None)
         return Response(s.SiteDetailSerializer(site).data)
 
+    @action(detail=True, methods=["post"], url_path="health_check")
+    def health_check_now(self, request, pk=None):
+        """Probe the site now (HTTPS, status, SSL expiry); the result joins the uptime history."""
+        from apps.monitoring.tasks import check_site
+
+        site = self.get_object()
+        if site.server_id is None:
+            return Response({"detail": "The site is not placed on a server yet"}, status=status.HTTP_400_BAD_REQUEST)
+        check_site(site)
+        return Response(s.SiteDetailSerializer(site).data)
+
     @action(detail=True, methods=["get", "put"])
     def brand(self, request, pk=None):
         site = self.get_object()
