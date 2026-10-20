@@ -134,6 +134,12 @@ uv run python manage.py runserver 0.0.0.0:8000`. Без `RATE_LIMIT_BACKEND=memo
 - ✅ Реєстратор Hostinger (за офіційною OpenAPI): домени у власності, NS, доступність; купівля — в hPanel.
 - ✅ Власні сервери (тип «Own server (no API)»): додати вручну (публічна IP + SSH-адреса), Prepare через Ansible.
 
+### Cloudflare Tunnel для серверів за NAT — ✅ (e1bc2f8)
+DMZ 10.0.60.0/24: публічні 80/443 (195.114.97.109) належать nginx на 10.0.60.10 (seotica.pro), його не чіпаємо.
+Сервер у режимі «Cloudflare Tunnel»: платформа створює тунель, ставить cloudflared, firewall відкриває лише SSH;
+сайти отримують proxied CNAME на тунель, Caddy віддає HTTP для cloudflared. DNS сайту має бути в тому ж Cloudflare.
+Токену потрібне право Account → Cloudflare Tunnel → Edit. Вихід на Cloudflare :7844 з DMZ відкритий (перевірено).
+
 ### Тест на реальній інфраструктурі (наступний крок)
 Hostinger (домен) → Cloudflare (DNS) → власний LXC на Proxmox (сервер). Потрібно від замовника: API-токен Hostinger,
 Cloudflare API token + Account ID, LXC (Debian 12) з deploy-ключем у /root/.ssh/authorized_keys, проброс 80/443
