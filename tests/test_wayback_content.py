@@ -1,3 +1,4 @@
+import httpx
 import pytest
 
 from apps.core.jobs import create_job, run_job
@@ -214,3 +215,45 @@ def test_cms_plumbing_links_are_dropped_not_missing(tmp_path):
     html = (out / "index.html").read_text()
     assert report.cms_links_removed == 3 and report.missing_assets == []
     assert "feed" not in html and "oembed" not in html and 'hreflang="es"' in html
+
+
+class DigestArchive(FakeArchive):
+    """The listing also carries payload digests: logo.png and hover.png are the same bytes."""
+
+    def cdx(self, q):
+        import json as _json
+
+        flat = {k: v[0] for k, v in q.items()}
+        if flat.get("matchType") != "prefix":
+            return super().cdx(q)
+        from .fake_archive import CAPTURES
+
+        rows = [[t, u, "200", m, "", "SAME" if u.endswith(("logo.png", "hover.png")) else f"D{i}"]
+                for i, (t, u, m, _) in enumerate(CAPTURES)]  # fmt: skip
+        header = ["timestamp", "original", "statuscode", "mimetype", "length", "digest"]
+        return httpx.Response(200, text=_json.dumps([header, *rows]))
+
+
+def test_same_bytes_are_downloaded_once(plan):
+    fake = DigestArchive()
+    job, result = restore(plan, fake)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    raw = [c for c in fake.calls if "id_/" in c]
+    fetched = [c for c in raw if c.endswith(("/img/logo.png", "/img/hover.png"))]
+    assert len(fetched) == 1, fetched  # one of the twins from the network, the other copied
+    assert {f.file_id: f.status for f in plan.files.filter(file_id__in=["img/logo.png", "img/hover.png"])} == {
+        "img/logo.png": "saved", "img/hover.png": "saved"}  # fmt: skip
+
+
+def test_files_in_the_listing_need_no_cdx_lookup(plan, settings):
+    from .fake_archive import CAPTURES
+
+    # A file cap that keeps pages, styles and scripts but drops images: the pages still use logo.png
+    settings.WAYBACK_MAX_FILES = sum(kind_of(u, m) in (PAGE, STYLE, SCRIPT) for _, u, m, _ in CAPTURES)
+    fake = FakeArchive()
+    job, result = restore(plan, fake)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    lookups = [c for c in fake.calls if "sort=closest" in c]
+    assert not any("logo.png" in c for c in lookups), lookups  # answered from the cached listing
+    assert plan.files.get(file_id="img/logo.png").status == "saved"
+    assert any("bg.png" in c for c in lookups)  # not in the listing at all: still asked

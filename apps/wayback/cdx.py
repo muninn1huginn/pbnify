@@ -23,7 +23,7 @@ from .ids import same_site
 log = logging.getLogger(__name__)
 
 CDX_URL = "https://web.archive.org/cdx/search/cdx"
-FIELDS = "timestamp,original,statuscode,mimetype,length"
+FIELDS = "timestamp,original,statuscode,mimetype,length,digest"
 DEFAULT_429_COOLDOWN = 30.0
 
 
@@ -42,6 +42,7 @@ class Capture:
     statuscode: str
     mimetype: str
     length: str = ""  # compressed WARC record size; a lower bound of the payload size
+    digest: str = ""  # SHA-1 of the payload: equal digests are the same bytes under different URLs
 
     @property
     def size(self) -> int | None:
@@ -174,7 +175,7 @@ def _parse_rows(resp: httpx.Response) -> list[Capture]:
     rows = resp.json()
     if rows and rows[0] and rows[0][0] == "timestamp":  # header row
         rows = rows[1:]
-    return [Capture(*row[:5]) for row in rows if len(row) >= 4]
+    return [Capture(*row[:6]) for row in rows if len(row) >= 4]
 
 
 CDX_PAGE_SIZE = 50_000
@@ -225,7 +226,7 @@ async def site_captures_page(
     if len(rows) >= 2 and rows[-2] == [] and len(rows[-1]) == 1:
         next_key = rows[-1][0]
         rows = rows[:-2]
-    return [Capture(*row[:5]) for row in rows if len(row) >= 4], next_key
+    return [Capture(*row[:6]) for row in rows if len(row) >= 4], next_key
 
 
 async def site_captures(

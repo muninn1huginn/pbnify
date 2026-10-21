@@ -16,6 +16,7 @@ import asyncio
 import logging
 import queue
 import re
+import shutil
 import threading
 import time
 from collections import Counter
@@ -26,7 +27,15 @@ from urllib.parse import urljoin
 import httpx
 from django.conf import settings
 
-from .cdx import ArchiveUnavailable, ResponseTooLarge, archive_get, closest_capture, new_client, raw_url
+from .cdx import (
+    ArchiveUnavailable,
+    Capture,
+    ResponseTooLarge,
+    archive_get,
+    closest_capture,
+    new_client,
+    raw_url,
+)
 from .content import IMAGE, PAGE, SCRIPT, STYLE, kind_of
 from .ids import local_relpath
 from .models import WaybackFile, WaybackSnapshotPlan
@@ -284,6 +293,52 @@ def _skip_unreferenced_images(plan: WaybackSnapshotPlan, scope: Scope, root: Pat
     log.info("wayback %s: %d unreferenced images skipped, %d brought back", plan.source_host, len(skip), len(revive))
 
 
+@dataclass
+class LocalIndex:
+    """What the cached CDX listing already answers, so it costs no request to archive.org."""
+
+    by_file: dict[str, list[Capture]]  # file id -> its captures (any date): replaces per-file CDX lookups
+    digest: dict[tuple[str, str], str]  # (timestamp, original) -> payload SHA-1: equal bytes are fetched once
+
+    @classmethod
+    def of(cls, plan: WaybackSnapshotPlan, scope: Scope) -> "LocalIndex":
+        from .services import load_captures
+
+        by_file: dict[str, list[Capture]] = {}
+        digest: dict[tuple[str, str], str] = {}
+        for c in load_captures(plan):
+            if c.statuscode != "200":
+                continue
+            by_file.setdefault(scope.file_id(c.original), []).append(c)
+            if c.digest:
+                digest[(c.timestamp, c.original)] = c.digest
+        return cls(by_file, digest)
+
+    def closest(self, file_id: str, timestamp: str) -> Capture | None:
+        """Like the CDX API's sort=closest: the capture nearest in time, before or after."""
+        caps = self.by_file.get(file_id)
+        if not caps:
+            return None
+        target = int((timestamp or "0").ljust(14, "0")[:14])
+        return min(caps, key=lambda c: abs(int(c.timestamp.ljust(14, "0")[:14]) - target))
+
+
+def _copy_saved(root: Path, src_rel: str, task: FileTask) -> Outcome:
+    """A file whose bytes were already downloaded under another URL: copy instead of asking archive.org."""
+    try:
+        src = root / src_rel
+        if src.is_dir():
+            src = src / "index.html"
+        target = _safe_target(root, local_relpath(task.file_id))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_dir():
+            target = target / "index.html"
+        shutil.copyfile(src, target)
+        return Outcome(task.pk, WaybackFile.Status.SAVED, size=target.stat().st_size)
+    except (OSError, ValueError) as exc:
+        return Outcome(task.pk, WaybackFile.Status.FAILED, error=f"copy: {exc}"[:500])
+
+
 def run_download(plan: WaybackSnapshotPlan, *, on_progress=None) -> dict:
     """Download pending files; transient failures get up to MAX_ATTEMPTS passes in the same run.
 
@@ -294,6 +349,7 @@ def run_download(plan: WaybackSnapshotPlan, *, on_progress=None) -> dict:
     root.mkdir(parents=True, exist_ok=True)
     scope = scope_for(plan)
     discovered: Counter[str] = Counter(plan.discovered_subdomains or {})
+    index = LocalIndex.of(plan, scope)
     phases = [False, True] if settings.WAYBACK_ONLY_REFERENCED_IMAGES else [None]
     for images in phases:
         if images:
@@ -302,15 +358,28 @@ def run_download(plan: WaybackSnapshotPlan, *, on_progress=None) -> dict:
             tasks = _pending_tasks(plan, images=images)
             if not tasks:
                 break
-            _download_pass(plan, scope, root, tasks, discovered, on_progress)
+            _download_pass(plan, scope, root, tasks, discovered, on_progress, index)
     plan.discovered_subdomains = dict(discovered.most_common(50))
     plan.save(update_fields=["discovered_subdomains", "updated_at"])
     counts = {s: plan.files.filter(status=s).count() for s in WaybackFile.Status.values}
     return {"files": counts, "dir": str(root), "discovered_subdomains": plan.discovered_subdomains}
 
 
-def _download_pass(plan, scope: Scope, root: Path, tasks: list[FileTask], discovered: Counter, on_progress) -> None:
+def _download_pass(
+    plan, scope: Scope, root: Path, tasks: list[FileTask], discovered: Counter, on_progress, index: LocalIndex
+) -> None:
     known = set(plan.files.values_list("file_id", flat=True))
+    # Same bytes under different URLs (WordPress ?ver= copies, mirrored images): fetch one, copy the rest.
+    # Pages and stylesheets are always fetched: their links are read relative to their own URL.
+    saved_by_digest = {
+        d: local_relpath(fid)
+        for fid, ts, url in plan.files.filter(status=WaybackFile.Status.SAVED).values_list(
+            "file_id", "timestamp", "original_url"
+        )
+        if (d := index.digest.get((ts, url)))
+    }
+    leaders: dict[int, tuple[str, FileTask]] = {}  # pk of the one being fetched -> (digest, task)
+    waiting: dict[str, list[FileTask]] = {}  # digest -> same-bytes tasks waiting for it
     lookup_budget = settings.WAYBACK_MAX_REQUISITE_LOOKUPS - plan.files.filter(origin="requisite").count()
     progress = Progress(total=len(tasks))
     engine = Engine(root, scope, plan.target_timestamp, settings.WAYBACK_CONCURRENCY).start()
@@ -320,8 +389,35 @@ def _download_pass(plan, scope: Scope, root: Path, tasks: list[FileTask], discov
 
     def submit(task):
         nonlocal outstanding
+        if isinstance(task, FileTask):
+            d = index.digest.get((task.timestamp, task.original_url))
+            if d and kind_of(task.original_url, task.mimetype) not in (PAGE, STYLE):
+                if d in saved_by_digest:
+                    settle(_copy_saved(root, saved_by_digest[d], task))
+                    return
+                if d in waiting:
+                    waiting[d].append(task)
+                    return
+                waiting[d] = []
+                leaders[task.pk] = (d, task)
         engine.submit(task)
         outstanding += 1
+
+    def settle(outcome: Outcome):
+        buffer.append(outcome)
+        progress.done += 1
+        progress.by_status[outcome.status] += 1
+
+    def after_leader(outcome: Outcome):
+        d, task = leaders.pop(outcome.pk)
+        followers = waiting.pop(d, [])
+        if outcome.status == WaybackFile.Status.SAVED:
+            saved_by_digest[d] = local_relpath(task.file_id)
+            for t in followers:
+                settle(_copy_saved(root, saved_by_digest[d], t))
+        elif followers:  # the first copy failed: the next one tries the network itself
+            for t in followers:
+                submit(t)
 
     def flush():
         nonlocal buffer, last_flush
@@ -341,6 +437,16 @@ def _download_pass(plan, scope: Scope, root: Path, tasks: list[FileTask], discov
             progress.last_log = time.monotonic()
             log.info("wayback %s: %s", plan.source_host, progress.line())
 
+    def add_requisite(fid: str, cap: Capture):
+        f, created = WaybackFile.objects.get_or_create(
+            plan=plan, file_id=fid,
+            defaults={"original_url": cap.original, "timestamp": cap.timestamp,
+                      "mimetype": cap.mimetype, "origin": WaybackFile.Origin.REQUISITE},
+        )  # fmt: skip
+        if created:
+            progress.total += 1
+            submit(FileTask(f.pk, f.file_id, f.original_url, f.timestamp, f.mimetype))
+
     for task in tasks:
         submit(task)
     try:
@@ -355,13 +461,21 @@ def _download_pass(plan, scope: Scope, root: Path, tasks: list[FileTask], discov
             if isinstance(result, ArchiveUnavailable):
                 raise result
             if isinstance(result, Outcome):
-                buffer.append(result)
-                progress.done += 1
-                progress.by_status[result.status] += 1
+                settle(result)
+                if result.pk in leaders:
+                    after_leader(result)
                 discovered.update(result.subdomains)
                 for asset in result.assets:
                     fid = scope.file_id(asset)
-                    if fid in known or lookup_budget <= 0:
+                    if fid in known:
+                        continue
+                    local = index.closest(fid, plan.target_timestamp)
+                    if local is not None:  # already in the cached listing: no CDX request
+                        known.add(fid)
+                        if scope.content_ok(local.original, local.mimetype, local.size):
+                            add_requisite(fid, local)
+                        continue
+                    if lookup_budget <= 0:
                         continue
                     known.add(fid)
                     lookup_budget -= 1
@@ -369,14 +483,7 @@ def _download_pass(plan, scope: Scope, root: Path, tasks: list[FileTask], discov
             elif isinstance(result, Found) and result.capture is not None:
                 cap = result.capture
                 if scope.content_ok(cap.original, cap.mimetype, cap.size):
-                    f, created = WaybackFile.objects.get_or_create(
-                        plan=plan, file_id=result.task.file_id,
-                        defaults={"original_url": cap.original, "timestamp": cap.timestamp,
-                                  "mimetype": cap.mimetype, "origin": WaybackFile.Origin.REQUISITE},
-                    )  # fmt: skip
-                    if created:
-                        progress.total += 1
-                        submit(FileTask(f.pk, f.file_id, f.original_url, f.timestamp, f.mimetype))
+                    add_requisite(result.task.file_id, cap)
             if len(buffer) >= FLUSH_EVERY or time.monotonic() - last_flush > FLUSH_SECONDS:
                 flush()
     except BaseException:
