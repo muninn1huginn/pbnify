@@ -8,6 +8,8 @@ import subprocess
 
 from django.utils import timezone
 
+from apps.core.ssh import openssh_options
+
 PROBE = r"""
 echo "nft_drop=$(nft list chain inet filter input 2>/dev/null | grep -c 'policy drop')"
 echo "nft_enabled=$(systemctl is-enabled nftables 2>/dev/null)"
@@ -70,7 +72,7 @@ def _ssh_root(server, script: str) -> str:
     from .services import admin_identities
 
     keys = [arg for key in admin_identities() for arg in ("-i", key)]
-    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20",
+    cmd = ["ssh", "-o", "BatchMode=yes", *openssh_options(), "-o", "ConnectTimeout=20",
            "-p", str(server.ssh_port), *keys, f"{server.ssh_user}@{server.ssh_address}", shell]  # fmt: skip
     proc = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0 and not proc.stdout:

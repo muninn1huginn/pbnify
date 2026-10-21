@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.core import ssh
 from apps.core.models import AuditLog
 from apps.core.paid import ensure_budget, ensure_paid_allowed
 
@@ -117,8 +118,7 @@ def admin_identities() -> list[str]:
 
 def forget_host_key(address: str, port: int = 22) -> None:
     """Drop a removed server's host key, so a new machine on the same address is trusted on first contact again."""
-    host = address if port == 22 else f"[{address}]:{port}"
-    subprocess.run(["ssh-keygen", "-R", host], capture_output=True, check=False)
+    ssh.forget(address, port)
 
 
 def _ssh_open(ip: str, port: int = 22, timeout: float = 5) -> bool:
@@ -225,7 +225,7 @@ def run_ansible(
         "PATH": f"{venv_bin}:/usr/bin:/bin:/usr/local/bin",
         "HOME": os.environ.get("HOME", "/tmp"),
         # Trust a server's host key on first contact and hold it to that key afterwards, like the deploys do.
-        "ANSIBLE_SSH_COMMON_ARGS": "-o StrictHostKeyChecking=accept-new" + extra_keys,
+        "ANSIBLE_SSH_COMMON_ARGS": ssh.openssh_args() + extra_keys,
         "ANSIBLE_COLLECTIONS_PATH": str(settings.ANSIBLE_DIR / "collections"),
         "ANSIBLE_RETRY_FILES_ENABLED": "False",
     }

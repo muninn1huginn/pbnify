@@ -9,9 +9,14 @@ import socket
 
 import paramiko
 
+from apps.core.ssh import paramiko_client
+
 from .services import admin_identities, ensure_admin_key
 
 SUPPORTED_OS = {"debian": 12, "ubuntu": 24}
+CHANGED_HOST_KEY = ("The server presents another host key than the platform recorded for this address. If the machine "
+                    "was reinstalled, delete the old server on the platform first; otherwise something stands in "
+                    "between: do not go on")  # fmt: skip
 
 PROBE = r"""
 . /etc/os-release 2>/dev/null; echo "os=$ID $VERSION_ID"
@@ -22,8 +27,7 @@ echo "python=$(command -v python3 >/dev/null && echo yes || echo no)"
 
 
 def _client(host: str, port: int, user: str, password: str | None) -> paramiko.SSHClient:
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())  # same trust-on-first-use as accept-new
+    client = paramiko_client()  # the platform's known_hosts: a server keeps the host key it showed first
     kwargs = {"hostname": host, "port": port, "username": user, "timeout": 15, "banner_timeout": 15,
               "auth_timeout": 15}  # fmt: skip
     if password:
@@ -92,6 +96,9 @@ def install_key_checks(host: str, port: int, user: str, password: str) -> list:
         _add(checks, "Password login", False, user, "Wrong password, or sshd does not allow password login for this "
              "user (for root: PermitRootLogin must be yes)")  # fmt: skip
         return checks
+    except paramiko.BadHostKeyException:
+        _add(checks, "Password login", False, user, CHANGED_HOST_KEY)
+        return checks
     except (paramiko.SSHException, OSError) as exc:
         _add(checks, "Password login", False, user, str(exc)[:200])
         return checks
@@ -109,6 +116,9 @@ def probe_checks(host: str, port: int, user: str, port_checked: bool = False) ->
     except paramiko.AuthenticationException:
         _add(checks, "Key login", False, user, "The platform key is not in this user's ~/.ssh/authorized_keys: add "
              "it, or enter the password once to install it")  # fmt: skip
+        return checks
+    except paramiko.BadHostKeyException:
+        _add(checks, "Key login", False, user, CHANGED_HOST_KEY)
         return checks
     except (paramiko.SSHException, OSError) as exc:
         _add(checks, "Key login", False, user, str(exc)[:200])

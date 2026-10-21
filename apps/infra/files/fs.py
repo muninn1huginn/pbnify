@@ -1,8 +1,9 @@
 """How the file manager reaches a server's files: one interface, two implementations.
 
-SftpFs talks SFTP as the deploy user with the deploy key, trusting host keys the way the deployer's ssh does
-(StrictHostKeyChecking=accept-new, same known_hosts). LocalFs serves fake servers from the directory
-LocalDeployer deploys to. Low-level errors pass through unchanged; the manager turns them into FileErrors.
+SftpFs talks SFTP as the deploy user with the deploy key, trusting host keys the way every other connection
+of the platform does (apps.core.ssh: accept-new, one persistent known_hosts). LocalFs serves fake servers from
+the directory LocalDeployer deploys to. Low-level errors pass through unchanged; the manager turns them into
+FileErrors.
 """
 
 import shlex
@@ -14,6 +15,8 @@ from typing import BinaryIO, Protocol
 
 import paramiko
 from django.conf import settings
+
+from apps.core.ssh import paramiko_client
 
 from .errors import FileError, SshFailed
 
@@ -123,31 +126,11 @@ class LocalFs:
         pass
 
 
-class AcceptNewHostKey(paramiko.MissingHostKeyPolicy):
-    """A host seen for the first time is trusted and remembered; a changed key still fails
-    (paramiko raises BadHostKeyException), as with OpenSSH's StrictHostKeyChecking=accept-new."""
-
-    def __init__(self, known_hosts: Path):
-        self.known_hosts = known_hosts
-
-    def missing_host_key(self, client, hostname, key):
-        client.get_host_keys().add(hostname, key.get_name(), key)
-        try:
-            self.known_hosts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            client.save_host_keys(str(self.known_hosts))
-        except OSError:
-            pass  # trusted for this connection; asked again next time
-
-
 class SftpFs:
     """SFTP as the deploy user. Recursive copy and delete run as cp/rm over the same SSH connection."""
 
     def __init__(self, address: str, port: int):
-        known_hosts = Path.home() / ".ssh" / "known_hosts"
-        self.client = paramiko.SSHClient()
-        if known_hosts.exists():
-            self.client.load_host_keys(str(known_hosts))
-        self.client.set_missing_host_key_policy(AcceptNewHostKey(known_hosts))
+        self.client = paramiko_client()
         self.client.connect(address, port=port, username=settings.DEPLOY_SSH_USER,
                             key_filename=settings.DEPLOY_SSH_KEY_PATH or None, look_for_keys=False,
                             allow_agent=False, timeout=20, banner_timeout=20, auth_timeout=20)  # fmt: skip

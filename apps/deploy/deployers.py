@@ -14,6 +14,7 @@ from pathlib import Path
 
 from django.conf import settings
 
+from apps.core.ssh import openssh_options
 from apps.domains.models import domain_dir, validate_domain_name
 
 from .caddy import caddy_site_config
@@ -222,7 +223,7 @@ class SshDeployer(WebConfig):
         self.server = server
         self.host = f"{settings.DEPLOY_SSH_USER}@{server.ssh_address}"
         self.root = settings.DEPLOY_REMOTE_ROOT
-        self.ssh_opts = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20",
+        self.ssh_opts = ["-o", "BatchMode=yes", *openssh_options(), "-o", "ConnectTimeout=20",
                          "-p", str(server.ssh_port)]  # fmt: skip
         if settings.DEPLOY_SSH_KEY_PATH:
             self.ssh_opts += ["-i", settings.DEPLOY_SSH_KEY_PATH]

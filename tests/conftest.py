@@ -22,6 +22,7 @@ def isolated(settings, tmp_path, monkeypatch):
     settings.BUILD_ROOT = tmp_path / "builds"
     settings.LOCAL_DEPLOY_ROOT = tmp_path / "nodes"
     settings.DEPLOY_SSH_KEY_PATH = settings.ADMIN_SSH_KEY_PATH = str(tmp_path / "keys" / "platform")  # one key
+    settings.SSH_KNOWN_HOSTS = str(tmp_path / "ssh" / "known_hosts")
     FakeRegistrar._owned.clear()
     FakeDns.zones.clear()
     FakeHosting.servers.clear()

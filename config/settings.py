@@ -153,6 +153,9 @@ ADMIN_SSH_KEY_PATH = os.environ.get("ADMIN_SSH_KEY_PATH", "") or DEPLOY_SSH_KEY_
 # Addresses besides the connecting one that may use the platform key on servers (a second platform IP, ...).
 PLATFORM_SSH_EXTRA_SOURCES = env_list("PLATFORM_SSH_EXTRA_SOURCES")
 DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
+# Servers' host keys, for every SSH connection the platform makes (apps.core.ssh); on the data volume so that
+# trust survives container rebuilds and is shared by the web app and the workers.
+SSH_KNOWN_HOSTS = os.environ.get("SSH_KNOWN_HOSTS", str(DATA_DIR / "ssh" / "known_hosts"))
 DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
 HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
 # Sites the hourly uptime check probes at once (threads doing HTTP; the database is written by one).
