@@ -211,7 +211,7 @@ class DomainViewSet(viewsets.ModelViewSet):
         if p.get("site_kind"):
             qs = qs.filter(site__kind__in=p["site_kind"].split(","))
         if p.get("expiring_days", "").isdigit():
-            qs = qs.filter(expires_at__lte=timezone.now().date() + timedelta(days=int(p["expiring_days"])))
+            qs = qs.filter(expires_at__lte=timezone.localdate() + timedelta(days=int(p["expiring_days"])))
         if p.get("source"):
             qs = qs.filter(source=p["source"])
         if p.get("project", "").isdigit():

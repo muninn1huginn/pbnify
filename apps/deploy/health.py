@@ -20,9 +20,10 @@ def ssl_days_left(host: str, timeout: float = 10) -> int:
     return (expires - datetime.now(UTC)).days
 
 
-def http_health(domain: str, user_agent: str | None = None) -> dict:
+def http_health(domain: str, user_agent: str | None = None, *, read_cert: bool = True) -> dict:
     """200 on the homepage over valid HTTPS, no archive.org leftovers in HTML. With `user_agent`, as that
-    client sees it (after a crawler policy change: a visitor and a search engine must both get the site)."""
+    client sees it (after a crawler policy change: a visitor and a search engine must both get the site).
+    read_cert=False skips reading the certificate's expiry (a second connection; the monitor does it once a day)."""
     result = {"ok": False, "status_code": None, "ssl_days_left": None, "response_ms": None, "problems": []}
     started = time.monotonic()
     headers = {"User-Agent": user_agent} if user_agent else None
@@ -38,10 +39,11 @@ def http_health(domain: str, user_agent: str | None = None) -> dict:
         result["problems"].append(f"status {resp.status_code}")
     if "archive.org" in resp.text:
         result["problems"].append("archive.org in HTML")
-    try:
-        result["ssl_days_left"] = ssl_days_left(domain)
-    except (OSError, ssl.SSLError) as exc:
-        result["problems"].append(f"SSL: {exc}")
+    if read_cert:
+        try:
+            result["ssl_days_left"] = ssl_days_left(domain)
+        except (OSError, ssl.SSLError) as exc:
+            result["problems"].append(f"SSL: {exc}")
     result["ok"] = not result["problems"]
     return result
 

@@ -17,7 +17,7 @@ from apps.deploy.services import configure_site_web
 from apps.sites.models import Site
 
 from .models import Action, Experiment, ExperimentAssignment, Rollout, SiteAccessState
-from .policy import InvalidRule, effective_policy, validate_rule
+from .policy import InvalidRule, effective_policy, policies_for, validate_rule
 from .signatures import HEALTH_BROWSER_UA, HEALTH_SEARCH_ENGINE_UA
 
 EXPECTED_STATUS = {Action.FORBID: 403, Action.THROTTLE: 429}
@@ -32,10 +32,11 @@ def deployed_sites():
 
 
 def pending_sites(queryset=None) -> list[Site]:
-    """Deployed sites whose server does not have their current policy yet."""
-    sites = deployed_sites() if queryset is None else queryset
+    """Deployed sites whose server does not have their current policy yet (a fixed number of queries)."""
+    sites = list(deployed_sites() if queryset is None else queryset)
     states = dict(SiteAccessState.objects.filter(site__in=sites).values_list("site_id", "applied_hash"))
-    return [s for s in sites if states.get(s.pk, "") != effective_policy(s).access_hash()]
+    policies = policies_for(sites)
+    return [s for s in sites if states.get(s.pk, "") != policies[s.pk].access_hash()]
 
 
 def _health(site, deployer, policy) -> tuple[list[str], list[str]]:

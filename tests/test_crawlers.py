@@ -34,6 +34,7 @@ from apps.crawlers.signatures import BROWSER_SAMPLES, SEARCH_ENGINE_SAMPLES
 from apps.crawlers.tasks import collect_metrics, results
 from apps.deploy.caddy import caddy_site_config
 from apps.deploy.deployers import LocalDeployer, parse_server_load
+from apps.infra.models import HostingProvider, Server
 
 pytestmark = pytest.mark.django_db
 
@@ -475,3 +476,29 @@ def test_api_experiment_lifecycle(make_site):
     assert r.status_code == 200 and r.json()["rollout"]["status"] == "succeeded"
     for site in sites:
         assert "crawler_" not in snippet(site).read_text() and ".access.log" not in snippet(site).read_text()
+
+
+def test_policies_of_many_sites_take_a_fixed_number_of_queries(make_site, django_assert_max_num_queries):
+    from apps.crawlers.policy import policies_for
+
+    server = Server.objects.create(provider=HostingProvider.objects.create(name="h", api_type="fake"), name="n")
+    sites = []
+    for i in range(40):
+        site = make_site(f"many{i}.test")
+        site.server, site.current_release = server, "r1"
+        site.save()
+        sites.append(site)
+    ahrefs = rule("AhrefsBot", Action.FORBID)
+    SiteCrawlerOverride.objects.create(site=sites[0], rule=ahrefs, action=Action.LOG)
+    exp = Experiment.objects.create(name="q", status=Experiment.Status.RUNNING)
+    exp.rules.add(ahrefs)
+    v = ExperimentVariant.objects.create(experiment=exp, key="B", action=Action.THROTTLE)
+    ExperimentAssignment.objects.create(experiment=exp, site=sites[1], variant=v, bucket=1)
+    with django_assert_max_num_queries(6):
+        policies = policies_for(sites)
+    assert policies[sites[0].pk].classify(AHREFS)[0] == Action.LOG
+    assert policies[sites[1].pk].classify(AHREFS)[0] == Action.THROTTLE and policies[sites[1].pk].in_experiment
+    assert policies[sites[2].pk].classify(AHREFS)[0] == Action.FORBID
+    assert policies[sites[2].pk].access_hash() == effective_policy(sites[2]).access_hash()
+    with django_assert_max_num_queries(10):
+        assert len(pending_sites()) == 40

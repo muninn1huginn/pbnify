@@ -30,7 +30,7 @@ Domains · DNS · servers · Wayback restoration · brand sites · deploys · HT
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![pytest](https://img.shields.io/badge/pytest-300%20tests-0A9EDC?logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-308%20tests-0A9EDC?logo=pytest&logoColor=white)
 
 </div>
 

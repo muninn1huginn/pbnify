@@ -155,6 +155,8 @@ PLATFORM_SSH_EXTRA_SOURCES = env_list("PLATFORM_SSH_EXTRA_SOURCES")
 DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
 DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
 HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
+# Sites the hourly uptime check probes at once (threads doing HTTP; the database is written by one).
+MONITOR_CONCURRENCY = int(os.environ.get("MONITOR_CONCURRENCY", "32"))
 
 # --- File manager (apps.infra.files) ------------------------------------------
 FILE_MANAGER_MAX_EDIT_BYTES = int(os.environ.get("FILE_MANAGER_MAX_EDIT_BYTES", str(2 * 1024 * 1024)))

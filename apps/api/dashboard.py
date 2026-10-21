@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.db.models import Avg, Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -12,7 +12,8 @@ from apps.core.models import ApiQuota, AuditLog, Job
 from apps.core.paid import month_spend
 from apps.domains.models import Domain
 from apps.infra.models import Server
-from apps.monitoring.models import Alert, SiteCheck
+from apps.monitoring.models import Alert, DailySiteStat
+from apps.monitoring.stats import SUMS, figures, totals
 from apps.sites.models import Site
 from apps.wayback.models import WaybackSnapshotPlan
 
@@ -23,8 +24,8 @@ def _days(start: date, n: int) -> list[date]:
     return [start + timedelta(days=i) for i in range(n)]
 
 
-def _uptime(qs) -> dict:
-    agg = qs.aggregate(n=Count("id"), ok=Count("id", filter=Q(ok=True)), ms=Avg("response_ms"))
+def _uptime(stats) -> dict:
+    agg = totals(stats)
     return {
         "checks": agg["n"],
         "uptime_pct": round(100 * agg["ok"] / agg["n"], 2) if agg["n"] else None,
@@ -60,15 +61,16 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     all_sites = Site.objects.all() if admin else sites_for(user)
     all_domains = Domain.objects.all() if admin else domains_for(user)
     all_jobs = Job.objects.all() if admin else jobs_for(user)
-    checks = SiteCheck.objects.all() if admin else SiteCheck.objects.filter(site__in=all_sites)
+    stats = DailySiteStat.objects.all() if admin else DailySiteStat.objects.filter(site__in=all_sites)
     if project is not None:
         all_sites = all_sites.filter(domain__project_id=project)
         all_domains = all_domains.filter(project_id=project)
         all_jobs = jobs_on(all_sites, all_domains)
-        checks = SiteCheck.objects.filter(site__in=all_sites)
+        stats = DailySiteStat.objects.filter(site__in=all_sites)
     days = days if days in PERIODS else 30
     now = timezone.now()
-    start = (now - timedelta(days=days - 1)).date()
+    today = timezone.localdate(now)  # days are local (TIME_ZONE), as TruncDate and DailySiteStat count them
+    start = today - timedelta(days=days - 1)
     prev_start = start - timedelta(days=days)
     dates = _days(start, days)
 
@@ -78,13 +80,10 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         .annotate(d=TruncDate("finished_at")).values("d", "status").annotate(n=Count("id"))
     )  # fmt: skip
     jobs_by_day = {(r["d"], r["status"]): r["n"] for r in jobs_rows}
-    checks_rows = (
-        checks.filter(checked_at__date__gte=start).annotate(d=TruncDate("checked_at")).values("d")
-        .annotate(n=Count("id"), ok=Count("id", filter=Q(ok=True)), ms=Avg("response_ms"))
-    )  # fmt: skip
-    checks_by_day = {r["d"]: r for r in checks_rows}
+    checks_by_day = {r["day"]: figures(r) for r in stats.filter(day__gte=start).values("day").annotate(**SUMS)
+                     .order_by()}  # fmt: skip
     live_since = sorted(
-        d.date() for d in all_sites.filter(status=Site.Status.LIVE, went_live_at__isnull=False)
+        timezone.localdate(d) for d in all_sites.filter(status=Site.Status.LIVE, went_live_at__isnull=False)
         .values_list("went_live_at", flat=True)
     )  # fmt: skip
     daily = []
@@ -100,8 +99,8 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         })  # fmt: skip
 
     # --- KPIs, this period vs the one before ------------------------------------------------------
-    period = Q(checked_at__date__gte=start)
-    before = Q(checked_at__date__gte=prev_start, checked_at__date__lt=start)
+    period = Q(day__gte=start)
+    before = Q(day__gte=prev_start, day__lt=start)
     jobs_now = all_jobs.filter(finished_at__date__gte=start)
     jobs_before = all_jobs.filter(finished_at__date__gte=prev_start, finished_at__date__lt=start)
     sites_live = all_sites.filter(status=Site.Status.LIVE)
@@ -110,8 +109,8 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         "sites_total": all_sites.count(),
         "went_live": sites_live.filter(went_live_at__date__gte=start).count(),
         "went_live_before": sites_live.filter(went_live_at__date__gte=prev_start, went_live_at__date__lt=start).count(),
-        "uptime": _uptime(checks.filter(period)),
-        "uptime_before": _uptime(checks.filter(before)),
+        "uptime": _uptime(stats.filter(period)),
+        "uptime_before": _uptime(stats.filter(before)),
         "jobs": _jobs(jobs_now),
         "jobs_before": _jobs(jobs_before),
         "jobs_active": all_jobs.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
@@ -121,7 +120,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     # --- what needs a person ----------------------------------------------------------------------
     servers = Server.objects.exclude(status=Server.Status.DELETED).select_related("provider").with_load()
     servers = list(servers) if admin else []
-    soon = now.date() + timedelta(days=30)
+    soon = today + timedelta(days=30)
     attention = {
         "alerts": [
             {"severity": a.severity, "message": a.message, "opened_at": a.opened_at}
@@ -136,7 +135,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
             {
                 "name": d.name,
                 "expires_at": d.expires_at,
-                "days_left": (d.expires_at - now.date()).days,
+                "days_left": (d.expires_at - today).days,
                 "site_id": getattr(getattr(d, "site", None), "id", None),
             }
             for d in all_domains.filter(expires_at__lte=soon).select_related("site").order_by("expires_at")[:10]

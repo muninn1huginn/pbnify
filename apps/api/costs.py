@@ -45,7 +45,7 @@ def _month_starts(today: date, n: int) -> list[date]:
 
 def build() -> dict:
     now = timezone.now()
-    today = now.date()
+    today = timezone.localdate(now)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     servers = Server.objects.exclude(status=Server.Status.DELETED).select_related("provider").with_load()

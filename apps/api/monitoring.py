@@ -6,15 +6,15 @@ sees those that touch their own sites and domains, with only their own names in 
 
 from datetime import timedelta
 
-from django.db.models import Avg, Count, Q
-from django.db.models.functions import TruncDate
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
 from apps.domains.models import Domain
-from apps.monitoring.models import Alert, SiteCheck
+from apps.monitoring.models import Alert, DailySiteStat
+from apps.monitoring.stats import SUMS, figures, totals
 from apps.projects.access import domains_for, is_admin, sites_for
 
 from .permissions import IsAdmin
@@ -56,14 +56,14 @@ def build(user, days: int, project: int | None) -> dict:
         domains = domains.filter(project_id=project)
     watched = list(sites.filter(server__isnull=False).select_related("domain", "server").order_by("domain__name"))
     ids = [s.pk for s in watched]
-    checks = SiteCheck.objects.filter(site_id__in=ids, checked_at__gte=since)
-
-    counts = {"n": Count("id"), "ok": Count("id", filter=Q(ok=True))}
-    per_site = {r["site_id"]: r for r in checks.values("site_id").annotate(**counts, ms=Avg("response_ms"))}
+    # Whole days, from the daily sums: a page reads days × sites rows, never the raw checks.
+    start = timezone.localdate(now) - timedelta(days=days - 1)
+    stats = DailySiteStat.objects.filter(site__in=sites.filter(server__isnull=False), day__gte=start)
+    per_site = {r["site_id"]: figures(r) for r in stats.values("site_id").annotate(**SUMS).order_by()}
     daily: dict[int, dict] = {}
-    for r in checks.annotate(d=TruncDate("checked_at")).values("site_id", "d").annotate(**counts):
-        daily.setdefault(r["site_id"], {})[r["d"]] = _pct(r["ok"], r["n"])
-    dates = [(now - timedelta(days=days - 1 - i)).date() for i in range(days)]
+    for site_id, day, n, ok in stats.values_list("site_id", "day", "checks", "ok"):
+        daily.setdefault(site_id, {})[day] = _pct(ok, n)
+    dates = [start + timedelta(days=i) for i in range(days)]
     rows = []
     for s in watched:
         health = s.last_health or {}
@@ -78,10 +78,11 @@ def build(user, days: int, project: int | None) -> dict:
             "daily": [daily.get(s.pk, {}).get(d) for d in dates],
         })  # fmt: skip
 
-    total = checks.aggregate(n=Count("id"), ok=Count("id", filter=Q(ok=True)), ms=Avg("response_ms"))
-    soon = now.date() + timedelta(days=EXPIRY_DAYS)
+    total = totals(stats)
+    today = timezone.localdate(now)
+    soon = today + timedelta(days=EXPIRY_DAYS)
     expiring = [
-        {"kind": "domain", "name": d.name, "date": d.expires_at, "days_left": (d.expires_at - now.date()).days,
+        {"kind": "domain", "name": d.name, "date": d.expires_at, "days_left": (d.expires_at - today).days,
          "auto_renew": d.auto_renew, "site_id": getattr(getattr(d, "site", None), "id", None)}
         for d in domains.filter(status__in=REGISTERED, expires_at__isnull=False, expires_at__lte=soon)
         .select_related("site").order_by("expires_at")

@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 
 import { api, post, qs } from "../api";
 import { StateBar, VIZ_CSS } from "../components/charts";
-import { Loading, ago, fmtDate, useMe } from "../components/common";
+import { Loading, Pager, ago, fmtDate, useMe } from "../components/common";
 import { notifyOk } from "../components/notify";
 import { useCurrentProject } from "../components/project";
 
@@ -135,6 +135,8 @@ function Tile({
 
 const daysColor = (d: number) => (d <= 7 ? "red" : d <= 30 ? "orange" : "gray");
 
+const PAGE = 50;
+
 export default function MonitoringPage() {
   const qc = useQueryClient();
   const isAdmin = useMe().data?.role === "admin";
@@ -144,6 +146,7 @@ export default function MonitoringPage() {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("problems");
   const [showResolved, setShowResolved] = useState(false);
+  const [page, setPage] = useState(1);
   const { data, isLoading } = useQuery({
     queryKey: ["monitoring", days, project],
     queryFn: () => api<Monitoring>(`/monitoring/${qs({ days, project })}`),
@@ -171,6 +174,8 @@ export default function MonitoringPage() {
             ? (b.avg_response_ms ?? -1) - (a.avg_response_ms ?? -1)
             : Number(a.up !== false) - Number(b.up !== false) || (a.uptime_pct ?? 101) - (b.uptime_pct ?? 101) || a.domain.localeCompare(b.domain),
     );
+  // Filter and sort over every site; render one page of them (thousands of rows with a day strip each are slow).
+  const shown = rows.slice((page - 1) * PAGE, page * PAGE);
 
   return (
     <Stack>
@@ -200,7 +205,7 @@ export default function MonitoringPage() {
           value={`${sum.up}/${sum.sites}`}
           color={sum.down ? "red.7" : undefined}
           active={state === "down"}
-          onClick={() => setState(state === "down" ? "all" : "down")}
+          onClick={() => (setState(state === "down" ? "all" : "down"), setPage(1))}
         >
           <StateBar
             parts={[
@@ -293,7 +298,7 @@ export default function MonitoringPage() {
       <Group gap="sm" align="center" wrap="wrap">
         <SegmentedControl
           value={state}
-          onChange={(v) => setState(v as typeof state)}
+          onChange={(v) => (setState(v as typeof state), setPage(1))}
           data={[
             { value: "all", label: `All ${sum.sites}` },
             { value: "down", label: `Down ${sum.down}` },
@@ -301,11 +306,11 @@ export default function MonitoringPage() {
             { value: "unchecked", label: "Not checked" },
           ]}
         />
-        <TextInput placeholder="Search site or server" value={q} onChange={(e) => setQ(e.currentTarget.value)} w={220} leftSection={<IconSearch size={14} />} />
+        <TextInput placeholder="Search site or server" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} leftSection={<IconSearch size={14} />} />
         <Select
           w={170}
           value={sort}
-          onChange={(v) => setSort(v ?? "problems")}
+          onChange={(v) => (setSort(v ?? "problems"), setPage(1))}
           allowDeselect={false}
           data={[
             { value: "problems", label: "Problems first" },
@@ -331,7 +336,7 @@ export default function MonitoringPage() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {rows.map((s) => (
+              {shown.map((s) => (
                 <Table.Tr key={s.id}>
                   <Table.Td>
                     <Anchor component={Link} to={`/sites/${s.id}`} fw={600} size="sm">
@@ -403,6 +408,7 @@ export default function MonitoringPage() {
           </Table>
         </Table.ScrollContainer>
       </Card>
+      {rows.length > PAGE && <Pager count={rows.length} page={page} onChange={setPage} size={PAGE} />}
 
       <Card withBorder padding="md">
         <Group gap={8} mb="xs">

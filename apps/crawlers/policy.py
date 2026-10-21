@@ -10,6 +10,7 @@ the tests can check one against the other.
 
 import hashlib
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from django.conf import settings
@@ -165,21 +166,33 @@ def access_log_block(path: str, indent: str = "\t") -> str:
             f"{i}\t}}\n{i}\tformat json\n{i}}}\n")  # fmt: skip
 
 
-def running_assignments(site):
+def policies_for(sites) -> dict[int, AccessPolicy]:
+    """{site id: effective policy} for many sites in four queries, whatever their number. `sites` is a queryset
+    (used as a subquery) or a list of sites."""
     from .models import ExperimentAssignment
 
-    return (ExperimentAssignment.objects.filter(site=site, experiment__status=Experiment.Status.RUNNING)
-            .select_related("experiment", "variant"))  # fmt: skip
-
-
-def effective_policy(site) -> AccessPolicy:
+    site_filter = {"site__in": sites}
     rules = list(CrawlerRule.objects.all())
-    overrides = dict(SiteCrawlerOverride.objects.filter(site=site).values_list("rule_id", "action"))
-    tested: dict[int, tuple[str, str]] = {}
-    assignments = list(running_assignments(site))
-    for a in assignments:
-        for rule_id in a.experiment.rules.values_list("pk", flat=True):
-            tested[rule_id] = (a.variant.action, f"experiment:{a.experiment_id}:{a.variant.key}")
+    overrides: dict[int, dict[int, str]] = defaultdict(dict)
+    for site_id, rule_id, action in SiteCrawlerOverride.objects.filter(**site_filter).values_list(
+            "site_id", "rule_id", "action"):  # fmt: skip
+        overrides[site_id][rule_id] = action
+    assignments = list(ExperimentAssignment.objects.filter(**site_filter, experiment__status=Experiment.Status.RUNNING)
+                       .values_list("site_id", "experiment_id", "variant__action", "variant__key"))  # fmt: skip
+    tested_rules: dict[int, list[int]] = defaultdict(list)
+    for exp_id, rule_id in Experiment.rules.through.objects.filter(
+            experiment_id__in={a[1] for a in assignments}).values_list("experiment_id", "crawlerrule_id"):  # fmt: skip
+        tested_rules[exp_id].append(rule_id)
+    tested: dict[int, dict[int, tuple[str, str]]] = defaultdict(dict)
+    for site_id, exp_id, action, key in assignments:
+        for rule_id in tested_rules[exp_id]:
+            tested[site_id][rule_id] = (action, f"experiment:{exp_id}:{key}")
+    in_experiment = {a[0] for a in assignments}
+    ids = [s.pk for s in sites] if isinstance(sites, list | tuple) else list(sites.values_list("pk", flat=True))
+    return {site_id: _policy(rules, overrides[site_id], tested[site_id], site_id in in_experiment) for site_id in ids}
+
+
+def _policy(rules, overrides: dict, tested: dict, in_experiment: bool) -> AccessPolicy:
     entries = []
     for rule in rules:
         if rule.pk in tested:
@@ -194,4 +207,8 @@ def effective_policy(site) -> AccessPolicy:
             action = Action.LOG  # never reached through validation; kept so no path can block a search engine
         entries.append(Entry(rule.pk, rule.name, rule.category, rule_regex(rule.pattern, rule.match), action, source,
                              rule.retry_after, rule.rate_events, rule.rate_window, rule.sample_user_agent))  # fmt: skip
-    return AccessPolicy(entries=entries, in_experiment=bool(assignments))
+    return AccessPolicy(entries=entries, in_experiment=in_experiment)
+
+
+def effective_policy(site) -> AccessPolicy:
+    return policies_for([site])[site.pk]

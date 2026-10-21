@@ -1,20 +1,26 @@
+import logging
 from collections import defaultdict
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 
 from celery import shared_task
+from django.conf import settings
 from django.utils import timezone
 
-from apps.deploy.services import health_check
+from apps.deploy.services import probe, record_health
 from apps.domains.models import Domain
 from apps.sites.models import Site
 
 from .alerts import open_alert, resolve_alert
 from .models import SiteCheck
 
+log = logging.getLogger(__name__)
+CERT_EVERY = timedelta(hours=20)  # a certificate's expiry moves by days: read it about once a day
 
-def check_site(site) -> dict:
-    """One health probe, kept as a SiteCheck row (the uptime history) and as site.last_health."""
-    result = health_check(site)
+
+def _record(site, result: dict) -> dict:
+    """site.last_health and one SiteCheck row (the uptime history, also counted into DailySiteStat)."""
+    record_health(site, result)
     SiteCheck.objects.create(
         site=site,
         ok=result["ok"],
@@ -26,38 +32,61 @@ def check_site(site) -> dict:
     return result
 
 
+def check_site(site) -> dict:
+    """One health probe now (the "Check now" button), kept like the hourly ones."""
+    return _record(site, probe(site))
+
+
+def _cert_due(site, now) -> bool:
+    checked = (site.last_health or {}).get("ssl_checked_at")
+    try:
+        return not checked or now - datetime.fromisoformat(checked) >= CERT_EVERY
+    except ValueError:
+        return True
+
+
+def _probe(site, read_cert: bool) -> dict:
+    try:
+        return probe(site, read_cert=read_cert)
+    except Exception as exc:  # noqa: BLE001 - one broken site must not lose the others' results
+        log.exception("probe of %s failed", site)
+        return {"ok": False, "status_code": None, "problems": [f"probe failed: {exc}"[:300]],
+                "checked_at": timezone.now().isoformat()}  # fmt: skip
+
+
 @shared_task
 def check_all_sites():
-    """Hourly probe of live sites; failures are grouped by server so one dead node = one alert.
-
-    Stage 6 replaces this sequential loop with async batches and multi-location probes.
-    """
+    """Hourly probe of live sites, MONITOR_CONCURRENCY at a time; failures are grouped by server so one dead node
+    is one alert. Probes run in threads and touch no database; results are written here, in this thread."""
+    sites = list(Site.objects.filter(status=Site.Status.LIVE).select_related("server__provider", "domain"))
+    now = timezone.now()
+    with ThreadPoolExecutor(max_workers=settings.MONITOR_CONCURRENCY) as pool:
+        results = list(pool.map(lambda s: _probe(s, _cert_due(s, now)), sites))
     failed_by_server = defaultdict(list)
     totals = defaultdict(int)
-    for site in Site.objects.filter(status=Site.Status.LIVE).select_related("server__provider", "domain"):
-        result = check_site(site)
+    for site, result in zip(sites, results, strict=True):
+        _record(site, result)
         totals[site.server_id] += 1
-        key = f"site:{site.pk}:down"
         if result["ok"]:
-            resolve_alert(key)
+            resolve_alert(f"site:{site.pk}:down")
         else:
-            failed_by_server[site.server_id].append(site.domain.name)
+            failed_by_server[site.server_id].append(site)
     for server_id, total in totals.items():
         failed = failed_by_server.get(server_id, [])
         server_key = f"server:{server_id}:down"
         if failed and len(failed) == total:
-            open_alert(server_key, f"Server #{server_id}: all {total} sites are down", failed, "critical")
+            open_alert(server_key, f"Server #{server_id}: all {total} sites are down",
+                       [s.domain.name for s in failed], "critical")  # fmt: skip
         else:
             resolve_alert(server_key)
-            for name in failed:
-                site_id = Site.objects.get(domain__name=name).pk
-                open_alert(f"site:{site_id}:down", f"Site {name} is down", [name])
-    return {"checked": sum(totals.values()), "failed": sum(len(v) for v in failed_by_server.values())}
+            for site in failed:
+                open_alert(f"site:{site.pk}:down", f"Site {site.domain.name} is down", [site.domain.name])
+    return {"checked": len(sites), "failed": sum(len(v) for v in failed_by_server.values())}
 
 
 @shared_task
 def check_domain_expiry():
-    today = timezone.now().date()
+    today = timezone.localdate()
     for days, severity in ((7, "critical"), (30, "warning")):
         soon = Domain.objects.filter(
             expires_at__lte=today + timedelta(days=days),

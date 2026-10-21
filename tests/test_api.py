@@ -203,8 +203,7 @@ def test_uptime_card_and_check_now(api, make_site):
     assert api.post(f"/api/sites/{site.pk}/health_check/").status_code == 400  # not placed yet
     job = create_job("launch_site", site)
     assert run_job(job.pk).status == "succeeded"
-    old = SiteCheck.objects.create(site=site, ok=False, response_ms=900)
-    SiteCheck.objects.filter(pk=old.pk).update(checked_at=timezone.now() - timedelta(days=3))
+    SiteCheck.objects.create(site=site, ok=False, response_ms=900, checked_at=timezone.now() - timedelta(days=3))
     SiteCheck.objects.create(site=site, ok=True, response_ms=100, ssl_days_left=60)
     open_alert(f"site:{site.pk}:down", "Site glow.test is down", ["glow.test"])
     up = api.post(f"/api/sites/{site.pk}/health_check/").json()["overview"]["uptime"]  # adds an OK local probe
@@ -451,7 +450,7 @@ def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):
     Site.objects.filter(pk=site.pk).update(server=server, status="live", last_health=health)
     for ok in (True, True, True, False):
         SiteCheck.objects.create(site=site, ok=ok, response_ms=200)
-    Domain.objects.filter(pk=site.domain_id).update(expires_at=timezone.now().date() + timedelta(days=20))
+    Domain.objects.filter(pk=site.domain_id).update(expires_at=timezone.localdate() + timedelta(days=20))
     Alert.objects.create(key=f"site:{site.pk}:down", message="Site watch.test is down", affected=["watch.test"])
 
     r = api.get("/api/monitoring/?days=7").json()
@@ -479,7 +478,7 @@ def test_costs_recurring_spend_renewals_and_budgets(api, make_site, fakes):
     Server.objects.create(provider=fakes["hosting"], name="c-2", ipv4="203.0.113.2", monthly_cost=Decimal("4"))
     site = make_site("paid.test", status=Domain.Status.LIVE)
     Site.objects.filter(pk=site.pk).update(server=busy, status="live")
-    Domain.objects.filter(pk=site.domain_id).update(expires_at=timezone.now().date() + timedelta(days=40))
+    Domain.objects.filter(pk=site.domain_id).update(expires_at=timezone.localdate() + timedelta(days=40))
     AuditLog.record(AuditLog.Kind.PURCHASE, site.domain, amount=Decimal("10"), bucket="domains")
     ApiQuota.objects.create(bucket="domains", monthly_limit=Decimal("50"))
 

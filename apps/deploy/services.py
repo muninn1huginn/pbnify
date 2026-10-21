@@ -69,16 +69,32 @@ def activate_release(site, release: str) -> None:
     _mark_active(site, release)
 
 
-def health_check(site) -> dict:
-    deployer = get_deployer(site.server)
+def probe(site, *, read_cert: bool = True) -> dict:
+    """The site's health over the network (or its files, on a fake server). No database access, so many can run
+    in threads at once (apps.monitoring.tasks.check_all_sites)."""
     if site.server.provider.is_fake:
-        result = local_health(deployer, site.domain.name)
+        result = local_health(get_deployer(site.server), site.domain.name)
     else:
-        result = http_health(site.domain.name)
-    result["checked_at"] = timezone.now().isoformat()
+        result = http_health(site.domain.name, read_cert=read_cert)
+    now = timezone.now().isoformat()
+    result["checked_at"] = now
+    if read_cert:
+        result["ssl_checked_at"] = now
+    else:  # the certificate was read earlier: keep showing what was found then
+        previous = site.last_health or {}
+        result["ssl_days_left"] = previous.get("ssl_days_left")
+        result["ssl_checked_at"] = previous.get("ssl_checked_at")
+    return result
+
+
+def record_health(site, result: dict) -> dict:
     site.last_health = result
     site.save(update_fields=["last_health", "updated_at"])
     return result
+
+
+def health_check(site) -> dict:
+    return record_health(site, probe(site))
 
 
 def rollback(site, release: str | None = None) -> str:

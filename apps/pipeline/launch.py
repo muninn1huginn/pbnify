@@ -95,7 +95,7 @@ def register_domain(ctx):
             job=ctx.job.pk,
         )
     domain.status = Domain.Status.PURCHASED
-    domain.purchased_at = domain.purchased_at or timezone.now().date()
+    domain.purchased_at = domain.purchased_at or timezone.localdate()
     domain.expires_at = info.expires_at or domain.expires_at
     domain.save()
     ctx.log(f"domain {domain.name} registered")
