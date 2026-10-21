@@ -214,7 +214,7 @@ def _strip_malware(tree, rel: str, page_url: str, rw: Rewriter) -> list:
     for node in tree.css("*"):
         for attr, value in list(node.attributes.items()):
             if attr.lower().startswith("on") and value:
-                threat = script_threat(value, page_url, rw.site_hosts)
+                threat = script_threat(value, page_url, rw.site_hosts, event=attr)
                 if threat:
                     del node.attrs[attr]
                     report.malware_removed.append(f"{rel}: {threat} in {attr}")

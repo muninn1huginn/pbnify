@@ -54,6 +54,10 @@ def test_malware_signatures():
     assert script_threat("location.href = '/contact.html'", "http://old.test/", hosts) is None
     assert script_threat("location.href = 'http://www.old.test/a.html'", "http://old.test/", hosts) is None
     assert script_threat("window.open('http://es.old.test/')", "http://old.test/", hosts) is None  # own subdomain
+    share = "window.open('http://www.facebook.com/sharer.php?u=x','s','width=600')"
+    assert script_threat(share, "http://old.test/", hosts, event="onclick") is None  # a share button
+    assert script_threat(share, "http://old.test/", hosts) == "redirect to http://www.facebook.com/sharer.php?u=x"
+    assert script_threat("top.location='http://evil.example/'", "http://old.test/", hosts, event="onclick")
 
 
 def test_hacked_site_is_cleaned_and_menus_survive(tmp_path: Path):
