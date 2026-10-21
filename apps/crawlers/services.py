@@ -25,11 +25,10 @@ from apps.deploy.health import http_health, local_health
 from apps.deploy.services import site_web_config
 from apps.sites.models import Site
 
-from .models import Action, Experiment, ExperimentAssignment, Rollout, SiteAccessState
+from . import verify
+from .models import ACTION_STATUS, Experiment, ExperimentAssignment, Rollout, SiteAccessState
 from .policy import InvalidRule, policies_for, validate_rule
 from .signatures import HEALTH_BROWSER_UA, HEALTH_SEARCH_ENGINE_UA
-
-EXPECTED_STATUS = {Action.FORBID: 403, Action.THROTTLE: 429}
 
 
 def audit(action: str, target=None, *, actor=None, **details) -> None:
@@ -48,26 +47,18 @@ def pending_sites(queryset=None) -> list[Site]:
     return [s for s in sites if states.get(s.pk, "") != policies[s.pk].access_hash()]
 
 
-def _health(site, deployer, policy) -> tuple[list[str], list[str]]:
-    """Problems that undo the apply, and warnings that do not (a test client still let through)."""
+def _health(site, deployer, policy) -> tuple[list[str], list[str], list[dict]]:
+    """Problems that undo the apply; warnings that do not (a test client answered otherwise than the policy
+    says, a page that is not the template's); and every probe, for the Applies log."""
     domain = site.domain.name
     if site.server.provider.is_fake:
         result = local_health(deployer, domain)
-        return result["problems"], []
+        return result["problems"], [], []
     problems = [f"as {who}: {p}" for who, ua in (("a visitor", HEALTH_BROWSER_UA),
                                                    ("a search engine", HEALTH_SEARCH_ENGINE_UA))
                 for p in http_health(domain, ua)["problems"]]  # fmt: skip
-    warnings = []
-    for entry in policy.entries:
-        expected = EXPECTED_STATUS.get(entry.action)
-        if not expected or not entry.sample_user_agent:
-            continue
-        if entry.action == Action.THROTTLE and settings.CRAWLER_RATE_LIMIT_PLUGIN:
-            continue  # a real limiter lets the first requests through
-        got = http_health(domain, entry.sample_user_agent)["status_code"]
-        if got != expected:
-            warnings.append(f"{entry.name}: expected {expected}, got {got}")
-    return problems, warnings
+    checks = [verify.check(domain, policy, ua, name) for name, ua in verify.probes_for(policy)]
+    return problems, [verify.describe(c) for c in checks if not c["ok"]], checks
 
 
 @dataclass
@@ -102,16 +93,18 @@ def _carry_out(part: ServerPart) -> dict[int, dict]:
     with ThreadPoolExecutor(max_workers=8) as pool:
         checks = dict(zip(part.sites, pool.map(lambda s: _health(s, part.deployer, part.policies[s.pk]),
                                                part.sites), strict=True))  # fmt: skip
-    failing = [s for s, (problems, _) in checks.items() if problems]
+    failing = [s for s, (problems, _, _) in checks.items() if problems]
     if failing:
         try:
             part.deployer.restore_web([s.domain.name for s in failing])
         except Exception as exc:  # noqa: BLE001 - reported on each failing site below
             for s in failing:
                 results[s.pk]["restore_error"] = str(exc)[-500:]
-    for site, (problems, warnings) in checks.items():
+    for site, (problems, warnings, probes) in checks.items():
         r = results[site.pk]
         r.update(validated=validated, warnings=warnings)
+        if probes:
+            r["probes"] = probes
         if problems:
             r.update(rolled_back=True, error="; ".join(problems)[:1500])
         else:
@@ -227,9 +220,9 @@ class ExperimentError(Exception):
 
 
 def check_experiment(exp: Experiment) -> None:
-    variants = list(exp.variants.all())
+    variants = list(exp.variants.select_related("template"))
     rules = list(exp.rules.all())
-    sites = list(exp.sites.all())
+    sites = list(exp.sites.select_related("domain", "server__provider"))
     if len(variants) < 2:
         raise ExperimentError("An experiment needs at least two variants")
     if not rules:
@@ -242,6 +235,24 @@ def check_experiment(exp: Experiment) -> None:
                 validate_rule(pattern=rule.pattern, match=rule.match, category=rule.category, action=v.action)
             except InvalidRule as exc:
                 raise ExperimentError(f"{rule.name} / variant {v.key}: {exc}") from exc
+    for v in variants:
+        if v.template_id is None:
+            continue
+        if v.template.status != ACTION_STATUS.get(v.action):
+            answers = ACTION_STATUS.get(v.action) or "with the site itself"
+            raise ExperimentError(f"Variant {v.key}: {v.template.name} is a {v.template.status} page, "
+                                  f"the variant answers {answers}")  # fmt: skip
+        if v.template.current_id is None:
+            raise ExperimentError(f"Variant {v.key}: the page {v.template.name} has no content yet")
+    sources = list(exp.sources.all())
+    if exp.environment == Experiment.Environment.CONTROLLED and not any(s.enabled for s in sources):
+        raise ExperimentError("A controlled experiment answers only its test sources: pick at least one enabled")
+    if exp.environment == Experiment.Environment.ALL_TRAFFIC and sources:
+        raise ExperimentError("All traffic means every client: clear the test sources, or choose Controlled")
+    if exp.environment == Experiment.Environment.SANDBOX:
+        real = [s.domain.name for s in sites if s.server_id and not s.server.provider.is_fake]
+        if real:
+            raise ExperimentError(f"The sandbox runs on test servers only; on real ones: {', '.join(real[:10])}")
     not_deployed = [s.domain.name for s in sites if s.server_id is None or not s.current_release]
     if not_deployed:
         raise ExperimentError(f"Not deployed: {', '.join(not_deployed[:10])}")
@@ -282,9 +293,11 @@ def start_experiment(exp: Experiment, actor=None) -> Rollout:
         assignments = assign(exp)
         exp.status, exp.started_at = Experiment.Status.RUNNING, timezone.now()
         exp.save(update_fields=["status", "started_at", "updated_at"])
-        audit("experiment_started", exp, actor=actor, seed=exp.seed,
+        audit("experiment_started", exp, actor=actor, seed=exp.seed, environment=exp.environment,
+              sources=list(exp.sources.filter(enabled=True).values_list("cidr", flat=True)),
               assignments={a.site.domain.name: {"variant": a.variant.key, "bucket": a.bucket} for a in assignments},
-              variants={v.key: v.action for v in exp.variants.all()},
+              variants={v.key: {"action": v.action, "template": v.template.name if v.template else None}
+                        for v in exp.variants.select_related("template")},
               rules=list(exp.rules.values_list("name", flat=True)))  # fmt: skip
     return start_rollout([a.site_id for a in assignments], f"experiment started: {exp.name}", actor)
 

@@ -1,11 +1,17 @@
 """A site's effective crawler policy, its Caddy directives, and the same decision in Python.
 
 Precedence per rule: a running experiment the site takes part in, then the site's override, then the rule's
-own action if it is enabled. Within the policy: Allow rules and search engines are exempt from every 403/429
-matcher; 403 wins over 429; Log Only changes nothing but turns the site's access log on.
+own action if it is enabled. Within the policy: Allow rules and search engines are exempt from every answering
+matcher; the answering actions take precedence in ACTION_STATUS order (403 before 429, as always); Log Only
+changes nothing but turns the site's access log on.
 
-`classify` makes the decision Caddy makes from the rendered config, so metrics read from access logs and
-the tests can check one against the other.
+An answer carries a response template when the variant names one or its status has a default; otherwise it is
+the bare status, as before templates existed. A controlled experiment scopes its variants to its test
+sources: the site has two policies, the ordinary one for everyone and the experiment's for those addresses,
+rendered as matchers that exclude each other by client IP. A site with neither renders exactly as it always did.
+
+`classify` / `decide` make the decision Caddy makes from the rendered config, so metrics read from access logs,
+the simulator and the tests can check one against the other.
 """
 
 import hashlib
@@ -15,8 +21,20 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 
-from .models import BLOCKING, Action, Category, CrawlerRule, Experiment, SiteCrawlerOverride
+from . import templates as tpl
+from .models import (
+    ACTION_STATUS,
+    BLOCKING,
+    WITH_RETRY_AFTER,
+    Action,
+    Category,
+    CrawlerRule,
+    Experiment,
+    SiteCrawlerOverride,
+)
 from .signatures import BROWSER_SAMPLES, SEARCH_ENGINE_SAMPLES, SEARCH_ENGINE_TOKENS
+from .sources import contains
+from .templates import TemplateRef
 
 RE2_SPECIAL = set(r"\.+*?()|[]{}^$")
 # Constructs Python accepts and Caddy's RE2 does not (lookarounds, backreferences, possessive/atomic groups).
@@ -84,12 +102,28 @@ class Entry:
     rate_events: int = 60
     rate_window: int = 60
     sample_user_agent: str = ""
+    template: TemplateRef | None = None  # the variant's own; else the status's default (AccessPolicy.template_for)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What a client is answered: the action, the rule that decided, the status and page, which policy applied."""
+
+    action: str | None
+    entry: Entry | None
+    status: int | None  # None: the site itself answers (usually 200)
+    template: TemplateRef | None
+    scoped: bool  # decided by a controlled experiment's policy (the client is in its sources)
 
 
 @dataclass
 class AccessPolicy:
     entries: list[Entry] = field(default_factory=list)
     in_experiment: bool = False
+    defaults: dict[int, TemplateRef] = field(default_factory=dict)  # status -> default template
+    # A controlled experiment: `scoped` answers clients in `scope` (CIDRs; empty = nobody), this policy the rest.
+    scope: tuple[str, ...] | None = None
+    scoped: "AccessPolicy | None" = None
 
     def of(self, action: str) -> list[Entry]:
         return [e for e in self.entries if e.action == action]
@@ -102,15 +136,38 @@ class AccessPolicy:
     @property
     def logging(self) -> bool:
         """The access log is on wherever a rule acts or an experiment measures the site."""
-        return self.in_experiment or bool(self.acting)
+        return self.in_experiment or bool(self.acting) or bool(self.scoped and self.scoped.logging)
+
+    def template_for(self, entry: Entry) -> TemplateRef | None:
+        status = ACTION_STATUS.get(entry.action)
+        if status is None:
+            return None
+        if entry.template is not None and entry.template.status == status:
+            return entry.template
+        return self.defaults.get(status)
+
+    @property
+    def uses_templates(self) -> bool:
+        own = any(self.template_for(e) for e in self.entries if e.action in BLOCKING)
+        return own or bool(self.scoped and self.scope and self.scoped.uses_templates)
+
+    @property
+    def extended(self) -> bool:
+        """Rendered as one `handle` per answer (templates, scopes); otherwise the original bare `respond`s."""
+        return self.scope is not None or self.uses_templates
 
     @property
     def exempt_regex(self) -> str:
         regexes = [escape(t) for t in SEARCH_ENGINE_TOKENS] + [e.regex for e in self.of(Action.ALLOW)]
         return combined(list(dict.fromkeys(regexes)))
 
-    def classify(self, user_agent: str) -> tuple[str | None, Entry | None]:
-        """What the rendered config answers this User-Agent: allow, forbid, throttle, log or None (no rule)."""
+    def in_scope(self, ip: str | None) -> bool:
+        return self.scoped is not None and bool(self.scope) and contains(self.scope, ip)
+
+    def classify(self, user_agent: str, ip: str | None = None) -> tuple[str | None, Entry | None]:
+        """What the rendered config answers this User-Agent (from this client address): an action or None."""
+        if self.in_scope(ip):
+            return self.scoped.classify(user_agent)
         ua = user_agent or ""
 
         def first(action):
@@ -118,14 +175,23 @@ class AccessPolicy:
 
         if re.search(self.exempt_regex, ua):
             return Action.ALLOW, first(Action.ALLOW)
-        for action in (Action.FORBID, Action.THROTTLE, Action.LOG):
+        for action in (*ACTION_STATUS, Action.LOG):
             if entry := first(action):
                 return action, entry
         return None, None
 
+    def decide(self, user_agent: str, ip: str | None = None) -> Decision:
+        policy = self.scoped if self.in_scope(ip) else self
+        action, entry = policy.classify(user_agent)
+        answered = entry is not None and action in BLOCKING
+        return Decision(action, entry, ACTION_STATUS.get(action) if answered else None,
+                        policy.template_for(entry) if answered else None, policy is not self)  # fmt: skip
+
     def render(self, indent: str = "\t") -> str:
         """Caddyfile lines inside the site block. Patterns go in backticks: Caddy takes them verbatim."""
-        if not self.of(Action.FORBID) and not self.of(Action.THROTTLE):
+        if self.extended:
+            return self._render_extended(indent)
+        if not any(self.of(a) for a in BLOCKING):
             return ""
         i = indent
         out = [f"{i}# crawler access policy (PBNify → Crawler Access)\n"]
@@ -137,6 +203,13 @@ class AccessPolicy:
         if forbid := self.of(Action.FORBID):
             matcher("crawler_forbid", [e.regex for e in forbid])
             out.append(f"{i}respond @crawler_forbid 403\n")
+        for action in (a for a in BLOCKING if a not in (Action.FORBID, Action.THROTTLE)):
+            for seconds, group in _by_retry_after(action, self.of(action)):
+                name = f"crawler_{action}" + (f"_{seconds}" if seconds else "")
+                matcher(name, [e.regex for e in group])
+                if seconds:
+                    out.append(f'{i}header @{name} Retry-After "{seconds}"\n')
+                out.append(f"{i}respond @{name} {ACTION_STATUS[action]}\n")
         throttle = self.of(Action.THROTTLE)
         if throttle and settings.CRAWLER_RATE_LIMIT_PLUGIN:
             # github.com/mholt/caddy-ratelimit: a real per-client limit, one zone per rule
@@ -156,8 +229,73 @@ class AccessPolicy:
                 out.append(f'{i}header @{name} Retry-After "{seconds}"\n{i}respond @{name} 429\n')
         return "".join(out)
 
+    def _render_extended(self, indent: str) -> str:
+        i = indent
+        body = ""
+        if self.scope is not None:
+            nets = " ".join(self.scope)
+            body += self._groups(i, "crawler_", f"not client_ip {nets}" if nets else "")
+            if nets:  # an empty scope answers nobody from the experiment's policy
+                body += self.scoped._groups(i, "crawler_test_", f"client_ip {nets}")
+        else:
+            body = self._groups(i, "crawler_", "")
+        return f"{i}# crawler access policy (PBNify → Crawler Access)\n{body}" if body else ""
+
+    def _groups(self, i: str, prefix: str, ip_clause: str) -> str:
+        """One matcher and one `handle` per (action, page, Retry-After), in precedence order: handles are
+        exclusive and tried in the order written, as `classify` tries the actions."""
+        out = []
+        extra = f"{i}\t{ip_clause}\n" if ip_clause else ""
+        for action in BLOCKING:
+            entries = self.of(action)
+            if not entries:
+                continue
+            if action == Action.THROTTLE and settings.CRAWLER_RATE_LIMIT_PLUGIN:
+                out.append(self._rate_limit(i, prefix, entries, ip_clause))
+                continue
+            groups: dict[tuple, list[Entry]] = {}
+            for e in entries:
+                page = self.template_for(e)
+                key = (page.key if page else "", e.retry_after if action in WITH_RETRY_AFTER else 0)
+                groups.setdefault(key, []).append(e)
+            for n, ((_, seconds), group) in enumerate(groups.items(), start=1):
+                name = f"{prefix}{action}_{n}"
+                page = self.template_for(group[0])
+                out.append(f"{i}@{name} {{\n{i}\theader_regexp User-Agent `{combined([e.regex for e in group])}`\n"
+                           f"{i}\tnot header_regexp User-Agent `{self.exempt_regex}`\n{extra}{i}}}\n"
+                           f"{i}handle @{name} {{\n")  # fmt: skip
+                if seconds:
+                    out.append(f'{i}\theader Retry-After "{seconds}"\n')
+                status = ACTION_STATUS[action]
+                if page:
+                    out.append(tpl.header_lines(page, i + "\t") + tpl.heredoc(page.body, status, i + "\t"))
+                else:
+                    out.append(f"{i}\trespond {status}\n")
+                out.append(f"{i}}}\n")
+        return "".join(out)
+
+    def _rate_limit(self, i: str, prefix: str, entries: list[Entry], ip_clause: str) -> str:
+        """github.com/mholt/caddy-ratelimit answers with its own empty 429: no page there."""
+        out = [f"{i}rate_limit {{\n"]
+        scope = f"{i}\t\t\t{ip_clause}\n" if ip_clause else ""
+        for e in entries:
+            out.append(f"{i}\tzone {prefix}{e.rule_id} {{\n{i}\t\tmatch {{\n"
+                       f"{i}\t\t\theader_regexp User-Agent `(?i){e.regex}`\n"
+                       f"{i}\t\t\tnot header_regexp User-Agent `{self.exempt_regex}`\n{scope}"
+                       f"{i}\t\t}}\n{i}\t\tkey {{remote_host}}\n{i}\t\tevents {e.rate_events}\n"
+                       f"{i}\t\twindow {e.rate_window}s\n{i}\t}}\n")  # fmt: skip
+        out.append(f"{i}}}\n")
+        return "".join(out)
+
     def access_hash(self) -> str:
         return hashlib.sha256(f"{self.logging}\n{self.render()}".encode()).hexdigest()
+
+
+def _by_retry_after(action: str, entries: list[Entry]) -> list[tuple[int, list[Entry]]]:
+    """Entries of an action that sends Retry-After, grouped by its value; others as one group (0)."""
+    if action not in WITH_RETRY_AFTER:
+        return [(0, entries)] if entries else []
+    return [(sec, [e for e in entries if e.retry_after == sec]) for sec in sorted({e.retry_after for e in entries})]
 
 
 def access_log_block(path: str, indent: str = "\t") -> str:
@@ -166,9 +304,21 @@ def access_log_block(path: str, indent: str = "\t") -> str:
             f"{i}\t}}\n{i}\tformat json\n{i}}}\n")  # fmt: skip
 
 
+@dataclass(frozen=True)
+class _Tested:
+    """A running experiment's say on one site: the variant's action and page for its rules, and its scope."""
+
+    exp_id: int
+    key: str
+    action: str
+    template_id: int | None
+    rule_ids: tuple[int, ...]
+    scope: tuple[str, ...] | None  # controlled: the enabled sources' networks; otherwise None (every client)
+
+
 def policies_for(sites) -> dict[int, AccessPolicy]:
-    """{site id: effective policy} for many sites in four queries, whatever their number. `sites` is a queryset
-    (used as a subquery) or a list of sites."""
+    """{site id: effective policy} for many sites in a fixed number of queries, whatever their number. `sites` is
+    a queryset (used as a subquery) or a list of sites."""
     from .models import ExperimentAssignment
 
     site_filter = {"site__in": sites}
@@ -178,25 +328,47 @@ def policies_for(sites) -> dict[int, AccessPolicy]:
             "site_id", "rule_id", "action"):  # fmt: skip
         overrides[site_id][rule_id] = action
     assignments = list(ExperimentAssignment.objects.filter(**site_filter, experiment__status=Experiment.Status.RUNNING)
-                       .values_list("site_id", "experiment_id", "variant__action", "variant__key"))  # fmt: skip
+                       .values_list("site_id", "experiment_id", "experiment__environment", "variant__action",
+                                    "variant__key", "variant__template_id"))  # fmt: skip
+    exp_ids = {a[1] for a in assignments}
     tested_rules: dict[int, list[int]] = defaultdict(list)
-    for exp_id, rule_id in Experiment.rules.through.objects.filter(
-            experiment_id__in={a[1] for a in assignments}).values_list("experiment_id", "crawlerrule_id"):  # fmt: skip
+    for exp_id, rule_id in Experiment.rules.through.objects.filter(experiment_id__in=exp_ids).values_list(
+            "experiment_id", "crawlerrule_id"):  # fmt: skip
         tested_rules[exp_id].append(rule_id)
-    tested: dict[int, dict[int, tuple[str, str]]] = defaultdict(dict)
-    for site_id, exp_id, action, key in assignments:
-        for rule_id in tested_rules[exp_id]:
-            tested[site_id][rule_id] = (action, f"experiment:{exp_id}:{key}")
-    in_experiment = {a[0] for a in assignments}
+    scopes: dict[int, list[str]] = defaultdict(list)
+    for exp_id, cidr in Experiment.sources.through.objects.filter(
+            experiment_id__in=exp_ids, networksource__enabled=True).values_list(
+            "experiment_id", "networksource__cidr"):  # fmt: skip
+        scopes[exp_id].append(cidr)
+    defaults = tpl.defaults()
+    pages = tpl.current_refs({a[5] for a in assignments if a[5]})
+    tested: dict[int, _Tested] = {}
+    for site_id, exp_id, environment, action, key, template_id in assignments:
+        scope = tuple(sorted(scopes[exp_id])) if environment == Experiment.Environment.CONTROLLED else None
+        tested[site_id] = _Tested(exp_id, key, action, template_id, tuple(tested_rules[exp_id]), scope)
     ids = [s.pk for s in sites] if isinstance(sites, list | tuple) else list(sites.values_list("pk", flat=True))
-    return {site_id: _policy(rules, overrides[site_id], tested[site_id], site_id in in_experiment) for site_id in ids}
+    return {site_id: _site_policy(rules, overrides[site_id], tested.get(site_id), defaults, pages) for site_id in ids}
 
 
-def _policy(rules, overrides: dict, tested: dict, in_experiment: bool) -> AccessPolicy:
+def _site_policy(rules, overrides: dict, test: _Tested | None, defaults: dict, pages: dict) -> AccessPolicy:
+    if test is None:
+        return _policy(rules, overrides, None, False, defaults, pages)
+    if test.scope is None:  # every client gets the variant (all traffic, sandbox): what experiments always did
+        return _policy(rules, overrides, test, True, defaults, pages)
+    base = _policy(rules, overrides, None, True, defaults, pages)
+    base.scope, base.scoped = test.scope, _policy(rules, overrides, test, True, defaults, pages)
+    return base
+
+
+def _policy(rules, overrides: dict, test: _Tested | None, in_experiment: bool, defaults: dict,
+            pages: dict) -> AccessPolicy:  # fmt: skip
     entries = []
+    tested = set(test.rule_ids) if test else set()
     for rule in rules:
+        template = None
         if rule.pk in tested:
-            action, source = tested[rule.pk]
+            action, source = test.action, f"experiment:{test.exp_id}:{test.key}"
+            template = pages.get(test.template_id)
         elif rule.pk in overrides:
             action, source = overrides[rule.pk], "site"
         elif rule.enabled:
@@ -206,8 +378,9 @@ def _policy(rules, overrides: dict, tested: dict, in_experiment: bool) -> Access
         if rule.category == Category.SEARCH_ENGINES and action in BLOCKING:
             action = Action.LOG  # never reached through validation; kept so no path can block a search engine
         entries.append(Entry(rule.pk, rule.name, rule.category, rule_regex(rule.pattern, rule.match), action, source,
-                             rule.retry_after, rule.rate_events, rule.rate_window, rule.sample_user_agent))  # fmt: skip
-    return AccessPolicy(entries=entries, in_experiment=in_experiment)
+                             rule.retry_after, rule.rate_events, rule.rate_window, rule.sample_user_agent,
+                             template))  # fmt: skip
+    return AccessPolicy(entries=entries, in_experiment=in_experiment, defaults=defaults)
 
 
 def effective_policy(site) -> AccessPolicy:

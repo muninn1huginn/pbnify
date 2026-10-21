@@ -53,15 +53,21 @@ def caddy_site_config(
 ) -> str:
     """Behind a Cloudflare Tunnel Caddy serves plain HTTP to cloudflared on the same host (HTTPS ends at
     Cloudflare); otherwise it gets certificates itself. `access` is the site's crawler policy
-    (apps.crawlers.policy.AccessPolicy): its 403/429 answers come before the files, and with any rule or
+    (apps.crawlers.policy.AccessPolicy): its answers (403, 410, 429…) come before the files, and with any rule or
     experiment on the site its requests go to `access_log` as JSON for the metrics."""
     from apps.crawlers.policy import access_log_block
 
     scheme = "http://" if behind_tunnel else ""
+    # A response template sets its own CSP (its inline CSS must render). The site's header block is applied
+    # after it (deferred), so there the site's CSP becomes a default ("?") that keeps the template's.
+    keep_page_csp = access is not None and access.uses_templates
 
-    def header_block(indent: str) -> str:
+    def header_block(indent: str, soft_csp: bool = False) -> str:
         csp = (CSP_LEGACY if scripts else CSP_NO_SCRIPTS) if legacy else CSP_STRICT
-        lines = "".join(f"{indent}\t{h}\n" for h in security_headers(csp, look))
+        headers = security_headers(csp, look)
+        if soft_csp:
+            headers = [f"?{h}" if h.startswith("Content-Security-Policy ") else h for h in headers]
+        lines = "".join(f"{indent}\t{h}\n" for h in headers)
         return f"{indent}header {{\n{lines}{indent}}}\n"
 
     return (
@@ -75,7 +81,7 @@ def caddy_site_config(
         "\terror @blocked 404\n"
         f"{access.render() if access else ''}"
         "\tfile_server\n"
-        f"{header_block(chr(9))}"
+        f"{header_block(chr(9), keep_page_csp)}"
         f"{access_log_block(access_log) if access is not None and access.logging and access_log else ''}"
         "\thandle_errors {\n"
         f"{header_block(chr(9) * 2)}"

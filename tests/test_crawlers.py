@@ -306,7 +306,7 @@ def test_rollout_goes_server_by_server_canary_first_and_halts_on_a_failure(make_
     real_health = services._health
 
     def health(site, deployer, policy):
-        return (["status 502"], []) if site.domain.name in on_second else real_health(site, deployer, policy)
+        return (["status 502"], [], []) if site.domain.name in on_second else real_health(site, deployer, policy)
 
     monkeypatch.setattr(services, "_health", health)
     rollout = start_rollout([s.pk for s in sites], "test", batch_size=1)

@@ -1,12 +1,12 @@
 """Known clients: the protected search engines, sample User-Agents for checks, and the starting registry.
 
-Search engines are protected in two places: a rule that would answer one of them 403/429 is refused when it
-is saved (.policy.validate_rule), and every generated 403/429 matcher excludes them (.policy.render), so even
-a rule written to match "bot" leaves them alone. The registry starts with every rule off and set to Allow:
-the platform blocks nothing until an admin says so.
+Search engines are protected in two places: a rule that would answer one of them instead of the site (403, 404,
+410, 429, 500, 503) is refused when it is saved (.policy.validate_rule), and every generated answering matcher
+excludes them (.policy.render), so even a rule written to match "bot" leaves them alone. The registry starts
+with every rule off and set to Allow: the platform blocks nothing until an admin says so.
 """
 
-# Substrings of the User-Agent of crawlers that index sites for search. Never answered 403 or 429.
+# Substrings of the User-Agent of crawlers that index sites for search. Never answered instead of the site.
 SEARCH_ENGINE_TOKENS = [
     "googlebot", "google-inspectiontool", "googleother", "storebot-google", "adsbot-google", "mediapartners-google",
     "apis-google", "feedfetcher-google", "google-extended", "bingbot", "bingpreview", "adidxbot", "msnbot",
@@ -29,7 +29,7 @@ SEARCH_ENGINE_SAMPLES = [
     "Mozilla/5.0 (compatible; SeznamBot/4.0; +https://o-seznam.cz/napoveda/vyhledavani/en/seznambot-crawler/)",
 ]
 
-# People. A 403/429 rule that matches one of these would turn visitors away: refused when saved.
+# People. An answering rule that matches one of these would turn visitors away: refused when saved.
 BROWSER_SAMPLES = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 "

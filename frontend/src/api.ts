@@ -610,7 +610,8 @@ export interface ClaudeSettings {
 }
 
 // --- crawler access ------------------------------------------------------------------
-export type CrawlerAction = "allow" | "forbid" | "throttle" | "log";
+export type CrawlerAction = "allow" | "forbid" | "throttle" | "log" | "not_found" | "gone" | "error" | "unavailable";
+export type ExperimentEnvironment = "controlled" | "sandbox" | "all_traffic";
 
 export interface CrawlerRule {
   id: number;
@@ -639,6 +640,74 @@ export interface CrawlerOverview {
   deployed_sites: { id: number; domain: string }[];
   pending_sites: { id: number; domain: string }[];
   running_experiments: number;
+  /** answering action → the HTTP status it responds with (in precedence order) */
+  action_statuses: Partial<Record<CrawlerAction, number>>;
+  environments: Choice[];
+  purposes: Choice[];
+  template_statuses: { value: number; label: string; action: CrawlerAction | null }[];
+  sources: number;
+  sources_enabled: number;
+  templates: number;
+  default_templates: Record<string, { id: number; name: string }>;
+}
+
+export interface NetworkSource {
+  id: number;
+  name: string;
+  group: string;
+  purpose: string;
+  cidr: string;
+  enabled: boolean;
+  notes: string;
+  experiments: number;
+  updated_at: string;
+}
+
+export interface TemplateVersion {
+  id: number;
+  number: number;
+  html: string;
+  css: string;
+  headers: Record<string, string>;
+  note: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface ResponseTemplate {
+  id: number;
+  name: string;
+  status: number;
+  description: string;
+  is_default: boolean;
+  builtin: boolean;
+  current: TemplateVersion | null;
+  versions: number;
+  variants: number;
+  updated_at: string;
+}
+
+export interface TemplatePreview {
+  status: number;
+  body: string;
+  headers: Record<string, string>;
+  bytes: number;
+  caddy: string;
+}
+
+export interface SimulationRow {
+  address: string;
+  ip: string | null;
+  source: number | null;
+  client: string;
+  ua: string;
+  action: CrawlerAction | null;
+  status: number;
+  answered_by: "policy" | "site";
+  rule: string | null;
+  rule_source: string | null;
+  template: { id: number; name: string; version: number } | null;
+  scoped: boolean;
 }
 
 export interface ApplyResult {
@@ -650,6 +719,21 @@ export interface ApplyResult {
   warnings?: string[];
   skipped?: string;
   at?: string;
+  probes?: ProbeCheck[];
+}
+
+/** One answer checked after an apply: the status the policy says, and the template's exact page. */
+export interface ProbeCheck {
+  name: string;
+  ua: string;
+  expected: number;
+  got?: number;
+  template: string | null;
+  template_ok: boolean | null;
+  scoped: boolean;
+  ok: boolean;
+  ms?: number;
+  error?: string;
 }
 
 export interface Rollout {
@@ -671,6 +755,8 @@ export interface ExperimentVariant {
   name: string;
   action: CrawlerAction;
   weight: number;
+  template?: number | null;
+  template_name?: string | null;
 }
 
 export interface Experiment {
@@ -678,6 +764,8 @@ export interface Experiment {
   name: string;
   hypothesis: string;
   status: "draft" | "running" | "stopped";
+  environment: ExperimentEnvironment;
+  sources: number[];
   rules: number[];
   sites: number[];
   variants: ExperimentVariant[];
@@ -709,6 +797,9 @@ export interface ExperimentResults {
     all: VariantMetrics;
     test: VariantMetrics;
     server: { cpu_pct: number | null; ram_pct: number | null; caddy_rss_mb: number | null; caddy_cpu_pct: number | null };
+    /** answers probed at collection (real servers): status as the policy says; templated ones, the exact page */
+    probes: { checked: number; ok: number; template_checked: number; template_ok: number; failures: string[] };
+    template: { id: number; name: string } | null;
   })[];
   assignments: { site: string; variant: string; bucket: number; assigned_at: string }[];
 }
@@ -722,12 +813,23 @@ export interface CrawlerChange {
   details: Record<string, unknown>;
 }
 
+export interface CrawlerPolicyEntry {
+  rule: number;
+  name: string;
+  category: string;
+  action: CrawlerAction;
+  source: string;
+  template: string | null;
+}
+
 export interface SiteCrawlerPolicy {
   site: number;
   domain: string;
   deployed: boolean;
   logging: boolean;
-  entries: { rule: number; name: string; category: string; action: CrawlerAction; source: string }[];
+  entries: CrawlerPolicyEntry[];
+  /** a controlled experiment: what its test sources get instead */
+  scoped: { scope: string[]; entries: CrawlerPolicyEntry[] } | null;
   overrides: Record<string, CrawlerAction>;
   caddy: string;
   pending: boolean;

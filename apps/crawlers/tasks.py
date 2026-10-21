@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 
 from apps.core.remote import remote_task
 
-from . import metrics
+from . import metrics, verify
 from .models import Experiment, ExperimentSample, SiteAccessState
 from .policy import effective_policy, rule_regex
 
@@ -37,6 +37,24 @@ def collect_now(experiment_id: int) -> int:
     return collect_metrics(experiment_id)
 
 
+def _probe_stats(site, policy) -> dict:
+    """The site's answers to the experiment's test clients checked now (real servers only): how many came back
+    with the status the policy says, and how many of the templated ones with the template's exact page."""
+    out = {"checked": 0, "ok": 0, "template_checked": 0, "template_ok": 0, "failures": []}
+    if site.server.provider.is_fake:
+        return out
+    for name, ua in verify.probes_for(policy):
+        c = verify.check(site.domain.name, policy, ua, name)
+        out["checked"] += 1
+        out["ok"] += c["ok"]
+        if c["template_ok"] is not None:
+            out["template_checked"] += 1
+            out["template_ok"] += c["template_ok"]
+        if not c["ok"]:
+            out["failures"].append(verify.describe(c))
+    return out
+
+
 def collect_experiment(exp: Experiment) -> int:
     """One sample per site of the experiment, all read in the same pass. Returns the number of samples."""
     from apps.deploy.deployers import get_deployer
@@ -59,7 +77,9 @@ def collect_experiment(exp: Experiment) -> int:
             continue
         state.save(update_fields=["log_offset", "updated_at"])
         records = metrics.parse(text, since=exp.started_at)
-        stats = metrics.summarize(records, effective_policy(site), test_regexes)
+        policy = effective_policy(site)
+        stats = metrics.summarize(records, policy, test_regexes)
+        stats["probes"] = _probe_stats(site, policy)
         ExperimentSample.objects.create(experiment=exp, variant=a.variant, site=site, stats=stats,
                                         server_load=loads[site.server_id])  # fmt: skip
         samples += 1
@@ -74,13 +94,20 @@ def collect_metrics(experiment_id: int | None = None) -> int:
     return sum(collect_experiment(exp) for exp in running)
 
 
+def _sum_probes(parts: list[dict]) -> dict:
+    keys = ("checked", "ok", "template_checked", "template_ok")
+    total = {k: sum(p.get(k, 0) for p in parts) for k in keys}
+    total["failures"] = [f for p in parts for f in p.get("failures", [])][-10:]
+    return total
+
+
 def results(exp: Experiment) -> list[dict]:
     """Per variant: sites, samples, all-traffic and test-client metrics, mean server load."""
     by_variant = defaultdict(list)
     for sample in exp.samples.all():
         by_variant[sample.variant_id].append(sample)
     out = []
-    for v in exp.variants.all():
+    for v in exp.variants.select_related("template"):
         samples = by_variant.get(v.pk, [])
         loads = [s.server_load for s in samples if s.server_load]
 
@@ -96,5 +123,7 @@ def results(exp: Experiment) -> list[dict]:
             "test": metrics.report(metrics.merge([s.stats.get("test", {}) for s in samples])),
             "server": {"cpu_pct": mean("cpu_pct"), "ram_pct": mean("ram_pct"), "caddy_rss_mb": mean("caddy_rss_mb"),
                        "caddy_cpu_pct": mean("caddy_cpu_pct")},
+            "probes": _sum_probes([s.stats.get("probes") or {} for s in samples]),
+            "template": {"id": v.template_id, "name": v.template.name} if v.template_id else None,
         })  # fmt: skip
     return out

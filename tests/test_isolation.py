@@ -160,6 +160,18 @@ RULES: dict[str, dict[str, str]] = {
     "api/^crawler/experiments/(?P<pk>[^/.]+)/results/$": {"get": ADMIN},
     "api/^crawler/experiments/(?P<pk>[^/.]+)/start/$": {"post": ADMIN},
     "api/^crawler/experiments/(?P<pk>[^/.]+)/stop/$": {"post": ADMIN},
+    "api/crawler/simulate/": {"post": ADMIN},
+    "api/^crawler/sources/$": {"get": ADMIN, "post": ADMIN},
+    "api/^crawler/sources/bulk/$": {"post": ADMIN},
+    "api/^crawler/sources/export/$": {"get": ADMIN},
+    "api/^crawler/sources/import/$": {"post": ADMIN},
+    "api/^crawler/sources/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "put", "patch", "delete")},
+    "api/^crawler/templates/$": {"get": ADMIN, "post": ADMIN},
+    "api/^crawler/templates/preview/$": {"post": ADMIN},
+    "api/^crawler/templates/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "put", "patch", "delete")},
+    "api/^crawler/templates/(?P<pk>[^/.]+)/default/$": {"post": ADMIN},
+    "api/^crawler/templates/(?P<pk>[^/.]+)/rollback/$": {"post": ADMIN},
+    "api/^crawler/templates/(?P<pk>[^/.]+)/versions/$": {"get": ADMIN},
 }
 
 

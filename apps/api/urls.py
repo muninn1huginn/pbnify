@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import accounts, costs, crawlers, files, monitoring, providers, views
+from . import accounts, costs, crawler_library, crawlers, files, monitoring, providers, views
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
@@ -15,6 +15,8 @@ router.register("invites", accounts.InviteViewSet, basename="invite")
 router.register("crawler/rules", crawlers.RuleViewSet, basename="crawler-rule")
 router.register("crawler/rollouts", crawlers.RolloutViewSet, basename="crawler-rollout")
 router.register("crawler/experiments", crawlers.ExperimentViewSet, basename="crawler-experiment")
+router.register("crawler/sources", crawler_library.SourceViewSet, basename="crawler-source")
+router.register("crawler/templates", crawler_library.TemplateViewSet, basename="crawler-template")
 
 urlpatterns = [
     path("auth/me/", views.me),
@@ -41,6 +43,7 @@ urlpatterns = [
     path("crawler/", crawlers.overview),
     path("crawler/apply/", crawlers.apply),
     path("crawler/changes/", crawlers.changes),
+    path("crawler/simulate/", crawler_library.simulate),
     path("crawler/overrides/bulk/", crawlers.bulk_overrides),
     path("", include(router.urls)),
 ]

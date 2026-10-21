@@ -3,7 +3,7 @@
 The policy lives here, apart from the site's look (apps.builder.look): the look decides how a site's files
 and headers read, this decides which automated clients a site answers and how. Both end up in the same
 per-site Caddy snippet (apps.deploy.caddy). Nothing blocks by default: a rule does something only after an
-admin enables it, and search engines can never be answered 403/429 (see .policy).
+admin enables it, and search engines are never answered instead of the site (see .policy).
 """
 
 import hashlib
@@ -32,9 +32,24 @@ class Action(models.TextChoices):
     FORBID = "forbid", "403 Forbidden"
     THROTTLE = "throttle", "429 Too Many Requests"
     LOG = "log", "Log Only"
+    NOT_FOUND = "not_found", "404 Not Found"
+    GONE = "gone", "410 Gone"
+    ERROR = "error", "500 Internal Server Error"
+    UNAVAILABLE = "unavailable", "503 Service Unavailable"
 
 
-BLOCKING = (Action.FORBID, Action.THROTTLE)
+# The HTTP status each answering action responds with, in the order they take precedence (403 before 429, as
+# it always was); a response template for a status is used by the action with that status.
+ACTION_STATUS = {
+    Action.FORBID: 403,
+    Action.GONE: 410,
+    Action.NOT_FOUND: 404,
+    Action.UNAVAILABLE: 503,
+    Action.ERROR: 500,
+    Action.THROTTLE: 429,
+}
+BLOCKING = tuple(ACTION_STATUS)
+WITH_RETRY_AFTER = (Action.THROTTLE, Action.UNAVAILABLE)
 
 
 class CrawlerRule(TimeStamped):
@@ -50,7 +65,7 @@ class CrawlerRule(TimeStamped):
     match = models.CharField(max_length=16, choices=Match.choices, default=Match.CONTAINS)
     action = models.CharField(max_length=16, choices=Action.choices, default=Action.ALLOW)
     enabled = models.BooleanField(default=False, help_text="Off: the rule applies only where a site or test sets it")
-    retry_after = models.PositiveIntegerField(default=3600, help_text="429: seconds in the Retry-After header")
+    retry_after = models.PositiveIntegerField(default=3600, help_text="429 and 503: seconds in Retry-After")
     rate_events = models.PositiveIntegerField(default=60, help_text="429 with the rate_limit plugin: requests…")
     rate_window = models.PositiveIntegerField(default=60, help_text="…per this many seconds, per client address")
     sample_user_agent = models.CharField(
@@ -108,6 +123,11 @@ class Experiment(TimeStamped):
         RUNNING = "running", "Running"
         STOPPED = "stopped", "Stopped"
 
+    class Environment(models.TextChoices):
+        CONTROLLED = "controlled", "Controlled: test sources only"
+        SANDBOX = "sandbox", "Sandbox: test servers only"
+        ALL_TRAFFIC = "all_traffic", "All traffic (every client)"
+
     name = models.CharField(max_length=120, unique=True)
     hypothesis = models.TextField(blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True)
@@ -115,6 +135,10 @@ class Experiment(TimeStamped):
                                    help_text="The test clients: the only rules the variants change")  # fmt: skip
     sites = models.ManyToManyField("sites.Site", related_name="crawler_experiments", blank=True,
                                    help_text="The controlled group of sites split between the variants")  # fmt: skip
+    # The default keeps what experiments always did; the UI proposes Controlled for new ones.
+    environment = models.CharField(max_length=16, choices=Environment.choices, default=Environment.ALL_TRAFFIC)
+    sources = models.ManyToManyField("NetworkSource", related_name="experiments", blank=True,
+                                     help_text="Controlled: the variants answer only requests from these")  # fmt: skip
     seed = models.CharField(max_length=32, default=new_experiment_seed, help_text="Drives the split; kept for audit")
     started_at = models.DateTimeField(null=True, blank=True)
     stopped_at = models.DateTimeField(null=True, blank=True)
@@ -138,6 +162,9 @@ class ExperimentVariant(models.Model):
     name = models.CharField(max_length=80, blank=True)
     action = models.CharField(max_length=16, choices=Action.choices, help_text="For every rule of the experiment")
     weight = models.PositiveSmallIntegerField(default=1)
+    template = models.ForeignKey("ResponseTemplate", null=True, blank=True, related_name="variants",
+                                 on_delete=models.PROTECT,
+                                 help_text="Its answers' page; empty = the status's default")  # fmt: skip
 
     class Meta:
         ordering = ["experiment", "key"]
@@ -201,3 +228,83 @@ class Rollout(TimeStamped):
 
     def __str__(self):
         return f"Rollout #{self.pk} {self.reason}"
+
+
+class NetworkSource(TimeStamped):
+    """An address or network the operators control (their test clients, office, monitoring, lab).
+
+    Sources never block anything by themselves: a controlled experiment answers its variants only to requests
+    from its sources, and the simulator uses them to show what a client there would get."""
+
+    class Purpose(models.TextChoices):
+        TEST_CLIENT = "test_client", "Test client"
+        MONITORING = "monitoring", "Own monitoring"
+        OFFICE = "office", "Office / team"
+        LAB = "lab", "Lab / staging"
+
+    name = models.CharField(max_length=80)
+    group = models.CharField(max_length=80, blank=True, db_index=True)
+    purpose = models.CharField(max_length=16, choices=Purpose.choices, default=Purpose.TEST_CLIENT)
+    cidr = models.CharField(max_length=64, unique=True, help_text="IPv4, IPv6 or a network in CIDR form, normalized")
+    enabled = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+
+    class Meta:
+        ordering = ["group", "name", "cidr"]
+
+    def __str__(self):
+        return f"{self.name} ({self.cidr})"
+
+
+class ResponseTemplate(TimeStamped):
+    """The page an answering action responds with, for one HTTP status. Its content lives in versions; the
+    current one is what configs are generated from. One template per status may be that status's default."""
+
+    class Status(models.IntegerChoices):
+        FORBIDDEN = 403, "403 Forbidden"
+        NOT_FOUND = 404, "404 Not Found"
+        GONE = 410, "410 Gone"
+        TOO_MANY = 429, "429 Too Many Requests"
+        ERROR = 500, "500 Internal Server Error"
+        UNAVAILABLE = 503, "503 Service Unavailable"
+
+    name = models.CharField(max_length=80, unique=True)
+    status = models.PositiveSmallIntegerField(choices=Status.choices)
+    description = models.CharField(max_length=300, blank=True)
+    is_default = models.BooleanField(default=False, help_text="Used for every answer with this status")
+    builtin = models.BooleanField(default=False, help_text="Shipped with the platform")
+    current = models.ForeignKey("ResponseTemplateVersion", null=True, blank=True, related_name="+",
+                                on_delete=models.SET_NULL)  # fmt: skip
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+
+    class Meta:
+        ordering = ["status", "name"]
+        constraints = [models.UniqueConstraint(fields=["status"], condition=models.Q(is_default=True),
+                                               name="one_default_template_per_status")]  # fmt: skip
+
+    def __str__(self):
+        return f"{self.name} ({self.status})"
+
+
+class ResponseTemplateVersion(models.Model):
+    """One saved state of a template; never changed afterwards, so any of them can be made current again."""
+
+    template = models.ForeignKey(ResponseTemplate, related_name="versions", on_delete=models.CASCADE)
+    number = models.PositiveIntegerField()
+    html = models.TextField()
+    css = models.TextField(blank=True)
+    headers = models.JSONField(default=dict, blank=True, help_text="{name: value}, added to the response")
+    note = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["template", "-number"]
+        constraints = [models.UniqueConstraint(fields=["template", "number"], name="uniq_template_version")]
+
+    def __str__(self):
+        return f"{self.template.name} v{self.number}"

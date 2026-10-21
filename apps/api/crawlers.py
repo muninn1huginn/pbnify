@@ -15,11 +15,15 @@ from apps.core import remote
 from apps.core.models import AuditLog
 from apps.crawlers import tasks as crawler_tasks
 from apps.crawlers.models import (
+    ACTION_STATUS,
+    BLOCKING,
     Action,
     Category,
     CrawlerRule,
     Experiment,
     ExperimentVariant,
+    NetworkSource,
+    ResponseTemplate,
     Rollout,
     SiteAccessState,
     SiteCrawlerOverride,
@@ -35,6 +39,7 @@ from apps.crawlers.services import (
     stop_experiment,
 )
 from apps.crawlers.signatures import SEARCH_ENGINE_TOKENS
+from apps.crawlers.templates import template_statuses
 from apps.projects.access import sites_for
 
 from .permissions import IsAdmin, SecondFactorDone
@@ -67,7 +72,7 @@ class RuleSerializer(serializers.ModelSerializer):
             validate_rule(**merged)
             # an override or a running test may give the rule another action: none of them may block a search engine
             if self.instance and merged["category"] == Category.SEARCH_ENGINES:
-                if self.instance.overrides.filter(action__in=[Action.FORBID, Action.THROTTLE]).exists():
+                if self.instance.overrides.filter(action__in=BLOCKING).exists():
                     raise InvalidRule("Some sites block this client: clear their overrides first")
         except InvalidRule as exc:
             raise serializers.ValidationError({"pattern": str(exc)}) from exc
@@ -145,10 +150,28 @@ def overview(request):
         "deployed_sites": [{"id": s.pk, "domain": s.domain.name} for s in deployed.order_by("domain__name")],
         "pending_sites": [{"id": s.pk, "domain": s.domain.name} for s in pending_sites(deployed)],
         "running_experiments": Experiment.objects.filter(status=Experiment.Status.RUNNING).count(),
+        "action_statuses": {a: code for a, code in ACTION_STATUS.items()},
+        "environments": _choices(Experiment.Environment.choices),
+        "purposes": _choices(NetworkSource.Purpose.choices),
+        "template_statuses": template_statuses(),
+        "sources": NetworkSource.objects.count(),
+        "sources_enabled": NetworkSource.objects.filter(enabled=True).count(),
+        "templates": ResponseTemplate.objects.count(),
+        "default_templates": {t.status: {"id": t.pk, "name": t.name}
+                              for t in ResponseTemplate.objects.filter(is_default=True)},
     })  # fmt: skip
 
 
 # --- one site -------------------------------------------------------------------------------------------
+def _entries(policy) -> list[dict]:
+    out = []
+    for e in policy.entries:
+        page = policy.template_for(e)
+        out.append({"rule": e.rule_id, "name": e.name, "category": e.category, "action": e.action,
+                    "source": e.source, "template": f"{page.name} v{page.number}" if page else None})  # fmt: skip
+    return out
+
+
 def _site_policy(site) -> dict:
     policy = effective_policy(site)
     state = SiteAccessState.objects.filter(site=site).first()
@@ -158,10 +181,9 @@ def _site_policy(site) -> dict:
         "domain": site.domain.name,
         "deployed": site.server_id is not None and bool(site.current_release),
         "logging": policy.logging,
-        "entries": [
-            {"rule": e.rule_id, "name": e.name, "category": e.category, "action": e.action, "source": e.source}
-            for e in policy.entries
-        ],  # fmt: skip
+        "entries": _entries(policy),
+        # a controlled experiment: what its test sources get instead
+        "scoped": {"scope": list(policy.scope), "entries": _entries(policy.scoped)} if policy.scoped else None,
         "overrides": {str(k): v for k, v in overrides.items()},
         "caddy": policy.render(),
         "pending": (state.applied_hash if state else "") != policy.access_hash(),
@@ -277,9 +299,20 @@ class RolloutViewSet(viewsets.ReadOnlyModelViewSet):
 
 # --- experiments ----------------------------------------------------------------------------------------
 class VariantSerializer(serializers.ModelSerializer):
+    template = serializers.PrimaryKeyRelatedField(queryset=ResponseTemplate.objects.all(), allow_null=True,
+                                                  required=False)  # fmt: skip
+    template_name = serializers.CharField(source="template.name", read_only=True, default=None)
+
     class Meta:
         model = ExperimentVariant
-        fields = ["key", "name", "action", "weight"]
+        fields = ["key", "name", "action", "weight", "template", "template_name"]
+
+    def validate(self, attrs):
+        template, status_code = attrs.get("template"), ACTION_STATUS.get(attrs.get("action"))
+        if template is not None and template.status != status_code:
+            raise serializers.ValidationError({"template": f"{template.name} is a {template.status} page; this "
+                                               f"variant answers {status_code or 'with the site itself'}"})  # fmt: skip
+        return attrs
 
 
 class ExperimentSerializer(serializers.ModelSerializer):
@@ -288,8 +321,8 @@ class ExperimentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Experiment
-        fields = ["id", "name", "hypothesis", "status", "rules", "sites", "variants", "seed", "started_at",
-                  "stopped_at", "created_at", "site_count"]  # fmt: skip
+        fields = ["id", "name", "hypothesis", "status", "environment", "sources", "rules", "sites", "variants", "seed",
+                  "started_at", "stopped_at", "created_at", "site_count"]  # fmt: skip
         read_only_fields = ["status", "seed", "started_at", "stopped_at"]
 
     def get_site_count(self, obj):
@@ -328,7 +361,7 @@ class ExperimentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins
                         mixins.UpdateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):  # fmt: skip
     permission_classes = ADMIN
     serializer_class = ExperimentSerializer
-    queryset = Experiment.objects.prefetch_related("variants", "rules", "sites")
+    queryset = Experiment.objects.prefetch_related("variants__template", "rules", "sites", "sources")
 
     def perform_create(self, serializer):
         exp = serializer.save(created_by=self.request.user)

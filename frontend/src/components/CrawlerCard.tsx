@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, post, put, type CrawlerAction, type CrawlerRule, type SiteCrawlerPolicy } from "../api";
-import { ACTIONS, ActionBadge } from "../pages/CrawlerAccess";
+import { ActionBadge, actionsFor } from "../pages/crawler/shared";
 import { fmtDate } from "./common";
 import { notifyOk } from "./notify";
 
@@ -86,12 +86,33 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
                     <Table.Td>
                       <Text size="xs" c="dimmed">
                         {SOURCE[e.source] ?? e.source.replace(/^experiment:(\d+):/, "A/B test #$1, variant ")}
+                        {e.template ? ` · page ${e.template}` : ""}
                       </Text>
                     </Table.Td>
                   </Table.Tr>
                 ))}
             </Table.Tbody>
           </Table>
+        )}
+        {p.scoped && (
+          <Alert color="blue" variant="light" py={6}>
+            <Text size="sm">
+              Controlled A/B test: requests from {p.scoped.scope.length ? p.scoped.scope.join(", ") : "no enabled source (nobody)"} get instead:
+            </Text>
+            {p.scoped.entries
+              .filter((e) => e.source.startsWith("experiment:"))
+              .map((e) => (
+                <Group key={e.rule} gap={6} mt={4}>
+                  <Text size="sm">{e.name}</Text>
+                  <ActionBadge action={e.action} />
+                  {e.template && (
+                    <Text size="xs" c="dimmed">
+                      page {e.template}
+                    </Text>
+                  )}
+                </Group>
+              ))}
+          </Alert>
         )}
         {isAdmin && rules.data && (
           <Group align="end" gap="xs">
@@ -111,7 +132,7 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
               placeholder="Action…"
               data={[
                 { value: "clear", label: "Follow the platform rule" },
-                ...ACTIONS.filter((a) => !(picked?.category === "search_engines" && (a.value === "forbid" || a.value === "throttle"))),
+                ...actionsFor(picked?.category).filter((a) => !a.disabled),
               ]}
               value={action}
               onChange={setAction}

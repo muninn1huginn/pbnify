@@ -25,9 +25,9 @@ import {
   ActionIcon,
 } from "@mantine/core";
 import { IconPencil, IconPlus, IconShieldCheck, IconTrash } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import {
   api,
@@ -39,6 +39,7 @@ import {
   type CrawlerOverview,
   type CrawlerRule,
   type Experiment,
+  type ExperimentEnvironment,
   type ExperimentResults,
   type ExperimentVariant,
   type Page,
@@ -48,38 +49,10 @@ import {
 import { Loading, StatusBadge, fmtDate, labelOf } from "../components/common";
 import { CsvButton } from "../components/Export";
 import { notifyOk } from "../components/notify";
+import SourcesTab from "./crawler/Sources";
+import TemplatesTab from "./crawler/Templates";
+import { ACTION_COLORS, ACTIONS, ActionBadge, actionLabel, actionsFor, templatesFor, useInvalidate, useOverview, useRules, useSources, useTemplates } from "./crawler/shared";
 import type { CsvColumn } from "../lib/csv";
-
-export const ACTION_COLORS: Record<CrawlerAction, string> = { allow: "teal", log: "blue", throttle: "orange", forbid: "red" };
-export const ACTIONS: { value: CrawlerAction; label: string }[] = [
-  { value: "allow", label: "Allow" },
-  { value: "log", label: "Log Only" },
-  { value: "throttle", label: "429 Too Many Requests" },
-  { value: "forbid", label: "403 Forbidden" },
-];
-
-export function ActionBadge({ action }: { action: CrawlerAction }) {
-  return (
-    <Badge variant="light" color={ACTION_COLORS[action]} radius="sm">
-      {ACTIONS.find((a) => a.value === action)?.label ?? action}
-    </Badge>
-  );
-}
-
-function useOverview() {
-  return useQuery({ queryKey: ["crawler"], queryFn: () => api<CrawlerOverview>("/crawler/") });
-}
-
-function useRules() {
-  return useQuery({ queryKey: ["crawler-rules"], queryFn: () => api<CrawlerRule[]>("/crawler/rules/") });
-}
-
-function useInvalidate() {
-  const qc = useQueryClient();
-  return () => {
-    for (const key of ["crawler", "crawler-rules", "crawler-rollouts", "crawler-experiments", "crawler-changes"]) qc.invalidateQueries({ queryKey: [key] });
-  };
-}
 
 // --- CSV --------------------------------------------------------------------------------------
 const RULE_CSV: CsvColumn<CrawlerRule>[] = [
@@ -134,6 +107,11 @@ const variantCsv = (scope: "test" | "all"): CsvColumn<VariantRow>[] => [
   { label: "Server RAM %", value: (v) => v.server.ram_pct },
   { label: "Caddy RSS MB", value: (v) => v.server.caddy_rss_mb },
   { label: "Caddy CPU %", value: (v) => v.server.caddy_cpu_pct },
+  { label: "Template", value: (v) => v.template?.name },
+  { label: "Probes checked", value: (v) => v.probes.checked },
+  { label: "Probes as expected", value: (v) => v.probes.ok },
+  { label: "Pages checked", value: (v) => v.probes.template_checked },
+  { label: "Pages exact", value: (v) => v.probes.template_ok },
 ];
 const CHANGE_CSV: CsvColumn<CrawlerChange>[] = [
   { label: "When", value: (c) => c.at },
@@ -188,11 +166,14 @@ function RuleModal({ rule, onClose, overview }: { rule: Partial<CrawlerRule> | n
         <Select
           label="Action"
           description={searchEngine ? "Search engines can only be allowed or logged" : undefined}
-          data={ACTIONS.map((a) => ({ ...a, disabled: searchEngine && (a.value === "forbid" || a.value === "throttle") }))}
+          data={actionsFor(form.category)}
           value={form.action}
           allowDeselect={false}
           onChange={(v) => set("action", v)}
         />
+        {form.action === "unavailable" && (
+          <NumberInput label="Retry-After, s" description="sent with the 503" min={1} value={form.retry_after} onChange={(v) => set("retry_after", Number(v))} />
+        )}
         {form.action === "throttle" && (
           <SimpleGrid cols={3}>
             <NumberInput label="Retry-After, s" min={1} value={form.retry_after} onChange={(v) => set("retry_after", Number(v))} />
@@ -341,7 +322,6 @@ function Rules({ overview }: { overview: CrawlerOverview }) {
           </Table.Thead>
           <Table.Tbody>
             {shown.map((r) => {
-              const se = r.category === "search_engines";
               return (
                 <Table.Tr key={r.id}>
                   <Table.Td>
@@ -365,7 +345,7 @@ function Rules({ overview }: { overview: CrawlerOverview }) {
                     <Select
                       size="xs"
                       w={200}
-                      data={ACTIONS.map((a) => ({ ...a, disabled: se && (a.value === "forbid" || a.value === "throttle") }))}
+                      data={actionsFor(r.category)}
                       value={r.action}
                       allowDeselect={false}
                       onChange={(v) => v && update.mutate({ id: r.id, action: v as CrawlerAction })}
@@ -473,6 +453,14 @@ function Rollouts() {
                               {w}
                             </Text>
                           ))}
+                          {res.probes?.map((c) => (
+                            <Tooltip key={c.name} label={c.error ?? `${c.ua}${c.ms != null ? ` · ${c.ms} ms` : ""}`} multiline maw={420}>
+                              <Badge size="xs" variant="light" color={c.ok ? "teal" : "orange"}>
+                                {c.name}: {c.got ?? "—"}
+                                {c.template ? ` · ${c.template_ok ? "page ✓" : "page ✗"}` : ""}
+                              </Badge>
+                            </Tooltip>
+                          ))}
                         </Group>
                       ))}
                       {Object.keys(r.results).length < r.site_ids.length && (
@@ -500,24 +488,82 @@ const DEFAULT_VARIANTS: ExperimentVariant[] = [
   { key: "C", name: "403", action: "forbid", weight: 1 },
 ];
 
+const ENVIRONMENT_HELP: Record<ExperimentEnvironment, string> = {
+  controlled: "The variants answer only requests from the test sources; every other client gets the site's ordinary policy.",
+  sandbox: "Test servers only (no real visitors): the whole cycle without touching a live site.",
+  all_traffic: "Every client matching the test rules gets the variant, as experiments did before test sources.",
+};
+
 function ExperimentModal({ onClose, overview }: { onClose: () => void; overview: CrawlerOverview }) {
   const rules = useRules();
+  const sources = useSources();
+  const templates = useTemplates();
   const invalidate = useInvalidate();
   const [name, setName] = useState("");
   const [hypothesis, setHypothesis] = useState("");
+  const [environment, setEnvironment] = useState<ExperimentEnvironment>("controlled");
+  const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [ruleIds, setRuleIds] = useState<string[]>([]);
   const [siteIds, setSiteIds] = useState<string[]>([]);
   const [variants, setVariants] = useState<ExperimentVariant[]>(DEFAULT_VARIANTS);
   const create = useMutation({
-    mutationFn: () => post("/crawler/experiments/", { name, hypothesis, rules: ruleIds.map(Number), sites: siteIds.map(Number), variants }),
+    mutationFn: () =>
+      post("/crawler/experiments/", {
+        name,
+        hypothesis,
+        environment,
+        sources: environment === "all_traffic" ? [] : sourceIds.map(Number),
+        rules: ruleIds.map(Number),
+        sites: siteIds.map(Number),
+        variants,
+      }),
     onSuccess: () => (notifyOk("Experiment saved as a draft"), invalidate(), onClose()),
   });
-  const setVariant = (i: number, patchV: Partial<ExperimentVariant>) => setVariants((vs) => vs.map((v, j) => (j === i ? { ...v, ...patchV } : v)));
+  // a variant's page must be for the status its action answers with: a new action drops a page that no longer fits
+  const setVariant = (i: number, patchV: Partial<ExperimentVariant>) =>
+    setVariants((vs) =>
+      vs.map((v, j) => {
+        if (j !== i) return v;
+        const next = { ...v, ...patchV };
+        const fits = templatesFor(templates.data, overview, next.action).some((t) => t.id === next.template);
+        return fits ? next : { ...next, template: null };
+      }),
+    );
+  const enabledSources = (sources.data ?? []).filter((s) => s.enabled);
+  const needsSources = environment === "controlled" && sourceIds.length === 0;
   return (
     <Modal opened onClose={onClose} title="New experiment" size="xl">
       <Stack>
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
         <Textarea label="Hypothesis" autosize minRows={2} value={hypothesis} onChange={(e) => setHypothesis(e.currentTarget.value)} />
+        <div>
+          <Text fw={500} size="sm" mb={4}>
+            Environment
+          </Text>
+          <SegmentedControl
+            value={environment}
+            onChange={(v) => setEnvironment(v as ExperimentEnvironment)}
+            data={overview.environments.map((e) => ({ value: e.value, label: e.label.split(":")[0] }))}
+          />
+          <Text size="xs" c={environment === "all_traffic" ? "orange.7" : "dimmed"} mt={4}>
+            {ENVIRONMENT_HELP[environment]}
+          </Text>
+        </div>
+        {environment !== "all_traffic" && (
+          <MultiSelect
+            label="Test sources"
+            description={
+              enabledSources.length
+                ? "Addresses you control (Network Sources). Add the platform's own address to check the pages after each apply."
+                : "No enabled sources yet: add them on the Network Sources tab"
+            }
+            data={enabledSources.map((s) => ({ value: String(s.id), label: `${s.name} · ${s.cidr}${s.group ? ` · ${s.group}` : ""}` }))}
+            value={sourceIds}
+            onChange={setSourceIds}
+            searchable
+            required={environment === "controlled"}
+          />
+        )}
         <MultiSelect
           label="Test clients"
           description="The only rules the variants change; search engines cannot be tested"
@@ -542,12 +588,22 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
             <TextInput label={i === 0 ? "Key" : undefined} w={60} value={v.key} onChange={(e) => setVariant(i, { key: e.currentTarget.value })} />
             <TextInput label={i === 0 ? "Name" : undefined} style={{ flex: 1 }} value={v.name} onChange={(e) => setVariant(i, { name: e.currentTarget.value })} />
             <Select
-              label={i === 0 ? "Action" : undefined}
+              label={i === 0 ? "HTTP action" : undefined}
               w={210}
               data={ACTIONS}
               value={v.action}
               allowDeselect={false}
               onChange={(a) => a && setVariant(i, { action: a as CrawlerAction })}
+            />
+            <Select
+              label={i === 0 ? "Response template" : undefined}
+              w={200}
+              placeholder={overview.action_statuses[v.action] ? "Status default" : "— (site answers)"}
+              disabled={!overview.action_statuses[v.action]}
+              clearable
+              data={templatesFor(templates.data, overview, v.action).map((t) => ({ value: String(t.id), label: t.name }))}
+              value={v.template ? String(v.template) : null}
+              onChange={(t) => setVariant(i, { template: t ? Number(t) : null })}
             />
             <NumberInput label={i === 0 ? "Weight" : undefined} w={80} min={1} value={v.weight} onChange={(w) => setVariant(i, { weight: Number(w) || 1 })} />
             <ActionIcon variant="subtle" color="red" disabled={variants.length <= 2} onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))} aria-label="Remove">
@@ -567,7 +623,7 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
           <Button variant="default" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => create.mutate()} loading={create.isPending} disabled={!name.trim() || !ruleIds.length || siteIds.length < variants.length}>
+          <Button onClick={() => create.mutate()} loading={create.isPending} disabled={!name.trim() || !ruleIds.length || siteIds.length < variants.length || needsSources}>
             Save draft
           </Button>
         </Group>
@@ -597,6 +653,34 @@ function MetricsRows({ label, m }: { label: string; m: VariantMetrics }) {
       </Table.Td>
       <Table.Td>{pct(m.repeat_rate)}</Table.Td>
     </>
+  );
+}
+
+/** The answers checked at each collection: the policy's status, and for templated ones the exact page. */
+function ProbeSummary({ v }: { v: ExperimentResults["variants"][number] }) {
+  const p = v.probes;
+  const page = v.template?.name ?? "status default";
+  if (!p.checked)
+    return (
+      <Tooltip label="Checked on real servers at each collection (test servers have no HTTP to probe)">
+        <Text size="sm" c="dimmed">
+          —
+        </Text>
+      </Tooltip>
+    );
+  const bad = p.ok < p.checked;
+  return (
+    <Tooltip label={bad ? p.failures.join("\n") : `Page: ${page}`} multiline maw={420} style={{ whiteSpace: "pre-line" }}>
+      <Text size="sm" c={bad ? "red" : undefined}>
+        {p.ok}/{p.checked} as expected
+        {p.template_checked > 0 && (
+          <Text span size="xs" c={p.template_ok < p.template_checked ? "red" : "dimmed"}>
+            {" "}
+            · page {p.template_ok}/{p.template_checked}
+          </Text>
+        )}
+      </Text>
+    </Tooltip>
   );
 }
 
@@ -644,6 +728,7 @@ function ExperimentResultsView({ exp }: { exp: Experiment }) {
               <Table.Th>Repeats</Table.Th>
               <Table.Th>CPU / RAM</Table.Th>
               <Table.Th>Caddy RSS</Table.Th>
+              <Table.Th>Page shown</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -672,14 +757,17 @@ function ExperimentResultsView({ exp }: { exp: Experiment }) {
                   {v.server.cpu_pct ?? "—"}% / {v.server.ram_pct ?? "—"}%
                 </Table.Td>
                 <Table.Td>{v.server.caddy_rss_mb === null ? "—" : `${v.server.caddy_rss_mb} MB`}</Table.Td>
+                <Table.Td>
+                  <ProbeSummary v={v} />
+                </Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
       <Text size="xs" c="dimmed">
-        Every variant is read from Caddy access logs in the same collection pass and measured by the same code. False blocks: 403/429 to a client the policy
-        does not block. Repeats: the same client, User-Agent and URL again within 10 minutes. CPU is load average per core on the sites' servers.
+        Every variant is read from Caddy access logs in the same collection pass and measured by the same code. False blocks: 403/410/429/503 to a client the policy
+        does not answer so (404/500 also happen on their own). Page shown: answers probed on real servers, the status and the exact template page. Repeats: the same client, User-Agent and URL again within 10 minutes. CPU is load average per core on the sites' servers.
       </Text>
       {res.data.assignments.length > 0 && (
         <Text size="xs" c="dimmed">
@@ -695,6 +783,7 @@ function Experiments({ overview }: { overview: CrawlerOverview }) {
   const invalidate = useInvalidate();
   const exps = useQuery({ queryKey: ["crawler-experiments"], queryFn: () => api<Page<Experiment>>("/crawler/experiments/") });
   const rules = useRules();
+  const sources = useSources();
   const [creating, setCreating] = useState(false);
   const act = useMutation({
     mutationFn: ({ id, what }: { id: number; what: "start" | "stop" }) => post<{ rollout: Rollout }>(`/crawler/experiments/${id}/${what}/`),
@@ -706,6 +795,11 @@ function Experiments({ overview }: { overview: CrawlerOverview }) {
   });
   if (!exps.data) return <Loading />;
   const ruleName = (id: number) => rules.data?.find((r) => r.id === id)?.name ?? `#${id}`;
+  const sourceLabel = (id: number) => {
+    const s = sources.data?.find((x) => x.id === id);
+    return s ? `${s.name} (${s.cidr})${s.enabled ? "" : ", off"}` : `#${id}`;
+  };
+  const envLabel = (v: string) => overview.environments.find((e) => e.value === v)?.label.split(":")[0] ?? v;
   return (
     <Stack>
       <Group justify="space-between">
@@ -725,6 +819,12 @@ function Experiments({ overview }: { overview: CrawlerOverview }) {
               <Group gap="xs">
                 <Text fw={600}>{e.name}</Text>
                 <StatusBadge value={e.status} />
+                <Tooltip label={e.sources.length ? e.sources.map(sourceLabel).join(", ") : "every client matching the test rules"} multiline maw={360}>
+                  <Badge variant="light" color={e.environment === "all_traffic" ? "orange" : "gray"} radius="sm">
+                    {envLabel(e.environment)}
+                    {e.environment !== "all_traffic" && ` · ${e.sources.length} source${e.sources.length === 1 ? "" : "s"}`}
+                  </Badge>
+                </Tooltip>
                 <Text size="xs" c="dimmed">
                   {e.site_count} sites · {e.rules.map(ruleName).join(", ")}
                   {e.started_at && ` · started ${fmtDate(e.started_at)}`}
@@ -757,7 +857,8 @@ function Experiments({ overview }: { overview: CrawlerOverview }) {
             <Group gap="xs">
               {e.variants.map((v) => (
                 <Badge key={v.key} variant="outline" color={ACTION_COLORS[v.action]}>
-                  {v.key}: {ACTIONS.find((a) => a.value === v.action)?.label} ×{v.weight}
+                  {v.key}: {actionLabel(v.action)} ×{v.weight}
+                  {v.template_name ? ` · ${v.template_name}` : ""}
                 </Badge>
               ))}
             </Group>
@@ -819,8 +920,12 @@ function Changes() {
   );
 }
 
+const TABS = ["rules", "experiments", "sources", "templates", "rollouts", "changes"] as const;
+
 export default function CrawlerAccessPage() {
   const overview = useOverview();
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find((t) => t === params.get("tab")) ?? "rules";
   if (!overview.data) return <Loading />;
   const o = overview.data;
   return (
@@ -829,11 +934,11 @@ export default function CrawlerAccessPage() {
         <Title order={2}>Crawler Access</Title>
         <Text size="sm" c="dimmed" maw={760}>
           One registry of automated clients for every site, applied by Caddy at the HTTP level. Nothing is blocked until you enable a rule; search engines (
-          {o.search_engine_tokens.slice(0, 6).join(", ")}…) are never answered 403 or 429, whatever a rule says.
+          {o.search_engine_tokens.slice(0, 6).join(", ")}…) are never answered by a blocking action, whatever a rule says.
         </Text>
       </div>
       <ApplyBar overview={o} />
-      <Tabs defaultValue="rules" keepMounted={false}>
+      <Tabs value={tab} onChange={(v) => setParams(v && v !== "rules" ? { tab: v } : {}, { replace: true })} keepMounted={false}>
         <Tabs.List mb="md">
           <Tabs.Tab value="rules">
             Rules{" "}
@@ -849,6 +954,18 @@ export default function CrawlerAccessPage() {
               </Badge>
             )}
           </Tabs.Tab>
+          <Tabs.Tab value="sources">
+            Network Sources{" "}
+            <Badge size="xs" variant="light" ml={4}>
+              {o.sources_enabled}/{o.sources}
+            </Badge>
+          </Tabs.Tab>
+          <Tabs.Tab value="templates">
+            Templates{" "}
+            <Badge size="xs" variant="light" ml={4}>
+              {o.templates}
+            </Badge>
+          </Tabs.Tab>
           <Tabs.Tab value="rollouts">Applies</Tabs.Tab>
           <Tabs.Tab value="changes">Change log</Tabs.Tab>
         </Tabs.List>
@@ -857,6 +974,12 @@ export default function CrawlerAccessPage() {
         </Tabs.Panel>
         <Tabs.Panel value="experiments">
           <Experiments overview={o} />
+        </Tabs.Panel>
+        <Tabs.Panel value="sources">
+          <SourcesTab overview={o} />
+        </Tabs.Panel>
+        <Tabs.Panel value="templates">
+          <TemplatesTab overview={o} />
         </Tabs.Panel>
         <Tabs.Panel value="rollouts">
           <Rollouts />

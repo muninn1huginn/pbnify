@@ -4,9 +4,15 @@ Each collection reads every experiment site's new log lines at the same moment a
 all requests, and requests from the experiment's test clients. Latency goes into a fixed histogram, so
 samples add up exactly and P50/P95 come from the sum, never from averaging percentiles.
 
-- false blocks: answered 403/429 although the policy in force does not block that client;
-- search engines blocked: answered 403/429 to a search engine's User-Agent (must stay 0);
+- false blocks: answered 403/410/429/503 although the policy in force does not answer that client so;
+- search engines blocked: answered one of those to a search engine's User-Agent (must stay 0);
 - repeats: the same client, User-Agent and URL again within REPEAT_WINDOW seconds.
+
+404 and 500 are left out of both: a static site answers them by itself (a missing page, a broken node), so
+only statuses that nothing but the policy produces can show a block that should not have happened.
+
+Test traffic is the experiment's test clients (its rules' User-Agents) and, in a controlled experiment, only
+from its sources: the requests its variants actually answered.
 """
 
 import json
@@ -16,6 +22,9 @@ from datetime import datetime
 
 from .models import BLOCKING
 from .policy import SEARCH_ENGINE_RE, AccessPolicy
+from .sources import contains
+
+POLICY_ONLY_STATUSES = (403, 410, 429, 503)
 
 REPEAT_WINDOW = 600
 BUCKET_BASE_MS, BUCKET_FACTOR, BUCKETS = 0.1, 1.25, 72  # 0.1 ms … ~1 h
@@ -73,15 +82,15 @@ def summarize(records: list[dict], policy: AccessPolicy, test_regexes: list[str]
     stats = {"all": empty(), "test": empty()}
     last_seen: dict[tuple, float] = {}
     for rec in sorted(records, key=lambda r: r["ts"]):
-        blocked = rec["status"] in (403, 429)
-        action, _ = policy.classify(rec["ua"])
+        blocked = rec["status"] in POLICY_ONLY_STATUSES
+        action, _ = policy.classify(rec["ua"], rec["ip"])
         key = (rec["ip"], rec["ua"], rec["uri"])
         repeat = key in last_seen and rec["ts"] - last_seen[key] <= REPEAT_WINDOW
         last_seen[key] = rec["ts"]
         flags = {"false_block": blocked and action not in BLOCKING,
                  "se_blocked": blocked and bool(re.search(SEARCH_ENGINE_RE, rec["ua"])), "repeat": repeat}  # fmt: skip
         _add(stats["all"], rec, **flags)
-        if tested and tested.search(rec["ua"]):
+        if tested and tested.search(rec["ua"]) and (policy.scope is None or contains(policy.scope, rec["ip"])):
             _add(stats["test"], rec, **flags)
     return stats
 
