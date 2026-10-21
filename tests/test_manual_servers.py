@@ -56,6 +56,9 @@ def test_add_prepare_and_remove_an_own_server(api, own, fakes, monkeypatch):
     assert api.delete(f"/api/servers/{server.pk}/").status_code == 400  # no confirmation
     r = api.delete(f"/api/servers/{server.pk}/?confirm=lxc-demo")
     assert r.status_code == 200 and not Server.objects.filter(pk=server.pk).exists()
+    from tests.conftest import FORGOTTEN_HOSTS
+
+    assert FORGOTTEN_HOSTS == [("10.0.60.20", 22)], "a new machine on this address is trusted afresh"
 
 
 GOOD = """nft_drop=1
@@ -130,6 +133,7 @@ def test_ssh_user_and_port_reach_ansible_audits_and_deploys(api, own, monkeypatc
             seen["ssh"] = cmd
         return subprocess.CompletedProcess(cmd, 0, stdout=GOOD, stderr="")
 
+    infra.ensure_deploy_key(), infra.ensure_admin_key()  # real ssh-keygen, before it is faked below
     monkeypatch.setattr(infra.subprocess, "run", fake_run)
     infra.run_ansible([server])
     host = seen["inventory"]["all"]["hosts"]["lxc-sudo"]
@@ -178,11 +182,14 @@ def test_connection_endpoint_never_logs_the_password(api, monkeypatch):
     from apps.infra import connect
 
     calls = []
-    monkeypatch.setattr(connect, "check_connection", lambda *a: calls.append(a) or {"ok": True, "checks": []})
+    ok = [{"label": "x", "ok": True, "value": ""}]
+    monkeypatch.setattr(connect, "install_key_checks", lambda *a: calls.append(("install", *a)) or list(ok))
+    monkeypatch.setattr(connect, "probe_checks", lambda *a, **kw: calls.append(("probe", *a)) or list(ok))
     r = api.post("/api/servers/test_connection/", {"host": "10.0.60.20", "port": 2222, "user": "debian",
                                                    "password": "s3cret"}, format="json")  # fmt: skip
-    assert r.status_code == 200 and r.json()["ok"]
-    assert calls == [("10.0.60.20", 2222, "debian", "s3cret")]
+    assert r.status_code == 200 and r.json()["ok"] and len(r.json()["checks"]) == 2
+    # The password stays in the web app; the worker (key login) never gets it.
+    assert calls == [("install", "10.0.60.20", 2222, "debian", "s3cret"), ("probe", "10.0.60.20", 2222, "debian")]
     assert "s3cret" not in str(list(AuditLog.objects.values_list("details", flat=True)))
     bad = api.post("/api/servers/test_connection/", {"host": "x", "user": "bad user"}, format="json")
     assert bad.status_code == 400
@@ -232,3 +239,15 @@ def test_ssh_deploy_sends_whole_files(own, monkeypatch, tmp_path):
     deployer.upload("glow.test", "r1", tmp_path)
     rsync = next(c for c in ran if c[0] == "rsync")
     assert "--whole-file" in rsync and "--link-dest=../../current/" in rsync
+
+
+@pytest.mark.parametrize("field,value", [
+    ("ssh_user", "-oProxyCommand=x"), ("ssh_user", "{{ x }}"), ("ssh_host", "-ox"), ("ssh_host", "a b"),
+    ("ssh_host", "{{ x }}"), ("name", "-x"), ("name", "{{ x }}"),
+])  # fmt: skip
+def test_ssh_values_are_plain_names(api, own, field, value):
+    data = {"provider": own.pk, "name": "lxc-ok", "ipv4": "195.114.97.109", field: value}
+    assert api.post("/api/servers/", data, format="json").status_code == 400
+    if field != "name":
+        check = {"host": "10.0.0.1", "user": "root", field.removeprefix("ssh_"): value}
+        assert api.post("/api/servers/test_connection/", check, format="json").status_code == 400

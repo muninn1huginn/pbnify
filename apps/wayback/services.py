@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from apps.builder.look import Look
+from apps.domains.models import validate_domain_name
 
 from .cdx import Capture, new_client, site_captures_page
 from .content import SITE_KINDS, kind_of
@@ -41,6 +42,7 @@ def _run(coro_factory):
 
 
 def _cdx_cache(plan, host: str) -> Path:
+    validate_domain_name(host)  # a file name: never a path
     path = plan_dir(plan) / "cdx" / f"{host}.json"
     legacy = plan_dir(plan) / "cdx.json"  # single-host cache from before subdomain support
     if host == host_key(plan.source_host) and legacy.exists() and not path.exists():

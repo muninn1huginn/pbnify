@@ -168,3 +168,53 @@ def test_cheapest_provider_wins(fakes):
         name="vultr", api_type="vultr", auto_provision=True, monthly_cost=Decimal("3.5")
     )
     assert services.provider_for_new_server() == cheap
+
+
+def test_admin_and_deploy_keys_are_separate_when_configured(settings, tmp_path):
+    settings.DEPLOY_SSH_KEY_PATH = str(tmp_path / "keys" / "deploy")
+    settings.ADMIN_SSH_KEY_PATH = str(tmp_path / "keys" / "admin")
+    deploy, admin = services.ensure_deploy_key(), services.ensure_admin_key()
+    assert deploy != admin and admin.endswith("pbnify-admin")
+    # Admin logins try the admin key first, then the deploy key that older servers still accept for root.
+    assert services.admin_identities() == [settings.ADMIN_SSH_KEY_PATH, settings.DEPLOY_SSH_KEY_PATH]
+    settings.ADMIN_SSH_KEY_PATH = settings.DEPLOY_SSH_KEY_PATH
+    assert services.admin_identities() == [settings.DEPLOY_SSH_KEY_PATH]
+
+
+def test_only_the_public_half_is_needed_to_read_a_key(settings, tmp_path):
+    """The web app gets <key>.pub only: it must read it, never generate a pair of its own."""
+    pub = tmp_path / "admin.pub"
+    pub.write_text("ssh-ed25519 AAAA pbnify-admin\n")
+    settings.ADMIN_SSH_KEY_PATH = str(tmp_path / "admin")
+    assert services.ensure_admin_key() == "ssh-ed25519 AAAA pbnify-admin"
+    assert not (tmp_path / "admin").exists()
+
+
+def test_private_keys_stay_off_the_web_app():
+    import yaml
+    from django.conf import settings
+
+    compose = yaml.safe_load((settings.BASE_DIR / "docker-compose.yml").read_text())
+    private = {"deploy_key", "admin_key"}
+
+    def secrets(service):
+        return {s if isinstance(s, str) else s["source"] for s in compose["services"][service].get("secrets", [])}
+
+    assert secrets("worker-provisioning") >= private
+    assert secrets("worker-deploy") & private == {"deploy_key"}
+    for service in ("web", "worker-generation", "worker-wayback", "worker-monitoring", "beat"):
+        assert not secrets(service) & private, service
+
+
+def test_leaving_the_platform_removes_both_keys_by_body(settings, tmp_path):
+    import subprocess
+
+    settings.DEPLOY_SSH_KEY_PATH = str(tmp_path / "deploy")
+    settings.ADMIN_SSH_KEY_PATH = str(tmp_path / "admin")
+    deploy, admin = services.ensure_deploy_key().split()[1], services.ensure_admin_key().split()[1]
+    keys = tmp_path / "authorized_keys"
+    keys.write_text(f"ssh-ed25519 {deploy} renamed\nfrom=\"10.0.0.1\",restrict ssh-ed25519 {admin} x\n"
+                    "ssh-ed25519 AAAAmine me@laptop\n")  # fmt: skip
+    sed = services.release_script().split("&& sed -i ", 1)[1].split(' "$f"')[0]
+    subprocess.run(f"sed -i {sed} {keys}", shell=True, check=True)
+    assert keys.read_text() == "ssh-ed25519 AAAAmine me@laptop\n"

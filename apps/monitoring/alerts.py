@@ -47,6 +47,8 @@ def send_telegram(text: str) -> bool:
             timeout=15,
         ).raise_for_status()
         return True
-    except httpx.HTTPError:
-        log.exception("telegram send failed")
+    except httpx.HTTPError as exc:
+        # Not the exception text: it carries the request URL, and the bot token is part of it.
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+        log.warning("telegram send failed: %s", status)
         return False

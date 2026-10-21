@@ -42,20 +42,32 @@ def sites_for(user):
     return qs.filter(domain__in=domains_for(user))
 
 
-def jobs_for(user):
+def jobs_on(sites, domains):
+    """Jobs on these sites and domains."""
     from apps.core.models import Job
     from apps.domains.models import Domain
     from apps.sites.models import Site
 
-    qs = Job.objects.all()
-    if is_admin(user):
-        return qs
-    site_ids = [str(pk) for pk in sites_for(user).values_list("pk", flat=True)]
-    domain_ids = [str(pk) for pk in domains_for(user).values_list("pk", flat=True)]
-    return qs.filter(
+    site_ids = [str(pk) for pk in sites.values_list("pk", flat=True)]
+    domain_ids = [str(pk) for pk in domains.values_list("pk", flat=True)]
+    return Job.objects.filter(
         Q(content_type=ContentType.objects.get_for_model(Site), object_id__in=site_ids)
         | Q(content_type=ContentType.objects.get_for_model(Domain), object_id__in=domain_ids)
     )
+
+
+def jobs_for(user):
+    from apps.core.models import Job
+
+    if is_admin(user):
+        return Job.objects.all()
+    return jobs_on(sites_for(user), domains_for(user))
+
+
+def jobs_in_project(user, project_id):
+    """The jobs on one project's sites and domains (that the user may see)."""
+    sites = sites_for(user).filter(domain__project_id=project_id)
+    return jobs_on(sites, domains_for(user).filter(project_id=project_id))
 
 
 def default_project(user) -> Project:

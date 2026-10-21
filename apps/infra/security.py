@@ -6,7 +6,6 @@ trusting that the playbook did its job. A server that fails the audit stays out 
 
 import subprocess
 
-from django.conf import settings
 from django.utils import timezone
 
 PROBE = r"""
@@ -21,7 +20,7 @@ echo "updates_enabled=$(systemctl is-enabled unattended-upgrades 2>/dev/null)"
 echo "updates_periodic=$(apt-config dump 2>/dev/null | grep -c 'APT::Periodic::Unattended-Upgrade "1"')"
 echo "cloudflared=$(systemctl is-active cloudflared 2>/dev/null)"
 keys=$(cat /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys 2>/dev/null)
-echo "key_unrestricted=$(echo "$keys" | grep -E 'pbnify-deploy|pbonica-deploy' | grep -vc '^from=')"
+echo "key_unrestricted=$(echo "$keys" | grep -E 'pbnify-(deploy|admin)|pbonica-deploy' | grep -vc '^from=')"
 echo "listening=$(ss -Hltn 2>/dev/null | awk '{n=split($4,a,":"); print a[n]}' | sort -un | paste -sd, -)"
 """
 
@@ -68,9 +67,11 @@ def parse(output: str, *, tunnel: bool = False) -> dict:
 
 def _ssh_root(server, script: str) -> str:
     shell = "sh -s" if server.ssh_user == "root" else "sudo -n sh -s"
+    from .services import admin_identities
+
+    keys = [arg for key in admin_identities() for arg in ("-i", key)]
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20",
-           "-p", str(server.ssh_port), "-i", settings.DEPLOY_SSH_KEY_PATH, f"{server.ssh_user}@{server.ssh_address}",
-           shell]  # fmt: skip
+           "-p", str(server.ssh_port), *keys, f"{server.ssh_user}@{server.ssh_address}", shell]  # fmt: skip
     proc = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0 and not proc.stdout:
         raise RuntimeError(f"SSH to {server.ssh_address} failed: {proc.stderr.strip()[-300:]}")

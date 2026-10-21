@@ -21,6 +21,7 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { post } from "./api";
 import { BrandMark, Wordmark } from "./components/Brand";
 import { Loading, useMe } from "./components/common";
+import { ProjectProvider, ProjectSwitcher } from "./components/project";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import DashboardPage from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
@@ -73,9 +74,11 @@ function Shell() {
               </span>
               <Wordmark size={22} />
             </Link>
+            <span className="pb-header-divider" />
+            <ProjectSwitcher onPick={close} />
           </Group>
-          <Group gap="xs">
-            <Text size="sm" c="dimmed">
+          <Group gap="xs" wrap="nowrap">
+            <Text size="sm" c="dimmed" visibleFrom="md">
               {me.data?.username} · {isAdmin ? "admin" : "operator"}
             </Text>
             {isAdmin && (
@@ -161,5 +164,9 @@ export default function App() {
         </Paper>
       </Center>
     );
-  return <Shell />;
+  return (
+    <ProjectProvider>
+      <Shell />
+    </ProjectProvider>
+  );
 }

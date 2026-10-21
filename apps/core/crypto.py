@@ -4,20 +4,35 @@ import base64
 import hashlib
 import json
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 
 
-def _fernet() -> Fernet:
-    key = settings.FIELD_ENCRYPTION_KEY
-    if not key:
+def _keys() -> list[str]:
+    """FIELD_ENCRYPTION_KEY is "new[,old...]": the first key encrypts, every one of them decrypts."""
+    keys = [k.strip() for k in str(settings.FIELD_ENCRYPTION_KEY or "").split(",") if k.strip()]
+    if not keys:
         if not settings.DEBUG:
             raise ImproperlyConfigured("FIELD_ENCRYPTION_KEY must be set outside DEBUG mode")
         # Dev-only deterministic key derived from SECRET_KEY.
-        key = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode()).digest()).decode()
-    return Fernet(key.encode() if isinstance(key, str) else key)
+        keys = [base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode()).digest()).decode()]
+    return keys
+
+
+def _fernet() -> MultiFernet:
+    return MultiFernet([Fernet(k.encode()) for k in _keys()])
+
+
+def encrypted_fields():
+    """(model, field name) of every encrypted field in the project."""
+    from django.apps import apps
+
+    for model in apps.get_models():
+        for field in model._meta.concrete_fields:
+            if isinstance(field, EncryptedJSONField):
+                yield model, field.attname
 
 
 def encrypt(value: str) -> str:

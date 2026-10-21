@@ -190,11 +190,22 @@ uv run python manage.py wayback_trial bam.gov girlshealth.gov # пробне в�
 ## Продакшн
 
 ```bash
-cp .env.example .env            # секрети, FIELD_ENCRYPTION_KEY, ADMIN_IP_ALLOWLIST, REQUIRE_2FA
-mkdir -p secrets && cp ~/.ssh/deploy_key secrets/deploy_key
+cp .env.example .env            # секрети, FIELD_ENCRYPTION_KEY, ADMIN_IP_ALLOWLIST, TRUSTED_PROXIES, REQUIRE_2FA
+mkdir -p secrets
+ssh-keygen -t ed25519 -N "" -C pbnify-deploy -f secrets/deploy_key   # або наявний ключ разом із .pub
+ssh-keygen -t ed25519 -N "" -C pbnify-admin  -f secrets/admin_key
 docker compose up -d --build
 docker compose exec web python manage.py createsuperuser
 ```
+
+Два SSH-ключі, кожен лише там, де потрібен: **deploy** (користувач `deploy`: релізи, конфіги Caddy) є у
+`worker-deploy` і `worker-provisioning`, **admin** (root або sudo-користувач: налаштування, аудит, видалення)
+є лише у `worker-provisioning`. `web` бачить тільки публічні половини: усе, що ходить на сервери по SSH, він
+доручає воркеру й чекає відповіді (`apps/core/remote.py`).
+
+> Перехід з одного ключа: покладіть `secrets/admin_key{,.pub}` і перезапустіть Compose, потім натисніть
+> **Prepare** на кожному сервері. Поки цього не зроблено, адмінські входи пробують і старий deploy-ключ; після
+> Prepare на сервері лишається admin-ключ для root, а deploy-ключ — лише для користувача `deploy`.
 
 Сервіси Compose: `web` (gunicorn), `worker-provisioning`, `worker-deploy`, `worker-generation`, `worker-wayback`,
 `worker-monitoring`, `beat`, `db`, `redis`, `backup` (щоденний `pg_dump`).
@@ -209,7 +220,7 @@ Ansible-колекції: `ansible-galaxy collection install -r ansible/requirem
 |---|---|
 | `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | Django |
 | `DATABASE_URL`, `REDIS_URL` | PostgreSQL і Redis (черги, ліміти, лічильники входу) |
-| `FIELD_ENCRYPTION_KEY` | Fernet-ключ для секретів провайдерів у БД |
+| `FIELD_ENCRYPTION_KEY` | Fernet-ключ для секретів у БД; для ротації `новий,старий`, потім `manage.py rotate_encryption_key` |
 | `ADMIN_IP_ALLOWLIST` | Мережі (VPN/офіс), з яких доступна консоль |
 | `REQUIRE_2FA` | Обов'язкова 2FA (за замовчуванням увімкнена поза DEBUG) |
 | `SESSION_COOKIE_AGE` | Тривалість сесії, с (12 год) |

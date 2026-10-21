@@ -10,19 +10,25 @@ from apps.infra.adapters import FakeHosting
 from apps.infra.models import HostingProvider
 from apps.sites.models import BrandProfile, Site, Template
 
+FORGOTTEN_HOSTS: list[tuple[str, int]] = []
+
 
 @pytest.fixture(autouse=True)
-def isolated(settings, tmp_path):
+def isolated(settings, tmp_path, monkeypatch):
     settings.DEBUG = True
     settings.RATE_LIMIT_BACKEND = "memory"
     settings.CELERY_TASK_ALWAYS_EAGER = True
     settings.PAID_OPERATIONS_ENABLED = False
     settings.BUILD_ROOT = tmp_path / "builds"
     settings.LOCAL_DEPLOY_ROOT = tmp_path / "nodes"
+    settings.DEPLOY_SSH_KEY_PATH = settings.ADMIN_SSH_KEY_PATH = str(tmp_path / "keys" / "platform")  # one key
     FakeRegistrar._owned.clear()
     FakeDns.zones.clear()
     FakeHosting.servers.clear()
     ratelimit.reset_memory()
+    # Never touch the developer's ~/.ssh/known_hosts.
+    FORGOTTEN_HOSTS.clear()
+    monkeypatch.setattr("apps.infra.services.forget_host_key", lambda a, p=22: FORGOTTEN_HOSTS.append((a, p)))
 
 
 @pytest.fixture

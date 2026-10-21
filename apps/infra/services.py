@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -74,7 +75,7 @@ def create_server(provider: HostingProvider, *, user=None, region: str | None = 
         os=provider.default_image, status=Server.Status.CREATING,
     )  # fmt: skip
     info = adapter.create_server(
-        name, region=region, plan=plan_id, image=provider.default_image, ssh_public_key=ensure_deploy_key()
+        name, region=region, plan=plan_id, image=provider.default_image, ssh_public_key=ensure_admin_key()
     )
     server.provider_server_id = info.provider_server_id
     server.ipv4 = info.ipv4
@@ -88,16 +89,36 @@ def create_server(provider: HostingProvider, *, user=None, region: str | None = 
     return server
 
 
-def ensure_deploy_key() -> str:
-    """Public half of the platform's deploy key; generated on first use (private half never leaves the box)."""
-    key = Path(settings.DEPLOY_SSH_KEY_PATH)
+def _public_key(path: str, comment: str) -> str:
+    """Public half of a platform key (<path>.pub); the pair is generated on first use when neither half exists."""
+    key = Path(path)
     pub = key.with_name(key.name + ".pub")
-    if not pub.exists():
+    if not pub.exists() and not key.exists():
         key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        subprocess.run(
-            ["ssh-keygen", "-t", "ed25519", "-N", "", "-C", "pbnify-deploy", "-f", str(key), "-q"], check=True
-        )
+        subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(key), "-q"], check=True)
     return pub.read_text().strip()
+
+
+def ensure_deploy_key() -> str:
+    """The key the deploy user accepts."""
+    return _public_key(settings.DEPLOY_SSH_KEY_PATH, "pbnify-deploy")
+
+
+def ensure_admin_key() -> str:
+    """The key the server's admin (root or the sudo user) accepts; new servers are created with it."""
+    return _public_key(settings.ADMIN_SSH_KEY_PATH, "pbnify-admin")
+
+
+def admin_identities() -> list[str]:
+    """Keys to try for an admin login: the admin key, then the deploy key, which servers set up before the
+    split still accept for root until their next setup run replaces it."""
+    return list(dict.fromkeys([settings.ADMIN_SSH_KEY_PATH, settings.DEPLOY_SSH_KEY_PATH]))
+
+
+def forget_host_key(address: str, port: int = 22) -> None:
+    """Drop a removed server's host key, so a new machine on the same address is trusted on first contact again."""
+    host = address if port == 22 else f"[{address}]:{port}"
+    subprocess.run(["ssh-keygen", "-R", host], capture_output=True, check=False)
 
 
 def _ssh_open(ip: str, port: int = 22, timeout: float = 5) -> bool:
@@ -188,6 +209,7 @@ def run_ansible(
                 "deploy_user": settings.DEPLOY_SSH_USER,
                 "sites_root": settings.DEPLOY_REMOTE_ROOT,
                 "deploy_public_key": ensure_deploy_key(),
+                "admin_public_key": ensure_admin_key(),
                 "ssh_key_extra_sources": settings.PLATFORM_SSH_EXTRA_SOURCES,
                 **(extra_vars or {}),
             },
@@ -197,16 +219,20 @@ def run_ansible(
         json.dump(inventory, inv)
     venv_bin = Path(sys.executable).parent  # ansible-core is a project dependency (group "ops")
     cmd = [str(venv_bin / "ansible-playbook"), "-i", inv.name, str(settings.ANSIBLE_DIR / playbook),
-           "--private-key", settings.DEPLOY_SSH_KEY_PATH]  # fmt: skip
+           "--private-key", settings.ADMIN_SSH_KEY_PATH]  # fmt: skip
+    extra_keys = "".join(f" -i {shlex.quote(k)}" for k in admin_identities()[1:])
     env = {
         "PATH": f"{venv_bin}:/usr/bin:/bin:/usr/local/bin",
         "HOME": os.environ.get("HOME", "/tmp"),
-        "ANSIBLE_HOST_KEY_CHECKING": "False",
+        # Trust a server's host key on first contact and hold it to that key afterwards, like the deploys do.
+        "ANSIBLE_SSH_COMMON_ARGS": "-o StrictHostKeyChecking=accept-new" + extra_keys,
         "ANSIBLE_COLLECTIONS_PATH": str(settings.ANSIBLE_DIR / "collections"),
         "ANSIBLE_RETRY_FILES_ENABLED": "False",
     }
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, env=env)
-    Path(inv.name).unlink(missing_ok=True)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, env=env)
+    finally:  # also on a timeout: the inventory holds secrets
+        Path(inv.name).unlink(missing_ok=True)
     if proc.returncode != 0:
         raise RuntimeError(f"ansible-playbook failed ({proc.returncode}): {proc.stdout[-2000:]}{proc.stderr[-1000:]}")
     return proc.stdout[-2000:]
@@ -239,14 +265,22 @@ class ServerInUse(Exception):
 
 
 # Run on an own machine when it leaves the platform: the platform keeps no way in and nothing keeps running.
+# Keys are matched by their base64 body (what the comment says is up to whoever made the key).
 RELEASE_SCRIPT = r"""
 systemctl disable --now cloudflared >/dev/null 2>&1
 rm -f /etc/caddy/sites/*.caddy && systemctl reload caddy >/dev/null 2>&1
 for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
-  [ -f "$f" ] && sed -i -e '/pbnify-deploy/d' -e '/pbonica-deploy/d' "$f"
+  [ -f "$f" ] && sed -i -e '/pbnify-deploy/d' -e '/pbonica-deploy/d' -e '/pbnify-admin/d' {key_patterns} "$f"
 done
 echo released
 """
+
+
+def release_script() -> str:
+    bodies = {key.split()[1] for key in (ensure_deploy_key(), ensure_admin_key()) if len(key.split()) > 1}
+    # A key body is base64 ([A-Za-z0-9+/=]): "|" never occurs in it, so it delimits the sed address.
+    patterns = " ".join(f"-e '\\|{b}|d'" for b in sorted(bodies))
+    return RELEASE_SCRIPT.replace("{key_patterns}", patterns)
 
 
 def remove_server(server: Server, user=None) -> dict:
@@ -266,7 +300,7 @@ def remove_server(server: Server, user=None) -> dict:
     own = not server.provider.has_api and not server.provider.is_fake
     if own and server.ssh_address:
         try:
-            summary["platform_access_removed"] = "released" in _ssh_root(server, RELEASE_SCRIPT)
+            summary["platform_access_removed"] = "released" in _ssh_root(server, release_script())
         except Exception as exc:  # noqa: BLE001 - the machine may be gone already; the rest must still happen
             summary["cleanup_warning"] = f"could not log in to clean up the machine: {exc}"[:300]
     if server.tunnel_id and server.tunnel_provider is not None:
@@ -277,4 +311,6 @@ def remove_server(server: Server, user=None) -> dict:
         summary["destroyed_at_provider"] = server.provider_server_id
     AuditLog.record(AuditLog.Kind.SERVER_DELETE, server, actor=user, ipv4=server.ipv4, **summary)
     server.delete()
+    if server.ssh_address:
+        forget_host_key(server.ssh_address, server.ssh_port)
     return summary

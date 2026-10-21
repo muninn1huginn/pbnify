@@ -4,11 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from apps.ai.models import ClaudeAccount
+from apps.core.jobs import create_job
 from apps.core.models import AuditLog
-from apps.domains.models import Domain
+from apps.domains.models import Domain, domain_dir
 from apps.projects.models import Project
 from apps.sites.models import Site
 
@@ -113,6 +115,8 @@ def test_invite_link_creates_the_account_once(admin, settings):
                      format="json").status_code == 400  # taken  # fmt: skip
     assert anon.post(f"/api/auth/invite/{token}/", {"username": "nina", "password": "123"},
                      format="json").status_code == 400  # weak  # fmt: skip
+    assert anon.post(f"/api/auth/invite/{token}/", {"username": "<b>x</b>", "password": "Str0ng-pass-99"},
+                     format="json").status_code == 400  # not a user name  # fmt: skip
     r = anon.post(f"/api/auth/invite/{token}/", {"username": "nina", "password": "Str0ng-pass-99"}, format="json")
     assert r.status_code == 201 and r.json()["role"] == "operator"
     nina = User.objects.get(username="nina")
@@ -178,6 +182,10 @@ def test_site_cannot_be_repointed_at_another_domain(alice, bob, fakes):
     theirs = _site(client_for(bob), "bob.test", registrar=fakes["registrar"].pk)
     op.patch(f"/api/sites/{site['id']}/", {"domain": theirs["domain"]}, format="json")
     assert Site.objects.get(pk=site["id"]).domain.name == "alice.test"
+    op.patch(f"/api/sites/{site['id']}/", {"remote_path": "/etc", "previous_release": "x", "last_health": {"ok": 1}},
+             format="json")  # fmt: skip
+    after = Site.objects.get(pk=site["id"])
+    assert (after.remote_path, after.previous_release, after.last_health) == ("", "", {}), "platform records stay"
 
 
 def test_django_admin_is_for_admins_only(alice, admin):
@@ -211,3 +219,88 @@ def test_operators_spend_no_money(alice, admin, fakes):
     assert run_job(job.pk).status == Job.Status.FAILED
     job.refresh_from_db()
     assert "Ask an admin" in job.error and not Server.objects.exists()
+
+
+def test_project_filter_scopes_dashboard_and_jobs(alice, bob, fakes):
+    a = client_for(alice)
+    reg = fakes["registrar"].pk
+    _site(a, "one.test", registrar=reg)  # makes her default project
+    other = a.post("/api/projects/", {"name": "Other"}, format="json").json()
+    _site(a, "two.test", registrar=reg, project=other["id"])
+    _site(client_for(bob), "bob.test", registrar=reg)
+    for site in Site.objects.all():
+        create_job("redeploy_site", site)
+
+    assert a.get("/api/dashboard/").json()["kpis"]["sites_total"] == 2
+    assert a.get(f"/api/dashboard/?project={other['id']}").json()["kpis"]["sites_total"] == 1
+    jobs = a.get(f"/api/jobs/?project={other['id']}").json()["results"]
+    assert jobs and {j["object_repr"] for j in jobs} == {"two.test"}
+    bobs = Project.objects.get(owner=bob).pk
+    assert a.get(f"/api/dashboard/?project={bobs}").json()["kpis"]["sites_total"] == 0, "not someone else's project"
+    assert a.get(f"/api/jobs/?project={bobs}").json()["count"] == 0
+
+
+# --- what an operator sends cannot reach outside the data it is about ---
+BAD_NAMES = ["..", "../x.test", "/data", "a.test/../../b", "a.test\n}", "a b.test", "a.test;x", "UPPER..test"]
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_domain_names_must_be_domain_names(alice, fakes, name):
+    a = client_for(alice)
+    assert a.post("/api/domains/", {"name": name}, format="json").status_code == 400
+    r = a.post("/api/domains/bulk_create/", {"names": ["ok.test", name]}, format="json")
+    assert r.status_code == 400, "one bad name refuses the whole batch"
+    assert not Domain.objects.exists()
+
+
+def test_bulk_create_normalises_names(alice, fakes):
+    r = client_for(alice).post("/api/domains/bulk_create/", {"names": [" Mixed.Test. ", "mixed.test"]}, format="json")
+    assert r.json()["created"] == 1 and Domain.objects.get().name == "mixed.test"
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_paths_refuse_a_name_that_is_not_a_domain(tmp_path, name):
+    with pytest.raises(ValidationError):
+        domain_dir(tmp_path, name)
+    assert domain_dir(tmp_path, "fine.test") == tmp_path / "fine.test"
+
+
+def test_only_admins_mark_domains_as_already_owned(alice, admin, fakes):
+    a = client_for(alice)
+    assert a.post("/api/domains/", {"name": "mine.test", "source": "owned"}, format="json").status_code == 400
+    r = a.post("/api/domains/bulk_create/", {"names": ["mine.test"], "source": "owned"}, format="json")
+    assert r.status_code == 400 and not Domain.objects.exists()
+    d = a.post("/api/domains/", {"name": "mine.test"}, format="json").json()
+    assert a.patch(f"/api/domains/{d['id']}/", {"source": "owned"}, format="json").status_code == 400
+    assert client_for(admin).patch(f"/api/domains/{d['id']}/", {"source": "owned"}, format="json").status_code == 200
+
+
+def test_a_shared_project_keeps_its_domains(alice, bob, fakes):
+    a, b = client_for(alice), client_for(bob)
+    site = _site(b, "bobs.test", registrar=fakes["registrar"].pk)
+    project = Project.objects.get(owner=bob)
+    b.post(f"/api/projects/{project.pk}/share/", {"user": alice.pk}, format="json")
+    hers = a.post("/api/projects/", {"name": "Hers"}, format="json").json()["id"]
+    domain = Domain.objects.get(name="bobs.test")
+
+    assert a.patch(f"/api/domains/{domain.pk}/", {"project": hers}, format="json").status_code == 400
+    assert a.patch(f"/api/domains/{domain.pk}/", {"notes": "ok"}, format="json").status_code == 200, "may still work"
+    client_for(bob).delete(f"/api/sites/{site['id']}/?confirm=bobs.test")
+    r = a.post("/api/sites/", {"domain": domain.pk, "kind": "generated", "project": hers}, format="json")
+    assert r.status_code == 400 and "project" in r.json()
+    domain.refresh_from_db()
+    assert domain.project_id == project.pk
+    theirs = b.post("/api/projects/", {"name": "Second"}, format="json").json()["id"]
+    assert b.patch(f"/api/domains/{domain.pk}/", {"project": theirs}, format="json").status_code == 200, "owner may"
+
+
+def test_archive_hosts_are_host_names(alice, fakes):
+    a = client_for(alice)
+    r = a.post("/api/sites/", {"new_domain": "old.test", "registrar": fakes["registrar"].pk, "kind": "wayback"},
+               format="json")  # fmt: skip
+    url = f"/api/sites/{r.json()['id']}/wayback/"
+    for host in ("../../x", "a/b.test", "a b.test"):
+        assert a.patch(url, {"source_host": host}, format="json").status_code == 400, host
+    assert a.patch(url, {"subdomains": ["x/../../y.old.test"]}, format="json").status_code == 400
+    ok = a.patch(url, {"source_host": "WWW.Older.test.", "subdomains": ["blog.older.test"]}, format="json")
+    assert ok.status_code == 200 and ok.json()["source_host"] == "www.older.test"

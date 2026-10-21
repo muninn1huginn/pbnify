@@ -1,10 +1,16 @@
+# Private SSH keys only where they are used (see DEPLOY_SSH_KEY_PATH / ADMIN_SSH_KEY_PATH in settings):
+# the deploy key on the deploy and provisioning workers, the admin key on the provisioning worker. Everything
+# else, the web app included, sees the public halves only.
+x-public-keys: &public-keys
+  - { source: deploy_key_pub, target: deploy_key.pub }
+  - { source: admin_key_pub, target: admin_key.pub }
+
 x-app: &app
   build: .
   env_file: .env
   volumes:
     - data:/data
-  secrets:
-    - deploy_key
+  secrets: *public-keys
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_started }
@@ -24,15 +30,19 @@ services:
     image: redis:7
   web:
     <<: *app
-    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3"
+    # Threads: a request waiting for a worker (an audit, a delete over SSH) does not hold up the console.
+    # The timeout outlasts the longest such wait (removing a server: 300 s in ServerViewSet.destroy).
+    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3 --worker-class gthread --threads 8 --timeout 330"
     ports: ["127.0.0.1:8000:8000"]  # expose only via VPN/reverse proxy
   # Separate workers so mass generation never starves monitoring.
   worker-provisioning:
     <<: *app
     command: celery -A config worker -Q default,provisioning -c 4 -n provisioning@%h
+    secrets: [deploy_key, admin_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
   worker-deploy:
     <<: *app
     command: celery -A config worker -Q deploy -c 4 -n deploy@%h
+    secrets: [deploy_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
   worker-generation:
     <<: *app
     command: celery -A config worker -Q generation -c 4 -n generation@%h
@@ -55,6 +65,12 @@ services:
 secrets:
   deploy_key:
     file: ./secrets/deploy_key
+  deploy_key_pub:
+    file: ./secrets/deploy_key.pub
+  admin_key:
+    file: ./secrets/admin_key
+  admin_key_pub:
+    file: ./secrets/admin_key.pub
 
 volumes:
   pgdata:

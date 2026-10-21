@@ -2,11 +2,12 @@ import { ActionIcon, Anchor, Badge, Button, Card, Group, Modal, MultiSelect, Sim
 import { IconShare, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import { api, post, type Project } from "../api";
 import { Loading, useProjects } from "../components/common";
 import { notifyOk } from "../components/notify";
+import { useCurrentProject } from "../components/project";
 
 function NewProjectModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const qc = useQueryClient();
@@ -85,6 +86,12 @@ export default function ProjectsPage() {
   const { data, isLoading } = useProjects();
   const [creating, setCreating] = useState(false);
   const [sharing, setSharing] = useState<Project | null>(null);
+  const current = useCurrentProject();
+  const navigate = useNavigate();
+  const open = (p: Project) => {
+    current.setId(String(p.id));
+    navigate("/sites");
+  };
   const remove = useMutation({
     mutationFn: (p: Project) => api(`/projects/${p.id}/`, { method: "DELETE" }),
     onSuccess: () => (notifyOk("Project deleted"), qc.invalidateQueries({ queryKey: ["projects"] })),
@@ -98,7 +105,8 @@ export default function ProjectsPage() {
         <Button onClick={() => setCreating(true)}>New project</Button>
       </Group>
       <Text size="sm" c="dimmed">
-        A project holds domains and their sites. You see the projects you created and the ones shared with you.
+        A project holds domains and their sites. You see the projects you created and the ones shared with you. Pick one in the header to work in
+        it: Dashboard, Sites and Jobs then show only that project, and new domains and sites go into it.
       </Text>
       <NewProjectModal opened={creating} onClose={() => setCreating(false)} />
       {sharing && <ShareModal project={sharing} onClose={() => setSharing(null)} />}
@@ -109,12 +117,17 @@ export default function ProjectsPage() {
       ) : (
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
           {projects.map((p) => (
-            <Card key={p.id} withBorder>
+            <Card key={p.id} withBorder style={current.id === String(p.id) ? { borderColor: "var(--mantine-primary-color-filled)" } : undefined}>
               <Group justify="space-between" align="start" wrap="nowrap">
                 <div>
-                  <Anchor component={Link} to={`/sites?project=${p.id}`} fw={600}>
+                  <Anchor component="button" onClick={() => open(p)} fw={600}>
                     {p.name}
                   </Anchor>
+                  {current.id === String(p.id) && (
+                    <Badge size="xs" variant="light" ml={6}>
+                      current
+                    </Badge>
+                  )}
                   <Text size="xs" c="dimmed">
                     owner {p.owner_name}
                   </Text>

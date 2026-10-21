@@ -6,4 +6,4 @@ class PipelineConfig(AppConfig):
     name = "apps.pipeline"
 
     def ready(self):
-        from . import launch, move  # noqa: F401  registers pipelines
+        from . import launch, move, remove  # noqa: F401  registers pipelines

@@ -1,8 +1,31 @@
+import ipaddress
+import re
+
+from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import Count, F, Q
 
 from apps.core.crypto import EncryptedJSONField
 from apps.core.models import TimeStamped
+
+# These end up as ssh/rsync arguments and in Ansible's inventory (where "{{ }}" would be templated): plain
+# names only, never starting with "-".
+SSH_USER_RE = r"^[a-z_][a-z0-9_.-]{0,31}$"
+SERVER_NAME_RE = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
+HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$"
+)
+
+
+def validate_ssh_host(value: str) -> None:
+    try:
+        ipaddress.ip_address(value)
+        return
+    except ValueError:
+        pass
+    if not HOSTNAME_RE.match(value or ""):
+        raise ValidationError(f"{value!r} is not a host name or IP address")
 
 
 class HostingProvider(TimeStamped):
@@ -67,7 +90,8 @@ class Server(TimeStamped):
         TUNNEL = "cloudflare_tunnel", "Cloudflare Tunnel"
 
     provider = models.ForeignKey(HostingProvider, related_name="servers", on_delete=models.PROTECT)
-    name = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100, unique=True, validators=[
+        RegexValidator(SERVER_NAME_RE, "Letters, digits, dots, dashes and underscores")])  # fmt: skip
     ingress = models.CharField(
         max_length=20, choices=Ingress.choices, default=Ingress.DIRECT,
         help_text="How visitors reach it: its public IP, or a Cloudflare Tunnel (no inbound ports, works behind NAT)",
@@ -81,10 +105,14 @@ class Server(TimeStamped):
     ipv4 = models.GenericIPAddressField(protocol="IPv4", null=True, blank=True)
     ipv6 = models.GenericIPAddressField(protocol="IPv6", null=True, blank=True)
     ssh_host = models.CharField(
-        max_length=253, blank=True, help_text="Address for SSH if it differs from the public IPv4 (e.g. a LAN IP)"
+        max_length=253,
+        blank=True,
+        validators=[validate_ssh_host],
+        help_text="Address for SSH if it differs from the public IPv4 (e.g. a LAN IP)",
     )
     ssh_user = models.CharField(
         max_length=32,
+        validators=[RegexValidator(SSH_USER_RE, "A Unix user name")],
         default="root",
         help_text="Admin login for setup and audits: root, or a user with passwordless sudo",
     )

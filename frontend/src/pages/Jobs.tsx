@@ -1,11 +1,12 @@
 import { Anchor, Group, MultiSelect, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { api, qs, type Job, type Page } from "../api";
 import { Loading, Pager, StatusBadge, fmtDate, useMeta } from "../components/common";
+import { useCurrentProject } from "../components/project";
 
 export default function JobsPage() {
   const meta = useMeta();
@@ -14,10 +15,12 @@ export default function JobsPage() {
   const [q, setQ] = useState("");
   const [debouncedQ] = useDebouncedValue(q, 300);
   const [page, setPage] = useState(1);
+  const project = useCurrentProject().id;
+  useEffect(() => setPage(1), [project]);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["jobs", status.join(","), debouncedQ, page],
-    queryFn: () => api<Page<Job>>(`/jobs/${qs({ status: status.join(","), q: debouncedQ, page })}`),
+    queryKey: ["jobs", status.join(","), debouncedQ, project, page],
+    queryFn: () => api<Page<Job>>(`/jobs/${qs({ status: status.join(","), q: debouncedQ, project, page })}`),
     placeholderData: keepPreviousData,
     refetchInterval: 5000,
   });

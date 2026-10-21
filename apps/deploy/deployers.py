@@ -11,6 +11,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from apps.domains.models import domain_dir, validate_domain_name
+
 from .caddy import caddy_site_config
 
 
@@ -26,7 +28,7 @@ class LocalDeployer:
         self.node_root = settings.LOCAL_DEPLOY_ROOT / server.name
 
     def site_root(self, domain: str) -> Path:
-        return self.node_root / "sites" / domain
+        return domain_dir(self.node_root / "sites", domain)
 
     def upload(self, domain: str, release: str, build_path: Path) -> None:
         dest = self.site_root(domain) / "releases" / release
@@ -84,6 +86,7 @@ class SshDeployer:
         return self._run(["ssh", *self.ssh_opts, self.host, remote_cmd], input_text)
 
     def site_root(self, domain: str) -> str:
+        validate_domain_name(domain)
         return f"{self.root}/{domain}"
 
     def upload(self, domain: str, release: str, build_path: Path) -> None:

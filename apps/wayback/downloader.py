@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from django.conf import settings
@@ -45,6 +45,15 @@ from .scope import Scope, scope_for
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 MAX_REDIRECTS = 5
+
+
+def _archive_url(url: str) -> bool:
+    """Redirects are followed only within the archive: the platform fetches nothing else on a page's say-so."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and (host == "archive.org" or host.endswith(".archive.org"))
+
+
 FLUSH_EVERY = 50  # results
 FLUSH_SECONDS = 5.0
 UNREFERENCED = "unreferenced: no restored page, stylesheet or script uses it"
@@ -102,6 +111,10 @@ async def fetch_file(client: httpx.AsyncClient, task: FileTask, root: Path, scop
             resp = await archive_get(client, url, max_bytes=scope.max_bytes)
             if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
                 url = urljoin(url, resp.headers["location"])
+                if not _archive_url(url):
+                    return Outcome(
+                        task.pk, WaybackFile.Status.FAILED, error=f"redirect out of the archive: {url[:200]}"
+                    )
                 continue
             break
         else:

@@ -44,3 +44,87 @@ def test_validate_build_flags_broken_links_and_archive(tmp_path):
     problems = validate_build(tmp_path)
     assert any("missing" in p for p in problems)
     assert any("archive.org" in p for p in problems)
+
+
+def test_telegram_failures_do_not_log_the_bot_token(settings, monkeypatch, caplog):
+    import httpx
+
+    from apps.monitoring import alerts
+
+    settings.TELEGRAM_BOT_TOKEN, settings.TELEGRAM_CHAT_ID = "123:SECRET", "1"
+
+    def post(url, **kw):
+        return httpx.Response(401, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(alerts.httpx, "post", post)
+    assert alerts.send_telegram("hi") is False
+    assert "SECRET" not in caplog.text and "401" in caplog.text
+
+
+def test_remote_calls_return_results_and_raise_declared_errors(settings, monkeypatch):
+    from celery.exceptions import TimeoutError as CeleryTimeout
+
+    from apps.core import remote
+
+    class Busy(Exception):
+        pass
+
+    @remote.remote_task(Busy)
+    def work(x):
+        if x == "busy":
+            raise Busy("still running")
+        if x == "boom":
+            raise RuntimeError("unexpected")
+        return {"got": x}
+
+    settings.CELERY_TASK_ALWAYS_EAGER = True
+    assert remote.call(work, "a", queue="deploy") == {"got": "a"}
+    with pytest.raises(Busy, match="still running"):
+        remote.call(work, "busy", queue="deploy")
+    with pytest.raises(remote.RemoteFailed, match="RuntimeError: unexpected"):
+        remote.call(work, "boom", queue="deploy")
+
+    settings.CELERY_TASK_ALWAYS_EAGER = False  # through the broker: the queue is named, the wait is bounded
+    sent = {}
+
+    class Pending:
+        def get(self, timeout):
+            sent["timeout"] = timeout
+            raise CeleryTimeout()
+
+    monkeypatch.setattr(work, "apply_async", lambda args, queue: sent.update(args=args, queue=queue) or Pending())
+    with pytest.raises(remote.RemoteFailed, match="deploy worker"):
+        remote.call(work, "a", queue="deploy", timeout=5)
+    assert sent == {"args": ("a",), "queue": "deploy", "timeout": 5}
+
+
+def test_encryption_key_rotation(settings, db):
+    from cryptography.fernet import Fernet
+    from django.core.exceptions import ImproperlyConfigured
+    from django.core.management import call_command
+    from django.db import connection
+
+    from apps.domains.models import Registrar
+
+    def raw(pk):
+        with connection.cursor() as c:
+            c.execute(f"SELECT credentials FROM {Registrar._meta.db_table} WHERE id = %s", [pk])
+            return c.fetchone()[0]
+
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    settings.FIELD_ENCRYPTION_KEY = old
+    reg = Registrar.objects.create(name="nc", api_type="namecheap", credentials={"api_key": "k-1"})
+    Registrar.objects.create(name="empty", api_type="fake")
+    before = raw(reg.pk)
+
+    settings.FIELD_ENCRYPTION_KEY = f"{new},{old}"  # the new key first: both read, the new one writes
+    assert Registrar.objects.get(pk=reg.pk).credentials == {"api_key": "k-1"}
+    call_command("rotate_encryption_key", stdout=open("/dev/null", "w"))
+    assert raw(reg.pk) != before and "k-1" not in raw(reg.pk)
+
+    settings.FIELD_ENCRYPTION_KEY = new  # the old key dropped: everything still reads
+    assert Registrar.objects.get(pk=reg.pk).credentials == {"api_key": "k-1"}
+    assert Registrar.objects.get(name="empty").credentials == {}
+    settings.FIELD_ENCRYPTION_KEY = old  # and the old key alone no longer can
+    with pytest.raises(ImproperlyConfigured):
+        Registrar.objects.get(pk=reg.pk)

@@ -119,6 +119,11 @@ FIELD_ENCRYPTION_KEY = os.environ.get("FIELD_ENCRYPTION_KEY", "")
 # The whole platform (admin, API, SPA, previews) is reachable only from these networks
 # (empty = no restriction, dev only).
 ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
+# Reverse proxies in front of the app (CIDRs). A request from one of them is attributed to the client it names in
+# X-Forwarded-For, and its X-Forwarded-Proto says whether the client used HTTPS. Empty = clients connect directly.
+TRUSTED_PROXIES = env_list("TRUSTED_PROXIES")
+if TRUSTED_PROXIES:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # --- Paid operations guard ---------------------------------------------------
 # Real purchases (domains, servers, paid API calls) are disabled unless explicitly enabled.
@@ -138,7 +143,12 @@ ANSIBLE_DIR = BASE_DIR / "ansible"
 
 # --- Deploy ------------------------------------------------------------------
 DEPLOY_SSH_USER = os.environ.get("DEPLOY_SSH_USER", "deploy")
+# Two keys, each only where it is needed: the deploy key logs in as DEPLOY_SSH_USER (releases, Caddy snippets)
+# and lives on the deploy and provisioning workers; the admin key logs in as the server's admin (root or sudo:
+# setup, audits, removal) and lives on the provisioning worker only. The web app holds neither, just the
+# public halves (<key>.pub). Unset, the admin key is the deploy key (one key, as before the split).
 DEPLOY_SSH_KEY_PATH = os.environ.get("DEPLOY_SSH_KEY_PATH", str(DATA_DIR / "keys" / "deploy_ed25519"))
+ADMIN_SSH_KEY_PATH = os.environ.get("ADMIN_SSH_KEY_PATH", "") or DEPLOY_SSH_KEY_PATH
 # Addresses besides the connecting one that may use the platform key on servers (a second platform IP, ...).
 PLATFORM_SSH_EXTRA_SOURCES = env_list("PLATFORM_SSH_EXTRA_SOURCES")
 DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
@@ -147,7 +157,10 @@ HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
 
 # --- Celery ------------------------------------------------------------------
 CELERY_BROKER_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
-CELERY_RESULT_BACKEND = None
+# Only remote calls (apps.core.remote) keep results, briefly: the web app waits for them.
+CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_RESULT_EXPIRES = 3600
 CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", False)
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
@@ -257,3 +270,7 @@ CACHES = {
 }
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
+# Browsers keep to HTTPS once they saw the console over it (ignored on plain HTTP, so harmless there).
+SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", 0 if DEBUG else 31536000))
+# Off by default: the proxy usually redirects itself; on, needs TRUSTED_PROXIES to know a request was HTTPS.
+SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", False)

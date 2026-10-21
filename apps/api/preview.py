@@ -19,6 +19,7 @@ from django.core import signing
 from django.http import FileResponse, Http404, HttpResponse
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
+from apps.domains.models import domain_dir
 from apps.sites.models import Site
 
 SANDBOX_CSP = (
@@ -78,7 +79,7 @@ def _build_root(site_id: int) -> Path:
     site = Site.objects.filter(pk=site_id).select_related("domain").first()
     if site is None:
         raise Http404
-    builds = settings.BUILD_ROOT / site.domain.name
+    builds = domain_dir(settings.BUILD_ROOT, site.domain.name)
     release = site.current_release or (max(p.name for p in builds.iterdir()) if builds.is_dir() else "")
     if not release or not (builds / release).is_dir():
         raise Http404

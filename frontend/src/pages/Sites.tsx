@@ -1,11 +1,12 @@
 import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
-import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta, useProjects } from "../components/common";
+import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta } from "../components/common";
+import { useCurrentProject } from "../components/project";
 import { notifyOk } from "../components/notify";
 
 export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string } }) {
@@ -23,8 +24,11 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [kind, setKind] = useState<string | null>("generated");
   const [locale, setLocale] = useState("en");
   const [template, setTemplate] = useState<string | null>(null);
-  const [params] = useSearchParams();
-  const [project, setProject] = useState<string | null>(params.get("project"));
+  const current = useCurrentProject().id;
+  const [project, setProject] = useState<string | null>(current);
+  useEffect(() => {
+    if (opened) setProject(current);
+  }, [opened, current]);
   const existing = Boolean(fixed) || mode === "existing";
   const domains = useQuery({
     queryKey: ["domains-free", debounced],
@@ -141,8 +145,11 @@ function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => 
   const qc = useQueryClient();
   const [text, setText] = useState("");
   const [registrar, setRegistrar] = useState<string | null>(null);
-  const [params] = useSearchParams();
-  const [project, setProject] = useState<string | null>(params.get("project"));
+  const current = useCurrentProject().id;
+  const [project, setProject] = useState<string | null>(current);
+  useEffect(() => {
+    if (opened) setProject(current);
+  }, [opened, current]);
   const names = text.split(/[\s,;]+/).map((n) => n.trim()).filter(Boolean);
   const create = useMutation({
     mutationFn: () => post<{ created: number; skipped_existing: string[] }>("/domains/bulk_create/", { names, registrar, ...(project ? { project: Number(project) } : {}) }),
@@ -196,8 +203,7 @@ export default function SitesPage() {
   const domainStatus = params.get("domain_status") ?? "";
   const hasSite = params.get("has_site") ?? "";
   const expiring = params.get("expiring_days") ?? "";
-  const project = params.get("project") ?? "";
-  const projects = useProjects();
+  const project = useCurrentProject().id ?? "";
   const isAdmin = useMe().data?.role === "admin";
   const [q, setQ] = useState("");
   const [debouncedQ] = useDebouncedValue(q, 300);
@@ -207,6 +213,10 @@ export default function SitesPage() {
   const [addOpened, addModal] = useDisclosure();
   const [siteFor, setSiteFor] = useState<{ id: number; name: string } | null>(null);
   const [maxPrice, setMaxPrice] = useState<number | string>(15);
+  useEffect(() => {
+    setPage(1);
+    setSelected([]);
+  }, [project]);
 
   const setFilter = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
@@ -276,23 +286,39 @@ export default function SitesPage() {
   const [typed, setTyped] = useState("");
   const [everything, setEverything] = useState(true);
   const phrase = `delete ${selected.length}`;
+  // Deleting runs as background jobs (one per domain): while any is unfinished the list refreshes itself.
+  const [watchingDeletes, setWatchingDeletes] = useState(false);
+  const deletesLeft = useQuery({
+    queryKey: ["jobs", "deleting"],
+    queryFn: () => api<Page<Job>>(`/jobs/${qs({ job_type: "delete_domain", status: "pending,running,waiting" })}`),
+    enabled: watchingDeletes,
+    refetchInterval: 3000,
+  });
+  useEffect(() => {
+    if (!watchingDeletes || !deletesLeft.data) return;
+    refresh();
+    if (deletesLeft.data.count === 0) setWatchingDeletes(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deletesLeft.data]);
   const bulkDelete = useMutation({
     mutationFn: () =>
-      post<{ deleted: string[]; failed: Record<string, string>; kept: string[] }>("/domains/bulk_delete/", {
+      post<{ jobs: Job[]; kept: string[] }>("/domains/bulk_delete/", {
         ids: selected.map((d) => d.id),
         everything,
         confirm: typed,
       }),
     onSuccess: (r) => {
-      const failed = Object.entries(r.failed);
+      const failed = r.jobs.filter((j) => j.status === "failed");
       notifyOk(
-        `Deleted ${r.deleted.length}` +
+        `Deleting ${r.jobs.length} in the background` +
           (r.kept.length ? `; kept ${r.kept.length} domains without a site` : "") +
-          (failed.length ? `; not deleted: ${failed.map(([d, e]) => `${d} (${e})`).join("; ")}` : ""),
+          (failed.length ? `; failed right away: ${failed.map((j) => `${j.object_repr} (${j.error})`).join("; ")}` : "") +
+          (r.jobs.length ? " — progress on the Jobs page" : ""),
       );
-      setSelected(selected.filter((d) => d.name in r.failed));
+      setSelected([]);
       setDeleting(false);
       setTyped("");
+      setWatchingDeletes(true);
       refresh();
     },
   });
@@ -312,14 +338,6 @@ export default function SitesPage() {
       <AddDomainsModal opened={addOpened} onClose={addModal.close} />
       {siteFor && <NewSiteModal opened onClose={() => setSiteFor(null)} domain={siteFor} />}
       <Group align="end" gap="xs">
-        <Select
-          placeholder="Project"
-          clearable
-          data={(projects.data?.results ?? []).map((p) => ({ value: String(p.id), label: p.name }))}
-          value={project || null}
-          onChange={(v) => setFilter("project", v)}
-          w={180}
-        />
         <TextInput placeholder="Search domain or brand" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} />
         <Select
           placeholder="Site"
@@ -451,7 +469,7 @@ export default function SitesPage() {
                 <Table.Th>Domain</Table.Th>
                 <Table.Th>Site</Table.Th>
                 <Table.Th>Type</Table.Th>
-                <Table.Th>Project</Table.Th>
+                {!project && <Table.Th>Project</Table.Th>}
                 <Table.Th>Domain status</Table.Th>
                 <Table.Th>Registrar</Table.Th>
                 <Table.Th>Server</Table.Th>
@@ -491,7 +509,7 @@ export default function SitesPage() {
                     )}
                   </Table.Td>
                   <Table.Td>{d.site ? labelOf(meta.data?.site_kinds, d.site.kind) : "—"}</Table.Td>
-                  <Table.Td>{d.project_name ?? "—"}</Table.Td>
+                  {!project && <Table.Td>{d.project_name ?? "—"}</Table.Td>}
                   <Table.Td>
                     <StatusBadge value={d.status} label={labelOf(meta.data?.domain_statuses, d.status)} />
                   </Table.Td>

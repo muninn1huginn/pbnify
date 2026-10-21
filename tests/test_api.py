@@ -361,7 +361,16 @@ def test_bulk_delete_goes_on_past_a_failure(api, make_site, fakes, monkeypatch):
     monkeypatch.setattr(deployers.LocalDeployer, "remove", flaky)
     r = api.post("/api/domains/bulk_delete/", {"ids": ids, "confirm": "Delete 4", "everything": True},
                  format="json").json()  # fmt: skip
-    assert sorted(r["deleted"]) == ["bare.test", "bulk0.test", "bulk2.test"] and list(r["failed"]) == ["bulk1.test"]
+    # One background job per domain: the failing one fails on its own and says why.
+    by_domain = {j["object_repr"]: j for j in r["jobs"]}
+    assert sorted(by_domain) == ["bare.test", "bulk0.test", "bulk1.test", "bulk2.test"] and r["kept"] == []
+    assert {d: j["status"] for d, j in by_domain.items()} == {
+        "bare.test": "succeeded",
+        "bulk0.test": "succeeded",
+        "bulk1.test": "failed",
+        "bulk2.test": "succeeded",
+    }
+    assert "Connection refused" in by_domain["bulk1.test"]["error"]
     assert list(Site.objects.values_list("domain__name", flat=True)) == ["bulk1.test"]
     assert list(Domain.objects.values_list("name", flat=True)) == ["bulk1.test"]
 

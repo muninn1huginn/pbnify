@@ -394,3 +394,11 @@ def test_earlier_parking_era_is_not_used_to_fill_gaps():
 
 def test_parking_lander_question_is_parking():
     assert classify_html("<title>pclightning.com</title><body>Welcome. Why am I seeing this web site?</body>")["parked"]
+
+
+def test_redirects_stay_in_the_archive():
+    from apps.wayback.downloader import _archive_url
+
+    assert _archive_url("https://web.archive.org/web/2016id_/http://x.test/")
+    for url in ("http://web.archive.org/x", "https://archive.org.evil.test/", "https://127.0.0.1/", "file:///etc"):
+        assert not _archive_url(url), url

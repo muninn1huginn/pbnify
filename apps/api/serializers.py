@@ -5,8 +5,8 @@ from rest_framework import serializers
 
 from apps.core.models import Job, JobStep
 from apps.dns.models import DnsProvider
-from apps.domains.models import Domain, Registrar
-from apps.infra.models import Server
+from apps.domains.models import DOMAIN_RE, Domain, Registrar
+from apps.infra.models import SSH_USER_RE, Server, validate_ssh_host
 from apps.projects.access import default_project, domains_for
 from apps.projects.models import Project
 from apps.sites.models import BrandProfile, Site, Template
@@ -28,6 +28,25 @@ def _visible_project(user, project):
     if project is not None and not projects_for(user).filter(pk=project.pk).exists():
         raise serializers.ValidationError("No such project")
     return project
+
+
+def _may_move(user, domain, project):
+    """Taking a domain out of its project is for that project's owner and admins, not for people it is shared with."""
+    from apps.projects.access import can_manage
+
+    if domain is not None and domain.project_id and project is not None and project.pk != domain.project_id:
+        if not can_manage(user, domain.project):
+            raise serializers.ValidationError("Only the owner of its project can move this domain")
+    return project
+
+
+def _allowed_source(user, source):
+    """The "already owned" source skips the registrar's ownership check at launch: only admins vouch for that."""
+    from apps.projects.access import is_admin
+
+    if source == Domain.Source.OWNED and not is_admin(user):
+        raise serializers.ValidationError("Only admins mark domains as already owned")
+    return source
 
 
 class DomainSerializer(serializers.ModelSerializer):
@@ -57,7 +76,11 @@ class DomainSerializer(serializers.ModelSerializer):
         read_only_fields = ["status", "expires_at", "purchase_approved_at", "score", "created_at"]
 
     def validate_project(self, project):
-        return _visible_project(self.context["request"].user, project)
+        user = self.context["request"].user
+        return _may_move(user, self.instance, _visible_project(user, project))
+
+    def validate_source(self, source):
+        return _allowed_source(self.context["request"].user, source)
 
     def validate_purchase_price(self, price):
         from apps.projects.access import is_admin
@@ -71,6 +94,16 @@ class BulkDomainCreateSerializer(serializers.Serializer):
     names = serializers.ListField(child=serializers.CharField(max_length=253), min_length=1, max_length=5000)
     registrar = serializers.PrimaryKeyRelatedField(queryset=Registrar.objects.all(), required=False, allow_null=True)
     source = serializers.ChoiceField(choices=Domain.Source.choices, default=Domain.Source.MANUAL)
+
+    def validate_source(self, source):
+        return _allowed_source(self.context["request"].user, source)
+
+    def validate_names(self, names):
+        names = [n.strip().lower().rstrip(".") for n in names if n.strip()]
+        bad = [n for n in names if not DOMAIN_RE.match(n)]
+        if bad:
+            raise serializers.ValidationError(f"Not valid domain names: {', '.join(bad[:20])}")
+        return names
 
 
 class BrandProfileSerializer(serializers.ModelSerializer):
@@ -118,12 +151,16 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
                 parse_patterns(data.get(field, ""))
             except (ValueError, re.error) as exc:
                 raise serializers.ValidationError({field: f"Invalid pattern: {exc}"}) from exc
+        if "source_host" in data:
+            data["source_host"] = data["source_host"].strip().lower().rstrip(".")
+            if not DOMAIN_RE.match(host_key(data["source_host"])):
+                raise serializers.ValidationError({"source_host": "A host name, like example.com"})
         if "subdomains" in data:
             main = host_key(data.get("source_host") or self.instance.source_host)
             subs = data["subdomains"]
             if not isinstance(subs, list) or not all(isinstance(h, str) for h in subs):
                 raise serializers.ValidationError({"subdomains": "List of host names"})
-            bad = [h for h in subs if not host_key(h).endswith("." + main)]
+            bad = [h for h in subs if not DOMAIN_RE.match(host_key(h)) or not host_key(h).endswith("." + main)]
             if bad:
                 raise serializers.ValidationError({"subdomains": f"Not subdomains of {main}: {', '.join(bad)}"})
             data["subdomains"] = sorted({host_key(h) for h in subs})
@@ -142,9 +179,6 @@ class SiteListSerializer(serializers.ModelSerializer):
         fields = ["id", "domain", "domain_name", "kind", "status", "locale", "server", "server_name", "brand_name",
                   "project", "project_name", "current_release", "went_live_at", "created_at"]  # fmt: skip
         read_only_fields = ["status", "server", "current_release", "went_live_at", "created_at"]
-
-
-DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 
 
 class SiteCreateSerializer(SiteListSerializer):
@@ -201,6 +235,10 @@ class SiteCreateSerializer(SiteListSerializer):
                 "the domain's DNS must be there too"
             })  # fmt: skip
         target = domain or Domain.objects.filter(name=name).first()
+        try:
+            _may_move(self.context["request"].user, target, data.get("project"))
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"project": exc.detail}) from exc
         if dns and target and target.dns_zone_id and target.dns_provider_id != dns.pk:
             raise serializers.ValidationError({
                 "dns_provider": f"{target.name} already has a zone at {target.dns_provider}; change it on the site page"
@@ -241,7 +279,9 @@ class SiteDetailSerializer(SiteListSerializer):
             "preview_urls", "overview",
         ]  # fmt: skip
         # The domain is fixed once the site exists: a PATCH must not re-point it at another domain.
-        read_only_fields = [*SiteListSerializer.Meta.read_only_fields, "domain"]
+        # So are the platform's own records of what is deployed and how it answered.
+        read_only_fields = [*SiteListSerializer.Meta.read_only_fields, "domain", "previous_release", "remote_path",
+                            "last_health"]  # fmt: skip
 
     def get_overview(self, site):
         from apps.projects.access import is_admin
@@ -332,9 +372,9 @@ class PlacementPolicySerializer(serializers.ModelSerializer):
 
 
 class ConnectionCheckSerializer(serializers.Serializer):
-    host = serializers.CharField(max_length=253)
+    host = serializers.CharField(max_length=253, validators=[validate_ssh_host])
     port = serializers.IntegerField(min_value=1, max_value=65535, default=22)
-    user = serializers.RegexField(r"^[a-z_][a-z0-9_.-]{0,31}$", default="root")
+    user = serializers.RegexField(SSH_USER_RE, default="root")
     password = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False, write_only=True)
 
 

@@ -12,16 +12,27 @@ from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from apps.core import twofactor
+from apps.core import remote, twofactor
 from apps.core.jobs import create_job, reset_step
+from apps.core.middleware import client_ip
 from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
-from apps.deploy.services import BuildFailed, SiteBusy, UndeployFailed, delete_site, rollback
+from apps.deploy import tasks as deploy_tasks
+from apps.deploy.services import BuildFailed, SiteBusy, UndeployFailed
 from apps.domains.models import Domain, Registrar
+from apps.infra import tasks as infra_tasks
 from apps.infra.models import Server
 from apps.pipeline.launch import approve_purchase
 from apps.pipeline.services import launch_sites
-from apps.projects.access import default_project, domains_for, is_admin, jobs_for, projects_for, sites_for
+from apps.projects.access import (
+    default_project,
+    domains_for,
+    is_admin,
+    jobs_for,
+    jobs_in_project,
+    projects_for,
+    sites_for,
+)
 from apps.sites.models import BrandProfile, CosmeticNiche, Site, Template, new_seed
 from apps.wayback.models import WaybackSnapshotPlan
 from apps.wayback.services import ensure_plan
@@ -52,7 +63,7 @@ def _me(user) -> dict:
 @permission_classes([AllowAny])
 def login_view(request):
     """Password, then the authenticator code if the operator has one. Repeated failures lock sign-in."""
-    ip, name = request.META.get("REMOTE_ADDR", ""), str(request.data.get("username") or "")
+    ip, name = client_ip(request), str(request.data.get("username") or "")
     if wait := twofactor.locked_for(ip, name):
         return Response({"detail": f"Too many failed sign-ins: try again in {wait // 60} minutes"},
                         status=status.HTTP_429_TOO_MANY_REQUESTS)  # fmt: skip
@@ -121,6 +132,8 @@ def logout_view(request):
 
 
 # --- helpers ----------------------------------------------------------------------
+
+
 class IdsSerializer(serializers.Serializer):
     ids = serializers.ListField(child=serializers.IntegerField(), min_length=1, max_length=5000)
 
@@ -176,7 +189,9 @@ def dashboard(request):
     from .dashboard import build
 
     days = request.query_params.get("days", "30")
-    return Response(build(int(days) if days.isdigit() else 30, request.user))
+    project = request.query_params.get("project", "")
+    project = int(project) if project.isdigit() else None
+    return Response(build(int(days) if days.isdigit() else 30, request.user, project))
 
 
 # --- domains ----------------------------------------------------------------------
@@ -218,10 +233,10 @@ class DomainViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def bulk_create(self, request):
-        ser = s.BulkDomainCreateSerializer(data=request.data)
+        ser = s.BulkDomainCreateSerializer(data=request.data, context={"request": request})
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
-        names = {n.strip().lower().rstrip(".") for n in d["names"] if n.strip()}
+        names = set(d["names"])
         project = _project(request)
         existing = set(Domain.objects.filter(name__in=names).values_list("name", flat=True))
         Domain.objects.bulk_create([
@@ -232,35 +247,25 @@ class DomainViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def bulk_delete(self, request):
-        """Delete the sites on these domains, one by one; one that cannot be cleaned up does not stop the rest.
+        """Delete the sites on these domains in the background: one delete_domain job each (apps.pipeline.remove).
 
         everything=True also gives each domain back (name servers, DNS zone) and removes it from the platform,
         with or without a site. Guarded like a single delete: confirm must be "delete <N>".
+        -> {"jobs": [...], "kept": [domains without a site that were to stay: nothing to do]}
         """
-        from apps.deploy.services import release_domain
-
-        domains = list(domains_for(request.user).filter(pk__in=_ids(request))
-                       .select_related("site", "registrar", "dns_provider"))  # fmt: skip
+        domains = list(domains_for(request.user).filter(pk__in=_ids(request)).select_related("site"))
         if request.data.get("confirm", "").strip().lower() != f"delete {len(domains)}":
             return Response({"detail": f'Type "delete {len(domains)}" to confirm'}, status=400)
         everything = bool(request.data.get("everything"))
-        deleted, failed, kept = [], {}, []
+        kept = sorted(d.name for d in domains if not everything and getattr(d, "site", None) is None)
+        jobs = []
         for domain in domains:
-            try:
-                if getattr(domain, "site", None) is not None:
-                    delete_site(domain.site, request.user, everything=everything)
-                elif everything:
-                    released = release_domain(domain)
-                    AuditLog.record(AuditLog.Kind.CONFIG, domain, actor=request.user, action="domain_removed",
-                                    **released)  # fmt: skip
-                    domain.delete()
-                else:
-                    kept.append(domain.name)  # no site to delete, and the domain was to stay
-                    continue
-                deleted.append(domain.name)
-            except Exception as exc:  # noqa: BLE001 - per-domain report; the others go on
-                failed[domain.name] = str(exc)[:300]
-        return Response({"deleted": deleted, "failed": failed, "kept": kept})
+            if domain.name not in kept:
+                job = create_job("delete_domain", domain, user=request.user, params={"everything": everything})
+                enqueue_job(job, queue="deploy")
+                job.refresh_from_db()
+                jobs.append(job)
+        return Response({"jobs": s.JobListSerializer(jobs, many=True).data, "kept": kept})
 
     @action(detail=False, methods=["post"])
     def approve_purchase(self, request):
@@ -286,11 +291,12 @@ class SiteViewSet(viewsets.ModelViewSet):
         site = self.get_object()
         if request.query_params.get("confirm", "").strip().lower() != site.domain.name:
             return Response({"detail": "Type the domain name to confirm"}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            summary = delete_site(site, request.user, everything=request.query_params.get("everything") == "1")
+        try:  # on the deploy worker: it holds the key that reaches the server
+            summary = remote.call(deploy_tasks.delete_site, site.pk, request.user.pk,
+                                  request.query_params.get("everything") == "1", queue="deploy")  # fmt: skip
         except SiteBusy as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
-        except UndeployFailed as exc:  # server unreachable etc.: nothing was deleted, say why
+        except (UndeployFailed, remote.RemoteFailed) as exc:  # server unreachable etc.: nothing was deleted, say why
             return Response(
                 {"detail": f"Cleanup failed, nothing was deleted on the platform (try again): {exc}"[:500]},
                 status=status.HTTP_502_BAD_GATEWAY,
@@ -338,10 +344,15 @@ class SiteViewSet(viewsets.ModelViewSet):
     def rollback(self, request, pk=None):
         """Back to the previous release, or to a specific one ({"release": "..."}) still on the server."""
         site = self.get_object()
+        if site.server_id is None:
+            return Response({"detail": "The site is not deployed"}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            release = rollback(site, request.data.get("release") or None)
+            release = remote.call(deploy_tasks.rollback_site, site.pk, request.data.get("release") or None,
+                                  queue="deploy")  # fmt: skip
         except BuildFailed as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except remote.RemoteFailed as exc:
+            return Response({"detail": f"Rollback failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
         return Response({"release": release})
 
     @action(detail=True, methods=["post"])
@@ -357,7 +368,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         job = create_job("move_site", site, user=request.user, params={"server_id": server.pk})
-        enqueue_job(job, queue="deploy")
+        enqueue_job(job, queue="provisioning")  # it may set up the new server: that takes the admin key
         job.refresh_from_db()
         return Response(s.JobListSerializer(job).data)
 
@@ -572,6 +583,8 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.filter(job_type=p["job_type"])
         if p.get("q"):
             qs = qs.filter(object_repr__icontains=p["q"])
+        if p.get("project", "").isdigit():
+            qs = qs.filter(pk__in=jobs_in_project(self.request.user, int(p["project"])).values("pk"))
         if self.action == "retrieve":
             qs = qs.prefetch_related("steps")
         return qs
@@ -608,20 +621,21 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
     @action(detail=True, methods=["post"])
     def audit(self, request, pk=None):
         """Re-run the security audit (read-only) and return the server."""
-        from apps.infra.security import audit
-
         server = self.get_object()
-        audit(server)
+        try:  # on the provisioning worker: it holds the admin key
+            remote.call(infra_tasks.audit_server, server.pk, queue="provisioning")
+        except remote.RemoteFailed as exc:
+            return Response({"detail": f"Audit failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(self.get_serializer(Server.objects.with_load().get(pk=server.pk)).data)
 
     @action(detail=False, methods=["get"], url_path="deploy_key")
     def deploy_key(self, request):
-        """Public half of the platform's SSH key: goes into /root/.ssh/authorized_keys of own servers."""
-        from apps.infra.services import ensure_deploy_key
+        """Public half of the platform's admin SSH key: goes into /root/.ssh/authorized_keys of own servers."""
+        from apps.infra.services import ensure_admin_key
 
         if not is_admin(request.user):
             return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
-        return Response({"public_key": ensure_deploy_key()})
+        return Response({"public_key": ensure_admin_key()})
 
     @action(detail=True, methods=["post"])
     def capacity(self, request, pk=None):
@@ -657,12 +671,21 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
     @action(detail=False, methods=["post"], url_path="test_connection")
     def test_connection(self, request):
         """Log in to a server about to be added; a password, if given, is used once to install the platform key."""
-        from apps.infra.connect import check_connection
+        from apps.infra.connect import install_key_checks
+        from apps.infra.connect import result as check_result
 
         ser = s.ConnectionCheckSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
-        result = check_connection(d["host"], d["port"], d["user"], d.get("password") or None)
+        # The password is used here and goes nowhere else; the key login runs where the admin key is.
+        checks = install_key_checks(d["host"], d["port"], d["user"], d["password"]) if d.get("password") else []
+        if not checks or check_result(checks)["ok"]:
+            try:
+                checks += remote.call(infra_tasks.probe_connection, d["host"], d["port"], d["user"], bool(checks),
+                                      queue="provisioning")  # fmt: skip
+            except remote.RemoteFailed as exc:
+                checks.append({"label": "Key login", "ok": False, "value": d["user"], "hint": str(exc)[:200]})
+        result = check_result(checks)
         AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="server_connection_checked",
                         host=d["host"], port=d["port"], user=d["user"], key_installed=bool(d.get("password")),
                         ok=result["ok"])  # fmt: skip
@@ -677,13 +700,14 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
 
     def destroy(self, request, pk=None):
         """Remove the server everywhere (see remove_server). ?confirm=<server name> guards against misclicks."""
-        from apps.infra.services import ServerInUse, remove_server
+        from apps.infra.services import ServerInUse
 
         server = self.get_object()
         if request.query_params.get("confirm", "").strip() != server.name:
             return Response({"detail": "Type the server name to confirm"}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            return Response(remove_server(server, request.user))
+            return Response(remote.call(infra_tasks.remove_server, server.pk, request.user.pk, queue="provisioning",
+                                        timeout=300))  # fmt: skip
         except ServerInUse as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         except Exception as exc:  # noqa: BLE001 - provider/Cloudflare errors reach the operator

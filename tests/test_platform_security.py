@@ -83,3 +83,22 @@ def test_required_second_factor_closes_everything_but_its_setup(staff, settings)
 def test_admin_has_no_own_sign_in_form(client):
     r = client.get("/admin/login/?next=/admin/")
     assert r.status_code == 302 and r["Location"] == "/login?next=/admin/"
+
+
+def test_client_address_behind_a_trusted_proxy(settings, rf):
+    from apps.core.middleware import client_ip
+
+    req = rf.get("/", REMOTE_ADDR="172.18.0.1", HTTP_X_FORWARDED_FOR="10.8.0.7, 203.0.113.9")
+    assert client_ip(req) == "172.18.0.1", "no trusted proxies: the header is ignored"
+    settings.TRUSTED_PROXIES = ["172.16.0.0/12"]
+    assert client_ip(req) == "203.0.113.9", "the hop the proxy saw, not what the client wrote before it"
+    assert client_ip(rf.get("/", REMOTE_ADDR="198.51.100.1", HTTP_X_FORWARDED_FOR="10.8.0.7")) == "198.51.100.1"
+
+
+def test_allowlist_uses_the_client_address(settings, rf):
+    from apps.core.middleware import IPAllowlistMiddleware
+
+    settings.ADMIN_IP_ALLOWLIST, settings.TRUSTED_PROXIES = ["10.8.0.0/24"], ["172.16.0.0/12"]
+    mw = IPAllowlistMiddleware(lambda request: "ok")
+    assert mw(rf.get("/", REMOTE_ADDR="172.18.0.1", HTTP_X_FORWARDED_FOR="10.8.0.7")) == "ok"
+    assert mw(rf.get("/", REMOTE_ADDR="172.18.0.1", HTTP_X_FORWARDED_FOR="10.8.0.7, 203.0.113.9")).status_code == 403

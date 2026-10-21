@@ -50,16 +50,22 @@ def _unresolved_failures(jobs, since, limit=8) -> list[Job]:
     return [j for j in failed[:50] if j.target is not None][:limit]
 
 
-def build(days: int, user=None) -> dict:
+def build(days: int, user=None, project: int | None = None) -> dict:
     """Admins see the whole platform; an operator sees their projects' sites, domains and jobs only, and none
-    of the infrastructure, money and security sections."""
-    from apps.projects.access import domains_for, is_admin, jobs_for, sites_for
+    of the infrastructure, money and security sections. With a project, the sites, domains and jobs are that
+    project's; infrastructure stays platform-wide."""
+    from apps.projects.access import domains_for, is_admin, jobs_for, jobs_on, sites_for
 
     admin = user is None or is_admin(user)
     all_sites = Site.objects.all() if admin else sites_for(user)
     all_domains = Domain.objects.all() if admin else domains_for(user)
     all_jobs = Job.objects.all() if admin else jobs_for(user)
     checks = SiteCheck.objects.all() if admin else SiteCheck.objects.filter(site__in=all_sites)
+    if project is not None:
+        all_sites = all_sites.filter(domain__project_id=project)
+        all_domains = all_domains.filter(project_id=project)
+        all_jobs = jobs_on(all_sites, all_domains)
+        checks = SiteCheck.objects.filter(site__in=all_sites)
     days = days if days in PERIODS else 30
     now = timezone.now()
     start = (now - timedelta(days=days - 1)).date()

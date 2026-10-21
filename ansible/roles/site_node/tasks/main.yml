@@ -50,12 +50,23 @@
     key_options: "{{ ('from=\"' ~ platform_key_sources ~ '\",restrict') if platform_key_sources else 'restrict' }}"
   when: deploy_public_key | length > 0
 
-- name: Admin login with the platform key (platform only, no forwarding or pty)
+- name: Admin login with the platform's admin key (platform only, no forwarding or pty)
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user }}"
+    key: "{{ admin_public_key }}"
+    key_options: "{{ ('from=\"' ~ platform_key_sources ~ '\",restrict') if platform_key_sources else 'restrict' }}"
+  when: admin_public_key | length > 0 and platform_key_sources | length > 0
+
+# Before the keys were split the deploy key also opened the admin account: with a separate admin key it no
+# longer may (the deploy worker holds the deploy key and must not be root).
+- name: The deploy key no longer opens the admin account
   ansible.posix.authorized_key:
     user: "{{ ansible_user }}"
     key: "{{ deploy_public_key }}"
-    key_options: "{{ ('from=\"' ~ platform_key_sources ~ '\",restrict') if platform_key_sources else 'restrict' }}"
-  when: deploy_public_key | length > 0 and platform_key_sources | length > 0
+    state: absent
+  when: >-
+    admin_public_key | length > 0 and deploy_public_key | length > 0 and admin_public_key != deploy_public_key
+    and ansible_user != deploy_user
 
 - name: Sites root and Caddy snippets dir owned by deploy user
   ansible.builtin.file:

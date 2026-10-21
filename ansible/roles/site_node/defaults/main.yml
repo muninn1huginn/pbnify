@@ -1,6 +1,7 @@
 deploy_user: deploy
 sites_root: /srv/sites
 deploy_public_key: ""
+admin_public_key: ""
 ssh_port: 22
 # Behind a Cloudflare Tunnel nothing but SSH comes in: the web reaches Caddy through cloudflared.
 web_inbound: true

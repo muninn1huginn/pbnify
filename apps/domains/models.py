@@ -1,8 +1,26 @@
+import re
+from pathlib import Path
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from apps.core.crypto import EncryptedJSONField
 from apps.core.models import TimeStamped
+
+DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
+
+
+def validate_domain_name(name: str) -> None:
+    """Lower-case host name only: it becomes a directory, a remote path and a Caddy site address."""
+    if not DOMAIN_RE.match(name or ""):
+        raise ValidationError(f"{name!r} is not a valid domain name")
+
+
+def domain_dir(root, name: str) -> Path:
+    """root/<name>, refusing a name that is not a domain (so it can never step outside root)."""
+    validate_domain_name(name)
+    return Path(root) / name
 
 
 class Registrar(TimeStamped):
@@ -52,7 +70,7 @@ class Domain(TimeStamped):
         CSV = "csv", "CSV import"
         OWNED = "owned", "Already owned"
 
-    name = models.CharField(max_length=253, unique=True)
+    name = models.CharField(max_length=253, unique=True, validators=[validate_domain_name])
     source = models.CharField(max_length=16, choices=Source.choices, default=Source.MANUAL)
     registrar = models.ForeignKey(Registrar, null=True, blank=True, on_delete=models.PROTECT)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CANDIDATE, db_index=True)

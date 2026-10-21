@@ -4,10 +4,11 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { api, type Dashboard, type Me } from "../api";
+import { api, qs, type Dashboard, type Me } from "../api";
 import { BrandMark, CountUp, Orbits, Stars } from "../components/Brand";
 import { ChartCard, HBars, LegendKey, LineChart, Meter, Sparkline, StackedColumns, VIZ_CSS } from "../components/charts";
 import { Loading, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
+import { useCurrentProject } from "../components/project";
 
 /** Signed change vs the previous period; colour = direction × whether up is good, always with an arrow and text. */
 function Delta({ now, before, unit = "", upIsGood = true, digits = 0 }: { now: number | null; before: number | null; unit?: string; upIsGood?: boolean; digits?: number }) {
@@ -140,9 +141,10 @@ export default function DashboardPage() {
   const navigate = useNavigate();
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/auth/me/"), staleTime: 60_000 });
   const [days, setDays] = useState("30");
+  const project = useCurrentProject().id;
   const { data, isLoading, isFetching } = useQuery({
-    queryKey: ["dashboard", days],
-    queryFn: () => api<Dashboard>(`/dashboard/?days=${days}`),
+    queryKey: ["dashboard", days, project],
+    queryFn: () => api<Dashboard>(`/dashboard/${qs({ days, project })}`),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });

@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.builder.look import Look
 from apps.builder.static_builder import build_site, build_wayback
+from apps.domains.models import domain_dir
 from apps.sites.models import Site
 
 from .deployers import get_deployer
@@ -150,7 +151,7 @@ def delete_site(site, user, *, everything: bool = False) -> dict:
         except Exception as exc:  # noqa: BLE001 - registrar/DNS errors of any kind: keep the records for a retry
             raise UndeployFailed(f"giving the domain back failed: {exc}") from exc
     plan = getattr(site, "wayback_plan", None)
-    local_dirs = [settings.BUILD_ROOT / domain.name]
+    local_dirs = [domain_dir(settings.BUILD_ROOT, domain.name)]
     if plan is not None:
         local_dirs.append(settings.WAYBACK_ROOT / str(plan.pk))
     summary = {
@@ -183,3 +184,19 @@ def delete_site(site, user, *, everything: bool = False) -> dict:
         except Exception as exc:  # noqa: BLE001 - the site is gone; a stale hostname only answers 404
             summary["tunnel_sync_error"] = str(exc)[:200]
     return summary
+
+
+def delete_domain(domain, user, *, everything: bool = False) -> bool:
+    """Delete the site on the domain; everything=True also gives the domain back and removes it, with or without
+    a site. False: there was nothing to do (no site, and the domain was to stay). Raises if cleanup fails."""
+    from apps.core.models import AuditLog
+
+    if getattr(domain, "site", None) is not None:
+        delete_site(domain.site, user, everything=everything)
+        return True
+    if not everything:
+        return False
+    released = release_domain(domain)
+    AuditLog.record(AuditLog.Kind.CONFIG, domain, actor=user, action="domain_removed", **released)
+    domain.delete()
+    return True

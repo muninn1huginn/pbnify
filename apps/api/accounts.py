@@ -163,6 +163,12 @@ def accept_invite(request, token: str):
     password = str(request.data.get("password") or "")
     if not username or User.objects.filter(username__iexact=username).exists():
         return Response({"username": ["Choose another username"]}, status=400)
+    try:
+        User.username_validator(username)  # create_user does not check it: letters, digits and @.+-_ only
+    except ValidationError as exc:
+        return Response({"username": exc.messages}, status=400)
+    if len(username) > 150:
+        return Response({"username": ["At most 150 characters"]}, status=400)
     candidate = User(username=username, email=invite.email)
     try:
         validate_password(password, candidate)
@@ -215,6 +221,7 @@ class ProjectViewSet(viewsets.ModelViewSet):
         return (
             projects_for(self.request.user).select_related("owner").prefetch_related("memberships__user")
             .annotate(domain_count=Count("domains", distinct=True), site_count=Count("domains__site", distinct=True))
+            .order_by("name", "pk")  # a grouped query drops Meta.ordering
         )  # fmt: skip
 
     def perform_create(self, serializer):

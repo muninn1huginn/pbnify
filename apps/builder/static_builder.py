@@ -20,6 +20,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from selectolax.lexbor import LexborHTMLParser
 
 from apps.core.links import broken_links
+from apps.domains.models import domain_dir
 from apps.sites.models import Article, Site, SiteCategory
 from apps.wayback.postprocess import write_meta_files
 
@@ -57,7 +58,7 @@ def build_site(site: Site, release: str | None = None) -> BuildResult:
     t = strings(code, look.seed)
     ensure_starter_categories(site)
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
-    out = settings.BUILD_ROOT / site.domain.name / release
+    out = domain_dir(settings.BUILD_ROOT, site.domain.name) / release
     out.mkdir(parents=True, exist_ok=True)
 
     env = Environment(loader=FileSystemLoader(_template_dir(site)), autoescape=select_autoescape(["html"]))
@@ -156,7 +157,7 @@ def build_wayback(site: Site, release: str | None = None) -> BuildResult:
     if not plan.quality_ok or not plan.output_dir:
         raise ValueError("Restored site has not passed quality review or is not processed yet")
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
-    out = settings.BUILD_ROOT / site.domain.name / release
+    out = domain_dir(settings.BUILD_ROOT, site.domain.name) / release
     shutil.copytree(plan.output_dir, out)
     look = Look.for_site(site)
     write_meta_files(out, site.domain.name, look)
