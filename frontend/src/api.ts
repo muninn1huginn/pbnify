@@ -77,6 +77,8 @@ export interface Me {
   authenticated: boolean;
   username?: string;
   is_superuser?: boolean;
+  otp_enabled?: boolean;
+  needs_2fa_setup?: boolean;
 }
 
 export interface Domain {

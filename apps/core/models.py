@@ -4,6 +4,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.utils import timezone
 
+from .crypto import EncryptedJSONField
+
 
 class TimeStamped(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
@@ -134,3 +136,15 @@ class ApiQuota(TimeStamped):
 
     def __str__(self):
         return f"{self.bucket}: {self.monthly_limit} {self.currency}/month"
+
+
+class OperatorOTP(TimeStamped):
+    """Time-based one-time passwords (authenticator app) for an operator. Unconfirmed = setup in progress."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, related_name="otp", on_delete=models.CASCADE)
+    secret = EncryptedJSONField(default=dict, help_text='{"secret": base32}, encrypted at rest')
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_step = models.BigIntegerField(default=0, help_text="Last accepted 30-second step: a code works once")
+
+    def __str__(self):
+        return f"OTP for {self.user} ({'on' if self.confirmed_at else 'setup'})"

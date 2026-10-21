@@ -3,6 +3,7 @@ from django.contrib import admin
 from django.http import FileResponse, HttpResponseNotFound
 from django.urls import include, path, re_path
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.generic import RedirectView
 
 from apps.api import preview
 
@@ -22,6 +23,8 @@ def spa(request, *args, **kwargs):
 
 
 urlpatterns = [
+    # One sign-in for everything: the app's, with the second factor and the lockout; admin has no own form.
+    path("admin/login/", RedirectView.as_view(url="/login?next=/admin/", query_string=False)),
     path("admin/", admin.site.urls),
     path("api/", include("apps.api.urls")),
     path("preview/<str:token>/", preview.preview),

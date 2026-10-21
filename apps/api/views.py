@@ -1,15 +1,17 @@
 from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from apps.core import twofactor
 from apps.core.jobs import create_job, reset_step
 from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
@@ -33,21 +35,82 @@ from . import serializers as s
 def me(request):
     if not request.user.is_authenticated:
         return Response({"authenticated": False}, status=status.HTTP_401_UNAUTHORIZED)
-    u = request.user
-    return Response({"authenticated": True, "username": u.username, "is_superuser": u.is_superuser})
+    return Response(_me(request.user))
+
+
+def _me(user) -> dict:
+    otp_on = twofactor.enabled(user)
+    return {"authenticated": True, "username": user.username, "is_superuser": user.is_superuser,
+            "otp_enabled": otp_on, "needs_2fa_setup": settings.REQUIRE_2FA and not otp_on}  # fmt: skip
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def login_view(request):
-    user = authenticate(request, username=request.data.get("username"), password=request.data.get("password"))
+    """Password, then the authenticator code if the operator has one. Repeated failures lock sign-in."""
+    ip, name = request.META.get("REMOTE_ADDR", ""), str(request.data.get("username") or "")
+    if wait := twofactor.locked_for(ip, name):
+        return Response({"detail": f"Too many failed sign-ins: try again in {wait // 60} minutes"},
+                        status=status.HTTP_429_TOO_MANY_REQUESTS)  # fmt: skip
+    user = authenticate(request, username=name, password=request.data.get("password"))
     if user is None or not user.is_staff:
+        twofactor.record_failure(ip, name)
         return Response({"detail": "Invalid credentials"}, status=status.HTTP_400_BAD_REQUEST)
+    if twofactor.enabled(user):
+        if not request.data.get("code"):
+            return Response({"detail": "Enter the code from your authenticator app", "otp_required": True},
+                            status=status.HTTP_401_UNAUTHORIZED)  # fmt: skip
+        if not twofactor.verify(user.otp, request.data["code"]):
+            twofactor.record_failure(ip, name)
+            return Response({"detail": "Wrong or already used code", "otp_required": True},
+                            status=status.HTTP_400_BAD_REQUEST)  # fmt: skip
+    twofactor.clear_failures(ip, name)
     login(request, user)
-    return Response({"authenticated": True, "username": user.username, "is_superuser": user.is_superuser})
+    return Response(_me(user))
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def twofactor_setup(request):
+    """A new secret for the authenticator app (replaces an unfinished setup; a finished one must be turned off)."""
+    if twofactor.enabled(request.user):
+        return Response({"detail": "Two-factor authentication is already on"}, status=status.HTTP_409_CONFLICT)
+    secret, uri = twofactor.start_setup(request.user)
+    return Response({"secret": secret, "uri": uri, "qr_svg": twofactor.qr_svg(uri)})
 
 
 @api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def twofactor_confirm(request):
+    otp = getattr(request.user, "otp", None)
+    if otp is None or otp.confirmed_at or not twofactor.verify(otp, request.data.get("code")):
+        return Response({"detail": "Wrong code: check the time on your phone and try the next one"},
+                        status=status.HTTP_400_BAD_REQUEST)  # fmt: skip
+    otp.confirmed_at = timezone.now()
+    otp.save(update_fields=["confirmed_at", "updated_at"])
+    AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="2fa_enabled")
+    return Response(_me(request.user))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def twofactor_disable(request):
+    """Needs the password and a current code: a stolen session alone cannot turn it off."""
+    otp = getattr(request.user, "otp", None)
+    if otp is None or not otp.confirmed_at:
+        return Response(_me(request.user))
+    if not request.user.check_password(request.data.get("password") or "") or not twofactor.verify(
+        otp, request.data.get("code")
+    ):
+        return Response({"detail": "Wrong password or code"}, status=status.HTTP_400_BAD_REQUEST)
+    otp.delete()
+    request.user.refresh_from_db()
+    AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="2fa_disabled")
+    return Response(_me(request.user))
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])  # also for a session that still has to set up the second factor
 def logout_view(request):
     logout(request)
     return Response({"authenticated": False})

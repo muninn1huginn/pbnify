@@ -1,4 +1,4 @@
-import { ActionIcon, AppShell, Burger, Group, NavLink, Text, Tooltip, useMantineColorScheme } from "@mantine/core";
+import { ActionIcon, AppShell, Burger, Button, Center, Group, NavLink, Paper, Text, Title, Tooltip, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import {
   IconActivity,
@@ -8,15 +8,18 @@ import {
   IconPlugConnected,
   IconServer,
   IconSettings,
+  IconShieldLock,
   IconSun,
   IconWorld,
   IconWorldWww,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { api, post, type Me } from "./api";
 import { Loading } from "./components/common";
+import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import DashboardPage from "./pages/Dashboard";
 import DomainsPage from "./pages/Domains";
 import JobDetailPage from "./pages/JobDetail";
@@ -50,6 +53,7 @@ function Shell() {
   const me = useMe();
   const qc = useQueryClient();
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const logout = useMutation({
     mutationFn: () => post("/auth/logout/"),
     onSuccess: () => {
@@ -77,6 +81,12 @@ function Shell() {
                 <IconSettings size={18} />
               </ActionIcon>
             </Tooltip>
+            <Tooltip label={me.data?.otp_enabled ? "Two-factor authentication: on" : "Set up two-factor authentication"}>
+              <ActionIcon variant="subtle" color={me.data?.otp_enabled ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)} aria-label="Two-factor authentication">
+                <IconShieldLock size={18} />
+              </ActionIcon>
+            </Tooltip>
+            <TwoFactorModal opened={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} enabled={Boolean(me.data?.otp_enabled)} />
             <ActionIcon variant="subtle" onClick={toggleColorScheme} aria-label="Toggle colour scheme">
               {colorScheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
             </ActionIcon>
@@ -122,5 +132,22 @@ export default function App() {
   if (pathname === "/login") return <LoginPage />;
   if (me.isLoading) return <Loading />;
   if (!me.data?.authenticated) return <Navigate to={`/login?next=${encodeURIComponent(pathname + search)}`} replace />;
+  if (me.data.needs_2fa_setup)
+    return (
+      <Center mih="100vh" p="md">
+        <Paper withBorder shadow="sm" p="xl" maw={460} w="100%">
+          <Title order={3} mb="xs">
+            Set up two-factor authentication
+          </Title>
+          <Text size="sm" c="dimmed" mb="md">
+            This platform holds the keys to every server, domain and DNS zone, so signing in needs a code from your phone as well.
+          </Text>
+          <TwoFactorSetup />
+          <Button variant="subtle" mt="md" onClick={() => post("/auth/logout/").then(() => location.assign("/login"))}>
+            Log out
+          </Button>
+        </Paper>
+      </Center>
+    );
   return <Shell />;
 }
