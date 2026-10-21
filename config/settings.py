@@ -50,6 +50,8 @@ INSTALLED_APPS = [
     "apps.monitoring",
     "apps.editorial",
     "apps.wayback",
+    "apps.projects",
+    "apps.ai",
     "rest_framework",
     "apps.api",
 ]

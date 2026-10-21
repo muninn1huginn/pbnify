@@ -2,9 +2,11 @@ import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
+from apps.builder.look import Look
 from apps.core.jobs import create_job, run_job
 from apps.dns.models import DnsProvider
 from apps.domains.models import Domain
+from apps.sites.models import Site
 from apps.wayback import cdx
 from apps.wayback.models import WaybackSnapshotPlan
 
@@ -15,7 +17,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def staff(db):
-    return get_user_model().objects.create_user("op", password="pw-12345", is_staff=True)
+    return get_user_model().objects.create_user("op", password="pw-12345", is_staff=True, is_superuser=True)
 
 
 @pytest.fixture
@@ -89,8 +91,9 @@ def test_generated_site_flow(api, fakes):
     r = APIClient().get(url)  # no session: the signed token is the credential
     html = r.content.decode()
     assert r.status_code == 200 and "sandbox" in r["Content-Security-Policy"]
-    assert f'href="{url}assets/style.css"' in html
-    assert APIClient().get(url + "assets/style.css").status_code == 200
+    css = Look.for_site(Site.objects.get(pk=site["id"])).css_path
+    assert f'href="{url}{css}' in html
+    assert APIClient().get(url + css).status_code == 200
     dash = api.get("/api/dashboard/").json()
     assert dash["sites_by_status"] == {"live": 1} and sum(x["sites"] for x in dash["servers"]) == 1
 
@@ -397,3 +400,11 @@ def test_dashboard_series_kpis_and_attention(api, make_site):
     assert [j["id"] for j in d["attention"]["failed_jobs"]] == [other.pk]  # the fixed failure is not news
     assert d["kpis"]["sites_live"] == 1 and d["daily"][-1]["sites_live"] == 1
     assert api.get("/api/dashboard/?days=11").json()["days"] == 30  # only 7/30/90
+
+
+def test_new_look_gives_the_site_a_new_seed(api, make_site):
+    site = make_site()
+    seed = site.look_seed
+    assert api.post(f"/api/sites/{site.pk}/new_look/").status_code == 200
+    site.refresh_from_db()
+    assert site.look_seed and site.look_seed != seed

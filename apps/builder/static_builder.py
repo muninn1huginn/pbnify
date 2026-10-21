@@ -1,8 +1,9 @@
 """Builds a static site from Site + BrandProfile + categories + articles.
 
-Output: BUILD_ROOT/<domain>/<release>/ with index.html per directory, robots.txt, sitemap.xml,
-favicon, and manifest.json. Every build is a new immutable release directory, which makes deploy
-rollback a matter of switching a symlink.
+Output: BUILD_ROOT/<domain>/<release>/ with index.html per directory, robots.txt, a sitemap, a favicon
+and .manifest.json (hidden: Caddy never serves dot-files). Paths, markup and wording follow the site's
+look (see look.py). Every build is a new immutable release directory, which makes deploy rollback a
+matter of switching a symlink.
 """
 
 import hashlib
@@ -20,8 +21,10 @@ from selectolax.lexbor import LexborHTMLParser
 
 from apps.core.links import broken_links
 from apps.sites.models import Article, Site, SiteCategory
+from apps.wayback.postprocess import write_meta_files
 
-from .i18n import NICHE_LABELS, STARTER_CATEGORIES, STRINGS, lang
+from .i18n import NICHE_LABELS, STARTER_CATEGORIES, lang, strings
+from .look import Look
 
 
 @dataclass
@@ -46,20 +49,12 @@ def _template_dir(site: Site) -> Path:
     return settings.SITE_TEMPLATES_DIR / name
 
 
-def _favicon(brand) -> str:
-    letter = html.escape((brand.brand_name or "?")[0].upper())
-    return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        f'<rect width="64" height="64" rx="14" fill="{brand.primary_color}"/>'
-        f'<text x="32" y="44" font-size="36" text-anchor="middle" fill="{brand.secondary_color}" '
-        f'font-family="Georgia,serif">{letter}</text></svg>'
-    )
-
-
 def build_site(site: Site, release: str | None = None) -> BuildResult:
     brand = site.brand
     code = lang(brand.locale)
-    t = STRINGS[code]
+    look = Look.for_site(site)
+    style = look.brand_style(brand)
+    t = strings(code, look.seed)
     ensure_starter_categories(site)
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
     out = settings.BUILD_ROOT / site.domain.name / release
@@ -86,6 +81,7 @@ def build_site(site: Site, release: str | None = None) -> BuildResult:
         for a in publishable
     ]
     has_contacts = bool(brand.contacts)
+    slugs = look.slugs
     nav = brand.navigation or [{"label": c.name, "href": f"/{c.slug}/"} for c in categories]
     common = {
         "brand": brand,
@@ -94,6 +90,8 @@ def build_site(site: Site, release: str | None = None) -> BuildResult:
         "year": date.today().year,
         "has_contacts": has_contacts,
         "base_url": site.base_url,
+        "look": look,
+        "copyright": look.copyright_line(brand.brand_name, date.today().year, site.created_at.year),
     }
     files: dict[str, str] = {}
 
@@ -115,38 +113,41 @@ def build_site(site: Site, release: str | None = None) -> BuildResult:
     ]
     # Only verified business facts are rendered; nothing is invented.
     about_parts += [f"<p>{html.escape(str(fact))}</p>" for fact in brand.verified_business_facts]
-    render("page.html", "about/index.html", page={"title": t["about"], "body_html": "".join(about_parts)})
-    render("page.html", "privacy/index.html", page={"title": t["privacy"], "body_html": t["privacy_body"]})
+    render("page.html", f"{slugs['about']}/index.html", page={"title": t["about"], "body_html": "".join(about_parts)})
+    render("page.html", f"{slugs['privacy']}/index.html", page={"title": t["privacy"], "body_html": t["privacy_body"]})
     if has_contacts:
         rows = "".join(
             f"<p><strong>{html.escape(k)}:</strong> {html.escape(str(v))}</p>" for k, v in brand.contacts.items()
         )
-        render("page.html", "contacts/index.html", page={"title": t["contacts"], "body_html": rows})
-    render("page.html", "404.html", page={"title": "404", "body_html": f'<p><a href="/">{brand.brand_name}</a></p>'})
+        render("page.html", f"{slugs['contacts']}/index.html", page={"title": t["contacts"], "body_html": rows})
+    home = f'<p><a href="/">{html.escape(t["home"])}</a></p>'
+    render("page.html", "404.html", page={"title": t["not_found"], "body_html": home})
 
-    files["assets/style.css"] = env.get_template("style.css").render(brand=brand)
-    files["favicon.svg"] = _favicon(brand)
-    files["robots.txt"] = f"User-agent: *\nAllow: /\n\nSitemap: {site.base_url}/sitemap.xml\n"
-    urls = [p.removesuffix("index.html") for p in files if p.endswith("index.html")]
-    files["sitemap.xml"] = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "".join(f"  <url><loc>{site.base_url}/{u}</loc></url>\n" for u in sorted(urls))
-        + "</urlset>\n"
-    )
+    files[look.css_path] = env.get_template("style.css").render(brand=brand, look=look, s=style)
+    files[look.favicon_path] = look.favicon_svg((brand.brand_name or "?")[0].upper(), style["primary"],
+                                                style["background"])  # fmt: skip
+    files["robots.txt"] = look.robots_txt(site.base_url)
+    dates = {f"{a['category_slug']}/{a['slug']}/": a["published"] for a in articles}
+    newest = max(dates.values(), default="")
+    urls = sorted(p.removesuffix("index.html") for p in files if p.endswith("index.html"))
+    files[look.sitemap_path] = look.sitemap_xml(site.base_url, [(u, dates.get(u) or newest) for u in urls])
 
     for rel, content in files.items():
         target = out / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
     manifest = {rel: hashlib.sha256(c.encode()).hexdigest() for rel, c in sorted(files.items())}
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=1))
     result = BuildResult(release=release, path=out, files=sorted(files))
-    result.problems = validate_build(out)
+    required = ("index.html", f"{slugs['about']}/index.html", f"{slugs['privacy']}/index.html", "robots.txt",
+                look.sitemap_path)  # fmt: skip
+    result.problems = validate_build(out, required)
     return result
 
 
+MANIFEST = ".manifest.json"
 GENERATED_REQUIRED = ("index.html", "about/index.html", "privacy/index.html", "robots.txt", "sitemap.xml")
-WAYBACK_REQUIRED = ("index.html", "robots.txt", "sitemap.xml")
+WAYBACK_REQUIRED = ("index.html", "robots.txt")
 
 
 def build_wayback(site: Site, release: str | None = None) -> BuildResult:
@@ -157,10 +158,13 @@ def build_wayback(site: Site, release: str | None = None) -> BuildResult:
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
     out = settings.BUILD_ROOT / site.domain.name / release
     shutil.copytree(plan.output_dir, out)
+    look = Look.for_site(site)
+    write_meta_files(out, site.domain.name, look)
     files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     manifest = {rel: hashlib.sha256((out / rel).read_bytes()).hexdigest() for rel in files}
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
-    return BuildResult(release=release, path=out, files=files, problems=validate_build(out, WAYBACK_REQUIRED))
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=1))
+    problems = validate_build(out, (*WAYBACK_REQUIRED, look.sitemap_path))
+    return BuildResult(release=release, path=out, files=files, problems=problems)
 
 
 def validate_build(root: Path, required: tuple[str, ...] = GENERATED_REQUIRED) -> list[str]:

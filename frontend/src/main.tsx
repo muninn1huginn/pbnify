@@ -35,8 +35,12 @@ const theme = createTheme({
   defaultRadius: "md",
 });
 
+/** Signed out (401, or DRF's 403 "credentials were not provided"): to the sign-in page. A 403 for a missing
+ * role (an operator on an admin action) is shown as an error instead. */
 function onAuthError(error: unknown) {
-  if (error instanceof ApiError && (error.status === 401 || error.status === 403) && location.pathname !== "/login") {
+  const signedOut =
+    error instanceof ApiError && (error.status === 401 || (error.status === 403 && /credentials were not provided/i.test(error.message)));
+  if (signedOut && location.pathname !== "/login" && !location.pathname.startsWith("/invite/")) {
     location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
   }
 }

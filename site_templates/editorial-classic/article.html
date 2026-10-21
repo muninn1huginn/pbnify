@@ -1,14 +1,15 @@
 {% extends "base.html" %}
-{% block title %}{{ article.title }} — {{ brand.brand_name }}{% endblock %}
+{% set c = look.cls %}
+{% block title %}{{ article.title }}{{ look.title_sep }}{{ brand.brand_name }}{% endblock %}
 {% block description %}{{ article.summary }}{% endblock %}
 {% block og_type %}article{% endblock %}
 {% block content %}
 <article>
-  <p class="crumbs"><a href="/{{ article.category_slug }}/">{{ article.category_name }}</a></p>
+  <p class="{{ c.crumbs }}"><a href="/{{ article.category_slug }}/">{{ article.category_name }}</a></p>
   <h1>{{ article.title }}</h1>
   {% if article.author_name or article.published %}
-  <p class="meta">{% if article.author_name %}{{ article.author_name }}{% endif %}{% if article.published %} · {{ article.published }}{% endif %}</p>
+  <p class="{{ c.meta }}">{% if article.author_name %}{{ article.author_name }}{% endif %}{% if article.author_name and article.published %}{{ look.meta_sep }}{% endif %}{% if article.published %}<time datetime="{{ article.published }}">{{ look.date(article.published) }}</time>{% endif %}</p>
   {% endif %}
-  <div class="body">{{ article.body_html | safe }}</div>
+  <div class="{{ c.body }}">{{ article.body_html | safe }}</div>
 </article>
 {% endblock %}

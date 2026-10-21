@@ -2,6 +2,7 @@ from decimal import Decimal
 
 import pytest
 
+from apps.builder.look import Look
 from apps.core.jobs import create_job, reset_step, run_job
 from apps.core.models import AuditLog, Job
 from apps.core.paid import PaidOperationBlocked, ensure_paid_allowed
@@ -32,8 +33,9 @@ def test_launch_end_to_end(make_site, settings):
     assert DnsRecord.objects.filter(domain=site.domain).count() == 2
     current = settings.LOCAL_DEPLOY_ROOT / site.server.name / "sites" / "glow.test" / "current"
     assert (current / "index.html").is_file()
-    assert (current / "privacy" / "index.html").is_file()
-    assert not (current / "contacts").exists(), "no contacts provided -> page must not be invented"
+    look = Look.for_site(site)
+    assert (current / look.slugs["privacy"] / "index.html").is_file()
+    assert not (current / look.slugs["contacts"]).exists(), "no contacts provided -> page must not be invented"
     assert AuditLog.objects.filter(kind=AuditLog.Kind.PURCHASE).count() == 1
 
 

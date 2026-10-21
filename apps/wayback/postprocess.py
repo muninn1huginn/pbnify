@@ -20,6 +20,7 @@ from urllib.parse import urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser
 
+from apps.builder.look import Look
 from apps.core.links import broken_links
 from apps.deploy.caddy import BLOCKED_FILES
 
@@ -480,11 +481,14 @@ def process_site(
     outbound: str = "remove",
     only: set[str] | None = None,
     strip_scripts: bool = False,
+    look: Look | None = None,
 ) -> Report:
     """raw -> out. page_urls maps output relpath -> original URL (for resolving relative links).
 
     only: the relpaths to take from raw (the plan's saved files); anything else on disk is left out.
+    look: how the pages and files the cleanup adds (indexes, 404, robots, sitemap) are worded and laid out.
     """
+    look = look or Look.neutral()
     if out.exists():
         shutil.rmtree(out)
 
@@ -531,8 +535,8 @@ def process_site(
                 report.tracking_js_files_neutralized += 1
             path.write_text(code, encoding="utf-8")
 
-    generate_directory_indexes(out, report)
-    write_meta_files(out, domain)
+    generate_directory_indexes(out, report, look)
+    write_meta_files(out, domain, look)
     sweep_broken_links(out, report)
     report.outbound_domains = dict(rw._outbound_domains.most_common(50))
     report.clamav = clamav_scan(out)
@@ -587,7 +591,8 @@ def sweep_broken_links(out: Path, report: Report) -> None:
             page.write_text(tree.html or "", encoding="utf-8")
 
 
-def generate_directory_indexes(out: Path, report: Report) -> None:
+def generate_directory_indexes(out: Path, report: Report, look: Look | None = None) -> None:
+    look = look or Look.neutral()
     for directory in sorted(p for p in out.rglob("*") if p.is_dir()):
         if (directory / "index.html").exists():
             continue
@@ -597,13 +602,9 @@ def generate_directory_indexes(out: Path, report: Report) -> None:
         )  # fmt: skip
         if not pages:
             continue
-        items = "".join(f'<li><a href="{p.name}{"/" if p.is_dir() else ""}">{_page_title(p)}</a></li>' for p in pages)
+        items = [(f"{p.name}{'/' if p.is_dir() else ''}", _page_title(p)) for p in pages]
         title = directory.name.replace("-", " ").replace("_", " ").capitalize()
-        (directory / "index.html").write_text(
-            f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title></head>'
-            f"<body><h1>{title}</h1><ul>{items}</ul></body></html>",
-            encoding="utf-8",
-        )
+        (directory / "index.html").write_text(look.plain_page(title, look.index_body(title, items)), encoding="utf-8")
         report.generated_indexes.append(directory.relative_to(out).as_posix())
 
 
@@ -613,21 +614,23 @@ def _page_title(p: Path) -> str:
     return (node.text(strip=True) if node else "") or p.stem
 
 
-def write_meta_files(out: Path, domain: str) -> None:
+def write_meta_files(out: Path, domain: str, look: Look | None = None) -> None:
+    """robots.txt and the sitemap in the site's look, and a 404 page if the site has none.
+
+    Run again at every build so a new look reaches them without a new restore: the sitemap the previous
+    robots.txt pointed to is replaced.
+    """
+    look = look or Look.neutral()
+    base_url = f"https://{domain}"
+    robots = out / "robots.txt"
+    if robots.is_file():
+        for line in robots.read_text(encoding="utf-8", errors="ignore").splitlines():
+            old = line.removeprefix("Sitemap: " + base_url + "/")
+            if old != line and "/" not in old and old != look.sitemap_path:
+                (out / old).unlink(missing_ok=True)
     pages = sorted(p.relative_to(out).as_posix() for p in out.rglob("*.html") if p.name != "404.html")
-    locs = []
-    for rel in pages:
-        path = rel[: -len("index.html")] if rel.endswith("index.html") else rel
-        locs.append(f"  <url><loc>https://{domain}/{path}</loc></url>")
-    (out / "sitemap.xml").write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "\n".join(locs) + "\n</urlset>\n",
-        encoding="utf-8",
-    )  # fmt: skip
-    (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: https://{domain}/sitemap.xml\n")
+    urls = [(rel.removesuffix("index.html"), "") for rel in pages]
+    (out / look.sitemap_path).write_text(look.sitemap_xml(base_url, urls), encoding="utf-8")
+    robots.write_text(look.robots_txt(base_url), encoding="utf-8")
     if not (out / "404.html").exists():
-        (out / "404.html").write_text(
-            '<!doctype html><html><head><meta charset="utf-8"><title>404</title></head>'
-            '<body><h1>404</h1><p><a href="/">↩</a></p></body></html>',
-            encoding="utf-8",
-        )
+        (out / "404.html").write_text(look.plain_page("404", look.not_found_body()), encoding="utf-8")

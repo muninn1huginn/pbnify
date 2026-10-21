@@ -1,34 +1,38 @@
+{%- set c = look.cls -%}
 <!doctype html>
 <html lang="{{ brand.locale }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ brand.brand_name }}{% endblock %}</title>
-<meta name="description" content="{% block description %}{{ brand.tagline or brand.brand_name }}{% endblock %}">
-<link rel="canonical" href="{{ base_url }}{{ page_path }}">
-<meta property="og:site_name" content="{{ brand.brand_name }}">
+{% for tag in look.head_order -%}
+{% if tag == "description" %}<meta name="description" content="{% block description %}{{ brand.tagline or brand.brand_name }}{% endblock %}">
+{% elif tag == "canonical" %}<link rel="canonical" href="{{ base_url }}{{ page_path }}">
+{% elif tag == "og" %}<meta property="og:site_name" content="{{ brand.brand_name }}">
 <meta property="og:title" content="{{ self.title() }}">
 <meta property="og:url" content="{{ base_url }}{{ page_path }}">
 <meta property="og:type" content="{% block og_type %}website{% endblock %}">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/style.css">
+{% elif tag == "icon" %}<link rel="icon" href="/{{ look.favicon_path }}" type="image/svg+xml">
+{% elif tag == "css" %}<link rel="stylesheet" href="{{ look.css_href() }}">
+{% endif %}
+{%- endfor %}
 </head>
 <body>
-<header class="site-header">
-  <a class="brand" href="/">{{ brand.brand_name }}</a>
-  <nav>
+<header class="{{ c.header }}">
+  <a class="{{ c.brand }}" href="/">{{ brand.brand_name }}</a>
+  <nav class="{{ c.nav }}">
     {% for item in nav %}<a href="{{ item.href }}">{{ item.label }}</a>{% endfor %}
   </nav>
 </header>
-<main>{% block content %}{% endblock %}</main>
-<footer class="site-footer">
-  <p>&copy; {{ year }} {{ brand.brand_name }}</p>
+<main class="{{ c.main }}">{% block content %}{% endblock %}</main>
+<footer class="{{ c.footer }}">
+  <p>{{ copyright }}</p>
   <p>
-    <a href="/about/">{{ t.about }}</a>
-    {% if has_contacts %}· <a href="/contacts/">{{ t.contacts }}</a>{% endif %}
-    · <a href="/privacy/">{{ t.privacy }}</a>
+    <a href="/{{ look.slugs.about }}/">{{ t.about }}</a>
+    {% if has_contacts %}· <a href="/{{ look.slugs.contacts }}/">{{ t.contacts }}</a>{% endif %}
+    · <a href="/{{ look.slugs.privacy }}/">{{ t.privacy }}</a>
   </p>
-  {% if brand.legal_disclosures %}<p class="disclosure">{{ brand.legal_disclosures }}</p>{% endif %}
+  {% if brand.legal_disclosures %}<p class="{{ c.disclosure }}">{{ brand.legal_disclosures }}</p>{% endif %}
 </footer>
 </body>
 </html>

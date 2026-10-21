@@ -66,6 +66,16 @@ class Domain(TimeStamped):
     )
     dns_provider = models.ForeignKey("dns.DnsProvider", null=True, blank=True, on_delete=models.PROTECT)
     dns_zone_id = models.CharField(max_length=128, blank=True)
+    project = models.ForeignKey(
+        "projects.Project",
+        null=True,
+        blank=True,
+        related_name="domains",
+        on_delete=models.PROTECT,
+        help_text="Who sees the domain and its site: the project's owner and members (admins see all)",
+    )
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
     # Candidate metrics (stage 4); kept as plain fields for filtering in the admin.
     metric_dr = models.FloatField(null=True, blank=True, verbose_name="DR")
     metric_rd = models.IntegerField(null=True, blank=True, verbose_name="RD")

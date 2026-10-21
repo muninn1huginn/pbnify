@@ -2,6 +2,8 @@ import { ActionIcon, AppShell, Burger, Button, Center, Group, NavLink, Paper, Te
 import { useDisclosure } from "@mantine/hooks";
 import {
   IconActivity,
+  IconAdjustments,
+  IconFolders,
   IconGauge,
   IconLogout,
   IconMoon,
@@ -12,38 +14,36 @@ import {
   IconSun,
   IconWorldWww,
 } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
-import { api, post, type Me } from "./api";
+import { post } from "./api";
 import { Wordmark, brandAsset } from "./components/Brand";
-import { Loading } from "./components/common";
+import { Loading, useMe } from "./components/common";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import DashboardPage from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
+import InvitePage from "./pages/Invite";
 import JobsPage from "./pages/Jobs";
 import LoginPage from "./pages/Login";
+import ProjectsPage from "./pages/Projects";
 import ProvidersPage from "./pages/Providers";
 import ServersPage from "./pages/Servers";
+import SettingsPage from "./pages/Settings";
 import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 
+// admin: only admins see the item (the API refuses the rest anyway)
 const NAV = [
   { to: "/", label: "Dashboard", icon: IconGauge },
+  { to: "/projects", label: "Projects", icon: IconFolders },
   { to: "/sites", label: "Sites", icon: IconWorldWww },
   { to: "/jobs", label: "Jobs", icon: IconActivity },
-  { to: "/servers", label: "Servers", icon: IconServer },
-  { to: "/providers", label: "Providers", icon: IconPlugConnected },
+  { to: "/servers", label: "Servers", icon: IconServer, admin: true },
+  { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true },
+  { to: "/settings", label: "Settings", icon: IconAdjustments, admin: true },
 ];
-
-export function useMe() {
-  return useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<Me>("/auth/me/").catch(() => ({ authenticated: false }) as Me),
-    staleTime: 60_000,
-  });
-}
 
 function Shell() {
   const [opened, { toggle, close }] = useDisclosure();
@@ -52,6 +52,7 @@ function Shell() {
   const qc = useQueryClient();
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+  const isAdmin = me.data?.role === "admin";
   const logout = useMutation({
     mutationFn: () => post("/auth/logout/"),
     onSuccess: () => {
@@ -73,13 +74,15 @@ function Shell() {
           </Group>
           <Group gap="xs">
             <Text size="sm" c="dimmed">
-              {me.data?.username}
+              {me.data?.username} · {isAdmin ? "admin" : "operator"}
             </Text>
-            <Tooltip label="Django admin">
-              <ActionIcon variant="subtle" component="a" href="/admin/" target="_blank" aria-label="Django admin">
-                <IconSettings size={18} />
-              </ActionIcon>
-            </Tooltip>
+            {isAdmin && (
+              <Tooltip label="Django admin">
+                <ActionIcon variant="subtle" component="a" href="/admin/" target="_blank" aria-label="Django admin">
+                  <IconSettings size={18} />
+                </ActionIcon>
+              </Tooltip>
+            )}
             <Tooltip label={me.data?.otp_enabled ? "Two-factor authentication: on" : "Set up two-factor authentication"}>
               <ActionIcon variant="subtle" color={me.data?.otp_enabled ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)} aria-label="Two-factor authentication">
                 <IconShieldLock size={18} />
@@ -96,7 +99,7 @@ function Shell() {
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="xs">
-        {NAV.map((n) => (
+        {NAV.filter((n) => isAdmin || !n.admin).map((n) => (
           <NavLink
             key={n.to}
             component={Link}
@@ -116,8 +119,10 @@ function Shell() {
           <Route path="/sites/:id" element={<SiteDetailPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
-          <Route path="/servers" element={<ServersPage />} />
-          <Route path="/providers" element={<ProvidersPage />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          {isAdmin && <Route path="/servers" element={<ServersPage />} />}
+          {isAdmin && <Route path="/providers" element={<ProvidersPage />} />}
+          {isAdmin && <Route path="/settings" element={<SettingsPage />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShell.Main>
@@ -129,6 +134,12 @@ export default function App() {
   const me = useMe();
   const { pathname, search } = useLocation();
   if (pathname === "/login") return <LoginPage />;
+  if (pathname.startsWith("/invite/"))
+    return (
+      <Routes>
+        <Route path="/invite/:token" element={<InvitePage />} />
+      </Routes>
+    );
   if (me.isLoading) return <Loading />;
   if (!me.data?.authenticated) return <Navigate to={`/login?next=${encodeURIComponent(pathname + search)}`} replace />;
   if (me.data.needs_2fa_setup)

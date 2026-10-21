@@ -1,5 +1,6 @@
 import pytest
 
+from apps.builder.look import Look
 from apps.builder.static_builder import build_site, validate_build
 from apps.core import ratelimit
 from apps.dns.models import DnsProvider
@@ -29,9 +30,10 @@ def test_rate_limit(settings):
 def test_build_contacts_only_when_provided_and_links_valid(make_site):
     site = make_site(contacts={"Email": "hello@example.com"}, verified_business_facts={"Засновано у 2021": "реєстр"})
     result = build_site(site)
+    look = Look.for_site(site)
     assert result.problems == []
-    assert (result.path / "contacts" / "index.html").is_file()
-    about = (result.path / "about" / "index.html").read_text()
+    assert (result.path / look.slugs["contacts"] / "index.html").is_file()
+    about = (result.path / look.slugs["about"] / "index.html").read_text()
     assert "Засновано у 2021" in about
     index = (result.path / "index.html").read_text()
     assert '<link rel="canonical" href="https://glow.test/">' in index

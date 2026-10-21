@@ -7,6 +7,8 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 
+from apps.builder.look import Look
+
 from .cdx import Capture, new_client, site_captures_page
 from .content import SITE_KINDS, kind_of
 from .downloader import raw_dir, run_download
@@ -191,7 +193,7 @@ def postprocess(plan: WaybackSnapshotPlan) -> dict:
     out = plan_dir(plan) / "site"
     report = process_site(
         raw_dir(plan), out, scope_for(plan), page_urls, plan.site.domain.name, outbound=plan.outbound_links,
-        only=set(page_urls), strip_scripts=plan.strip_scripts,
+        only=set(page_urls), strip_scripts=plan.strip_scripts, look=Look.for_site(plan.site),
     )  # fmt: skip
     plan.output_dir = str(out)
     plan.quality_report = {"postprocess": asdict(report)}

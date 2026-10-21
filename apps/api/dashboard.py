@@ -39,18 +39,27 @@ def _jobs(qs) -> dict:
     return {**agg, "success_pct": round(100 * agg["ok"] / done, 1) if done else None}
 
 
-def _unresolved_failures(since, limit=8) -> list[Job]:
+def _unresolved_failures(jobs, since, limit=8) -> list[Job]:
     """Recent failed jobs that still matter: not fixed by a later successful run of the same job on the same
     object, and whose object (site, server...) still exists."""
     fixed = Job.objects.filter(content_type=OuterRef("content_type"), object_id=OuterRef("object_id"),
                                job_type=OuterRef("job_type"), status=Job.Status.SUCCEEDED,
                                created_at__gt=OuterRef("created_at"))  # fmt: skip
-    failed = (Job.objects.filter(status=Job.Status.FAILED, finished_at__gte=since).exclude(Exists(fixed))
+    failed = (jobs.filter(status=Job.Status.FAILED, finished_at__gte=since).exclude(Exists(fixed))
               .select_related("content_type").order_by("-finished_at"))  # fmt: skip
     return [j for j in failed[:50] if j.target is not None][:limit]
 
 
-def build(days: int) -> dict:
+def build(days: int, user=None) -> dict:
+    """Admins see the whole platform; an operator sees their projects' sites, domains and jobs only, and none
+    of the infrastructure, money and security sections."""
+    from apps.projects.access import domains_for, is_admin, jobs_for, sites_for
+
+    admin = user is None or is_admin(user)
+    all_sites = Site.objects.all() if admin else sites_for(user)
+    all_domains = Domain.objects.all() if admin else domains_for(user)
+    all_jobs = Job.objects.all() if admin else jobs_for(user)
+    checks = SiteCheck.objects.all() if admin else SiteCheck.objects.filter(site__in=all_sites)
     days = days if days in PERIODS else 30
     now = timezone.now()
     start = (now - timedelta(days=days - 1)).date()
@@ -59,17 +68,17 @@ def build(days: int) -> dict:
 
     # --- daily series ---------------------------------------------------------------------------
     jobs_rows = (
-        Job.objects.filter(finished_at__date__gte=start, status__in=[Job.Status.SUCCEEDED, Job.Status.FAILED])
+        all_jobs.filter(finished_at__date__gte=start, status__in=[Job.Status.SUCCEEDED, Job.Status.FAILED])
         .annotate(d=TruncDate("finished_at")).values("d", "status").annotate(n=Count("id"))
     )  # fmt: skip
     jobs_by_day = {(r["d"], r["status"]): r["n"] for r in jobs_rows}
     checks_rows = (
-        SiteCheck.objects.filter(checked_at__date__gte=start).annotate(d=TruncDate("checked_at")).values("d")
+        checks.filter(checked_at__date__gte=start).annotate(d=TruncDate("checked_at")).values("d")
         .annotate(n=Count("id"), ok=Count("id", filter=Q(ok=True)), ms=Avg("response_ms"))
     )  # fmt: skip
     checks_by_day = {r["d"]: r for r in checks_rows}
     live_since = sorted(
-        d.date() for d in Site.objects.filter(status=Site.Status.LIVE, went_live_at__isnull=False)
+        d.date() for d in all_sites.filter(status=Site.Status.LIVE, went_live_at__isnull=False)
         .values_list("went_live_at", flat=True)
     )  # fmt: skip
     daily = []
@@ -87,29 +96,30 @@ def build(days: int) -> dict:
     # --- KPIs, this period vs the one before ------------------------------------------------------
     period = Q(checked_at__date__gte=start)
     before = Q(checked_at__date__gte=prev_start, checked_at__date__lt=start)
-    jobs_now = Job.objects.filter(finished_at__date__gte=start)
-    jobs_before = Job.objects.filter(finished_at__date__gte=prev_start, finished_at__date__lt=start)
-    sites_live = Site.objects.filter(status=Site.Status.LIVE)
+    jobs_now = all_jobs.filter(finished_at__date__gte=start)
+    jobs_before = all_jobs.filter(finished_at__date__gte=prev_start, finished_at__date__lt=start)
+    sites_live = all_sites.filter(status=Site.Status.LIVE)
     kpis = {
         "sites_live": sites_live.count(),
-        "sites_total": Site.objects.count(),
+        "sites_total": all_sites.count(),
         "went_live": sites_live.filter(went_live_at__date__gte=start).count(),
         "went_live_before": sites_live.filter(went_live_at__date__gte=prev_start, went_live_at__date__lt=start).count(),
-        "uptime": _uptime(SiteCheck.objects.filter(period)),
-        "uptime_before": _uptime(SiteCheck.objects.filter(before)),
+        "uptime": _uptime(checks.filter(period)),
+        "uptime_before": _uptime(checks.filter(before)),
         "jobs": _jobs(jobs_now),
         "jobs_before": _jobs(jobs_before),
-        "jobs_active": Job.objects.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
-        "jobs_waiting": Job.objects.filter(status=Job.Status.WAITING).count(),
+        "jobs_active": all_jobs.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
+        "jobs_waiting": all_jobs.filter(status=Job.Status.WAITING).count(),
     }
 
     # --- what needs a person ----------------------------------------------------------------------
-    servers = list(Server.objects.exclude(status=Server.Status.DELETED).select_related("provider").with_load())
+    servers = Server.objects.exclude(status=Server.Status.DELETED).select_related("provider").with_load()
+    servers = list(servers) if admin else []
     soon = now.date() + timedelta(days=30)
     attention = {
         "alerts": [
             {"severity": a.severity, "message": a.message, "opened_at": a.opened_at}
-            for a in Alert.objects.filter(resolved_at__isnull=True)[:10]
+            for a in (Alert.objects.filter(resolved_at__isnull=True) if admin else Alert.objects.none())[:10]
         ],  # fmt: skip
         "sites_down": [
             {"id": s.id, "domain": s.domain.name, "problems": (s.last_health or {}).get("problems", [])}
@@ -123,17 +133,17 @@ def build(days: int) -> dict:
                 "days_left": (d.expires_at - now.date()).days,
                 "site_id": getattr(getattr(d, "site", None), "id", None),
             }
-            for d in Domain.objects.filter(expires_at__lte=soon).select_related("site").order_by("expires_at")[:10]
+            for d in all_domains.filter(expires_at__lte=soon).select_related("site").order_by("expires_at")[:10]
         ],  # fmt: skip
         "reviews": [
             {"site_id": p.site_id, "domain": p.site.domain.name}
-            for p in WaybackSnapshotPlan.objects.filter(review_status="needs_review").select_related("site__domain")[
-                :10
-            ]
+            for p in WaybackSnapshotPlan.objects.filter(
+                review_status="needs_review", site__in=all_sites
+            ).select_related("site__domain")[:10]
         ],  # fmt: skip
         "failed_jobs": [
             {"id": j.id, "job_type": j.job_type, "object": j.object_repr, "error": (j.error or "")[:160]}
-            for j in _unresolved_failures(now - timedelta(hours=24))
+            for j in _unresolved_failures(all_jobs, now - timedelta(hours=24))
         ],  # fmt: skip
         "servers_insecure": [
             {
@@ -160,8 +170,8 @@ def build(days: int) -> dict:
         "daily": daily,
         "kpis": kpis,
         "attention": attention,
-        "sites_by_status": dict(Site.objects.values_list("status").annotate(n=Count("id"))),
-        "domains_by_status": dict(Domain.objects.values_list("status").annotate(n=Count("id"))),
+        "sites_by_status": dict(all_sites.order_by().values_list("status").annotate(n=Count("id"))),
+        "domains_by_status": dict(all_domains.order_by().values_list("status").annotate(n=Count("id"))),
         "servers": [
             {
                 "id": s.id,
@@ -180,8 +190,12 @@ def build(days: int) -> dict:
         "spend": [
             {"bucket": b, "spent": str(month_spend(b)), "limit": str(buckets[b]) if b in buckets else None}
             for b in sorted(set(buckets) | spent_buckets)
+            if admin
         ],  # fmt: skip
-        "security": {
+        "is_admin": admin,
+        "security": None
+        if not admin
+        else {
             "operators": staff.count(),
             "operators_2fa": with_2fa,
             "servers": len(servers),
@@ -195,6 +209,6 @@ def build(days: int) -> dict:
                 "object": j.object_repr,
                 "created_at": j.created_at,
             }
-            for j in Job.objects.order_by("-created_at")[:8]
+            for j in all_jobs.order_by("-created_at")[:8]
         ],  # fmt: skip
     }

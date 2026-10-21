@@ -1,9 +1,15 @@
+import secrets
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.text import slugify
 
 from apps.core.models import TimeStamped
+
+
+def new_seed() -> str:
+    return secrets.token_hex(8)
 
 
 class CosmeticNiche(models.TextChoices):
@@ -59,6 +65,9 @@ class Site(TimeStamped):
     previous_release = models.CharField(max_length=32, blank=True)
     last_health = models.JSONField(default=dict, blank=True)
     went_live_at = models.DateTimeField(null=True, blank=True)
+    look_seed = models.CharField(
+        max_length=32, default=new_seed, blank=True, help_text="Drives this site's look; a new seed gives a new look"
+    )
 
     class Meta:
         ordering = ["domain__name"]

@@ -23,6 +23,7 @@ import {
   Textarea,
   TextInput,
   Title,
+  Tooltip,
 } from "@mantine/core";
 import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconRefresh, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,7 +45,7 @@ import {
   type SiteOverview,
   type WaybackPlan,
 } from "../api";
-import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMeta } from "../components/common";
+import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from "../components/common";
 import { notifyOk } from "../components/notify";
 
 const ACTIVE = ["pending", "running", "waiting"];
@@ -160,12 +161,17 @@ function Rows({ rows }: { rows: [string, React.ReactNode][] }) {
 }
 
 function ProviderLink({ p }: { p: { name: string; api_type: string; is_active: boolean } | null }) {
+  const isAdmin = useMe().data?.role === "admin";
   if (!p) return <Text span c="dimmed">not set</Text>;
   return (
     <>
-      <Anchor component={Link} to="/providers">
-        {p.name}
-      </Anchor>{" "}
+      {isAdmin ? (
+        <Anchor component={Link} to="/providers">
+          {p.name}
+        </Anchor>
+      ) : (
+        <Text span>{p.name}</Text>
+      )}{" "}
       <Text span size="xs" c="dimmed">
         {p.api_type}
         {p.is_active ? "" : " · inactive"}
@@ -377,6 +383,7 @@ function DnsCard({ siteId, dns }: { siteId: number; dns: SiteOverview["dns"] }) 
 
 function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: boolean; server: SiteOverview["server"] }) {
   const [moving, setMoving] = useState(false);
+  const isAdmin = useMe().data?.role === "admin";
   const servers = useQuery({
     queryKey: ["servers", "active-for-move"],
     queryFn: () => api<Page<Server>>("/servers/?status=active"),
@@ -399,7 +406,7 @@ function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: bo
           label="New server"
           options={(servers.data?.results ?? []).map((s) => ({
             value: String(s.id),
-            label: `${s.name} · ${s.provider_name} · ${s.ipv4 ?? "no IP"} · ${s.site_count}/${s.capacity}`,
+            label: `${s.name} · ${s.provider_name}${isAdmin ? ` · ${s.ipv4 ?? "no IP"}` : ""} · ${s.site_count}/${s.capacity}`,
             disabled: s.id === server.id || s.site_count >= s.capacity,
           }))}
           explain="Builds and deploys the site on the new server, points DNS at it and waits until it answers there; only then is the site removed from the old server, so visitors see no downtime."
@@ -411,13 +418,13 @@ function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: bo
       {server ? (
         <Rows
           rows={[
-            ["Name", <Anchor component={Link} to="/servers">{server.name}</Anchor>],
+            ["Name", isAdmin ? <Anchor component={Link} to="/servers">{server.name}</Anchor> : server.name],
             ["Provider", <ProviderLink p={server.provider} />],
             ["Status", <StatusBadge value={server.status} />],
             [
               "Reached via",
               server.ingress === "cloudflare_tunnel"
-                ? `Cloudflare Tunnel${server.tunnel_id ? ` ${server.tunnel_id.slice(0, 8)}…` : ""} (LAN ${server.ssh_address ?? "—"})`
+                ? `Cloudflare Tunnel${server.tunnel_id ? ` ${server.tunnel_id.slice(0, 8)}…` : ""}${isAdmin ? ` (LAN ${server.ssh_address ?? "—"})` : ""}`
                 : [server.ipv4, server.ipv6].filter(Boolean).join(" · ") || "—",
             ],
             ["Region / ASN", [server.region, server.asn].filter(Boolean).join(" · ") || "—"],
@@ -430,7 +437,7 @@ function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: bo
                 </Text>
               </Stack>,
             ],
-            ["Cost", `$${server.monthly_cost}/month`],
+            ...(isAdmin ? [["Cost", `$${server.monthly_cost}/month`] as [string, React.ReactNode]] : []),
           ]}
         />
       ) : (
@@ -780,6 +787,10 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
     mutationFn: () => post<{ release: string }>(`/sites/${site.id}/rollback/`),
     onSuccess: (r) => (notifyOk(`Rolled back to ${r.release}`), refresh()),
   });
+  const newLook = useMutation({
+    mutationFn: () => post<SiteDetail>(`/sites/${site.id}/new_look/`),
+    onSuccess: () => (notifyOk("New look: rebuild & redeploy to publish it"), refresh()),
+  });
   const health = site.last_health;
   return (
     <Stack>
@@ -793,6 +804,11 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
             <Button size="xs" variant="light" onClick={() => run.mutate("redeploy")} disabled={!site.server} loading={run.isPending && run.variables === "redeploy"}>
               Rebuild & redeploy
             </Button>
+            <Tooltip label="Other markup, paths, colours, robots.txt, sitemap and headers from the next build" withArrow>
+              <Button size="xs" variant="subtle" onClick={() => newLook.mutate()} loading={newLook.isPending}>
+                New look
+              </Button>
+            </Tooltip>
             <Button size="xs" variant="subtle" color="orange" onClick={() => rollback.mutate()} disabled={!site.previous_release} loading={rollback.isPending}>
               Roll back
             </Button>

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from django.db import models
 
+from apps.builder.look import Look
 from apps.builder.static_builder import validate_build
 from apps.core.jobs import create_job, reset_step, run_job
 from apps.core.models import Job
@@ -104,9 +105,10 @@ def test_full_restore(archive, wb_site, admin_user):
     assert 'url("../img/bg.png")' in css and 'url("../img/logo.png")' in css
 
     assert (out / "articles" / "index.html").is_file(), "directory index generated"
-    assert "https://glow.test/articles/retinol.html" in (out / "sitemap.xml").read_text()
-    assert (out / "robots.txt").is_file()
-    assert validate_build(out, ("index.html", "robots.txt", "sitemap.xml")) == []
+    sitemap = Look.for_site(plan.site).sitemap_path
+    assert "https://glow.test/articles/retinol.html" in (out / sitemap).read_text()
+    assert f"Sitemap: https://glow.test/{sitemap}" in (out / "robots.txt").read_text()
+    assert validate_build(out, ("index.html", "robots.txt", sitemap)) == []
     summary = plan.quality_report["summary"]
     assert summary["pages_restored"] == summary["pages_total"]
     # missing.png is referenced but was never archived: it counts as missing although no file row failed

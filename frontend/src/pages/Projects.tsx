@@ -1,0 +1,166 @@
+import { ActionIcon, Anchor, Badge, Button, Card, Group, Modal, MultiSelect, SimpleGrid, Stack, Text, Textarea, TextInput, Title, Tooltip } from "@mantine/core";
+import { IconShare, IconTrash } from "@tabler/icons-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+
+import { api, post, type Project } from "../api";
+import { Loading, useProjects } from "../components/common";
+import { notifyOk } from "../components/notify";
+
+function NewProjectModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const create = useMutation({
+    mutationFn: () => post<Project>("/projects/", { name, description }),
+    onSuccess: (p) => {
+      notifyOk(`Project ${p.name} created`);
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      setName("");
+      setDescription("");
+      onClose();
+    },
+  });
+  return (
+    <Modal opened={opened} onClose={onClose} title="New project">
+      <Stack>
+        <TextInput label="Name" placeholder="Skincare PL" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
+        <Textarea label="Description" autosize minRows={2} value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
+        <Button onClick={() => create.mutate()} disabled={!name.trim()} loading={create.isPending}>
+          Create
+        </Button>
+      </Stack>
+    </Modal>
+  );
+}
+
+function ShareModal({ project, onClose }: { project: Project; onClose: () => void }) {
+  const qc = useQueryClient();
+  const people = useQuery({
+    queryKey: ["user-directory"],
+    queryFn: () => api<{ id: number; username: string }[]>("/users/directory/"),
+  });
+  const current = project.members.map((m) => String(m.id));
+  const [picked, setPicked] = useState<string[]>(current);
+  const save = useMutation({
+    mutationFn: async () => {
+      for (const id of picked.filter((x) => !current.includes(x))) await post(`/projects/${project.id}/share/`, { user: Number(id) });
+      for (const id of current.filter((x) => !picked.includes(x)))
+        await post(`/projects/${project.id}/share/`, {
+          user: Number(id),
+          remove: true,
+        });
+    },
+    onSuccess: () => {
+      notifyOk("Access updated");
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      onClose();
+    },
+  });
+  return (
+    <Modal opened onClose={onClose} title={`Share ${project.name}`}>
+      <Stack>
+        <Text size="sm" c="dimmed">
+          People here see the project's domains and sites and work on them like you. Only you (the owner) and admins can share, rename or delete it.
+        </Text>
+        <MultiSelect
+          label="People"
+          searchable
+          data={(people.data ?? []).filter((u) => u.id !== project.owner).map((u) => ({ value: String(u.id), label: u.username }))}
+          value={picked}
+          onChange={setPicked}
+          nothingFoundMessage="Nobody else yet: an admin invites people in Settings"
+        />
+        <Button onClick={() => save.mutate()} loading={save.isPending}>
+          Save
+        </Button>
+      </Stack>
+    </Modal>
+  );
+}
+
+export default function ProjectsPage() {
+  const qc = useQueryClient();
+  const { data, isLoading } = useProjects();
+  const [creating, setCreating] = useState(false);
+  const [sharing, setSharing] = useState<Project | null>(null);
+  const remove = useMutation({
+    mutationFn: (p: Project) => api(`/projects/${p.id}/`, { method: "DELETE" }),
+    onSuccess: () => (notifyOk("Project deleted"), qc.invalidateQueries({ queryKey: ["projects"] })),
+  });
+  if (isLoading) return <Loading />;
+  const projects = data?.results ?? [];
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <Title order={2}>Projects</Title>
+        <Button onClick={() => setCreating(true)}>New project</Button>
+      </Group>
+      <Text size="sm" c="dimmed">
+        A project holds domains and their sites. You see the projects you created and the ones shared with you.
+      </Text>
+      <NewProjectModal opened={creating} onClose={() => setCreating(false)} />
+      {sharing && <ShareModal project={sharing} onClose={() => setSharing(null)} />}
+      {projects.length === 0 ? (
+        <Card withBorder>
+          <Text size="sm">No projects yet. Create one, or just add a site: it goes into your default project.</Text>
+        </Card>
+      ) : (
+        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+          {projects.map((p) => (
+            <Card key={p.id} withBorder>
+              <Group justify="space-between" align="start" wrap="nowrap">
+                <div>
+                  <Anchor component={Link} to={`/sites?project=${p.id}`} fw={600}>
+                    {p.name}
+                  </Anchor>
+                  <Text size="xs" c="dimmed">
+                    owner {p.owner_name}
+                  </Text>
+                </div>
+                {p.can_manage && (
+                  <Group gap={4} wrap="nowrap">
+                    <Tooltip label="Share">
+                      <ActionIcon variant="subtle" onClick={() => setSharing(p)} aria-label={`Share ${p.name}`}>
+                        <IconShare size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label={p.domains ? "Move or delete its domains first" : "Delete"}>
+                      <ActionIcon
+                        variant="subtle"
+                        color="red"
+                        disabled={p.domains > 0}
+                        loading={remove.isPending && remove.variables?.id === p.id}
+                        onClick={() => remove.mutate(p)}
+                        aria-label={`Delete ${p.name}`}
+                      >
+                        <IconTrash size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                  </Group>
+                )}
+              </Group>
+              {p.description && (
+                <Text size="sm" mt="xs">
+                  {p.description}
+                </Text>
+              )}
+              <Group gap="xs" mt="sm">
+                <Badge variant="light">{p.sites} sites</Badge>
+                <Badge variant="light" color="gray">
+                  {p.domains} domains
+                </Badge>
+                {p.members.map((m) => (
+                  <Badge key={m.id} variant="outline" color="gray">
+                    {m.username}
+                  </Badge>
+                ))}
+              </Group>
+            </Card>
+          ))}
+        </SimpleGrid>
+      )}
+    </Stack>
+  );
+}

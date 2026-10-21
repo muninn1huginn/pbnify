@@ -154,6 +154,14 @@ def _types(model) -> list[dict]:
 
 @api_view(["GET", "POST"])
 def providers(request):
+    if request.method == "GET" and not request.user.is_superuser:
+        # Operators pick a registrar or DNS account for their sites: names only, no settings, balances or checks.
+        names = [
+            {"kind": kind, "id": obj.pk, "name": obj.name, "api_type": obj.api_type, "is_active": obj.is_active}
+            for kind, model in KINDS.items()
+            for obj in model.objects.order_by("name")
+        ]
+        return Response({"providers": names, "types": {}, "can_edit": False})
     if request.method == "GET":
         usage = _usage()
         return Response({
@@ -262,6 +270,8 @@ def _delete(request, obj):
 @api_view(["POST"])
 def provider_check(request, kind: str, pk: int):
     """Free, read-only call proving the credentials work. Hosting also refreshes the cheapest plan/price."""
+    if not request.user.is_superuser:
+        return Response({"detail": "Only administrators manage providers"}, status=status.HTTP_403_FORBIDDEN)
     model = KINDS.get(kind)
     obj = model.objects.filter(pk=pk).first() if model else None
     if obj is None:

@@ -22,21 +22,26 @@ BLOCKED_FILES = (
 )
 
 
-def security_headers(csp: str) -> list[str]:
-    return [
-        'Strict-Transport-Security "max-age=31536000"',
-        f'Content-Security-Policy "{csp}"',
-        'X-Frame-Options "SAMEORIGIN"',
+def security_headers(csp: str, look=None) -> list[str]:
+    """The same protection on every site; with a look, values that are equally safe and the order differ."""
+    h = look.headers if look else {}
+    permissions = h.get("permissions") or ["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()",
+                                           "interest-cohort=()"]  # fmt: skip
+    headers = [
+        f'Strict-Transport-Security "{h.get("hsts", "max-age=31536000")}"',
+        f'Content-Security-Policy "{look.order_csp(csp) if look else csp}"',
+        f'X-Frame-Options "{h.get("frame", "SAMEORIGIN")}"',
         'X-Content-Type-Options "nosniff"',
-        'Referrer-Policy "strict-origin-when-cross-origin"',
-        'Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"',
+        f'Referrer-Policy "{h.get("referrer", "strict-origin-when-cross-origin")}"',
+        f'Permissions-Policy "{", ".join(permissions)}"',
         'Cross-Origin-Opener-Policy "same-origin"',
         "-Server",
     ]
+    return look.order_headers(headers) if look else headers
 
 
 def caddy_site_config(
-    domain: str, root: str, *, behind_tunnel: bool = False, legacy: bool = False, scripts: bool = True
+    domain: str, root: str, *, behind_tunnel: bool = False, legacy: bool = False, scripts: bool = True, look=None
 ) -> str:
     """Behind a Cloudflare Tunnel Caddy serves plain HTTP to cloudflared on the same host (HTTPS ends at
     Cloudflare); otherwise it gets certificates itself."""
@@ -44,7 +49,7 @@ def caddy_site_config(
 
     def header_block(indent: str) -> str:
         csp = (CSP_LEGACY if scripts else CSP_NO_SCRIPTS) if legacy else CSP_STRICT
-        lines = "".join(f"{indent}\t{h}\n" for h in security_headers(csp))
+        lines = "".join(f"{indent}\t{h}\n" for h in security_headers(csp, look))
         return f"{indent}header {{\n{lines}{indent}}}\n"
 
     return (

@@ -62,6 +62,10 @@ def _dns(domain: Domain) -> dict:
     }
 
 
+# Infrastructure details an operator does not get: how the platform reaches the server and what it costs.
+ADMIN_ONLY_SERVER_FIELDS = ("ssh_address", "tunnel_id", "monthly_cost")
+
+
 def _server(site: Site) -> dict | None:
     if site.server_id is None:
         return None
@@ -147,13 +151,16 @@ def _releases(site: Site) -> list[dict]:
     ]
 
 
-def site_overview(site: Site) -> dict:
+def site_overview(site: Site, admin: bool = False) -> dict:
     domain = site.domain
     dns = _dns(domain)
+    server = _server(site)
+    if server and not admin:
+        server = {k: v for k, v in server.items() if k not in ADMIN_ONLY_SERVER_FIELDS}
     return {
         "domain": _domain(domain),
         "dns": dns,
-        "server": _server(site),
+        "server": server,
         "uptime": _uptime(site),
         "releases": _releases(site),
         "launch_path": _launch_path(site, domain, dns),

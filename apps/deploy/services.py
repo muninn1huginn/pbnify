@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.builder.look import Look
 from apps.builder.static_builder import build_site, build_wayback
 from apps.sites.models import Site
 
@@ -41,7 +42,8 @@ def activate_release(site, release: str) -> None:
     deployer.activate(site.domain.name, release)
     # Restored sites keep their inline scripts and styles (or no scripts at all); generated ones get the strict policy.
     plan = getattr(site, "wayback_plan", None) if site.kind == site.Kind.WAYBACK else None
-    deployer.configure_web(site.domain.name, legacy=plan is not None, scripts=not (plan and plan.strip_scripts))
+    deployer.configure_web(site.domain.name, legacy=plan is not None, scripts=not (plan and plan.strip_scripts),
+                           look=Look.for_site(site))  # fmt: skip
     if site.current_release != release:
         site.previous_release = site.current_release
         site.current_release = release

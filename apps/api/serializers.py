@@ -7,6 +7,8 @@ from apps.core.models import Job, JobStep
 from apps.dns.models import DnsProvider
 from apps.domains.models import Domain, Registrar
 from apps.infra.models import Server
+from apps.projects.access import default_project, domains_for
+from apps.projects.models import Project
 from apps.sites.models import BrandProfile, Site, Template
 from apps.wayback.ids import host_key
 from apps.wayback.models import WaybackSnapshotPlan
@@ -19,8 +21,18 @@ class RegistrarSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "api_type", "balance", "is_active"]
 
 
+def _visible_project(user, project):
+    """Projects can be picked only among those the user sees (admins: any; operators: own and shared)."""
+    from apps.projects.access import projects_for
+
+    if project is not None and not projects_for(user).filter(pk=project.pk).exists():
+        raise serializers.ValidationError("No such project")
+    return project
+
+
 class DomainSerializer(serializers.ModelSerializer):
     registrar_name = serializers.CharField(source="registrar.name", read_only=True, default=None)
+    project_name = serializers.CharField(source="project.name", read_only=True, default=None)
     site_id = serializers.IntegerField(source="site.id", read_only=True, default=None)
     site = serializers.SerializerMethodField()
 
@@ -40,9 +52,19 @@ class DomainSerializer(serializers.ModelSerializer):
         fields = [
             "id", "name", "source", "status", "registrar", "registrar_name", "expires_at", "auto_renew",
             "whois_privacy", "metric_dr", "metric_rd", "spam_score", "score", "purchase_price",
-            "purchase_approved_at", "notes", "site_id", "site", "created_at",
+            "purchase_approved_at", "notes", "site_id", "site", "project", "project_name", "created_at",
         ]  # fmt: skip
         read_only_fields = ["status", "expires_at", "purchase_approved_at", "score", "created_at"]
+
+    def validate_project(self, project):
+        return _visible_project(self.context["request"].user, project)
+
+    def validate_purchase_price(self, price):
+        from apps.projects.access import is_admin
+
+        if not is_admin(self.context["request"].user):
+            raise serializers.ValidationError("Only admins set purchase prices")
+        return price
 
 
 class BulkDomainCreateSerializer(serializers.Serializer):
@@ -112,11 +134,13 @@ class SiteListSerializer(serializers.ModelSerializer):
     domain_name = serializers.CharField(source="domain.name", read_only=True)
     server_name = serializers.CharField(source="server.name", read_only=True, default=None)
     brand_name = serializers.CharField(source="brand.brand_name", read_only=True, default=None)
+    project = serializers.IntegerField(source="domain.project_id", read_only=True, default=None)
+    project_name = serializers.CharField(source="domain.project.name", read_only=True, default=None)
 
     class Meta:
         model = Site
         fields = ["id", "domain", "domain_name", "kind", "status", "locale", "server", "server_name", "brand_name",
-                  "current_release", "went_live_at", "created_at"]  # fmt: skip
+                  "project", "project_name", "current_release", "went_live_at", "created_at"]  # fmt: skip
         read_only_fields = ["status", "server", "current_release", "went_live_at", "created_at"]
 
 
@@ -135,17 +159,27 @@ class SiteCreateSerializer(SiteListSerializer):
     server = serializers.PrimaryKeyRelatedField(
         queryset=Server.objects.exclude(status=Server.Status.DELETED), required=False, allow_null=True
     )  # chosen by hand; empty = automatic placement at launch
+    project = serializers.PrimaryKeyRelatedField(queryset=Project.objects.all(), required=False, allow_null=True,
+                                                 write_only=True)  # fmt: skip
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
             "template", "new_domain", "registrar", "dns_provider",
         ]  # fmt: skip
 
+    def validate_project(self, project):
+        return _visible_project(self.context["request"].user, project)
+
     def validate(self, data):
         name = data.get("new_domain", "").strip().lower().rstrip(".")
         if name.startswith(("http://", "https://")) or "/" in name:
             name = name.split("://")[-1].split("/")[0]
         domain = data.get("domain")
+        mine = domains_for(self.context["request"].user)
+        if domain and not mine.filter(pk=domain.pk).exists():
+            raise serializers.ValidationError({"domain": "No such domain"})
+        if name and Domain.objects.filter(name=name).exists() and not mine.filter(name=name).exists():
+            raise serializers.ValidationError({"new_domain": f"{name} is in a project you have no access to"})
         if bool(domain) == bool(name):
             raise serializers.ValidationError({"domain": "Choose an existing domain or enter a new one"})
         if name:
@@ -178,11 +212,16 @@ class SiteCreateSerializer(SiteListSerializer):
         name = data.pop("new_domain", "")
         registrar = data.pop("registrar", None)
         dns = data.pop("dns_provider", None)
+        user = self.context["request"].user
+        project = data.pop("project", None)
         if name:
             # An existing free domain with this name (e.g. a candidate already in the pool) is reused.
-            domain, _ = Domain.objects.get_or_create(name=name, defaults={"registrar": registrar})
+            domain, _ = Domain.objects.get_or_create(name=name, defaults={"registrar": registrar, "created_by": user})
             data["domain"] = domain
         domain = data["domain"]
+        if project is not None or domain.project_id is None:
+            domain.project = project or domain.project or default_project(user)
+            domain.save(update_fields=["project", "updated_at"])
         if dns and not domain.dns_zone_id:
             domain.dns_provider = dns
             domain.save(update_fields=["dns_provider", "updated_at"])
@@ -201,11 +240,16 @@ class SiteDetailSerializer(SiteListSerializer):
             "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
             "preview_urls", "overview",
         ]  # fmt: skip
+        # The domain is fixed once the site exists: a PATCH must not re-point it at another domain.
+        read_only_fields = [*SiteListSerializer.Meta.read_only_fields, "domain"]
 
     def get_overview(self, site):
+        from apps.projects.access import is_admin
+
         from .site_overview import site_overview
 
-        return site_overview(site)
+        request = self.context.get("request")
+        return site_overview(site, admin=bool(request and is_admin(request.user)))
 
     def get_preview_urls(self, site):
         from .preview import preview_url
@@ -233,6 +277,19 @@ class JobDetailSerializer(JobListSerializer):
 
     class Meta(JobListSerializer.Meta):
         fields = JobListSerializer.Meta.fields + ["params", "log", "steps"]
+
+
+class ServerBriefSerializer(serializers.ModelSerializer):
+    """A server as an operator sees it: enough to choose one for a site, no addresses, SSH, audit or money."""
+
+    provider_name = serializers.CharField(source="provider.name", read_only=True)
+    site_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Server
+        fields = ["id", "name", "provider_name", "ingress", "tunnel_provider", "region", "status", "capacity",
+                  "site_count"]  # fmt: skip
+        read_only_fields = fields
 
 
 class ServerSerializer(serializers.ModelSerializer):

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
-import { Loading, Pager, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
+import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta, useProjects } from "../components/common";
 import { notifyOk } from "../components/notify";
 
 export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string } }) {
@@ -23,6 +23,8 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [kind, setKind] = useState<string | null>("generated");
   const [locale, setLocale] = useState("en");
   const [template, setTemplate] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  const [project, setProject] = useState<string | null>(params.get("project"));
   const existing = Boolean(fixed) || mode === "existing";
   const domains = useQuery({
     queryKey: ["domains-free", debounced],
@@ -44,6 +46,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
         kind,
         locale,
         template: template ? Number(template) : null,
+        ...(project ? { project: Number(project) } : {}),
       }),
     onSuccess: (site) => {
       onClose();
@@ -89,6 +92,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
               />
             </>
           ))}
+        <ProjectSelect value={project} onChange={setProject} />
         <Select
           label="Server"
           description="Automatic: chosen at launch (least loaded with room); the site page shows the choice and why"
@@ -137,9 +141,11 @@ function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => 
   const qc = useQueryClient();
   const [text, setText] = useState("");
   const [registrar, setRegistrar] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  const [project, setProject] = useState<string | null>(params.get("project"));
   const names = text.split(/[\s,;]+/).map((n) => n.trim()).filter(Boolean);
   const create = useMutation({
-    mutationFn: () => post<{ created: number; skipped_existing: string[] }>("/domains/bulk_create/", { names, registrar }),
+    mutationFn: () => post<{ created: number; skipped_existing: string[] }>("/domains/bulk_create/", { names, registrar, ...(project ? { project: Number(project) } : {}) }),
     onSuccess: (r) => {
       notifyOk(`Added ${r.created} domains${r.skipped_existing.length ? `, ${r.skipped_existing.length} already existed` : ""}`);
       qc.invalidateQueries({ queryKey: ["domains"] });
@@ -166,6 +172,7 @@ function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => 
           value={registrar}
           onChange={setRegistrar}
         />
+        <ProjectSelect value={project} onChange={setProject} />
         <Group justify="space-between">
           <Text size="sm" c="dimmed">
             {names.length} domains
@@ -189,6 +196,9 @@ export default function SitesPage() {
   const domainStatus = params.get("domain_status") ?? "";
   const hasSite = params.get("has_site") ?? "";
   const expiring = params.get("expiring_days") ?? "";
+  const project = params.get("project") ?? "";
+  const projects = useProjects();
+  const isAdmin = useMe().data?.role === "admin";
   const [q, setQ] = useState("");
   const [debouncedQ] = useDebouncedValue(q, 300);
   const [page, setPage] = useState(1);
@@ -207,10 +217,10 @@ export default function SitesPage() {
   };
 
   const { data, isLoading } = useQuery({
-    queryKey: ["domains", "with-sites", debouncedQ, siteStatus, kind, domainStatus, hasSite, expiring, page],
+    queryKey: ["domains", "with-sites", debouncedQ, siteStatus, kind, domainStatus, hasSite, expiring, project, page],
     queryFn: () =>
       api<Page<Domain>>(
-        `/domains/${qs({ q: debouncedQ, site_status: siteStatus, site_kind: kind, status: domainStatus, has_site: hasSite, expiring_days: expiring, page })}`,
+        `/domains/${qs({ q: debouncedQ, site_status: siteStatus, site_kind: kind, status: domainStatus, has_site: hasSite, expiring_days: expiring, project, page })}`,
       ),
     placeholderData: keepPreviousData,
   });
@@ -302,6 +312,14 @@ export default function SitesPage() {
       <AddDomainsModal opened={addOpened} onClose={addModal.close} />
       {siteFor && <NewSiteModal opened onClose={() => setSiteFor(null)} domain={siteFor} />}
       <Group align="end" gap="xs">
+        <Select
+          placeholder="Project"
+          clearable
+          data={(projects.data?.results ?? []).map((p) => ({ value: String(p.id), label: p.name }))}
+          value={project || null}
+          onChange={(v) => setFilter("project", v)}
+          w={180}
+        />
         <TextInput placeholder="Search domain or brand" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} />
         <Select
           placeholder="Site"
@@ -342,7 +360,7 @@ export default function SitesPage() {
             <Button size="xs" variant="light" onClick={() => bulk.mutate("redeploy")} disabled={!siteIds.length} loading={bulk.isPending && bulk.variables === "redeploy"}>
               Rebuild & redeploy
             </Button>
-            {purchasable > 0 && (
+            {purchasable > 0 && isAdmin && (
               <>
                 <NumberInput size="xs" w={130} prefix="$" label="Max price each" value={maxPrice} onChange={setMaxPrice} min={1} />
                 <Button size="xs" variant="light" onClick={() => approve.mutate()} loading={approve.isPending}>
@@ -433,6 +451,7 @@ export default function SitesPage() {
                 <Table.Th>Domain</Table.Th>
                 <Table.Th>Site</Table.Th>
                 <Table.Th>Type</Table.Th>
+                <Table.Th>Project</Table.Th>
                 <Table.Th>Domain status</Table.Th>
                 <Table.Th>Registrar</Table.Th>
                 <Table.Th>Server</Table.Th>
@@ -472,6 +491,7 @@ export default function SitesPage() {
                     )}
                   </Table.Td>
                   <Table.Td>{d.site ? labelOf(meta.data?.site_kinds, d.site.kind) : "—"}</Table.Td>
+                  <Table.Td>{d.project_name ?? "—"}</Table.Td>
                   <Table.Td>
                     <StatusBadge value={d.status} label={labelOf(meta.data?.domain_statuses, d.status)} />
                   </Table.Td>

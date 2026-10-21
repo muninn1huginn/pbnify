@@ -17,6 +17,7 @@ from apps.dns.models import DnsRecord
 from apps.domains.models import Domain
 from apps.infra import services as infra
 from apps.infra.services import place_site
+from apps.projects.access import is_admin
 from apps.sites.models import BrandProfile, Site
 
 HEALTH_MAX_ATTEMPTS = 60  # ~1 h at 60 s: NS changes at the registrar and certificate issuance take time
@@ -135,8 +136,12 @@ def assign_server(ctx):
     from apps.infra.placement import recommend_server
 
     site = _site(ctx)
-    _, why = recommend_server(site)
-    server = place_site(site, user=ctx.job.started_by)
+    choice, why = recommend_server(site)
+    user = ctx.job.started_by
+    if choice is None and user is not None and not is_admin(user):
+        # Ordering a VPS costs money: an operator's launch only uses servers that have room.
+        raise ValueError(f"No server has room for the site ({why}). Ask an admin to add or order a server.")
+    server = place_site(site, user=user)
     ctx.log(f"server: {server.name} — {why}")
     return {"server": server.name, "ipv4": server.ipv4, "why": why}
 

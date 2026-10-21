@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from rest_framework.test import APIClient
 
+from apps.builder.look import Look
 from apps.core.jobs import create_job, run_job
 from apps.core.models import Job
 from apps.domains.models import Domain
@@ -127,7 +128,7 @@ def test_subdomain_discovery_then_opt_in(archive, plan):
     assert 'href="blog/"' in home  # absolute subdomain link rewritten to the local prefix
     blog = (out / "blog" / "index.html").read_text()
     assert 'href="post-1.html"' in blog and 'href="../about/"' in blog
-    assert "https://glow.test/blog/post-1.html" in (out / "sitemap.xml").read_text()
+    assert "https://glow.test/blog/post-1.html" in (out / Look.for_site(plan.site).sitemap_path).read_text()
 
 
 def test_reset_starts_over_but_keeps_settings(archive, plan, admin_user, settings):

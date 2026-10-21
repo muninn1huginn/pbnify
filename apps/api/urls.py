@@ -1,13 +1,16 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import providers, views
+from . import accounts, providers, views
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
 router.register("sites", views.SiteViewSet, basename="site")
 router.register("jobs", views.JobViewSet, basename="job")
 router.register("servers", views.ServerViewSet, basename="server")
+router.register("projects", accounts.ProjectViewSet, basename="project")
+router.register("users", accounts.UserViewSet, basename="user")
+router.register("invites", accounts.InviteViewSet, basename="invite")
 
 urlpatterns = [
     path("auth/me/", views.me),
@@ -16,6 +19,9 @@ urlpatterns = [
     path("auth/2fa/setup/", views.twofactor_setup),
     path("auth/2fa/confirm/", views.twofactor_confirm),
     path("auth/2fa/disable/", views.twofactor_disable),
+    path("auth/invite/<str:token>/", accounts.accept_invite),
+    path("settings/claude/", accounts.claude_settings),
+    path("settings/claude/check/", accounts.claude_check),
     path("meta/", views.meta),
     path("dashboard/", views.dashboard),
     path("providers/", providers.providers),

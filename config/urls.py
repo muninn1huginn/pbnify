@@ -8,6 +8,8 @@ from django.views.generic import RedirectView
 from apps.api import preview
 
 admin.site.site_header = "PBNify"
+# Operators are staff (that is what lets them sign in to the app); the Django admin is for admins only.
+admin.site.has_permission = lambda request: request.user.is_active and request.user.is_superuser
 admin.site.site_title = "PBNify"
 
 

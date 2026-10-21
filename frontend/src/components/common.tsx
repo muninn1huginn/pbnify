@@ -1,7 +1,7 @@
-import { Badge, Group, Loader, Pagination, Text } from "@mantine/core";
+import { Badge, Group, Loader, Pagination, Select, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 
-import { api, type Choice, type Meta } from "../api";
+import { api, type Choice, type Me, type Meta, type Page, type Project } from "../api";
 
 const STATUS_COLORS: Record<string, string> = {
   live: "teal",
@@ -44,8 +44,36 @@ export function StatusBadge({ value, label }: { value: string; label?: string })
   );
 }
 
+export function useMe() {
+  return useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<Me>("/auth/me/").catch(() => ({ authenticated: false }) as Me),
+    staleTime: 60_000,
+  });
+}
+
 export function useMeta() {
   return useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/meta/"), staleTime: 5 * 60_000 });
+}
+
+export function useProjects() {
+  return useQuery({ queryKey: ["projects"], queryFn: () => api<Page<Project>>("/projects/"), staleTime: 60_000 });
+}
+
+/** Projects the user may put domains and sites in; empty = their default project. */
+export function ProjectSelect({ value, onChange, description }: { value: string | null; onChange: (v: string | null) => void; description?: string }) {
+  const projects = useProjects();
+  return (
+    <Select
+      label="Project"
+      description={description ?? "Who sees the site: the project's owner and the people it is shared with"}
+      data={(projects.data?.results ?? []).map((p) => ({ value: String(p.id), label: p.name }))}
+      value={value}
+      onChange={onChange}
+      clearable
+      placeholder="My default project"
+    />
+  );
 }
 
 export function labelOf(choices: Choice[] | undefined, value: string): string {

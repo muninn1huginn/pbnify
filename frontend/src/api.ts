@@ -77,6 +77,8 @@ export interface Me {
   authenticated: boolean;
   username?: string;
   is_superuser?: boolean;
+  /** admin: everything, people, providers, servers, Claude key; operator: own and shared projects only */
+  role?: "admin" | "operator";
   otp_enabled?: boolean;
   needs_2fa_setup?: boolean;
 }
@@ -106,6 +108,8 @@ export interface Domain {
     brand_name: string | null;
     went_live_at: string | null;
   } | null;
+  project: number | null;
+  project_name: string | null;
   created_at: string;
 }
 
@@ -225,6 +229,8 @@ export interface SiteRow {
   server: number | null;
   server_name: string | null;
   brand_name: string | null;
+  project: number | null;
+  project_name: string | null;
   current_release: string;
   went_live_at: string | null;
   created_at: string;
@@ -289,10 +295,11 @@ export interface SiteOverview {
     asn: string;
     site_count: number;
     capacity: number;
-    monthly_cost: string;
+    /** admins only: how the platform reaches the server and what it costs */
+    monthly_cost?: string;
     ingress: "direct" | "cloudflare_tunnel";
-    tunnel_id: string;
-    ssh_address: string | null;
+    tunnel_id?: string;
+    ssh_address?: string | null;
   } | null;
   uptime: {
     last: { ok?: boolean; status_code?: number | null; response_ms?: number | null; problems?: string[]; checked_at?: string; mode?: string } | null;
@@ -421,7 +428,9 @@ export interface Dashboard {
   }[];
   monthly_cost: string;
   spend: { bucket: string; spent: string; limit: string | null }[];
-  security: { operators: number; operators_2fa: number; servers: number; servers_audit_ok: number };
+  /** null for operators: who is on the platform and the server audits are admin business */
+  security: { operators: number; operators_2fa: number; servers: number; servers_audit_ok: number } | null;
+  is_admin: boolean;
   recent_jobs: { id: number; job_type: string; status: string; object: string; created_at: string }[];
 }
 
@@ -501,4 +510,56 @@ export interface Placement {
     options: { id: number; name: string; api_type: string; zones: number; max_zones: number | null }[];
   };
   conflict: string;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  description: string;
+  owner: number;
+  owner_name: string;
+  members: { id: number; username: string }[];
+  sites: number;
+  domains: number;
+  /** owner or admin: may rename, share and delete */
+  can_manage: boolean;
+  created_at: string;
+}
+
+export interface UserRow {
+  id: number;
+  username: string;
+  email: string;
+  role: "admin" | "operator";
+  is_active: boolean;
+  otp_enabled: boolean;
+  last_login: string | null;
+  date_joined: string;
+  projects: { id: number; name: string; owner: boolean }[];
+}
+
+export interface Invite {
+  id: number;
+  email: string;
+  role: "admin" | "operator";
+  projects: number[];
+  created_by: string | null;
+  created_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  accepted_by: string | null;
+  revoked_at: string | null;
+  is_open: boolean;
+  /** only in the response that created it: the platform keeps just a hash */
+  url?: string;
+}
+
+export interface ClaudeSettings {
+  has_key: boolean;
+  key_hint: string;
+  model: string;
+  models: Choice[];
+  is_active: boolean;
+  last_check: { ok?: boolean; error?: string; model?: string; display_name?: string; checked_at?: string };
+  updated_at: string;
 }

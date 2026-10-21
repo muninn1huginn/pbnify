@@ -244,19 +244,23 @@ export default function DashboardPage() {
                 running · {k.jobs_waiting} waiting to retry
               </Text>
             </Tile>
-            <Tile label="Server capacity" value={`${used} / ${capacity}`} to="/servers">
-              <Box mt={6}>
-                <Meter value={used} max={capacity} />
-              </Box>
-              <Text size="xs" c="dimmed" mt={4}>
-                sites on {data.servers.length} servers
-              </Text>
-            </Tile>
-            <Tile label="Servers / month" value={`$${data.monthly_cost}`} to="/servers">
-              <Text size="xs" c="dimmed">
-                {data.spend.length ? data.spend.map((s) => `${s.bucket} $${s.spent}${s.limit ? ` of $${s.limit}` : ""}`).join(" · ") : "no paid operations this month"}
-              </Text>
-            </Tile>
+            {data.is_admin && (
+              <>
+                <Tile label="Server capacity" value={`${used} / ${capacity}`} to="/servers">
+                  <Box mt={6}>
+                    <Meter value={used} max={capacity} />
+                  </Box>
+                  <Text size="xs" c="dimmed" mt={4}>
+                    sites on {data.servers.length} servers
+                  </Text>
+                </Tile>
+                <Tile label="Servers / month" value={`$${data.monthly_cost}`} to="/servers">
+                  <Text size="xs" c="dimmed">
+                    {data.spend.length ? data.spend.map((s) => `${s.bucket} $${s.spent}${s.limit ? ` of $${s.limit}` : ""}`).join(" · ") : "no paid operations this month"}
+                  </Text>
+                </Tile>
+              </>
+            )}
           </SimpleGrid>
         </Grid.Col>
       </Grid>
@@ -313,104 +317,108 @@ export default function DashboardPage() {
             onPick={(s) => navigate(`/sites?domain_status=${s}`)}
           />
         </ChartCard>
-        <Card withBorder>
-          <Text fw={600} mb="xs">
-            Security
-          </Text>
-          <Stack gap={8}>
-            <Group gap={8} wrap="nowrap">
-              {data.security.operators_2fa === data.security.operators ? (
-                <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
-              ) : (
-                <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
-              )}
-              <Text size="sm">
-                Two-factor sign-in: <b>{data.security.operators_2fa}</b> of {data.security.operators} operators
-              </Text>
-            </Group>
-            <Group gap={8} wrap="nowrap">
-              {data.security.servers_audit_ok === data.security.servers ? (
-                <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
-              ) : (
-                <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
-              )}
-              <Text size="sm">
-                Server audits passing: <b>{data.security.servers_audit_ok}</b> of {data.security.servers}
-              </Text>
-            </Group>
-            <Text size="xs" c="dimmed">
-              Sites are served with a same-origin Content-Security-Policy; restored sites are scanned for malware before launch.
+        {data.security && (
+          <Card withBorder>
+            <Text fw={600} mb="xs">
+              Security
             </Text>
-          </Stack>
-        </Card>
+            <Stack gap={8}>
+              <Group gap={8} wrap="nowrap">
+                {data.security.operators_2fa === data.security.operators ? (
+                  <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
+                ) : (
+                  <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
+                )}
+                <Text size="sm">
+                  Two-factor sign-in: <b>{data.security.operators_2fa}</b> of {data.security.operators} operators
+                </Text>
+              </Group>
+              <Group gap={8} wrap="nowrap">
+                {data.security.servers_audit_ok === data.security.servers ? (
+                  <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
+                ) : (
+                  <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
+                )}
+                <Text size="sm">
+                  Server audits passing: <b>{data.security.servers_audit_ok}</b> of {data.security.servers}
+                </Text>
+              </Group>
+              <Text size="xs" c="dimmed">
+                Sites are served with a same-origin Content-Security-Policy; restored sites are scanned for malware before launch.
+              </Text>
+            </Stack>
+          </Card>
+        )}
       </SimpleGrid>
 
       <Grid {...rise(5)}>
-        <Grid.Col span={{ base: 12, lg: 7 }}>
-          <Card withBorder>
-            <Text fw={600} mb="xs">
-              Servers
-            </Text>
-            {data.servers.length === 0 ? (
-              <Text size="sm" c="dimmed">
-                No servers yet
+        {data.is_admin && (
+          <Grid.Col span={{ base: 12, lg: 7 }}>
+            <Card withBorder>
+              <Text fw={600} mb="xs">
+                Servers
               </Text>
-            ) : (
-              <Table.ScrollContainer minWidth={480}>
-                <Table verticalSpacing={6} fz="sm">
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Server</Table.Th>
-                      <Table.Th>Load</Table.Th>
-                      <Table.Th>Audit</Table.Th>
-                      <Table.Th ta="right">$/month</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {data.servers.map((s) => (
-                      <Table.Tr key={s.id}>
-                        <Table.Td>
-                          <Text size="sm" fw={500}>
-                            {s.name}
-                          </Text>
-                          <Text size="xs" c="dimmed">
-                            {s.provider}
-                            {s.tunnel ? " · tunnel" : ""} · {s.status}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td w={180}>
-                          <Meter value={s.sites} max={s.capacity} />
-                          <Text size="xs" c="dimmed">
-                            {s.sites} / {s.capacity} sites
-                          </Text>
-                        </Table.Td>
-                        <Table.Td>
-                          {s.security_ok === null || s.security_ok === undefined ? (
-                            <Badge variant="light" color="gray">
-                              not checked
-                            </Badge>
-                          ) : s.security_ok ? (
-                            <Badge variant="light" color="teal" leftSection={<IconShieldCheck size={12} />}>
-                              passing
-                            </Badge>
-                          ) : (
-                            <Badge variant="light" color="red" leftSection={<IconShieldExclamation size={12} />}>
-                              failing
-                            </Badge>
-                          )}
-                        </Table.Td>
-                        <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
-                          {s.monthly_cost}
-                        </Table.Td>
+              {data.servers.length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  No servers yet
+                </Text>
+              ) : (
+                <Table.ScrollContainer minWidth={480}>
+                  <Table verticalSpacing={6} fz="sm">
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Server</Table.Th>
+                        <Table.Th>Load</Table.Th>
+                        <Table.Th>Audit</Table.Th>
+                        <Table.Th ta="right">$/month</Table.Th>
                       </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </Table.ScrollContainer>
-            )}
-          </Card>
-        </Grid.Col>
-        <Grid.Col span={{ base: 12, lg: 5 }}>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {data.servers.map((s) => (
+                        <Table.Tr key={s.id}>
+                          <Table.Td>
+                            <Text size="sm" fw={500}>
+                              {s.name}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {s.provider}
+                              {s.tunnel ? " · tunnel" : ""} · {s.status}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td w={180}>
+                            <Meter value={s.sites} max={s.capacity} />
+                            <Text size="xs" c="dimmed">
+                              {s.sites} / {s.capacity} sites
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            {s.security_ok === null || s.security_ok === undefined ? (
+                              <Badge variant="light" color="gray">
+                                not checked
+                              </Badge>
+                            ) : s.security_ok ? (
+                              <Badge variant="light" color="teal" leftSection={<IconShieldCheck size={12} />}>
+                                passing
+                              </Badge>
+                            ) : (
+                              <Badge variant="light" color="red" leftSection={<IconShieldExclamation size={12} />}>
+                                failing
+                              </Badge>
+                            )}
+                          </Table.Td>
+                          <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
+                            {s.monthly_cost}
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </Table.ScrollContainer>
+              )}
+            </Card>
+          </Grid.Col>
+        )}
+        <Grid.Col span={{ base: 12, lg: data.is_admin ? 5 : 12 }}>
           <Card withBorder h="100%">
             <Group justify="space-between" mb="xs">
               <Text fw={600}>Recent jobs</Text>

@@ -42,11 +42,11 @@ class LocalDeployer:
         tmp.replace(current)  # atomic switch
         self._prune(domain)
 
-    def configure_web(self, domain: str, *, legacy: bool = False, scripts: bool = True) -> None:
+    def configure_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None) -> None:
         caddy_dir = self.node_root / "caddy"
         caddy_dir.mkdir(parents=True, exist_ok=True)
         conf = caddy_site_config(domain, str(self.site_root(domain)), behind_tunnel=self.server.uses_tunnel,
-                                 legacy=legacy, scripts=scripts)  # fmt: skip
+                                 legacy=legacy, scripts=scripts, look=look)  # fmt: skip
         (caddy_dir / f"{domain}.caddy").write_text(conf)
 
     def remove(self, domain: str) -> None:
@@ -113,9 +113,9 @@ class SshDeployer:
             f" && ls -1 releases | sort | head -n -{keep} | xargs -r -I{{}} rm -rf releases/{{}}"
         )
 
-    def configure_web(self, domain: str, *, legacy: bool = False, scripts: bool = True) -> None:
+    def configure_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None) -> None:
         conf = caddy_site_config(domain, self.site_root(domain), behind_tunnel=self.server.uses_tunnel,
-                                 legacy=legacy, scripts=scripts)  # fmt: skip
+                                 legacy=legacy, scripts=scripts, look=look)  # fmt: skip
         # deploy user may write only /etc/caddy/sites and reload caddy (sudoers from the Ansible role)
         self.ssh(f"cat > /etc/caddy/sites/{shlex.quote(domain)}.caddy && sudo /usr/bin/systemctl reload caddy", conf)
 

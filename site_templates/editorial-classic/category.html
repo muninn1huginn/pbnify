@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% block title %}{{ category.name }} — {{ brand.brand_name }}{% endblock %}
+{% set c = look.cls %}
+{% block title %}{{ category.name }}{{ look.title_sep }}{{ brand.brand_name }}{% endblock %}
 {% block content %}
 <h1>{{ category.name }}</h1>
-{% if category.description %}<p class="lead">{{ category.description }}</p>{% endif %}
-<ul class="article-list">
+{% if category.description %}<p class="{{ c.lead }}">{{ category.description }}</p>{% endif %}
+<ul class="{{ c.list }}">
 {% for a in items %}
   <li><a href="/{{ category.slug }}/{{ a.slug }}/">{{ a.title }}</a>{% if a.summary %}<p>{{ a.summary }}</p>{% endif %}</li>
 {% else %}
-  <li class="empty">{{ t.coming_soon }}</li>
+  <li class="{{ c.empty }}">{{ t.coming_soon }}</li>
 {% endfor %}
 </ul>
 {% endblock %}

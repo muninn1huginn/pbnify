@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Internal platform for managing a portfolio of branded cosmetics sites"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=1.17.0",
     "celery[redis]>=5.4",
     "cryptography>=50.0.2",
     "dj-database-url>=3.1.2",

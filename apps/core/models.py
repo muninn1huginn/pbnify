@@ -148,3 +148,32 @@ class OperatorOTP(TimeStamped):
 
     def __str__(self):
         return f"OTP for {self.user} ({'on' if self.confirmed_at else 'setup'})"
+
+
+class Invite(TimeStamped):
+    """A one-time link an admin sends: whoever opens it picks a username and password and gets the role.
+
+    Only a hash of the token is stored, so the database alone cannot be used to accept an invite.
+    """
+
+    class Role(models.TextChoices):
+        ADMIN = "admin", "Admin"
+        OPERATOR = "operator", "Operator"
+
+    email = models.EmailField(blank=True)
+    role = models.CharField(max_length=16, choices=Role.choices, default=Role.OPERATOR)
+    token_hash = models.CharField(max_length=64, unique=True)
+    projects = models.ManyToManyField("projects.Project", blank=True, help_text="Shared with the new user on sign-up")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    accepted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                    on_delete=models.SET_NULL)  # fmt: skip
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def is_open(self) -> bool:
+        return not self.accepted_at and not self.revoked_at and self.expires_at > timezone.now()

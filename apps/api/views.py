@@ -21,12 +21,14 @@ from apps.domains.models import Domain, Registrar
 from apps.infra.models import Server
 from apps.pipeline.launch import approve_purchase
 from apps.pipeline.services import launch_sites
-from apps.sites.models import BrandProfile, CosmeticNiche, Site, Template
+from apps.projects.access import default_project, domains_for, is_admin, jobs_for, projects_for, sites_for
+from apps.sites.models import BrandProfile, CosmeticNiche, Site, Template, new_seed
 from apps.wayback.models import WaybackSnapshotPlan
 from apps.wayback.services import ensure_plan
 from apps.wayback.services import reset as reset_plan
 
 from . import serializers as s
+from .permissions import AdminWrites
 
 
 # --- auth -------------------------------------------------------------------------
@@ -42,6 +44,7 @@ def me(request):
 def _me(user) -> dict:
     otp_on = twofactor.enabled(user)
     return {"authenticated": True, "username": user.username, "is_superuser": user.is_superuser,
+            "role": "admin" if user.is_superuser else "operator",
             "otp_enabled": otp_on, "needs_2fa_setup": settings.REQUIRE_2FA and not otp_on}  # fmt: skip
 
 
@@ -128,6 +131,17 @@ def _ids(request) -> list[int]:
     return ser.validated_data["ids"]
 
 
+def _project(request):
+    """The project named in the request (one the user may see), or the user's default one."""
+    pid = request.data.get("project")
+    if pid in (None, ""):
+        return default_project(request.user)
+    project = projects_for(request.user).filter(pk=pid).first()
+    if project is None:
+        raise serializers.ValidationError({"project": "No such project"})
+    return project
+
+
 def _enqueue(job_type, target, user, queue):
     job = create_job(job_type, target, user=user)
     enqueue_job(job, queue=queue)
@@ -149,7 +163,10 @@ def meta(request):
         "niches": ch(CosmeticNiche.choices),
         "job_statuses": ch(Job.Status.choices),
         "review_statuses": ch(WaybackSnapshotPlan.Review.choices),
-        "registrars": s.RegistrarSerializer(Registrar.objects.filter(is_active=True), many=True).data,
+        "registrars": [
+            r if is_admin(request.user) else {k: r[k] for k in ("id", "name", "api_type")}
+            for r in s.RegistrarSerializer(Registrar.objects.filter(is_active=True), many=True).data
+        ],
         "templates": s.TemplateSerializer(Template.objects.filter(is_active=True), many=True).data,
     })  # fmt: skip
 
@@ -159,7 +176,7 @@ def dashboard(request):
     from .dashboard import build
 
     days = request.query_params.get("days", "30")
-    return Response(build(int(days) if days.isdigit() else 30))
+    return Response(build(int(days) if days.isdigit() else 30, request.user))
 
 
 # --- domains ----------------------------------------------------------------------
@@ -168,7 +185,8 @@ class DomainViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "patch", "delete"]
 
     def get_queryset(self):
-        qs = Domain.objects.select_related("registrar", "site__server", "site__brand").order_by("name")
+        qs = domains_for(self.request.user).select_related("registrar", "site__server", "site__brand", "project")
+        qs = qs.order_by("name")
         p = self.request.query_params
         if p.get("status"):
             qs = qs.filter(status__in=p["status"].split(","))
@@ -180,12 +198,18 @@ class DomainViewSet(viewsets.ModelViewSet):
             qs = qs.filter(expires_at__lte=timezone.now().date() + timedelta(days=int(p["expiring_days"])))
         if p.get("source"):
             qs = qs.filter(source=p["source"])
+        if p.get("project", "").isdigit():
+            qs = qs.filter(project_id=int(p["project"]))
         if p.get("has_site") in ("true", "false"):
             qs = qs.filter(site__isnull=p["has_site"] == "false")
         if p.get("q"):
             q = p["q"].strip()
             qs = qs.filter(Q(name__icontains=q.lower()) | Q(site__brand__brand_name__icontains=q))
         return qs
+
+    def perform_create(self, serializer):
+        project = serializer.validated_data.get("project") or default_project(self.request.user)
+        serializer.save(project=project, created_by=self.request.user)
 
     def perform_destroy(self, instance):
         if instance.status not in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):
@@ -198,10 +222,12 @@ class DomainViewSet(viewsets.ModelViewSet):
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
         names = {n.strip().lower().rstrip(".") for n in d["names"] if n.strip()}
+        project = _project(request)
         existing = set(Domain.objects.filter(name__in=names).values_list("name", flat=True))
-        Domain.objects.bulk_create(
-            [Domain(name=n, registrar=d.get("registrar"), source=d["source"]) for n in sorted(names - existing)]
-        )
+        Domain.objects.bulk_create([
+            Domain(name=n, registrar=d.get("registrar"), source=d["source"], project=project, created_by=request.user)
+            for n in sorted(names - existing)
+        ])  # fmt: skip
         return Response({"created": len(names - existing), "skipped_existing": sorted(existing)})
 
     @action(detail=False, methods=["post"])
@@ -213,7 +239,8 @@ class DomainViewSet(viewsets.ModelViewSet):
         """
         from apps.deploy.services import release_domain
 
-        domains = list(Domain.objects.filter(pk__in=_ids(request)).select_related("site", "registrar", "dns_provider"))
+        domains = list(domains_for(request.user).filter(pk__in=_ids(request))
+                       .select_related("site", "registrar", "dns_provider"))  # fmt: skip
         if request.data.get("confirm", "").strip().lower() != f"delete {len(domains)}":
             return Response({"detail": f'Type "delete {len(domains)}" to confirm'}, status=400)
         everything = bool(request.data.get("everything"))
@@ -237,8 +264,12 @@ class DomainViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def approve_purchase(self, request):
+        """Buying domains spends the platform's money: admins only. Operators work with domains already owned."""
+        if not is_admin(request.user):
+            return Response({"detail": "Only admins approve domain purchases"}, status=status.HTTP_403_FORBIDDEN)
         max_price = Decimal(str(request.data.get("max_price", "15")))
-        qs = Domain.objects.filter(pk__in=_ids(request), status__in=[Domain.Status.CANDIDATE, Domain.Status.CHECKED])
+        qs = domains_for(request.user).filter(pk__in=_ids(request),
+                                              status__in=[Domain.Status.CANDIDATE, Domain.Status.CHECKED])  # fmt: skip
         n = 0
         for domain in qs:
             approve_purchase(domain, request.user, domain.purchase_price or max_price)
@@ -270,12 +301,15 @@ class SiteViewSet(viewsets.ModelViewSet):
         return {"list": s.SiteListSerializer, "create": s.SiteCreateSerializer}.get(self.action, s.SiteDetailSerializer)
 
     def get_queryset(self):
-        qs = Site.objects.select_related("domain", "server", "brand", "template").order_by("domain__name")
+        qs = sites_for(self.request.user).select_related("domain__project", "server", "brand", "template")
+        qs = qs.order_by("domain__name")
         p = self.request.query_params
         if p.get("status"):
             qs = qs.filter(status__in=p["status"].split(","))
         if p.get("kind"):
             qs = qs.filter(kind=p["kind"])
+        if p.get("project", "").isdigit():
+            qs = qs.filter(domain__project_id=int(p["project"]))
         if p.get("q"):
             qs = qs.filter(Q(domain__name__icontains=p["q"]) | Q(brand__brand_name__icontains=p["q"]))
         return qs
@@ -290,13 +324,14 @@ class SiteViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def launch(self, request):
-        jobs = launch_sites(Site.objects.filter(pk__in=_ids(request)).select_related("domain"), user=request.user)
+        jobs = launch_sites(sites_for(request.user).filter(pk__in=_ids(request)).select_related("domain"),
+                            user=request.user)  # fmt: skip
         return Response(s.JobListSerializer(jobs, many=True).data)
 
     @action(detail=False, methods=["post"])
     def redeploy(self, request):
         jobs = [_enqueue("redeploy_site", site, request.user, "deploy")
-                for site in Site.objects.filter(pk__in=_ids(request)).exclude(server=None)]  # fmt: skip
+                for site in sites_for(request.user).filter(pk__in=_ids(request)).exclude(server=None)]  # fmt: skip
         return Response(s.JobListSerializer(jobs, many=True).data)
 
     @action(detail=True, methods=["post"])
@@ -399,7 +434,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         site = self.get_object()
         server = site.server
         check_domain(site.domain, server.ipv4 if server else None, via_tunnel=bool(server and server.uses_tunnel))
-        return Response(s.SiteDetailSerializer(site).data)
+        return Response(s.SiteDetailSerializer(site, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["post"], url_path="health_check")
     def health_check_now(self, request, pk=None):
@@ -410,7 +445,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         if site.server_id is None:
             return Response({"detail": "The site is not placed on a server yet"}, status=status.HTTP_400_BAD_REQUEST)
         check_site(site)
-        return Response(s.SiteDetailSerializer(site).data)
+        return Response(s.SiteDetailSerializer(site, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["get", "put"])
     def brand(self, request, pk=None):
@@ -424,6 +459,14 @@ class SiteViewSet(viewsets.ModelViewSet):
             ser.validated_data["approval_status"] = BrandProfile.Approval.PROPOSED  # edits need re-approval
         brand = ser.save(site=site)
         return Response(s.BrandProfileSerializer(brand).data)
+
+    @action(detail=True, methods=["post"])
+    def new_look(self, request, pk=None):
+        """A new seed: other markup, paths, colours, service files and headers from the next build on."""
+        site = self.get_object()
+        site.look_seed = new_seed()
+        site.save(update_fields=["look_seed", "updated_at"])
+        return Response(s.SiteDetailSerializer(site, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["post"])
     def approve_brand(self, request, pk=None):
@@ -493,7 +536,7 @@ class SiteViewSet(viewsets.ModelViewSet):
     def wayback_start_over(self, request):
         """Start over for several archive sites; busy ones and non-archive sites are reported and skipped."""
         done, skipped = [], {}
-        for site in Site.objects.filter(pk__in=_ids(request)).select_related("domain"):
+        for site in sites_for(request.user).filter(pk__in=_ids(request)).select_related("domain"):
             if site.kind != Site.Kind.WAYBACK:
                 skipped[site.domain.name] = "not an archive site"
                 continue
@@ -521,7 +564,7 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
         return s.JobDetailSerializer if self.action == "retrieve" else s.JobListSerializer
 
     def get_queryset(self):
-        qs = Job.objects.select_related("content_type").order_by("-created_at")
+        qs = jobs_for(self.request.user).select_related("content_type").order_by("-created_at")
         p = self.request.query_params
         if p.get("status"):
             qs = qs.filter(status__in=p["status"].split(","))
@@ -550,7 +593,10 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
 class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
     """Servers from providers are created by placement; 'Own server' ones are added here by hand."""
 
-    serializer_class = s.ServerSerializer
+    permission_classes = [*viewsets.GenericViewSet.permission_classes, AdminWrites]
+
+    def get_serializer_class(self):
+        return s.ServerSerializer if is_admin(self.request.user) else s.ServerBriefSerializer
 
     def perform_create(self, serializer):
         server = serializer.save(status=Server.Status.PROVISIONING)
@@ -573,6 +619,8 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
         """Public half of the platform's SSH key: goes into /root/.ssh/authorized_keys of own servers."""
         from apps.infra.services import ensure_deploy_key
 
+        if not is_admin(request.user):
+            return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
         return Response({"public_key": ensure_deploy_key()})
 
     @action(detail=True, methods=["post"])
