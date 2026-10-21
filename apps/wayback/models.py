@@ -46,6 +46,11 @@ class WaybackSnapshotPlan(TimeStamped):
     include_documents = models.BooleanField(
         default=False, help_text="Also download PDF/office documents linked from pages (media and archives never)"
     )
+    strip_scripts = models.BooleanField(
+        default=False,
+        help_text="Remove all JavaScript (scripts, event handlers, javascript: links); the site is then served "
+        "with scripts forbidden. Old sites rarely need it beyond image rollovers.",
+    )
     subdomain_prefixes = models.JSONField(default=dict, blank=True, help_text="Computed: subdomain -> path prefix")
     discovered_subdomains = models.JSONField(
         default=dict, blank=True, help_text="Subdomains linked from restored pages: host -> references"

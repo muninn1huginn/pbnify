@@ -87,3 +87,39 @@ def test_hacked_site_is_cleaned_and_menus_survive(tmp_path: Path):
                                               "http://evil.example/ in onload", "miner.js: cryptominer"]  # fmt: skip
     assert report.hidden_link_blocks_removed == ["index.html: 5 links"]
     assert report.sensitive_files_removed == ["dump.sql"]
+
+
+def test_outdated_libraries():
+    from apps.wayback.malware import outdated_library
+
+    banner = "/*! jQuery v1.4.2 jquery.com */"
+    assert outdated_library(banner, "js/lib.js") == "jQuery 1.4.2 (known XSS, fixed in 3.5.0)"
+    assert outdated_library("(function(){})()", "js/jquery-1.7.1.min.js").startswith("jQuery 1.7.1")
+    assert outdated_library("/*! jQuery v3.7.1 */", "js/jquery.js") is None
+    assert outdated_library("/* Prototype JavaScript framework, version 1.6.0.3 */", "p.js").startswith("Prototype")
+    assert outdated_library("function swap(){}", "js/menu.js") is None
+
+
+def test_no_javascript_mode(tmp_path: Path):
+    from apps.wayback.postprocess import process_site
+    from apps.wayback.scope import Scope
+
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.mkdir()
+    (raw / "index.html").write_text(
+        '<html><head><script src="menu.js"></script><script>var a=1;</script></head>'
+        '<body onload="init()"><a href="javascript:openWin()">Open</a><a href="about.html" '
+        'onmouseover="swap(this)">About</a><noscript><p>Plain menu</p></noscript></body></html>'
+    )
+    (raw / "about.html").write_text("<html><body>About</body></html>")
+    (raw / "menu.js").write_text("function init(){}")
+    rels = ["index.html", "about.html", "menu.js"]
+    report = process_site(raw, out, Scope(host="old.test"), {r: f"http://old.test/{r}" for r in rels}, "old.test",
+                          only=set(rels), strip_scripts=True)  # fmt: skip
+    html = (out / "index.html").read_text()
+    assert "<script" not in html and "onload" not in html and "onmouseover" not in html and "javascript:" not in html
+    assert "Plain menu" in html and "<noscript" not in html and 'href="about.html"' in html
+    assert not (out / "menu.js").exists() and report.script_files_removed == 1 and report.scripts_removed >= 5
+
+    conf = caddy_site_config("old.test", "/srv/sites/old.test", legacy=True, scripts=False)
+    assert "script-src 'none'" in conf

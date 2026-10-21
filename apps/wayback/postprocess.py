@@ -25,7 +25,7 @@ from apps.deploy.caddy import BLOCKED_FILES
 
 from .classify import classify_html
 from .ids import local_relpath
-from .malware import clamav_scan, hidden_spam_links, leaves_site, script_threat
+from .malware import clamav_scan, hidden_spam_links, leaves_site, outdated_library, script_threat
 from .requisites import WAYBACK_PREFIX
 from .sanitize import (
     DROP_LINK_RELS,
@@ -70,6 +70,9 @@ class Report:
     malware_removed: list[str] = field(default_factory=list)  # "<file>: <signature>" (scripts, handlers, redirects)
     hidden_link_blocks_removed: list[str] = field(default_factory=list)  # injected SEO spam, "<page>: N links"
     spam_pages: list[str] = field(default_factory=list)  # "<page>: casino, pharma" — kept, but sent to review
+    outdated_libraries: list[str] = field(default_factory=list)  # "<file>: jQuery 1.4.2 (known XSS, ...)"
+    scripts_removed: int = 0  # "no JavaScript" mode: script tags, handlers and javascript: links
+    script_files_removed: int = 0
     clamav: dict = field(default_factory=dict)
     ie_conditionals_removed: int = 0
     comments_removed: int = 0
@@ -107,8 +110,9 @@ def decode_html(data: bytes) -> str:
 
 
 class Rewriter:
-    def __init__(self, root: Path, scope: Scope, report: Report, outbound: str = "remove"):
+    def __init__(self, root: Path, scope: Scope, report: Report, outbound: str = "remove", strip_scripts=False):
         self.root = root
+        self.strip_scripts = strip_scripts
         self.scope = scope
         self.report = report
         self.outbound = outbound
@@ -215,6 +219,22 @@ def _strip_malware(tree, rel: str, page_url: str, rw: Rewriter) -> list:
     return doomed
 
 
+def _strip_scripts(tree, report: Report) -> None:
+    """'No JavaScript' mode: nothing executable is left (Caddy then forbids scripts as well)."""
+    for node in tree.css("script"):
+        node.decompose()
+        report.scripts_removed += 1
+    for node in tree.css("noscript"):
+        node.unwrap()  # the no-script fallback is now what everyone sees
+    for node in tree.css("*"):
+        for attr, value in list(node.attributes.items()):
+            if attr.lower().startswith("on") or (
+                attr.lower() in ("href", "src", "action") and (value or "").strip().lower().startswith("javascript:")
+            ):
+                del node.attrs[attr]
+                report.scripts_removed += 1
+
+
 def _strip_third_party(tree, page_url: str, rw: Rewriter, rel: str = "") -> None:
     """Remove malware, trackers, injected third-party code, embeds, verification tags and old-owner plumbing."""
     report = rw.report
@@ -305,6 +325,8 @@ def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
     report.ie_conditionals_removed += n
     tree = LexborHTMLParser(html)
     _strip_third_party(tree, page_url, rw, rel)
+    if rw.strip_scripts:
+        _strip_scripts(tree, report)
 
     doomed, unwrap = [], []
     for node in tree.css("*"):
@@ -440,6 +462,7 @@ def process_site(
     domain: str,
     outbound: str = "remove",
     only: set[str] | None = None,
+    strip_scripts: bool = False,
 ) -> Report:
     """raw -> out. page_urls maps output relpath -> original URL (for resolving relative links).
 
@@ -459,7 +482,7 @@ def process_site(
 
     shutil.copytree(raw, out, ignore=ignore)
     remove_sensitive_files(out, report := Report())
-    rw = Rewriter(out, scope, report, outbound)
+    rw = Rewriter(out, scope, report, outbound, strip_scripts=strip_scripts)
     report.localized_cdn_files = (
         sum(1 for p in (out / "_ext").rglob("*") if p.is_file()) if (out / "_ext").exists() else 0
     )
@@ -473,8 +496,13 @@ def process_site(
             process_html(path, rel, page_url, rw)
         elif suffix == ".css":
             path.write_text(rewrite_css(decode_html(path.read_bytes()), rel, page_url, rw), encoding="utf-8")
+        elif suffix == ".js" and strip_scripts:
+            path.unlink()
+            report.script_files_removed += 1
         elif suffix == ".js":
             code = WAYBACK_PREFIX.sub("", decode_html(path.read_bytes()))
+            if old := outdated_library(code, rel):
+                report.outdated_libraries.append(f"{rel}: {old}")
             threat = None if TRACKERS.search(code) else script_threat(code, page_url, rw.site_hosts)
             if threat:
                 code = f"/* removed by pbonica: malicious code ({threat}) */\n"

@@ -177,7 +177,7 @@ def postprocess(plan: WaybackSnapshotPlan) -> dict:
     out = plan_dir(plan) / "site"
     report = process_site(
         raw_dir(plan), out, scope_for(plan), page_urls, plan.site.domain.name, outbound=plan.outbound_links,
-        only=set(page_urls),
+        only=set(page_urls), strip_scripts=plan.strip_scripts,
     )  # fmt: skip
     plan.output_dir = str(out)
     plan.quality_report = {"postprocess": asdict(report)}
@@ -242,6 +242,8 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
             "hidden_link_blocks_removed": post.get("hidden_link_blocks_removed", []),
             "spam_pages": post.get("spam_pages", []),
             "sensitive_files_removed": post.get("sensitive_files_removed", []),
+            "outdated_libraries": post.get("outdated_libraries", []),
+            "scripts_removed": post.get("scripts_removed", 0) + post.get("script_files_removed", 0),
             "clamav": (post.get("clamav") or {}).get("status", "not run"),
         },
         "broken_links_pct": round(100 * broken_pct, 1),

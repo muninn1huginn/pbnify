@@ -131,6 +131,7 @@ export interface WaybackPlan {
   include_patterns: string;
   exclude_patterns: string;
   include_documents: boolean;
+  strip_scripts: boolean;
   outbound_links: "remove" | "nofollow" | "keep";
   subdomains: string[];
   subdomain_prefixes: Record<string, string>;
@@ -162,6 +163,8 @@ export interface WaybackPlan {
         hidden_link_blocks_removed: string[];
         spam_pages: string[];
         sensitive_files_removed: string[];
+        outdated_libraries?: string[];
+        scripts_removed?: number;
         clamav: string;
       };
     };

@@ -13,6 +13,7 @@ CSP_COMMON = (
 )
 CSP_STRICT = f"{CSP_COMMON}; script-src 'self'; style-src 'self'"
 CSP_LEGACY = f"{CSP_COMMON}; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+CSP_NO_SCRIPTS = f"{CSP_COMMON}; script-src 'none'; style-src 'self' 'unsafe-inline'"  # restored, JS stripped
 
 # Never served even if such a file ends up in a release: dumps, backups, configs, keys, archives.
 BLOCKED_FILES = (
@@ -34,13 +35,16 @@ def security_headers(csp: str) -> list[str]:
     ]
 
 
-def caddy_site_config(domain: str, root: str, *, behind_tunnel: bool = False, legacy: bool = False) -> str:
+def caddy_site_config(
+    domain: str, root: str, *, behind_tunnel: bool = False, legacy: bool = False, scripts: bool = True
+) -> str:
     """Behind a Cloudflare Tunnel Caddy serves plain HTTP to cloudflared on the same host (HTTPS ends at
     Cloudflare); otherwise it gets certificates itself."""
     scheme = "http://" if behind_tunnel else ""
 
     def header_block(indent: str) -> str:
-        lines = "".join(f"{indent}\t{h}\n" for h in security_headers(CSP_LEGACY if legacy else CSP_STRICT))
+        csp = (CSP_LEGACY if scripts else CSP_NO_SCRIPTS) if legacy else CSP_STRICT
+        lines = "".join(f"{indent}\t{h}\n" for h in security_headers(csp))
         return f"{indent}header {{\n{lines}{indent}}}\n"
 
     return (

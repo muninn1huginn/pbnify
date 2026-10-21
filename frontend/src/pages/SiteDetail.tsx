@@ -1004,6 +1004,7 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   const [exclude, setExclude] = useState(plan.exclude_patterns);
   const [subs, setSubs] = useState<string[]>(plan.subdomains);
   const [docs, setDocs] = useState(plan.include_documents);
+  const [noJs, setNoJs] = useState(plan.strip_scripts);
   const [outbound, setOutbound] = useState<string>(plan.outbound_links);
   const candidates = [...new Set([...plan.subdomains, ...Object.keys(plan.discovered_subdomains)])].sort();
   const save = useMutation({
@@ -1013,6 +1014,7 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
         include_patterns: include,
         exclude_patterns: exclude,
         include_documents: docs,
+        strip_scripts: noJs,
         outbound_links: outbound,
         subdomains: subs,
       }),
@@ -1035,6 +1037,12 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
           value={from}
           onChange={(e) => setFrom(e.currentTarget.value)}
           maw={260}
+        />
+        <Checkbox
+          label="Remove all JavaScript"
+          description="Scripts, event handlers and javascript: links are removed and the site is served with scripts forbidden. Safest for old sites: they rarely use JS for more than image rollovers, and old libraries carry known XSS."
+          checked={noJs}
+          onChange={(e) => setNoJs(e.currentTarget.checked)}
         />
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Textarea
@@ -1179,14 +1187,18 @@ function SecuritySummary({ security }: { security?: NonNullable<WaybackPlan["qua
     ["Hidden SEO spam links removed", security.hidden_link_blocks_removed],
     ["Pages with spam topics (kept — check them)", security.spam_pages],
     ["Dumps, backups, configs and dotfiles removed", security.sensitive_files_removed],
+    ["Old libraries with known problems (consider “Remove all JavaScript” in Scope)", security.outdated_libraries ?? []],
   ];
   const found = groups.filter(([, items]) => items.length);
+  const removed = found.length - (security.outdated_libraries?.length ? 1 : 0);
   return (
     <Alert
       color={found.length ? "orange" : "teal"}
       variant="light"
       icon={found.length ? <IconAlertTriangle size={18} /> : <IconCheck size={18} />}
-      title={found.length ? "Security: removed from the old site — check the preview" : "Security: nothing malicious found"}
+      title={
+        removed ? "Security: removed from the old site — check the preview" : found.length ? "Security: old libraries in use" : "Security: nothing malicious found"
+      }
     >
       {found.map(([label, items]) => (
         <div key={label}>
@@ -1204,6 +1216,7 @@ function SecuritySummary({ security }: { security?: NonNullable<WaybackPlan["qua
         </div>
       ))}
       <Text size="xs" c="dimmed">
+        {security.scripts_removed ? `JavaScript removed: ${security.scripts_removed} scripts, handlers and files. ` : ""}
         ClamAV: {security.clamav}. Published sites may load only their own files (Content-Security-Policy), so a missed script cannot pull in code or send data anywhere.
       </Text>
     </Alert>
