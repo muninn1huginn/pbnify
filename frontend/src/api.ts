@@ -331,6 +331,8 @@ export interface Server {
   ipv4: string | null;
   ipv6: string | null;
   ssh_host: string;
+  ssh_user: string;
+  ssh_port: number;
   provisioned_at: string | null;
   security: {
     checked_at?: string;

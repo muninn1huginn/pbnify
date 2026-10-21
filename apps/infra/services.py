@@ -100,11 +100,11 @@ def ensure_deploy_key() -> str:
     return pub.read_text().strip()
 
 
-def _ssh_open(ip: str, timeout: float = 5) -> bool:
+def _ssh_open(ip: str, port: int = 22, timeout: float = 5) -> bool:
     import socket
 
     try:
-        with socket.create_connection((ip, 22), timeout=timeout):
+        with socket.create_connection((ip, port), timeout=timeout):
             return True
     except OSError:
         return False
@@ -126,8 +126,8 @@ def prepare_server(server: Server) -> str:
     if not server.provider.is_fake:
         if not server.ssh_address:
             raise RuntimeError(f"{server.name}: no IPv4 or SSH address")
-        if not _ssh_open(server.ssh_address):
-            raise ServerNotReady(f"{server.name}: SSH on {server.ssh_address}:22 not open yet")
+        if not _ssh_open(server.ssh_address, server.ssh_port):
+            raise ServerNotReady(f"{server.name}: SSH on {server.ssh_address}:{server.ssh_port} not open yet")
     return provision_server(server)
 
 
@@ -170,7 +170,13 @@ def run_ansible(
     inventory = {
         "all": {
             "hosts": {
-                s.name: {"ansible_host": s.ssh_address, "ansible_user": "root", **host_vars.get(s.name, {})}
+                s.name: {
+                    "ansible_host": s.ssh_address,
+                    "ansible_user": s.ssh_user,
+                    "ansible_port": s.ssh_port,
+                    "ssh_port": s.ssh_port,  # the role keeps sshd, nftables and fail2ban on this port
+                    **host_vars.get(s.name, {}),
+                }
                 for s in servers
             },
             "vars": {

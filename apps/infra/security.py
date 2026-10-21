@@ -63,8 +63,10 @@ def parse(output: str, *, tunnel: bool = False) -> dict:
 
 
 def _ssh_root(server, script: str) -> str:
+    shell = "sh -s" if server.ssh_user == "root" else "sudo -n sh -s"
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20",
-           "-i", settings.DEPLOY_SSH_KEY_PATH, f"root@{server.ssh_address}", "sh -s"]  # fmt: skip
+           "-p", str(server.ssh_port), "-i", settings.DEPLOY_SSH_KEY_PATH, f"{server.ssh_user}@{server.ssh_address}",
+           shell]  # fmt: skip
     proc = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0 and not proc.stdout:
         raise RuntimeError(f"SSH to {server.ssh_address} failed: {proc.stderr.strip()[-300:]}")

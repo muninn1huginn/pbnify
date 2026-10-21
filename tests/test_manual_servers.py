@@ -104,3 +104,83 @@ def test_adding_a_server_hardens_it_and_a_failed_audit_keeps_it_out(api, own, mo
     server.refresh_from_db()
     assert server.status == "active" and server.security["ok"]
     assert api.post(f"/api/servers/{server.pk}/audit/").json()["security"]["ok"]
+
+
+def test_ssh_user_and_port_reach_ansible_audits_and_deploys(api, own, monkeypatch):
+    import json
+    import subprocess
+
+    from apps.infra import security
+
+    r = api.post("/api/servers/", {"provider": own.pk, "name": "lxc-sudo", "ipv4": "195.114.97.109",
+                                   "ssh_host": "10.0.60.20", "ssh_user": "debian", "ssh_port": 2222},
+                 format="json")  # fmt: skip
+    assert r.status_code == 201, r.json()
+    server = Server.objects.get(name="lxc-sudo")
+    assert (server.ssh_user, server.ssh_port) == ("debian", 2222)
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        if "ansible-playbook" in cmd[0]:
+            seen["inventory"] = json.load(open(cmd[cmd.index("-i") + 1]))
+        else:
+            seen["ssh"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout=GOOD, stderr="")
+
+    monkeypatch.setattr(infra.subprocess, "run", fake_run)
+    infra.run_ansible([server])
+    host = seen["inventory"]["all"]["hosts"]["lxc-sudo"]
+    assert (host["ansible_user"], host["ansible_port"], host["ssh_port"]) == ("debian", 2222, 2222)
+
+    monkeypatch.setattr(security.subprocess, "run", fake_run)
+    security._ssh_root(server, "true")
+    assert "debian@10.0.60.20" in seen["ssh"] and seen["ssh"][-1] == "sudo -n sh -s"
+    assert seen["ssh"][seen["ssh"].index("-p") + 1] == "2222"
+    assert SshDeployer(server).ssh_opts[SshDeployer(server).ssh_opts.index("-p") + 1] == "2222"
+
+
+def test_connection_check_reports_a_closed_port():
+    from apps.infra.connect import check_connection
+
+    r = check_connection("127.0.0.1", 1, "root")
+    assert not r["ok"] and [c["label"] for c in r["checks"]] == ["SSH port reachable"]
+
+
+def test_connection_check_installs_the_key_with_a_password_and_probes(monkeypatch):
+    from apps.infra import connect
+
+    sock = type("Sock", (), {"close": lambda self: None})
+    monkeypatch.setattr(connect.socket, "create_connection", lambda *a, **kw: sock())
+    installed = []
+    monkeypatch.setattr(connect, "_install_key", lambda host, port, user, pw: installed.append((host, port, user, pw)))
+
+    class Client:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(connect, "_client", lambda host, port, user, password: Client())
+    monkeypatch.setattr(connect, "_run", lambda client, cmd: "os=debian 12\nuid=1000\nsudo=yes\npython=yes\n")
+    r = connect.check_connection("10.0.60.20", 22, "debian", "s3cret")
+    assert r["ok"], r
+    assert installed == [("10.0.60.20", 22, "debian", "s3cret")]
+    assert [c["label"] for c in r["checks"]][1] == "Password login, platform key installed"
+
+    monkeypatch.setattr(connect, "_run", lambda client, cmd: "os=centos 7\nuid=1000\nsudo=no\npython=no\n")
+    bad = {c["label"]: c for c in connect.check_connection("10.0.60.20", 22, "debian")["checks"]}
+    assert not bad["Supported system"]["ok"] and not bad["Admin rights"]["ok"] and not bad["python3 installed"]["ok"]
+
+
+def test_connection_endpoint_never_logs_the_password(api, monkeypatch):
+    from apps.core.models import AuditLog
+    from apps.infra import connect
+
+    calls = []
+    monkeypatch.setattr(connect, "check_connection", lambda *a: calls.append(a) or {"ok": True, "checks": []})
+    r = api.post("/api/servers/test_connection/", {"host": "10.0.60.20", "port": 2222, "user": "debian",
+                                                   "password": "s3cret"}, format="json")  # fmt: skip
+    assert r.status_code == 200 and r.json()["ok"]
+    assert calls == [("10.0.60.20", 2222, "debian", "s3cret")]
+    assert "s3cret" not in str(list(AuditLog.objects.values_list("details", flat=True)))
+    bad = api.post("/api/servers/test_connection/", {"host": "x", "user": "bad user"}, format="json")
+    assert bad.status_code == 400

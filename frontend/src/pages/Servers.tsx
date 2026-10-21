@@ -1,4 +1,5 @@
-import { Alert, Badge, Button, Code, CopyButton, Group, Modal, SegmentedControl, Tooltip, NumberInput, Progress, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Code, CopyButton, Group, List, Modal, PasswordInput, SegmentedControl, Tooltip, NumberInput, Progress, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { IconCheck, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -6,6 +7,8 @@ import { Link } from "react-router-dom";
 import { api, post, qs, type Job, type Page, type ProvidersResponse, type Server } from "../api";
 import { Loading, Pager, StatusBadge, fmtDate } from "../components/common";
 import { notifyOk } from "../components/notify";
+
+type ConnectionCheck = { ok: boolean; checks: { label: string; ok: boolean; value: string; hint?: string }[] };
 
 function AddServer({
   providers,
@@ -24,10 +27,25 @@ function AddServer({
     tunnel_provider: cloudflare[0]?.value ?? null,
     ipv4: "",
     ssh_host: "",
+    ssh_user: "root",
+    ssh_port: 22,
     region: "",
     capacity: 6,
   });
+  const [password, setPassword] = useState("");
+  const [checked, setChecked] = useState<{ target: string; result: ConnectionCheck } | null>(null);
   const tunnel = form.ingress === "cloudflare_tunnel";
+  const sshHost = form.ssh_host || form.ipv4;
+  const target = `${form.ssh_user}@${sshHost}:${form.ssh_port}`;
+  const test = useMutation({
+    mutationFn: () =>
+      post<ConnectionCheck>("/servers/test_connection/", { host: sshHost, port: form.ssh_port, user: form.ssh_user, password }),
+    onSuccess: (result) => {
+      setChecked({ target, result });
+      if (result.ok) setPassword(""); // the key is installed now; the password is not needed again
+    },
+  });
+  const connectionOk = checked?.target === target && checked.result.ok;
   const add = useMutation({
     mutationFn: () =>
       post<Server>("/servers/", {
@@ -79,11 +97,29 @@ function AddServer({
             onChange={(e) => set("ipv4", e.currentTarget.value)}
           />
         )}
-        <TextInput
-          label={tunnel ? "SSH address" : "SSH address (optional)"}
-          description={tunnel ? "Where the platform reaches it, e.g. its LAN IP 10.0.60.20" : "If the platform reaches the server on another address, e.g. its LAN IP 10.0.60.20"}
-          value={form.ssh_host}
-          onChange={(e) => set("ssh_host", e.currentTarget.value)}
+        <Group align="flex-start" wrap="nowrap">
+          <TextInput
+            style={{ flex: 1 }}
+            label={tunnel ? "SSH address" : "SSH address (optional)"}
+            description={tunnel ? "Where the platform reaches it, e.g. its LAN IP 10.0.60.20" : "If the platform reaches it on another address, e.g. LAN IP 10.0.60.20"}
+            value={form.ssh_host}
+            onChange={(e) => set("ssh_host", e.currentTarget.value)}
+          />
+          <NumberInput label="SSH port" description=" " min={1} max={65535} w={110} value={form.ssh_port} onChange={(v) => set("ssh_port", Number(v) || 22)} />
+          <TextInput
+            label="SSH user"
+            description="root or a sudo user"
+            w={150}
+            value={form.ssh_user}
+            onChange={(e) => set("ssh_user", e.currentTarget.value.trim())}
+          />
+        </Group>
+        <PasswordInput
+          label="Password (optional)"
+          description="Used once to log in and install the platform key below, then forgotten. Leave empty if the key is already on the server."
+          value={password}
+          onChange={(e) => setPassword(e.currentTarget.value)}
+          autoComplete="new-password"
         />
         <Group grow>
           <TextInput label="Region / location" value={form.region} onChange={(e) => set("region", e.currentTarget.value)} />
@@ -91,7 +127,8 @@ function AddServer({
         </Group>
         <Alert variant="light">
           <Text size="sm" mb={6}>
-            First add this key to <b>/root/.ssh/authorized_keys</b> on the server (Debian 12 or Ubuntu 24.04). Adding the
+            The platform logs in with this key: enter the password above to install it, or add it yourself to{" "}
+            <b>~{form.ssh_user === "root" ? "root" : form.ssh_user}/.ssh/authorized_keys</b> (Debian 12+ or Ubuntu 24.04+). Adding the
             server then sets it up right away: nftables firewall (only SSH, 80, 443 open), fail2ban on SSH, keys-only SSH,
             automatic security updates, Caddy and the deploy user. An independent audit follows; the server takes sites
             only once every check passes.
@@ -109,13 +146,44 @@ function AddServer({
             </CopyButton>
           </Group>
         </Alert>
+        {checked?.target === target && (
+          <Alert color={checked.result.ok ? "teal" : "red"} title={checked.result.ok ? `Connected to ${target}` : `Cannot set up ${target} yet`}>
+            <List size="sm" spacing={2} center>
+              {checked.result.checks.map((c) => (
+                <List.Item key={c.label} icon={c.ok ? <IconCheck size={14} color="var(--mantine-color-teal-6)" /> : <IconX size={14} color="var(--mantine-color-red-6)" />}>
+                  {c.label}
+                  {c.value && (
+                    <Text span size="xs" c="dimmed">
+                      {" "}
+                      · {c.value}
+                    </Text>
+                  )}
+                  {c.hint && (
+                    <Text size="xs" c="red">
+                      {c.hint}
+                    </Text>
+                  )}
+                </List.Item>
+              ))}
+            </List>
+          </Alert>
+        )}
         <Group justify="end">
           <Button variant="default" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => add.mutate()} loading={add.isPending} disabled={!form.provider || !form.name || (tunnel ? !form.ssh_host || !form.tunnel_provider : !form.ipv4)}>
-            Add
+          <Button variant="light" onClick={() => test.mutate()} loading={test.isPending} disabled={!sshHost || !form.ssh_user}>
+            Test connection
           </Button>
+          <Tooltip label="Test the connection first" disabled={connectionOk}>
+            <Button
+              onClick={() => add.mutate()}
+              loading={add.isPending}
+              disabled={!connectionOk || !form.provider || !form.name || (tunnel ? !form.ssh_host || !form.tunnel_provider : !form.ipv4)}
+            >
+              Add
+            </Button>
+          </Tooltip>
         </Group>
       </Stack>
     </Modal>

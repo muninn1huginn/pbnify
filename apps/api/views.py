@@ -419,6 +419,20 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
 
         return Response({"public_key": ensure_deploy_key()})
 
+    @action(detail=False, methods=["post"], url_path="test_connection")
+    def test_connection(self, request):
+        """Log in to a server about to be added; a password, if given, is used once to install the platform key."""
+        from apps.infra.connect import check_connection
+
+        ser = s.ConnectionCheckSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        result = check_connection(d["host"], d["port"], d["user"], d.get("password") or None)
+        AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="server_connection_checked",
+                        host=d["host"], port=d["port"], user=d["user"], key_installed=bool(d.get("password")),
+                        ok=result["ok"])  # fmt: skip
+        return Response(result)
+
     @action(detail=True, methods=["post"])
     def prepare(self, request, pk=None):
         """Apply the site_node role over SSH (waits for SSH up to ~20 min)."""

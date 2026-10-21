@@ -160,7 +160,7 @@ class ServerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Server
         fields = ["id", "name", "provider", "provider_name", "provider_type", "ingress", "tunnel_provider", "tunnel_id",
-                  "ipv4", "ipv6", "ssh_host", "region",
+                  "ipv4", "ipv6", "ssh_host", "ssh_user", "ssh_port", "region",
                   "asn", "subnet24", "status", "capacity", "site_count", "monthly_cost", "paid_until",
                   "provisioned_at", "security", "created_at"]  # fmt: skip
         read_only_fields = ["asn", "subnet24", "status", "provisioned_at", "security", "tunnel_id", "created_at"]
@@ -180,6 +180,13 @@ class ServerSerializer(serializers.ModelSerializer):
         elif not ipv4:
             raise serializers.ValidationError({"ipv4": "The public IPv4 is required: DNS points the sites at it"})
         return data
+
+
+class ConnectionCheckSerializer(serializers.Serializer):
+    host = serializers.CharField(max_length=253)
+    port = serializers.IntegerField(min_value=1, max_value=65535, default=22)
+    user = serializers.RegexField(r"^[a-z_][a-z0-9_.-]{0,31}$", default="root")
+    password = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False, write_only=True)
 
 
 class TemplateSerializer(serializers.ModelSerializer):

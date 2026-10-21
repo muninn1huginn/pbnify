@@ -68,7 +68,8 @@ class SshDeployer:
         self.server = server
         self.host = f"{settings.DEPLOY_SSH_USER}@{server.ssh_address}"
         self.root = settings.DEPLOY_REMOTE_ROOT
-        self.ssh_opts = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20"]
+        self.ssh_opts = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20",
+                         "-p", str(server.ssh_port)]  # fmt: skip
         if settings.DEPLOY_SSH_KEY_PATH:
             self.ssh_opts += ["-i", settings.DEPLOY_SSH_KEY_PATH]
 

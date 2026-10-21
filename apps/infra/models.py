@@ -81,6 +81,12 @@ class Server(TimeStamped):
     ssh_host = models.CharField(
         max_length=253, blank=True, help_text="Address for SSH if it differs from the public IPv4 (e.g. a LAN IP)"
     )
+    ssh_user = models.CharField(
+        max_length=32,
+        default="root",
+        help_text="Admin login for setup and audits: root, or a user with passwordless sudo",
+    )
+    ssh_port = models.PositiveIntegerField(default=22)
     asn = models.CharField(max_length=16, blank=True, db_index=True)
     subnet24 = models.CharField(max_length=18, blank=True, db_index=True)
     region = models.CharField(max_length=32, blank=True)
