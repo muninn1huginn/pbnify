@@ -92,6 +92,10 @@ class SshDeployer:
         rsync = [
             "rsync",
             "-az",
+            # Whole files, no delta against the previous release: rsync 3.5 sending to 3.2 (Debian 12 nodes)
+            # rebuilt every changed file wrongly and dropped it ("failed verification -- update discarded").
+            # Unchanged files are still hard-linked from the previous release by --link-dest.
+            "--whole-file",
             "--delete",
             "--link-dest=../../current/",
             "-e",

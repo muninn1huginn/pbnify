@@ -222,3 +222,13 @@ def test_removing_servers_cleans_up_everywhere(api, own, fakes, monkeypatch):
     monkeypatch.setattr(infra_adapters.VultrHosting, "delete_server", refused)
     r = api.delete(f"/api/servers/{vps2.pk}/?confirm=v2")
     assert r.status_code == 502 and Server.objects.filter(pk=vps2.pk).exists()  # still listed: retry
+
+
+def test_ssh_deploy_sends_whole_files(own, monkeypatch, tmp_path):
+    server = Server.objects.create(provider=own, name="n1", ipv4="203.0.113.9", status="active")
+    deployer = SshDeployer(server)
+    ran = []
+    monkeypatch.setattr(deployer, "_run", lambda cmd, input_text=None: ran.append(cmd) or "")
+    deployer.upload("glow.test", "r1", tmp_path)
+    rsync = next(c for c in ran if c[0] == "rsync")
+    assert "--whole-file" in rsync and "--link-dest=../../current/" in rsync
