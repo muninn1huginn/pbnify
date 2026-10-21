@@ -60,6 +60,10 @@ RULES: dict[str, dict[str, str]] = {
     "api/settings/claude/check/": {"post": ADMIN},
     "api/meta/": {"get": SCOPED},
     "api/dashboard/": {"get": SCOPED},
+    "api/monitoring/": {"get": SCOPED},
+    "api/costs/": {"get": ADMIN},
+    "api/costs/budgets/<str:bucket>/": {"put": ADMIN},
+    "api/monitoring/alerts/<int:pk>/resolve/": {"post": ADMIN},
     "api/providers/": {"get": SCOPED, "post": ADMIN},
     "api/providers/<str:kind>/<int:pk>/": {"patch": ADMIN, "delete": ADMIN},
     "api/providers/<str:kind>/<int:pk>/check/": {"post": ADMIN},
@@ -189,6 +193,13 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
         assert bob.get(path).json()["count"] >= 1, path
     assert alice.get(f"/api/dashboard/?project={project.pk}").json()["kpis"]["sites_total"] == 0
     assert alice.get(f"/api/jobs/?project={project.pk}").json()["count"] == 0
+    from apps.monitoring.models import Alert
+
+    Alert.objects.create(key=f"site:{site.pk}:down", message="down", affected=[domain.name])
+    Alert.objects.create(key="domains:expiring:30d:x", message="expiring", affected=[domain.name, "mine.test"])
+    mon = alice.get("/api/monitoring/").json()
+    assert mon["sites"] == [] and all(domain.name not in a["affected"] for a in mon["alerts"]), "nothing of Bob's"
+    assert len(bob.get("/api/monitoring/").json()["alerts"]) == 2
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1
 
     ids = {"ids": [site.pk]}

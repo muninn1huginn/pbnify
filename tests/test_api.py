@@ -435,3 +435,63 @@ def test_jobs_summary_counts_states_and_types(api, make_site):
     r = api.get("/api/jobs/summary/").json()
     assert (r["running"], r["waiting"], r["failed_24h"], r["succeeded_24h"], r["total"]) == (1, 0, 0, 1, 3)
     assert {t["value"] for t in r["types"]} == {"redeploy_site", "launch_site", "wayback_analyze"}
+
+
+def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.infra.models import Server
+    from apps.monitoring.models import Alert, SiteCheck
+
+    server = Server.objects.create(provider=fakes["hosting"], name="mon-1", ipv4="203.0.113.9", status="active")
+    site = make_site("watch.test", status=Domain.Status.LIVE)
+    health = {"ok": False, "status_code": 502, "ssl_days_left": 12}
+    Site.objects.filter(pk=site.pk).update(server=server, status="live", last_health=health)
+    for ok in (True, True, True, False):
+        SiteCheck.objects.create(site=site, ok=ok, response_ms=200)
+    Domain.objects.filter(pk=site.domain_id).update(expires_at=timezone.now().date() + timedelta(days=20))
+    Alert.objects.create(key=f"site:{site.pk}:down", message="Site watch.test is down", affected=["watch.test"])
+
+    r = api.get("/api/monitoring/?days=7").json()
+    row = r["sites"][0]
+    assert (row["domain"], row["up"], row["uptime_pct"], row["checks"]) == ("watch.test", False, 75.0, 4)
+    assert len(row["daily"]) == 7 and row["daily"][-1] == 75.0
+    assert r["summary"]["down"] == 1 and r["summary"]["open_alerts"] == 1 and r["summary"]["expiring_30"] == 2
+    assert {(e["kind"], e["days_left"]) for e in r["expiring"]} == {("domain", 20), ("ssl", 12)}
+
+    alert = r["alerts"][0]["id"]
+    assert api.post(f"/api/monitoring/alerts/{alert}/resolve/").status_code == 200
+    assert api.get("/api/monitoring/").json()["summary"]["open_alerts"] == 0
+
+
+def test_costs_recurring_spend_renewals_and_budgets(api, make_site, fakes):
+    from datetime import timedelta
+    from decimal import Decimal
+
+    from django.utils import timezone
+
+    from apps.core.models import ApiQuota, AuditLog
+    from apps.infra.models import Server
+
+    busy = Server.objects.create(provider=fakes["hosting"], name="c-1", ipv4="203.0.113.1", monthly_cost=Decimal("6"))
+    Server.objects.create(provider=fakes["hosting"], name="c-2", ipv4="203.0.113.2", monthly_cost=Decimal("4"))
+    site = make_site("paid.test", status=Domain.Status.LIVE)
+    Site.objects.filter(pk=site.pk).update(server=busy, status="live")
+    Domain.objects.filter(pk=site.domain_id).update(expires_at=timezone.now().date() + timedelta(days=40))
+    AuditLog.record(AuditLog.Kind.PURCHASE, site.domain, amount=Decimal("10"), bucket="domains")
+    ApiQuota.objects.create(bucket="domains", monthly_limit=Decimal("50"))
+
+    r = api.get("/api/costs/").json()
+    s = r["summary"]
+    assert (s["monthly"], s["idle_monthly"], s["per_site"], s["spent_month"]) == ("10.00", "4.00", "10.00", "10.00")
+    assert s["renewals_90d"] == "10.00" and r["renewals"][0]["name"] == "paid.test"
+    assert r["history"][-1]["values"] == {"domains": 10.0} and len(r["history"]) == 12
+    assert {b["bucket"]: (b["limit"], b["spent"]) for b in r["budgets"]}["domains"] == ("50.00", "10.00")
+    assert r["providers"][0]["idle_servers"] == 1
+
+    assert api.put("/api/costs/budgets/servers/", {"limit": "25"}, format="json").json()["limit"] == "25.00"
+    assert api.put("/api/costs/budgets/servers/", {"limit": "-1"}, format="json").status_code == 400
+    api.put("/api/costs/budgets/domains/", {"limit": None}, format="json")
+    assert set(ApiQuota.objects.values_list("bucket", flat=True)) == {"servers"}

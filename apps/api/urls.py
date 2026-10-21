@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import accounts, providers, views
+from . import accounts, costs, monitoring, providers, views
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
@@ -24,6 +24,10 @@ urlpatterns = [
     path("settings/claude/check/", accounts.claude_check),
     path("meta/", views.meta),
     path("dashboard/", views.dashboard),
+    path("monitoring/", monitoring.monitoring),
+    path("costs/", costs.costs),
+    path("costs/budgets/<str:bucket>/", costs.budget),
+    path("monitoring/alerts/<int:pk>/resolve/", monitoring.resolve_alert),
     path("providers/", providers.providers),
     path("providers/<str:kind>/<int:pk>/", providers.provider_detail),
     path("providers/<str:kind>/<int:pk>/check/", providers.provider_check),

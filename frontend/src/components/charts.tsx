@@ -49,7 +49,7 @@ export function ChartCard({
   const [view, setView] = useState("chart");
   return (
     <Box className="viz" p="md" style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "var(--mantine-color-body)" }}>
-      <Group justify="space-between" align="flex-start" mb={6} wrap="nowrap">
+      <Group justify="space-between" align="flex-start" mb={6} gap="xs">
         <div>
           <Text fw={600}>{title}</Text>
           {subtitle && (
@@ -120,13 +120,13 @@ export function LegendKey({ color, label, line = false }: { color: string; label
 
 const PAD = { top: 8, right: 8, bottom: 22, left: 34 };
 
-function XLabels({ labels, x, height }: { labels: string[]; x: (i: number) => number; height: number }) {
+function XLabels({ labels, x, height, fmt = shortDate }: { labels: string[]; x: (i: number) => number; height: number; fmt?: (iso: string) => string }) {
   const idx = labels.length <= 1 ? [0] : [0, Math.floor((labels.length - 1) / 2), labels.length - 1];
   return (
     <>
       {[...new Set(idx)].map((i) => (
         <text key={i} x={x(i)} y={height - 6} textAnchor={i === 0 ? "start" : i === labels.length - 1 ? "end" : "middle"} fontSize={11} fill="var(--viz-muted)">
-          {shortDate(labels[i])}
+          {fmt(labels[i])}
         </text>
       ))}
     </>
@@ -153,10 +153,13 @@ export function StackedColumns({
   days,
   series,
   height = 200,
+  dateLabel = shortDate,
 }: {
   days: { date: string; values: Record<string, number> }[];
   series: { key: string; label: string; color: string }[];
   height?: number;
+  /** How a column's date reads on the axis and in the tooltip (default "21 Oct"; monthly charts pass "Oct 2026"). */
+  dateLabel?: (iso: string) => string;
 }) {
   const { ref, width } = useElementSize();
   const [hover, setHover] = useState<number | null>(null);
@@ -199,13 +202,13 @@ export function StackedColumns({
               </g>
             );
           })}
-          <XLabels labels={days.map((d) => d.date)} x={x} height={height} />
+          <XLabels labels={days.map((d) => d.date)} x={x} height={height} fmt={dateLabel} />
         </svg>
       )}
       {hover !== null && days[hover] && (
         <div className="viz-tip" style={{ left: Math.min(x(hover) + 10, width - 150), top: 4 }}>
           <Text size="xs" c="dimmed">
-            {shortDate(days[hover].date)}
+            {dateLabel(days[hover].date)}
           </Text>
           {[...series].reverse().map((s) => (
             <Group key={s.key} gap={6} wrap="nowrap">

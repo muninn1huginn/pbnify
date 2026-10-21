@@ -21,7 +21,9 @@ import { useDisclosure } from "@mantine/hooks";
 import {
   IconActivity,
   IconAdjustments,
+  IconCoin,
   IconGauge,
+  IconHeartbeat,
   IconLogout,
   IconMoon,
   IconPlugConnected,
@@ -40,11 +42,13 @@ import { BrandMark, Wordmark } from "./components/Brand";
 import { Loading, useMe } from "./components/common";
 import { ProjectProvider, ProjectSwitcher } from "./components/project";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
+import CostsPage from "./pages/Costs";
 import DashboardPage from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import InvitePage from "./pages/Invite";
 import JobsPage from "./pages/Jobs";
 import LoginPage from "./pages/Login";
+import MonitoringPage from "./pages/Monitoring";
 import ProjectsPage from "./pages/Projects";
 import ProvidersPage from "./pages/Providers";
 import ServersPage from "./pages/Servers";
@@ -53,42 +57,15 @@ import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 
 // admin: only admins see the item (the API refuses the rest anyway); section: a heading over a group of items
-const NAV: {
-  to: string;
-  label: string;
-  icon: typeof IconGauge;
-  admin?: boolean;
-  section?: string;
-}[] = [
+const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean; section?: string }[] = [
   { to: "/", label: "Dashboard", icon: IconGauge },
-  { to: "/sites", label: "Sites", icon: IconWorldWww },
-  {
-    to: "/servers",
-    label: "Servers",
-    icon: IconServer,
-    admin: true,
-    section: "Infrastructure",
-  },
-  {
-    to: "/providers",
-    label: "Providers",
-    icon: IconPlugConnected,
-    admin: true,
-    section: "Infrastructure",
-  },
-  {
-    to: "/jobs",
-    label: "Jobs & Logs",
-    icon: IconActivity,
-    section: "Activity",
-  },
-  {
-    to: "/settings",
-    label: "Settings",
-    icon: IconAdjustments,
-    admin: true,
-    section: "Platform",
-  },
+  { to: "/sites", label: "Sites", icon: IconWorldWww, section: "Network" },
+  { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Network" },
+  { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
+  { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true, section: "Infrastructure" },
+  { to: "/jobs", label: "Jobs & Logs", icon: IconActivity, section: "Activity" },
+  { to: "/costs", label: "Costs", icon: IconCoin, admin: true, section: "Platform" },
+  { to: "/settings", label: "Settings", icon: IconAdjustments, admin: true, section: "Platform" },
 ];
 
 function Shell() {
@@ -115,17 +92,7 @@ function Shell() {
         <Group h="100%" px={{ base: "sm", sm: "md" }} justify="space-between" wrap="nowrap" gap="xs">
           <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
-            <Link
-              to="/"
-              className="pb-header-brand"
-              style={{
-                textDecoration: "none",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                flexShrink: 0,
-              }}
-            >
+            <Link to="/" className="pb-header-brand" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               <span className="pb-header-mark" style={{ display: "inline-flex" }}>
                 <BrandMark size={30} animated={false} />
               </span>
@@ -223,6 +190,8 @@ function Shell() {
           <Route path="/domains" element={<Navigate to="/sites" replace />} />
           <Route path="/sites" element={<SitesPage />} />
           <Route path="/sites/:id" element={<SiteDetailPage />} />
+          <Route path="/monitoring" element={<MonitoringPage />} />
+          {isAdmin && <Route path="/costs" element={<CostsPage />} />}
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
