@@ -3,7 +3,6 @@ import { useDisclosure } from "@mantine/hooks";
 import {
   IconActivity,
   IconAdjustments,
-  IconFolders,
   IconGauge,
   IconLogout,
   IconMoon,
@@ -38,7 +37,6 @@ import SitesPage from "./pages/Sites";
 // admin: only admins see the item (the API refuses the rest anyway)
 const NAV = [
   { to: "/", label: "Dashboard", icon: IconGauge },
-  { to: "/projects", label: "Projects", icon: IconFolders },
   { to: "/sites", label: "Sites", icon: IconWorldWww },
   { to: "/jobs", label: "Jobs", icon: IconActivity },
   { to: "/servers", label: "Servers", icon: IconServer, admin: true },
