@@ -125,6 +125,7 @@ class Server(TimeStamped):
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CREATING, db_index=True)
     provisioned_at = models.DateTimeField(null=True, blank=True, help_text="When the Ansible role was applied")
     security = models.JSONField(default=dict, blank=True, help_text="Last security audit (apps.infra.security)")
+    resources = models.JSONField(default=dict, blank=True, help_text="Last resource snapshot (apps.infra.resources)")
     monthly_cost = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     paid_until = models.DateField(null=True, blank=True)
 

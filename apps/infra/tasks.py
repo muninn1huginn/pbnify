@@ -22,6 +22,15 @@ def audit_server(server_id: int) -> dict:
     return audit(Server.objects.select_related("provider").get(pk=server_id))
 
 
+@remote_task()
+def collect_resources(server_ids: list[int]) -> dict:
+    """{server_id: snapshot} for each server, one after another (read-only SSH with the admin key)."""
+    from .models import Server
+    from .resources import collect
+
+    return {str(s.pk): collect(s) for s in Server.objects.select_related("provider").filter(pk__in=server_ids)}
+
+
 @remote_task(ServerInUse)
 def remove_server(server_id: int, user_id: int) -> dict:
     from .models import Server

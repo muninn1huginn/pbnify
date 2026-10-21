@@ -101,6 +101,7 @@ RULES: dict[str, dict[str, str]] = {
     # Servers are shared infrastructure: operators read a brief view (no addresses) and change nothing.
     "api/^servers/$": {"get": SCOPED, "post": ADMIN},
     "api/^servers/deploy_key/$": {"get": ADMIN},
+    "api/^servers/collect_stats/$": {"post": ADMIN},
     "api/^servers/placement_policy/$": {"get": SCOPED, "put": ADMIN},
     "api/^servers/test_connection/$": {"post": ADMIN},
     "api/^servers/(?P<pk>[^/.]+)/$": {"get": SCOPED, "delete": ADMIN},

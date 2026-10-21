@@ -676,6 +676,23 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
             return Response({"detail": f"Audit failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(self.get_serializer(Server.objects.with_load().get(pk=server.pk)).data)
 
+    @action(detail=False, methods=["post"])
+    def collect_stats(self, request):
+        """Resource snapshot (disk, memory, load, uptime, services) of {"ids": [...]} or, without ids, of every
+        server that exists. Read-only SSH from the provisioning worker; kept on each server."""
+        if not is_admin(request.user):
+            return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
+        servers = Server.objects.exclude(status__in=[Server.Status.CREATING, Server.Status.DELETED])
+        if ids := request.data.get("ids"):
+            servers = servers.filter(pk__in=ids)
+        ids = list(servers.values_list("pk", flat=True))
+        try:
+            result = remote.call(infra_tasks.collect_resources, ids, queue="provisioning",
+                                 timeout=min(600, 60 + 30 * len(ids)))  # fmt: skip
+        except remote.RemoteFailed as exc:
+            return Response({"detail": f"Collection failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(result)
+
     @action(detail=False, methods=["get"], url_path="deploy_key")
     def deploy_key(self, request):
         """Public half of the platform's admin SSH key: goes into /root/.ssh/authorized_keys of own servers."""

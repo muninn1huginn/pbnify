@@ -372,6 +372,8 @@ export interface Server {
     checks?: { key: string; label: string; ok: boolean; value: string; hint?: string }[];
     listening_ports?: string[];
   };
+  /** Last "Collect stats" snapshot (apps.infra.resources); bytes throughout */
+  resources: ServerResources;
   region: string;
   asn: string;
   subnet24: string;
@@ -381,6 +383,29 @@ export interface Server {
   monthly_cost: string;
   paid_until: string | null;
   created_at: string;
+}
+
+export interface DiskUsage {
+  total: number;
+  used: number;
+  free: number;
+  pct: number;
+  mount?: string;
+}
+
+export interface ServerResources {
+  collected_at?: string;
+  ok?: boolean;
+  fake?: boolean;
+  error?: string;
+  disk?: DiskUsage | null;
+  sites_disk?: DiskUsage | null;
+  sites_bytes?: number | null;
+  memory?: { total: number; available: number; pct: number } | null;
+  load?: { "1m": number; "5m": number; "15m": number; cpus: number; pct: number | null } | null;
+  uptime_s?: number | null;
+  services?: Record<string, string>;
+  warnings?: string[];
 }
 
 export interface Dashboard {

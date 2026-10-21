@@ -342,8 +342,9 @@ class ServerSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "provider", "provider_name", "provider_type", "ingress", "tunnel_provider", "tunnel_id",
                   "ipv4", "ipv6", "ssh_host", "ssh_user", "ssh_port", "region",
                   "asn", "subnet24", "status", "capacity", "site_count", "monthly_cost", "paid_until",
-                  "provisioned_at", "security", "created_at"]  # fmt: skip
-        read_only_fields = ["asn", "subnet24", "status", "provisioned_at", "security", "tunnel_id", "created_at"]
+                  "provisioned_at", "security", "resources", "created_at"]  # fmt: skip
+        read_only_fields = ["asn", "subnet24", "status", "provisioned_at", "security", "resources", "tunnel_id",
+                            "created_at"]  # fmt: skip
 
     def validate(self, data):
         provider = data.get("provider") or getattr(self.instance, "provider", None)

@@ -26,6 +26,7 @@ import {
 } from "@mantine/core";
 import {
   IconAlertTriangle,
+  IconChartBar,
   IconCheck,
   IconClockQuestion,
   IconCoin,
@@ -44,10 +45,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { api, post, put, qs, type Job, type Page, type ProvidersResponse, type Server } from "../api";
+import { api, post, put, qs, type Job, type Page, type ProvidersResponse, type Server, type ServerResources } from "../api";
 import { Meter, StateBar, VIZ_CSS } from "../components/charts";
 import { Loading, Pager, ago, fmtDate } from "../components/common";
-import { notifyOk } from "../components/notify";
+import { notifyError, notifyOk } from "../components/notify";
 
 type ConnectionCheck = { ok: boolean; checks: { label: string; ok: boolean; value: string; hint?: string }[] };
 
@@ -474,6 +475,89 @@ function PlacementSummary() {
   );
 }
 
+function fmtBytes(n: number | null | undefined): string {
+  if (n == null) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  for (; n >= 1024 && i < units.length - 1; i++) n /= 1024;
+  return `${n.toFixed(n >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function fmtUptime(s: number | null | undefined): string {
+  if (s == null) return "—";
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  return d ? `${d}d ${h}h` : `${h}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+const LOW_DISK_PCT = 85;
+
+function lowOnDisk(r: ServerResources | undefined): boolean {
+  return [r?.disk, r?.sites_disk].some((d) => d && d.pct >= LOW_DISK_PCT);
+}
+
+/** The whole snapshot, for the tooltip on the Disk and RAM cells. */
+function ResourceDetails({ r }: { r: ServerResources }) {
+  const rows: [string, string][] = [
+    ["Disk /", r.disk ? `${fmtBytes(r.disk.used)} of ${fmtBytes(r.disk.total)} · ${fmtBytes(r.disk.free)} free` : "—"],
+    ...(r.sites_disk && r.sites_disk.mount !== "/"
+      ? ([[`Disk ${r.sites_disk.mount}`, `${fmtBytes(r.sites_disk.used)} of ${fmtBytes(r.sites_disk.total)} · ${fmtBytes(r.sites_disk.free)} free`]] as [string, string][])
+      : []),
+    ["Sites directory", fmtBytes(r.sites_bytes)],
+    ["Memory", r.memory ? `${fmtBytes(r.memory.total - r.memory.available)} of ${fmtBytes(r.memory.total)}` : "—"],
+    ["Load", r.load ? `${r.load["1m"]} · ${r.load["5m"]} · ${r.load["15m"]} on ${r.load.cpus} CPU` : "—"],
+    ["Uptime", fmtUptime(r.uptime_s)],
+    ...Object.entries(r.services ?? {}).map(([k, v]) => [k, v] as [string, string]),
+    ["Collected", r.collected_at ? fmtDate(r.collected_at) : "never"],
+  ];
+  return (
+    <Stack gap={2}>
+      {rows.map(([k, v]) => (
+        <Group key={k} justify="space-between" gap="md" wrap="nowrap">
+          <Text size="xs">{k}</Text>
+          <Text size="xs" fw={500}>
+            {v}
+          </Text>
+        </Group>
+      ))}
+      {r.warnings?.map((w) => (
+        <Text key={w} size="xs" c="red.3" fw={600}>
+          {w}
+        </Text>
+      ))}
+    </Stack>
+  );
+}
+
+function UsageCell({ r, kind }: { r: ServerResources | undefined; kind: "disk" | "memory" }) {
+  if (!r?.collected_at)
+    return (
+      <Text size="xs" c="dimmed">
+        —
+      </Text>
+    );
+  if (r.error)
+    return (
+      <Tooltip label={r.error} multiline w={300}>
+        <Text size="xs" c="red">
+          not collected
+        </Text>
+      </Tooltip>
+    );
+  const u = kind === "disk" ? (r.sites_disk?.mount !== "/" && r.sites_disk && r.sites_disk.pct > (r.disk?.pct ?? 0) ? r.sites_disk : r.disk) : r.memory;
+  const used = u ? ("used" in u ? u.used : u.total - u.available) : 0;
+  return (
+    <Tooltip label={<ResourceDetails r={r} />} multiline w={320} withArrow>
+      <div>
+        {u ? <Meter value={u.pct} max={100} warnAt={0.7} critAt={LOW_DISK_PCT / 100} /> : null}
+        <Text size="xs" c={kind === "disk" && lowOnDisk(r) ? "red" : "dimmed"} mt={2}>
+          {u ? `${u.pct.toFixed(0)}% · ${fmtBytes(used)} / ${fmtBytes(u.total)}` : "—"}
+        </Text>
+      </div>
+    </Tooltip>
+  );
+}
+
 const PAGE = 25;
 
 export default function ServersPage() {
@@ -489,6 +573,7 @@ export default function ServersPage() {
   const [deleting, setDeleting] = useState<Server | null>(null);
   const [resizing, setResizing] = useState<Server | null>(null);
   const [auditing, setAuditing] = useState<number[]>([]);
+  const [collecting, setCollecting] = useState<number[]>([]);
   const { data, isLoading } = useQuery({ queryKey: ["servers", "all"], queryFn: () => api<Page<Server>>(`/servers/${qs({ page_size: 500 })}`) });
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<ProvidersResponse>("/providers/") });
   const cloudflare = (providers.data?.providers ?? [])
@@ -528,6 +613,21 @@ export default function ServersPage() {
     notifyOk(`Audited ${plural(targets.length, "server")}${bad ? `, ${bad} with issues` : ", all secure"}`);
   };
 
+  // Resource snapshots: read-only SSH from the provisioning worker; all requested servers in one call.
+  const collectStats = async (targets: Server[]) => {
+    setCollecting(targets.map((s) => s.id));
+    try {
+      const r = await post<Record<string, ServerResources>>("/servers/collect_stats/", { ids: targets.map((s) => s.id) });
+      const warned = Object.values(r).filter((x) => x.warnings?.length).length;
+      notifyOk(`Stats from ${plural(Object.keys(r).length, "server")}${warned ? `, ${warned} with warnings` : ""}`);
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setCollecting([]);
+      qc.invalidateQueries({ queryKey: ["servers"] });
+    }
+  };
+
   if (isLoading || !data) return <Loading />;
   const all = data.results;
   const live = all.filter((s) => s.status !== "deleted");
@@ -542,6 +642,8 @@ export default function ServersPage() {
   const idleCost = idle.reduce((a, s) => a + Number(s.monthly_cost || 0), 0);
   const secure = auditable.filter((s) => s.security?.ok).length;
   const issues = auditable.filter((s) => s.security?.checked_at && !s.security.ok).length;
+  const collectable = live.filter((s) => s.status !== "creating");
+  const lowDisk = live.filter((s) => lowOnDisk(s.resources));
   const byProvider = Object.entries(
     live.reduce<Record<string, { id: number; n: number; cost: number }>>((acc, s) => {
       const p = (acc[s.provider_name] ??= { id: s.provider, n: 0, cost: 0 });
@@ -583,6 +685,9 @@ export default function ServersPage() {
           </Text>
         </div>
         <Group gap="xs">
+          <Button variant="light" leftSection={<IconChartBar size={16} />} loading={collecting.length > 1} disabled={!collectable.length} onClick={() => collectStats(collectable)}>
+            Collect stats
+          </Button>
           <Button variant="light" leftSection={<IconShieldCheck size={16} />} loading={auditing.length > 0} disabled={!auditable.length} onClick={() => runAudits(auditable)}>
             Audit all ({auditable.length})
           </Button>
@@ -608,6 +713,16 @@ export default function ServersPage() {
             <Text size="xs" c="red.7" fw={600}>
               {attention} need attention
             </Text>
+          )}
+          {lowDisk.length > 0 && (
+            <Tooltip label={lowDisk.map((s) => s.name).join(", ")} withArrow>
+              <Group gap={4} wrap="nowrap">
+                <IconAlertTriangle size={14} color="var(--mantine-color-red-7)" />
+                <Text size="xs" c="red.7" fw={600}>
+                  {plural(lowDisk.length, "server")} running out of disk (≥ {LOW_DISK_PCT}%)
+                </Text>
+              </Group>
+            </Tooltip>
           )}
         </Tile>
         <Tile icon={IconStack2} title="Site slots" value={`${used}/${cap}`} active={sort === "load"} onClick={() => (setSort(sort === "load" ? "problems" : "load"), setPage(1))}>
@@ -681,7 +796,7 @@ export default function ServersPage() {
       </Group>
 
       <Card withBorder padding={0}>
-        <Table.ScrollContainer minWidth={980}>
+        <Table.ScrollContainer minWidth={1260}>
           <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
             <Table.Thead>
               <Table.Tr>
@@ -689,9 +804,11 @@ export default function ServersPage() {
                 <Table.Th>Address</Table.Th>
                 <Table.Th>State</Table.Th>
                 <Table.Th w={190}>Load</Table.Th>
+                <Table.Th w={150}>Disk</Table.Th>
+                <Table.Th w={150}>RAM</Table.Th>
                 <Table.Th>$/month</Table.Th>
                 <Table.Th>Audited</Table.Th>
-                <Table.Th w={120} />
+                <Table.Th w={150} />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -743,6 +860,12 @@ export default function ServersPage() {
                     </Group>
                   </Table.Td>
                   <Table.Td>
+                    <UsageCell r={s.resources} kind="disk" />
+                  </Table.Td>
+                  <Table.Td>
+                    <UsageCell r={s.resources} kind="memory" />
+                  </Table.Td>
+                  <Table.Td>
                     <Text size="sm">${Number(s.monthly_cost || 0).toFixed(2)}</Text>
                   </Table.Td>
                   <Table.Td>
@@ -754,6 +877,13 @@ export default function ServersPage() {
                   </Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap" justify="flex-end">
+                      {s.status !== "creating" && s.status !== "deleted" && (
+                        <Tooltip label={`Collect stats${s.resources?.collected_at ? ` (last ${ago(s.resources.collected_at)})` : ""}`}>
+                          <ActionIcon variant="subtle" onClick={() => collectStats([s])} loading={collecting.includes(s.id)} aria-label={`Collect stats of ${s.name}`}>
+                            <IconChartBar size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                      )}
                       {!s.security?.fake && (
                         <Tooltip label="Audit now (read-only)">
                           <ActionIcon variant="subtle" onClick={() => runAudits([s])} loading={auditing.includes(s.id)} aria-label={`Audit ${s.name}`}>
@@ -779,7 +909,7 @@ export default function ServersPage() {
               ))}
               {shown.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={7}>
+                  <Table.Td colSpan={9}>
                     <Text size="sm" c="dimmed" ta="center" py="md">
                       {all.length ? "Nothing matches these filters" : "No servers yet: placement orders them, or add one you already run"}
                     </Text>

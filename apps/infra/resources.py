@@ -1,0 +1,116 @@
+"""Resource snapshot of a server: disk, memory, load, uptime, services, size of the sites directory.
+
+Collected the way the security audit is (apps.infra.security): the provisioning worker logs in with the admin
+key and runs read-only commands; the web app never holds the key. The last snapshot is kept on the server.
+"""
+
+import shlex
+import subprocess
+
+from django.conf import settings
+from django.utils import timezone
+
+from .security import _ssh_root
+
+DISK_WARN_PCT = 85
+RAM_WARN_PCT = 90
+
+PROBE = r"""
+sites={sites}
+echo "disk_root=$(df -PB1 / 2>/dev/null | awk 'NR==2{{print $2" "$3" "$4}}')"
+echo "disk_sites=$(df -PB1 "$sites" 2>/dev/null | awk 'NR==2{{print $2" "$3" "$4" "$6}}')"
+echo "sites_bytes=$(du -sb "$sites" 2>/dev/null | cut -f1)"
+echo "mem=$(awk '/^MemTotal:/{{t=$2}} /^MemAvailable:/{{a=$2}} END{{print t" "a}}' /proc/meminfo)"
+echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
+echo "cpus=$(nproc 2>/dev/null)"
+echo "uptime=$(cut -d' ' -f1 /proc/uptime)"
+echo "caddy=$(systemctl is-active caddy 2>/dev/null)"
+echo "cloudflared=$(systemctl is-active cloudflared 2>/dev/null)"
+"""
+
+
+def _ints(value: str) -> list[int]:
+    try:
+        return [int(float(x)) for x in value.split()[:3]]
+    except ValueError:
+        return []
+
+
+def _disk(value: str) -> dict | None:
+    nums = _ints(value)
+    if len(nums) < 3 or not nums[0]:
+        return None
+    total, used, free = nums
+    out = {"total": total, "used": used, "free": free, "pct": round(used / total * 100, 1)}
+    if len(value.split()) > 3:
+        out["mount"] = value.split()[3]
+    return out
+
+
+def parse(output: str, *, tunnel: bool = False) -> dict:
+    values = {k: v.strip() for k, v in (line.split("=", 1) for line in output.splitlines() if "=" in line)}
+    result: dict = {"collected_at": timezone.now().isoformat()}
+    result["disk"] = _disk(values.get("disk_root", ""))
+    result["sites_disk"] = _disk(values.get("disk_sites", ""))
+    result["sites_bytes"] = int(values["sites_bytes"]) if values.get("sites_bytes", "").isdigit() else None
+    mem = _ints(values.get("mem", ""))
+    if len(mem) == 2 and mem[0]:
+        total, available = mem[0] * 1024, mem[1] * 1024
+        result["memory"] = {"total": total, "available": available, "pct": round((1 - available / total) * 100, 1)}
+    else:
+        result["memory"] = None
+    try:
+        load = [float(x) for x in values.get("load", "").split()]
+        cpus = int(values.get("cpus") or 0)
+        result["load"] = {"1m": load[0], "5m": load[1], "15m": load[2], "cpus": cpus,
+                          "pct": round(load[0] / cpus * 100, 1) if cpus else None}  # fmt: skip
+    except (ValueError, IndexError):
+        result["load"] = None
+    try:
+        result["uptime_s"] = int(float(values.get("uptime", "")))
+    except ValueError:
+        result["uptime_s"] = None
+    services = {"caddy": values.get("caddy") or "unknown"}
+    if tunnel:
+        services["cloudflared"] = values.get("cloudflared") or "unknown"
+    result["services"] = services
+    warnings = []
+    if result["disk"] and result["disk"]["pct"] >= DISK_WARN_PCT:
+        warnings.append(f"Disk {result['disk']['pct']:.0f}% full")
+    sites_disk = result["sites_disk"]
+    if sites_disk and sites_disk.get("mount") != "/" and sites_disk["pct"] >= DISK_WARN_PCT:  # a disk of its own
+        warnings.append(f"Sites disk ({sites_disk['mount']}) {sites_disk['pct']:.0f}% full")
+    if result["memory"] and result["memory"]["pct"] >= RAM_WARN_PCT:
+        warnings.append(f"Memory {result['memory']['pct']:.0f}% used")
+    warnings += [f"{name} is {state}" for name, state in services.items() if state != "active"]
+    if result["disk"] is None:
+        warnings.append("Disk usage could not be read")
+    result["warnings"] = warnings
+    result["ok"] = not warnings
+    return result
+
+
+def _run_local(script: str) -> str:
+    """Fake servers: the same probe on this machine, over the server's local deploy directory."""
+    return subprocess.run(["sh", "-s"], input=script, capture_output=True, text=True, timeout=60).stdout
+
+
+def collect(server) -> dict:
+    """Probe the server, keep the snapshot on it and return it."""
+    if server.provider.is_fake:
+        sites = settings.LOCAL_DEPLOY_ROOT / server.name / "sites"
+        result = parse(_run_local(PROBE.format(sites=shlex.quote(str(sites)))))
+        result["services"] = {}
+        result["warnings"] = [w for w in result["warnings"] if "caddy" not in w]
+        result["ok"] = not result["warnings"]
+        result["fake"] = True
+    else:
+        script = PROBE.format(sites=shlex.quote(settings.DEPLOY_REMOTE_ROOT))
+        try:
+            result = parse(_ssh_root(server, script), tunnel=server.uses_tunnel)
+        except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
+            result = {"collected_at": timezone.now().isoformat(), "ok": False, "error": str(exc)[:300],
+                      "warnings": ["Could not collect: " + str(exc)[:200]]}  # fmt: skip
+    server.resources = result
+    server.save(update_fields=["resources", "updated_at"])
+    return result
