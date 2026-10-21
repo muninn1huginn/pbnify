@@ -125,8 +125,7 @@ class Rewriter:
         self._missing.add(rel)
 
     def exists(self, rel: str) -> bool:
-        p = self.root / rel
-        return p.is_file() or (p / "index.html").is_file()
+        return _is_file(self.root / rel) or _is_file(self.root / rel / "index.html")
 
     def resolve(self, url: str, page_url: str, *, asset: bool = False) -> tuple[str, str] | None:
         """Archived/absolute/relative URL -> (local relpath, fragment) for same-site URLs, else None.
@@ -178,9 +177,17 @@ class Rewriter:
         while len(parts) > 1:
             parts.pop()
             candidate = "/".join(parts) + "/index.html"
-            if (self.root / candidate).is_file():
+            if _is_file(self.root / candidate):
                 return candidate
         return None
+
+
+def _is_file(path: Path) -> bool:
+    """A "link" can be a pasted chunk of HTML: a name too long (or otherwise impossible) is simply not a file."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def _remove_all(nodes, unwrap=()) -> None:

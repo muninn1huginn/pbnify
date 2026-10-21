@@ -179,3 +179,17 @@ def test_a_new_snapshot_date_leaves_the_old_era_out(plan):
     site = raw_dir(plan).parent / "site"
     assert not (site / "parking").exists() and not (site / "spam").exists()
     assert (site / local_relpath("")).exists()  # the current era's homepage is still there
+
+
+def test_a_paragraph_pasted_into_href_is_just_a_broken_link(tmp_path):
+    from apps.wayback.postprocess import process_site
+
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.mkdir()
+    junk = "%3Cli%3E " + "el medidor de oxígeno de dedo mide el nivel de oxígeno en la sangre " * 8 + "%3C/li%3E"
+    (raw / "index.html").write_text(f'<html><body><a href="/{junk}">buy</a><a href="/a.html">A</a></body></html>')
+    (raw / "a.html").write_text("<html><body>A</body></html>")
+    rels = ["index.html", "a.html"]
+    report = process_site(raw, out, Scope(host="old.test"), {r: f"http://old.test/{r}" for r in rels}, "old.test",
+                          only=set(rels))  # fmt: skip
+    assert report.broken_links_removed == 1 and 'href="a.html"' in (out / "index.html").read_text()
