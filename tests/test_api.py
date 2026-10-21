@@ -92,7 +92,7 @@ def test_generated_site_flow(api, fakes):
     assert f'href="{url}assets/style.css"' in html
     assert APIClient().get(url + "assets/style.css").status_code == 200
     dash = api.get("/api/dashboard/").json()
-    assert dash["sites_by_status"] == {"live": 1} and dash["servers"]["used"] == 1
+    assert dash["sites_by_status"] == {"live": 1} and sum(x["sites"] for x in dash["servers"]) == 1
 
 
 def test_wayback_flow_and_preview_security(api, fakes, archive):
