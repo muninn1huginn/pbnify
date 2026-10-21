@@ -21,6 +21,7 @@ from urllib.parse import urljoin, urlsplit
 from selectolax.lexbor import LexborHTMLParser
 
 from apps.core.links import broken_links
+from apps.deploy.caddy import BLOCKED_FILES
 
 from .ids import local_relpath
 from .requisites import WAYBACK_PREFIX
@@ -63,6 +64,7 @@ class Report:
     broken_links_removed: int = 0
     missing_assets_removed: int = 0  # references dropped, counted per page
     missing_assets: list[str] = field(default_factory=list)  # distinct files those references pointed to
+    sensitive_files_removed: list[str] = field(default_factory=list)  # dumps, backups, configs, dotfiles
     ie_conditionals_removed: int = 0
     comments_removed: int = 0
     links_swept: int = 0  # broken internal links the final pass still found (already counted above too)
@@ -375,6 +377,18 @@ def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
     return CSS_URL.sub(repl, css)
 
 
+SENSITIVE = re.compile(BLOCKED_FILES)
+
+
+def remove_sensitive_files(out: Path, report: Report) -> None:
+    """Dumps, backups, configs, keys and dotfiles never go live (Caddy refuses them too)."""
+    for path in sorted(out.rglob("*")):
+        rel = path.relative_to(out).as_posix()
+        if path.is_file() and (SENSITIVE.search(rel) or any(part.startswith(".") for part in rel.split("/"))):
+            path.unlink()
+            report.sensitive_files_removed.append(rel)
+
+
 def process_site(
     raw: Path,
     out: Path,
@@ -401,7 +415,7 @@ def process_site(
         return [n for n in names if prefix + n not in (dirs if (Path(directory) / n).is_dir() else only)]
 
     shutil.copytree(raw, out, ignore=ignore)
-    report = Report()
+    remove_sensitive_files(out, report := Report())
     rw = Rewriter(out, scope, report, outbound)
     report.localized_cdn_files = (
         sum(1 for p in (out / "_ext").rglob("*") if p.is_file()) if (out / "_ext").exists() else 0

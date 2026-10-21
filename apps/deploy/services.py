@@ -39,7 +39,8 @@ def _mark_active(site, release: str) -> None:
 def activate_release(site, release: str) -> None:
     deployer = get_deployer(site.server)
     deployer.activate(site.domain.name, release)
-    deployer.configure_web(site.domain.name)
+    # Restored sites keep their inline scripts and styles; generated ones get the strict policy.
+    deployer.configure_web(site.domain.name, legacy=site.kind == site.Kind.WAYBACK)
     if site.current_release != release:
         site.previous_release = site.current_release
         site.current_release = release
