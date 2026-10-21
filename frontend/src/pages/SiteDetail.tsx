@@ -39,6 +39,7 @@ import {
   type Page,
   type ProvidersResponse,
   type Server,
+  type Placement,
   type SiteDetail,
   type SiteOverview,
   type WaybackPlan,
@@ -691,6 +692,79 @@ function DeleteSite({ site }: { site: SiteDetail }) {
   );
 }
 
+/** Before the first deploy: where the site will go and which DNS it will use, why, and a way to choose. */
+function PlacementCard({ siteId }: { siteId: number }) {
+  const qc = useQueryClient();
+  const placement = useQuery({ queryKey: ["placement", siteId], queryFn: () => api<Placement>(`/sites/${siteId}/placement/`) });
+  const set = useMutation({
+    mutationFn: (body: Record<string, number | null>) => post<Placement>(`/sites/${siteId}/placement/`, body),
+    onSuccess: (p) => {
+      qc.setQueryData(["placement", siteId], p);
+      qc.invalidateQueries({ queryKey: ["site", String(siteId)] });
+    },
+  });
+  const p = placement.data;
+  if (!p) return null;
+  const chosen = p.server.options.find((o) => o.id === p.server.id);
+  return (
+    <Card withBorder>
+      <Text fw={600}>Placement</Text>
+      <Text size="xs" c="dimmed" mb="sm">
+        Where Launch will put this site and which DNS it will use. Automatic unless you pick one; the reason is always shown.
+      </Text>
+      <SimpleGrid cols={{ base: 1, md: 2 }}>
+        <Stack gap={6}>
+          <Select
+            label="Server"
+            value={p.server.manual ? String(p.server.id) : "auto"}
+            onChange={(v) => set.mutate({ server: v === "auto" || !v ? null : Number(v) })}
+            allowDeselect={false}
+            data={[
+              { value: "auto", label: `Automatic${!p.server.manual && p.server.name ? ` → ${p.server.name}` : ""}` },
+              ...p.server.options.map((o) => ({
+                value: String(o.id),
+                label: `${o.name} · ${o.provider} · ${o.sites}/${o.capacity}${o.tunnel ? " · tunnel" : ""}${o.warnings.length ? " ⚠" : ""}`,
+              })),
+            ]}
+          />
+          <Text size="xs" c="dimmed">
+            {p.server.name ?? "No server"}: {p.server.reason}
+          </Text>
+          {chosen?.warnings.map((w) => (
+            <Text key={w} size="xs" c="orange">
+              ⚠ {w}
+            </Text>
+          ))}
+        </Stack>
+        <Stack gap={6}>
+          <Select
+            label="DNS"
+            value={p.dns.manual ? String(p.dns.id) : "auto"}
+            disabled={p.dns.locked}
+            onChange={(v) => set.mutate({ dns_provider: v === "auto" || !v ? null : Number(v) })}
+            allowDeselect={false}
+            data={[
+              { value: "auto", label: `Automatic${!p.dns.manual && p.dns.name ? ` → ${p.dns.name}` : ""}` },
+              ...p.dns.options.map((o) => ({
+                value: String(o.id),
+                label: `${o.name} (${o.api_type}) · ${o.zones}${o.max_zones ? `/${o.max_zones}` : ""} zones`,
+              })),
+            ]}
+          />
+          <Text size="xs" c="dimmed">
+            {p.dns.name ?? "No DNS"}: {p.dns.reason}
+          </Text>
+        </Stack>
+      </SimpleGrid>
+      {p.conflict && (
+        <Alert color="red" variant="light" mt="sm" icon={<IconAlertTriangle size={18} />}>
+          {p.conflict}
+        </Alert>
+      )}
+    </Card>
+  );
+}
+
 function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
   const meta = useMeta();
   const qc = useQueryClient();
@@ -763,6 +837,7 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
           ]}
         />
       </Card>
+      {!site.current_release && <PlacementCard siteId={site.id} />}
       <DomainCard d={site.overview.domain} />
       <DnsCard siteId={site.id} dns={site.overview.dns} />
       <ServerCard siteId={site.id} deployed={Boolean(site.server && site.current_release)} server={site.overview.server} />

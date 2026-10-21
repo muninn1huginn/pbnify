@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type SiteDetail } from "../api";
+import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 import { notifyOk } from "../components/notify";
 
@@ -18,6 +18,8 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [newDomain, setNewDomain] = useState("");
   const [registrar, setRegistrar] = useState<string | null>(null);
   const [dns, setDns] = useState<string | null>(null);
+  const [server, setServer] = useState<string | null>(null);
+  const servers = useQuery({ queryKey: ["servers", "for-new-site"], queryFn: () => api<Page<Server>>("/servers/"), enabled: opened });
   const [kind, setKind] = useState<string | null>("generated");
   const [locale, setLocale] = useState("en");
   const [template, setTemplate] = useState<string | null>(null);
@@ -38,6 +40,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
       post<SiteDetail>("/sites/", {
         ...(existing ? { domain: Number(fixed?.id ?? domain) } : { new_domain: newDomain, registrar: registrar ? Number(registrar) : null }),
         dns_provider: dnsValue ? Number(dnsValue) : null,
+        server: server ? Number(server) : null,
         kind,
         locale,
         template: template ? Number(template) : null,
@@ -86,6 +89,21 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
               />
             </>
           ))}
+        <Select
+          label="Server"
+          description="Automatic: chosen at launch (least loaded with room); the site page shows the choice and why"
+          data={(servers.data?.results ?? [])
+            .filter((s) => s.status !== "deleted")
+            .map((s) => ({ value: String(s.id), label: `${s.name} · ${s.provider_name} · ${s.site_count}/${s.capacity}${s.ingress === "cloudflare_tunnel" ? " · tunnel" : ""}` }))}
+          value={server}
+          onChange={(v) => {
+            setServer(v);
+            const picked = servers.data?.results.find((s) => String(s.id) === v);
+            if (picked?.ingress === "cloudflare_tunnel" && picked.tunnel_provider) setDns(String(picked.tunnel_provider)); // the tunnel's DNS account
+          }}
+          clearable
+          placeholder="Automatic"
+        />
         <Select
           label="DNS provider"
           description="Launch creates the zone here and points the registrar's name servers at it"

@@ -132,6 +132,9 @@ class SiteCreateSerializer(SiteListSerializer):
                                                    write_only=True)  # fmt: skip
     dns_provider = serializers.PrimaryKeyRelatedField(queryset=DnsProvider.objects.filter(is_active=True),
                                                       required=False, allow_null=True, write_only=True)  # fmt: skip
+    server = serializers.PrimaryKeyRelatedField(
+        queryset=Server.objects.exclude(status=Server.Status.DELETED), required=False, allow_null=True
+    )  # chosen by hand; empty = automatic placement at launch
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
@@ -157,6 +160,12 @@ class SiteCreateSerializer(SiteListSerializer):
         elif hasattr(domain, "site"):
             raise serializers.ValidationError({"domain": f"{domain.name} already has a site"})
         dns = data.get("dns_provider")
+        server = data.get("server")
+        if server is not None and server.uses_tunnel and dns is not None and dns.pk != server.tunnel_provider_id:
+            raise serializers.ValidationError({
+                "dns_provider": f"{server.name} serves through a Cloudflare Tunnel of '{server.tunnel_provider}': "
+                "the domain's DNS must be there too"
+            })  # fmt: skip
         target = domain or Domain.objects.filter(name=name).first()
         if dns and target and target.dns_zone_id and target.dns_provider_id != dns.pk:
             raise serializers.ValidationError({

@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -324,6 +325,56 @@ class SiteViewSet(viewsets.ModelViewSet):
         enqueue_job(job, queue="deploy")
         job.refresh_from_db()
         return Response(s.JobListSerializer(job).data)
+
+    @action(detail=True, methods=["get", "post"])
+    def placement(self, request, pk=None):
+        """Where the site will go and which DNS it will use, with reasons and per-option warnings.
+
+        POST {"server": id|null, "dns_provider": id|null} sets them by hand (null = automatic) before the first
+        deploy; afterwards moving is Change server / Change provider.
+        """
+        from apps.infra import placement as pl
+
+        site = self.get_object()
+        if request.method == "POST":
+            with transaction.atomic():  # a refused choice is not saved, not even half of it
+                refused = self._set_placement(site, request)
+                if refused is not None:
+                    transaction.set_rollback(True)
+            if refused is not None:
+                return refused
+        return Response(pl.placement(site))
+
+    def _set_placement(self, site, request) -> Response | None:
+        from apps.dns.models import DnsProvider
+        from apps.infra import placement as pl
+
+        if "server" in request.data:
+            if site.current_release:
+                return Response({"detail": "Already deployed: use Change server to move it"}, status=409)
+            server_id = request.data["server"]
+            server = Server.objects.filter(pk=server_id).exclude(status=Server.Status.DELETED).first()
+            if server_id and server is None:
+                return Response({"detail": "No such server"}, status=400)
+            site.server = server
+            site.save(update_fields=["server", "updated_at"])
+        if "dns_provider" in request.data:
+            domain = site.domain
+            if domain.dns_zone_id:
+                return Response({"detail": "The zone exists: use Change provider on the DNS card"}, status=409)
+            dns_id = request.data["dns_provider"]
+            dns = DnsProvider.objects.filter(pk=dns_id, is_active=True).first()
+            if dns_id and dns is None:
+                return Response({"detail": "No such active DNS provider"}, status=400)
+            domain.dns_provider = dns
+            domain.save(update_fields=["dns_provider", "updated_at"])
+        server, _ = pl.recommend_server(site)
+        dns, _, _ = pl.recommend_dns(site, server)
+        if conflict := pl.tunnel_conflict(server, dns):
+            return Response({"detail": conflict}, status=400)
+        AuditLog.record(AuditLog.Kind.CONFIG, site, actor=request.user, action="placement_set",
+                        server=site.server_id, dns_provider=site.domain.dns_provider_id)  # fmt: skip
+        return None
 
     @action(detail=True, methods=["post"], url_path="change_dns")
     def change_dns(self, request, pk=None):

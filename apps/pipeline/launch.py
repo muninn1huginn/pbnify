@@ -6,7 +6,6 @@ never buys a domain twice, never creates a second server, and never duplicates D
 
 from decimal import Decimal
 
-from django.db.models import Count
 from django.utils import timezone
 
 from apps.core.jobs import StepContext, StepRetry, register_pipeline
@@ -14,7 +13,7 @@ from apps.core.models import AuditLog
 from apps.core.paid import ensure_budget, ensure_paid_allowed
 from apps.deploy import services as deploy
 from apps.dns.adapters import DnsError
-from apps.dns.models import DnsProvider, DnsRecord
+from apps.dns.models import DnsRecord
 from apps.domains.models import Domain
 from apps.infra import services as infra
 from apps.infra.services import place_site
@@ -102,17 +101,15 @@ def register_domain(ctx):
     return {"purchase_logged_now": not already_logged}
 
 
-def _pick_dns_provider() -> DnsProvider:
-    providers = DnsProvider.objects.filter(is_active=True).annotate(n=Count("domain")).order_by("n")
-    for p in providers:
-        if p.max_zones is None or p.n < p.max_zones:
-            return p
-    raise ValueError("No DNS provider with free quota")
-
-
 def setup_dns_zone(ctx):
-    domain = _site(ctx).domain
-    provider = domain.dns_provider or _pick_dns_provider()
+    from apps.infra.placement import recommend_dns
+
+    site = _site(ctx)
+    domain = site.domain
+    provider, why, _ = recommend_dns(site)  # the hand-picked one, else the server's tunnel account, else least used
+    if provider is None:
+        raise ValueError(why)
+    ctx.log(f"DNS: {provider} — {why}")
     adapter = provider.adapter()
     zone = adapter.ensure_zone(domain.name)
     try:
@@ -130,14 +127,18 @@ def setup_dns_zone(ctx):
         registrar.set_nameservers(domain.name, zone.nameservers)
         domain.nameservers = zone.nameservers
     domain.save()
-    return {"provider": provider.name, "zone_id": zone.zone_id, "nameservers": zone.nameservers,
+    return {"provider": provider.name, "why": why, "zone_id": zone.zone_id, "nameservers": zone.nameservers,
             "zone_settings": settings_applied}  # fmt: skip
 
 
 def assign_server(ctx):
+    from apps.infra.placement import recommend_server
+
     site = _site(ctx)
+    _, why = recommend_server(site)
     server = place_site(site, user=ctx.job.started_by)
-    return {"server": server.name, "ipv4": server.ipv4}
+    ctx.log(f"server: {server.name} — {why}")
+    return {"server": server.name, "ipv4": server.ipv4, "why": why}
 
 
 PREPARE_MAX_ATTEMPTS = 40  # ~20 minutes at 30 s: VPS boot + first SSH can take a while

@@ -469,3 +469,31 @@ export interface ProvidersResponse {
   providers: Provider[];
   can_edit: boolean;
 }
+
+export interface PlacementServerOption {
+  id: number;
+  name: string;
+  provider: string;
+  status: string;
+  sites: number;
+  capacity: number;
+  subnet24: string;
+  asn: string;
+  tunnel: boolean;
+  tunnel_provider: number | null;
+  warnings: string[];
+}
+
+export interface Placement {
+  deployed: boolean;
+  server: { manual: boolean; id: number | null; name: string | null; reason: string; options: PlacementServerOption[] };
+  dns: {
+    manual: boolean;
+    locked: boolean;
+    id: number | null;
+    name: string | null;
+    reason: string;
+    options: { id: number; name: string; api_type: string; zones: number; max_zones: number | null }[];
+  };
+  conflict: string;
+}
