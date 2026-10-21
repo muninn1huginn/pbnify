@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
-from django.db.models import Count, Q, Sum
+from django.db.models import Q
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import mixins, serializers, status, viewsets
@@ -155,37 +155,10 @@ def meta(request):
 
 @api_view(["GET"])
 def dashboard(request):
-    month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    servers = Server.objects.exclude(status=Server.Status.DELETED).with_load()
-    spend = (
-        AuditLog.objects.filter(created_at__gte=month_start, amount__isnull=False)
-        .values("kind").annotate(total=Sum("amount"))
-    )  # fmt: skip
-    return Response({
-        "domains_by_status": dict(Domain.objects.values_list("status").annotate(n=Count("id"))),
-        "sites_by_status": dict(Site.objects.values_list("status").annotate(n=Count("id"))),
-        "sites_by_kind": dict(Site.objects.values_list("kind").annotate(n=Count("id"))),
-        "jobs": {
-            "running": Job.objects.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
-            "waiting": Job.objects.filter(status=Job.Status.WAITING).count(),
-            "failed_24h": Job.objects.filter(status=Job.Status.FAILED,
-                                             updated_at__gte=timezone.now() - timedelta(hours=24)).count(),
-        },  # fmt: skip
-        "servers": {
-            "total": servers.count(),
-            "capacity": sum(x.capacity for x in servers),
-            "used": sum(x.site_count for x in servers),
-            "empty": sum(1 for x in servers if x.site_count == 0),
-            "monthly_cost": str(sum((x.monthly_cost for x in servers), Decimal("0"))),
-            "by_provider": dict(
-                Server.objects.exclude(status=Server.Status.DELETED).values_list("provider__name").annotate(n=Count("id"))
-            ),
-        },
-        "spend_this_month": {row["kind"]: str(row["total"]) for row in spend},
-        "domains_expiring_30d": Domain.objects.filter(
-            expires_at__lte=timezone.now().date() + timedelta(days=30)).count(),
-        "wayback_review": WaybackSnapshotPlan.objects.filter(review_status="needs_review").count(),
-    })  # fmt: skip
+    from .dashboard import build
+
+    days = request.query_params.get("days", "30")
+    return Response(build(int(days) if days.isdigit() else 30))
 
 
 # --- domains ----------------------------------------------------------------------

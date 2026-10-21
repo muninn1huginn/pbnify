@@ -1,24 +1,45 @@
-import { Anchor, Card, Group, Progress, SimpleGrid, Stack, Text, Title } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Alert, Anchor, Badge, Box, Card, Grid, Group, List, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { IconAlertTriangle, IconArrowDownRight, IconArrowUpRight, IconCircleCheck, IconShieldCheck, IconShieldExclamation } from "@tabler/icons-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { api, type Dashboard } from "../api";
-import { Loading, StatusBadge, labelOf, useMeta } from "../components/common";
+import { ChartCard, HBars, LegendKey, LineChart, Meter, Sparkline, StackedColumns, VIZ_CSS } from "../components/charts";
+import { Loading, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 
-function Stat({ label, value, hint, to }: { label: string; value: string | number; hint?: string; to?: string }) {
+/** Signed change vs the previous period; colour = direction × whether up is good, always with an arrow and text. */
+function Delta({ now, before, unit = "", upIsGood = true, digits = 0 }: { now: number | null; before: number | null; unit?: string; upIsGood?: boolean; digits?: number }) {
+  if (now === null || before === null) return <Text size="xs" c="dimmed">no previous period to compare</Text>;
+  const d = +(now - before).toFixed(digits);
+  if (d === 0) return <Text size="xs" c="dimmed">same as previous period</Text>;
+  const good = d > 0 === upIsGood;
+  const Icon = d > 0 ? IconArrowUpRight : IconArrowDownRight;
+  return (
+    <Group gap={2} wrap="nowrap">
+      <Icon size={14} color={good ? "var(--mantine-color-teal-7)" : "var(--mantine-color-red-7)"} />
+      <Text size="xs" c={good ? "teal.7" : "red.7"} fw={600}>
+        {d > 0 ? "+" : ""}
+        {d}
+        {unit}
+      </Text>
+      <Text size="xs" c="dimmed">
+        vs previous period
+      </Text>
+    </Group>
+  );
+}
+
+function Tile({ label, value, children, to }: { label: string; value: ReactNode; children?: ReactNode; to?: string }) {
   const body = (
-    <Card withBorder padding="md">
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
+    <Card withBorder padding="md" h="100%">
+      <Text size="sm" c="dimmed">
         {label}
       </Text>
-      <Text fz={28} fw={700} lh={1.2}>
+      <Text fz={26} fw={600} lh={1.25}>
         {value}
       </Text>
-      {hint && (
-        <Text size="xs" c="dimmed">
-          {hint}
-        </Text>
-      )}
+      {children}
     </Card>
   );
   return to ? (
@@ -30,92 +51,358 @@ function Stat({ label, value, hint, to }: { label: string; value: string | numbe
   );
 }
 
-function Breakdown({ title, data, choices }: { title: string; data: Record<string, number>; choices?: { value: string; label: string }[] }) {
-  const entries = Object.entries(data).sort((a, b) => b[1] - a[1]);
+function Attention({ a }: { a: Dashboard["attention"] }) {
+  const items: { key: string; node: ReactNode }[] = [
+    ...a.sites_down.map((s) => ({
+      key: `down-${s.id}`,
+      node: (
+        <>
+          <Anchor component={Link} to={`/sites/${s.id}`} fw={600}>
+            {s.domain}
+          </Anchor>{" "}
+          is failing its health check{s.problems.length ? `: ${s.problems[0]}` : ""}
+        </>
+      ),
+    })),
+    ...a.alerts.map((x, i) => ({ key: `alert-${i}`, node: <>{x.message}</> })),
+    ...a.servers_insecure.map((s) => ({
+      key: `sec-${s.name}`,
+      node: (
+        <>
+          <Anchor component={Link} to="/servers" fw={600}>
+            {s.name}
+          </Anchor>{" "}
+          fails its security audit: {s.failing.join(", ")}
+        </>
+      ),
+    })),
+    ...a.failed_jobs.map((j) => ({
+      key: `job-${j.id}`,
+      node: (
+        <>
+          <Anchor component={Link} to={`/jobs/${j.id}`} fw={600}>
+            {j.job_type.replace(/_/g, " ")} #{j.id}
+          </Anchor>{" "}
+          failed for {j.object}: {j.error}
+        </>
+      ),
+    })),
+    ...a.reviews.map((r) => ({
+      key: `rev-${r.site_id}`,
+      node: (
+        <>
+          <Anchor component={Link} to={`/sites/${r.site_id}?tab=wayback`} fw={600}>
+            {r.domain}
+          </Anchor>{" "}
+          restore waits for your review
+        </>
+      ),
+    })),
+    ...a.domains_expiring.map((d) => ({
+      key: `exp-${d.name}`,
+      node: (
+        <>
+          <Anchor component={Link} to={d.site_id ? `/sites/${d.site_id}` : "/sites?expiring_days=30"} fw={600}>
+            {d.name}
+          </Anchor>{" "}
+          expires {d.days_left < 0 ? `${-d.days_left} days ago` : `in ${d.days_left} days`} ({d.expires_at})
+        </>
+      ),
+    })),
+  ];
+  if (!items.length)
+    return (
+      <Alert color="teal" variant="light" icon={<IconCircleCheck size={18} />} title="Nothing needs you right now">
+        No failing sites, open alerts, failed jobs, pending reviews, insecure servers or expiring domains.
+      </Alert>
+    );
   return (
-    <Card withBorder>
-      <Text fw={600} mb="sm">
-        {title}
-      </Text>
-      {entries.length === 0 ? (
-        <Text size="sm" c="dimmed">
-          Nothing yet
+    <Alert color="orange" variant="light" icon={<IconAlertTriangle size={18} />} title={`Needs attention (${items.length})`}>
+      <List size="sm" spacing={4}>
+        {items.slice(0, 12).map((i) => (
+          <List.Item key={i.key} style={{ wordBreak: "break-word" }}>
+            {i.node}
+          </List.Item>
+        ))}
+      </List>
+      {items.length > 12 && (
+        <Text size="xs" c="dimmed" mt={4}>
+          … and {items.length - 12} more
         </Text>
-      ) : (
-        <Stack gap={6}>
-          {entries.map(([k, v]) => (
-            <Group key={k} justify="space-between">
-              <StatusBadge value={k} label={labelOf(choices, k)} />
-              <Text size="sm" fw={600}>
-                {v}
-              </Text>
-            </Group>
-          ))}
-        </Stack>
       )}
-    </Card>
+    </Alert>
   );
 }
 
 export default function DashboardPage() {
   const meta = useMeta();
-  const { data, isLoading } = useQuery({
-    queryKey: ["dashboard"],
-    queryFn: () => api<Dashboard>("/dashboard/"),
+  const navigate = useNavigate();
+  const [days, setDays] = useState("30");
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ["dashboard", days],
+    queryFn: () => api<Dashboard>(`/dashboard/?days=${days}`),
     refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
   });
   if (isLoading || !data) return <Loading />;
-  const sitesTotal = Object.values(data.sites_by_status).reduce((a, b) => a + b, 0);
-  const usedPct = data.servers.capacity ? Math.round((100 * data.servers.used) / data.servers.capacity) : 0;
-  const spend = Object.entries(data.spend_this_month);
+  const k = data.kpis;
+  const daily = data.daily;
+  const used = data.servers.reduce((s, x) => s + x.sites, 0);
+  const capacity = data.servers.reduce((s, x) => s + x.capacity, 0);
+  const jobsTable = daily.map((d) => [d.date, d.jobs_succeeded, d.jobs_failed]);
 
   return (
-    <Stack>
-      <Title order={2}>Dashboard</Title>
-      <SimpleGrid cols={{ base: 2, md: 4 }}>
-        <Stat label="Sites live" value={data.sites_by_status.live ?? 0} hint={`${sitesTotal} sites total`} to="/sites?status=live" />
-        <Stat label="Jobs running" value={data.jobs.running} hint={`${data.jobs.waiting} waiting`} to="/jobs?status=running,pending,waiting" />
-        <Stat label="Failed jobs (24h)" value={data.jobs.failed_24h} to="/jobs?status=failed" />
-        <Stat label="Wayback review" value={data.wayback_review} hint="restores waiting for a human" to="/sites?kind=wayback" />
-        <Stat label="Servers" value={data.servers.total} hint={`${data.servers.empty} without sites`} to="/servers" />
-        <Stat label="Server cost / month" value={`$${data.servers.monthly_cost}`} />
-        <Stat label="Domains expiring ≤30d" value={data.domains_expiring_30d} to="/sites?expiring_days=30" />
-        <Card withBorder padding="md">
-          <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
-            Capacity used
-          </Text>
-          <Text fz={28} fw={700} lh={1.2}>
-            {usedPct}%
-          </Text>
-          <Progress value={usedPct} mt={6} color={usedPct > 85 ? "orange" : undefined} />
-          <Text size="xs" c="dimmed" mt={4}>
-            {data.servers.used} of {data.servers.capacity} slots
-          </Text>
-        </Card>
-      </SimpleGrid>
-      <SimpleGrid cols={{ base: 1, md: 3 }}>
-        <Breakdown title="Sites by status" data={data.sites_by_status} choices={meta.data?.site_statuses} />
-        <Breakdown title="Domains by status" data={data.domains_by_status} choices={meta.data?.domain_statuses} />
-        <Card withBorder>
-          <Text fw={600} mb="sm">
-            Spend this month
-          </Text>
-          {spend.length === 0 ? (
+    <Stack style={{ opacity: isFetching ? 0.7 : 1, transition: "opacity .2s" }}>
+      <style>{VIZ_CSS}</style>
+      <Group justify="space-between">
+        <Title order={2}>Dashboard</Title>
+        <SegmentedControl
+          value={days}
+          onChange={setDays}
+          data={[
+            { value: "7", label: "7 days" },
+            { value: "30", label: "30 days" },
+            { value: "90", label: "90 days" },
+          ]}
+        />
+      </Group>
+
+      <Attention a={data.attention} />
+
+      <Grid>
+        <Grid.Col span={{ base: 12, md: 4 }}>
+          <Card withBorder padding="lg" h="100%">
             <Text size="sm" c="dimmed">
-              No paid operations this month
+              Sites live
             </Text>
-          ) : (
-            spend.map(([k, v]) => (
-              <Group key={k} justify="space-between">
-                <Text size="sm">{k.replace(/_/g, " ")}</Text>
-                <Text size="sm" fw={600}>
-                  ${v}
+            <Group justify="space-between" align="flex-end" wrap="nowrap">
+              <Anchor component={Link} to="/sites?status=live" underline="never" c="inherit">
+                <Text fz={56} fw={600} lh={1.1}>
+                  {k.sites_live}
                 </Text>
-              </Group>
-            ))
-          )}
+              </Anchor>
+              <Sparkline values={daily.map((d) => d.sites_live)} width={140} height={44} />
+            </Group>
+            <Text size="sm" c="dimmed">
+              of {k.sites_total} sites · {k.went_live} went live in the last {data.days} days
+            </Text>
+            <Delta now={k.went_live} before={k.went_live_before} />
+          </Card>
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, md: 8 }}>
+          <SimpleGrid cols={{ base: 2, sm: 3 }} h="100%">
+            <Tile label="Uptime" value={k.uptime.uptime_pct === null ? "—" : `${k.uptime.uptime_pct}%`}>
+              <Text size="xs" c="dimmed">
+                {k.uptime.checks} checks
+              </Text>
+              <Delta now={k.uptime.uptime_pct} before={k.uptime_before.uptime_pct} unit=" pp" digits={2} />
+            </Tile>
+            <Tile label="Avg response" value={k.uptime.avg_response_ms === null ? "—" : `${k.uptime.avg_response_ms} ms`}>
+              <Delta now={k.uptime.avg_response_ms} before={k.uptime_before.avg_response_ms} unit=" ms" upIsGood={false} />
+            </Tile>
+            <Tile label="Job success" value={k.jobs.success_pct === null ? "—" : `${k.jobs.success_pct}%`} to="/jobs?status=failed">
+              <Text size="xs" c="dimmed">
+                {k.jobs.ok} succeeded · {k.jobs.failed} failed
+              </Text>
+              <Delta now={k.jobs.success_pct} before={k.jobs_before.success_pct} unit=" pp" digits={1} />
+            </Tile>
+            <Tile label="Jobs now" value={k.jobs_active} to="/jobs?status=running,pending,waiting">
+              <Text size="xs" c="dimmed">
+                running · {k.jobs_waiting} waiting to retry
+              </Text>
+            </Tile>
+            <Tile label="Server capacity" value={`${used} / ${capacity}`} to="/servers">
+              <Box mt={6}>
+                <Meter value={used} max={capacity} />
+              </Box>
+              <Text size="xs" c="dimmed" mt={4}>
+                sites on {data.servers.length} servers
+              </Text>
+            </Tile>
+            <Tile label="Servers / month" value={`$${data.monthly_cost}`} to="/servers">
+              <Text size="xs" c="dimmed">
+                {data.spend.length ? data.spend.map((s) => `${s.bucket} $${s.spent}${s.limit ? ` of $${s.limit}` : ""}`).join(" · ") : "no paid operations this month"}
+              </Text>
+            </Tile>
+          </SimpleGrid>
+        </Grid.Col>
+      </Grid>
+
+      <Grid>
+        <Grid.Col span={{ base: 12, lg: 7 }}>
+          <ChartCard
+            title="Jobs per day"
+            subtitle="Finished launches, restores, deploys and server setups"
+            legend={
+              <>
+                <LegendKey color="var(--viz-accent)" label="Succeeded" />
+                <LegendKey color="var(--viz-critical)" label="Failed" />
+              </>
+            }
+            table={{ columns: ["Day", "Succeeded", "Failed"], rows: jobsTable }}
+          >
+            <StackedColumns
+              days={daily.map((d) => ({ date: d.date, values: { ok: d.jobs_succeeded, failed: d.jobs_failed } }))}
+              series={[
+                { key: "ok", label: "succeeded", color: "var(--viz-accent)" },
+                { key: "failed", label: "failed", color: "var(--viz-critical)" },
+              ]}
+              height={236}
+            />
+          </ChartCard>
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, lg: 5 }}>
+          <Stack gap="md">
+            <ChartCard title="Uptime" subtitle="Share of health checks that passed, per day" table={{ columns: ["Day", "Uptime %"], rows: daily.map((d) => [d.date, d.uptime_pct ?? "—"]) }}>
+              <LineChart label="Uptime per day" points={daily.map((d) => ({ date: d.date, value: d.uptime_pct }))} format={(v) => `${+v.toFixed(1)}%`} domain={[Math.min(90, ...daily.flatMap((d) => (d.uptime_pct === null ? [] : [Math.floor(d.uptime_pct)]))), 100]} height={110} />
+            </ChartCard>
+            <ChartCard title="Response time" subtitle="Average per day" table={{ columns: ["Day", "ms"], rows: daily.map((d) => [d.date, d.avg_response_ms ?? "—"]) }}>
+              <LineChart label="Average response time per day" points={daily.map((d) => ({ date: d.date, value: d.avg_response_ms }))} format={(v) => `${Math.round(v)} ms`} height={110} />
+            </ChartCard>
+          </Stack>
+        </Grid.Col>
+      </Grid>
+
+      <SimpleGrid cols={{ base: 1, md: 3 }}>
+        <ChartCard title="Sites by status" table={{ columns: ["Status", "Sites"], rows: Object.entries(data.sites_by_status).map(([s, n]) => [labelOf(meta.data?.site_statuses, s), n]) }}>
+          <HBars
+            items={Object.entries(data.sites_by_status)
+              .sort((a, b) => b[1] - a[1])
+              .map(([s, n]) => ({ key: s, value: n, label: <StatusBadge value={s} label={labelOf(meta.data?.site_statuses, s)} /> }))}
+            onPick={(s) => navigate(`/sites?status=${s}`)}
+          />
+        </ChartCard>
+        <ChartCard title="Domains by status" table={{ columns: ["Status", "Domains"], rows: Object.entries(data.domains_by_status).map(([s, n]) => [labelOf(meta.data?.domain_statuses, s), n]) }}>
+          <HBars
+            items={Object.entries(data.domains_by_status)
+              .sort((a, b) => b[1] - a[1])
+              .map(([s, n]) => ({ key: s, value: n, label: <StatusBadge value={s} label={labelOf(meta.data?.domain_statuses, s)} /> }))}
+            onPick={(s) => navigate(`/sites?domain_status=${s}`)}
+          />
+        </ChartCard>
+        <Card withBorder>
+          <Text fw={600} mb="xs">
+            Security
+          </Text>
+          <Stack gap={8}>
+            <Group gap={8} wrap="nowrap">
+              {data.security.operators_2fa === data.security.operators ? (
+                <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
+              ) : (
+                <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
+              )}
+              <Text size="sm">
+                Two-factor sign-in: <b>{data.security.operators_2fa}</b> of {data.security.operators} operators
+              </Text>
+            </Group>
+            <Group gap={8} wrap="nowrap">
+              {data.security.servers_audit_ok === data.security.servers ? (
+                <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
+              ) : (
+                <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
+              )}
+              <Text size="sm">
+                Server audits passing: <b>{data.security.servers_audit_ok}</b> of {data.security.servers}
+              </Text>
+            </Group>
+            <Text size="xs" c="dimmed">
+              Sites are served with a same-origin Content-Security-Policy; restored sites are scanned for malware before launch.
+            </Text>
+          </Stack>
         </Card>
       </SimpleGrid>
+
+      <Grid>
+        <Grid.Col span={{ base: 12, lg: 7 }}>
+          <Card withBorder>
+            <Text fw={600} mb="xs">
+              Servers
+            </Text>
+            {data.servers.length === 0 ? (
+              <Text size="sm" c="dimmed">
+                No servers yet
+              </Text>
+            ) : (
+              <Table.ScrollContainer minWidth={480}>
+                <Table verticalSpacing={6} fz="sm">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Server</Table.Th>
+                      <Table.Th>Load</Table.Th>
+                      <Table.Th>Audit</Table.Th>
+                      <Table.Th ta="right">$/month</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {data.servers.map((s) => (
+                      <Table.Tr key={s.id}>
+                        <Table.Td>
+                          <Text size="sm" fw={500}>
+                            {s.name}
+                          </Text>
+                          <Text size="xs" c="dimmed">
+                            {s.provider}
+                            {s.tunnel ? " · tunnel" : ""} · {s.status}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td w={180}>
+                          <Meter value={s.sites} max={s.capacity} />
+                          <Text size="xs" c="dimmed">
+                            {s.sites} / {s.capacity} sites
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          {s.security_ok === null || s.security_ok === undefined ? (
+                            <Badge variant="light" color="gray">
+                              not checked
+                            </Badge>
+                          ) : s.security_ok ? (
+                            <Badge variant="light" color="teal" leftSection={<IconShieldCheck size={12} />}>
+                              passing
+                            </Badge>
+                          ) : (
+                            <Badge variant="light" color="red" leftSection={<IconShieldExclamation size={12} />}>
+                              failing
+                            </Badge>
+                          )}
+                        </Table.Td>
+                        <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
+                          {s.monthly_cost}
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
+            )}
+          </Card>
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, lg: 5 }}>
+          <Card withBorder h="100%">
+            <Group justify="space-between" mb="xs">
+              <Text fw={600}>Recent jobs</Text>
+              <Anchor component={Link} to="/jobs" size="sm">
+                All jobs
+              </Anchor>
+            </Group>
+            <Stack gap={6}>
+              {data.recent_jobs.map((j) => (
+                <Group key={j.id} justify="space-between" wrap="nowrap" gap="xs">
+                  <div style={{ minWidth: 0 }}>
+                    <Anchor component={Link} to={`/jobs/${j.id}`} size="sm">
+                      {j.job_type.replace(/_/g, " ")} #{j.id}
+                    </Anchor>
+                    <Text size="xs" c="dimmed" truncate>
+                      {j.object} · {fmtDate(j.created_at)}
+                    </Text>
+                  </div>
+                  <StatusBadge value={j.status} />
+                </Group>
+              ))}
+            </Stack>
+          </Card>
+        </Grid.Col>
+      </Grid>
     </Stack>
   );
 }

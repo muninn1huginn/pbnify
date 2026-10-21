@@ -377,21 +377,52 @@ export interface Server {
 }
 
 export interface Dashboard {
-  domains_by_status: Record<string, number>;
-  sites_by_status: Record<string, number>;
-  sites_by_kind: Record<string, number>;
-  jobs: { running: number; waiting: number; failed_24h: number };
-  servers: {
-    total: number;
-    capacity: number;
-    used: number;
-    empty: number;
-    monthly_cost: string;
-    by_provider: Record<string, number>;
+  days: number;
+  daily: {
+    date: string;
+    jobs_succeeded: number;
+    jobs_failed: number;
+    uptime_pct: number | null;
+    avg_response_ms: number | null;
+    sites_live: number;
+  }[];
+  kpis: {
+    sites_live: number;
+    sites_total: number;
+    went_live: number;
+    went_live_before: number;
+    uptime: { checks: number; uptime_pct: number | null; avg_response_ms: number | null };
+    uptime_before: { checks: number; uptime_pct: number | null; avg_response_ms: number | null };
+    jobs: { ok: number; failed: number; success_pct: number | null };
+    jobs_before: { ok: number; failed: number; success_pct: number | null };
+    jobs_active: number;
+    jobs_waiting: number;
   };
-  spend_this_month: Record<string, string>;
-  domains_expiring_30d: number;
-  wayback_review: number;
+  attention: {
+    alerts: { severity: string; message: string; opened_at: string }[];
+    sites_down: { id: number; domain: string; problems: string[] }[];
+    domains_expiring: { name: string; expires_at: string; days_left: number; site_id: number | null }[];
+    reviews: { site_id: number; domain: string }[];
+    failed_jobs: { id: number; job_type: string; object: string; error: string }[];
+    servers_insecure: { name: string; failing: string[] }[];
+  };
+  sites_by_status: Record<string, number>;
+  domains_by_status: Record<string, number>;
+  servers: {
+    id: number;
+    name: string;
+    provider: string;
+    status: string;
+    sites: number;
+    capacity: number;
+    monthly_cost: string;
+    security_ok: boolean | null;
+    tunnel: boolean;
+  }[];
+  monthly_cost: string;
+  spend: { bucket: string; spent: string; limit: string | null }[];
+  security: { operators: number; operators_2fa: number; servers: number; servers_audit_ok: number };
+  recent_jobs: { id: number; job_type: string; status: string; object: string; created_at: string }[];
 }
 
 export type ProviderKind = "registrar" | "dns" | "hosting";

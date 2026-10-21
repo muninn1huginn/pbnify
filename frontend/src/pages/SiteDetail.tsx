@@ -1504,7 +1504,7 @@ export default function SiteDetailPage() {
   const busy = Boolean(jobs.data?.some((j) => ACTIVE.includes(j.status)));
   const site = useSite(id, busy);
   const qc = useQueryClient();
-  const [tab, setTab] = useState<string | null>(null);
+  const [tab, setTab] = useState<string | null>(() => new URLSearchParams(location.search).get("tab"));
 
   // Refresh the site while one of its jobs is running.
   useEffect(() => {

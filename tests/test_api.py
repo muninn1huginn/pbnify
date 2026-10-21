@@ -373,3 +373,27 @@ def test_domains_list_carries_sites_and_their_filters(api, make_site, fakes):
     names = lambda q: [r["name"] for r in api.get(f"/api/domains/?{q}").json()["results"]]  # noqa: E731
     assert names("has_site=false") == ["spare.test"] and names(f"site_status={site.status}") == ["shop.test"]
     assert names("q=glow") == ["shop.test"] and names("site_kind=wayback") == []
+
+
+def test_dashboard_series_kpis_and_attention(api, make_site):
+    from django.utils import timezone
+
+    from apps.core.models import Job
+    from apps.monitoring.models import SiteCheck
+
+    site = make_site("dash.test")
+    now = timezone.now()
+    fixed = create_job("launch_site", site)
+    Job.objects.filter(pk=fixed.pk).update(status="failed", finished_at=now, error="dns: boom")
+    assert run_job(create_job("launch_site", site).pk).status == "succeeded"  # a later success fixes it
+    other = create_job("redeploy_site", site)
+    Job.objects.filter(pk=other.pk).update(status="failed", finished_at=now, error="rsync: gone")
+    SiteCheck.objects.create(site=site, ok=True, response_ms=100)
+    SiteCheck.objects.create(site=site, ok=False, response_ms=300)
+
+    d = api.get("/api/dashboard/?days=7").json()
+    assert d["days"] == 7 and len(d["daily"]) == 7 and d["daily"][-1]["jobs_failed"] == 2
+    assert d["daily"][-1]["uptime_pct"] == 50.0 and d["kpis"]["uptime"]["avg_response_ms"] == 200
+    assert [j["id"] for j in d["attention"]["failed_jobs"]] == [other.pk]  # the fixed failure is not news
+    assert d["kpis"]["sites_live"] == 1 and d["daily"][-1]["sites_live"] == 1
+    assert api.get("/api/dashboard/?days=11").json()["days"] == 30  # only 7/30/90

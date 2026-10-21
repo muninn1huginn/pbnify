@@ -1,0 +1,200 @@
+"""Data for the operator dashboard: KPIs against the previous period, daily series, what needs attention."""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.db.models import Avg, Count, Exists, OuterRef, Q
+from django.db.models.functions import TruncDate
+from django.utils import timezone
+
+from apps.core.models import ApiQuota, AuditLog, Job
+from apps.core.paid import month_spend
+from apps.domains.models import Domain
+from apps.infra.models import Server
+from apps.monitoring.models import Alert, SiteCheck
+from apps.sites.models import Site
+from apps.wayback.models import WaybackSnapshotPlan
+
+PERIODS = (7, 30, 90)
+
+
+def _days(start: date, n: int) -> list[date]:
+    return [start + timedelta(days=i) for i in range(n)]
+
+
+def _uptime(qs) -> dict:
+    agg = qs.aggregate(n=Count("id"), ok=Count("id", filter=Q(ok=True)), ms=Avg("response_ms"))
+    return {
+        "checks": agg["n"],
+        "uptime_pct": round(100 * agg["ok"] / agg["n"], 2) if agg["n"] else None,
+        "avg_response_ms": round(agg["ms"]) if agg["ms"] is not None else None,
+    }
+
+
+def _jobs(qs) -> dict:
+    agg = qs.aggregate(ok=Count("id", filter=Q(status=Job.Status.SUCCEEDED)),
+                       failed=Count("id", filter=Q(status=Job.Status.FAILED)))  # fmt: skip
+    done = agg["ok"] + agg["failed"]
+    return {**agg, "success_pct": round(100 * agg["ok"] / done, 1) if done else None}
+
+
+def _unresolved_failures(since, limit=8) -> list[Job]:
+    """Recent failed jobs that still matter: not fixed by a later successful run of the same job on the same
+    object, and whose object (site, server...) still exists."""
+    fixed = Job.objects.filter(content_type=OuterRef("content_type"), object_id=OuterRef("object_id"),
+                               job_type=OuterRef("job_type"), status=Job.Status.SUCCEEDED,
+                               created_at__gt=OuterRef("created_at"))  # fmt: skip
+    failed = (Job.objects.filter(status=Job.Status.FAILED, finished_at__gte=since).exclude(Exists(fixed))
+              .select_related("content_type").order_by("-finished_at"))  # fmt: skip
+    return [j for j in failed[:50] if j.target is not None][:limit]
+
+
+def build(days: int) -> dict:
+    days = days if days in PERIODS else 30
+    now = timezone.now()
+    start = (now - timedelta(days=days - 1)).date()
+    prev_start = start - timedelta(days=days)
+    dates = _days(start, days)
+
+    # --- daily series ---------------------------------------------------------------------------
+    jobs_rows = (
+        Job.objects.filter(finished_at__date__gte=start, status__in=[Job.Status.SUCCEEDED, Job.Status.FAILED])
+        .annotate(d=TruncDate("finished_at")).values("d", "status").annotate(n=Count("id"))
+    )  # fmt: skip
+    jobs_by_day = {(r["d"], r["status"]): r["n"] for r in jobs_rows}
+    checks_rows = (
+        SiteCheck.objects.filter(checked_at__date__gte=start).annotate(d=TruncDate("checked_at")).values("d")
+        .annotate(n=Count("id"), ok=Count("id", filter=Q(ok=True)), ms=Avg("response_ms"))
+    )  # fmt: skip
+    checks_by_day = {r["d"]: r for r in checks_rows}
+    live_since = sorted(
+        d.date() for d in Site.objects.filter(status=Site.Status.LIVE, went_live_at__isnull=False)
+        .values_list("went_live_at", flat=True)
+    )  # fmt: skip
+    daily = []
+    for d in dates:
+        c = checks_by_day.get(d)
+        daily.append({
+            "date": d.isoformat(),
+            "jobs_succeeded": jobs_by_day.get((d, Job.Status.SUCCEEDED), 0),
+            "jobs_failed": jobs_by_day.get((d, Job.Status.FAILED), 0),
+            "uptime_pct": round(100 * c["ok"] / c["n"], 2) if c and c["n"] else None,
+            "avg_response_ms": round(c["ms"]) if c and c["ms"] is not None else None,
+            "sites_live": sum(1 for x in live_since if x <= d),
+        })  # fmt: skip
+
+    # --- KPIs, this period vs the one before ------------------------------------------------------
+    period = Q(checked_at__date__gte=start)
+    before = Q(checked_at__date__gte=prev_start, checked_at__date__lt=start)
+    jobs_now = Job.objects.filter(finished_at__date__gte=start)
+    jobs_before = Job.objects.filter(finished_at__date__gte=prev_start, finished_at__date__lt=start)
+    sites_live = Site.objects.filter(status=Site.Status.LIVE)
+    kpis = {
+        "sites_live": sites_live.count(),
+        "sites_total": Site.objects.count(),
+        "went_live": sites_live.filter(went_live_at__date__gte=start).count(),
+        "went_live_before": sites_live.filter(went_live_at__date__gte=prev_start, went_live_at__date__lt=start).count(),
+        "uptime": _uptime(SiteCheck.objects.filter(period)),
+        "uptime_before": _uptime(SiteCheck.objects.filter(before)),
+        "jobs": _jobs(jobs_now),
+        "jobs_before": _jobs(jobs_before),
+        "jobs_active": Job.objects.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
+        "jobs_waiting": Job.objects.filter(status=Job.Status.WAITING).count(),
+    }
+
+    # --- what needs a person ----------------------------------------------------------------------
+    servers = list(Server.objects.exclude(status=Server.Status.DELETED).select_related("provider").with_load())
+    soon = now.date() + timedelta(days=30)
+    attention = {
+        "alerts": [
+            {"severity": a.severity, "message": a.message, "opened_at": a.opened_at}
+            for a in Alert.objects.filter(resolved_at__isnull=True)[:10]
+        ],  # fmt: skip
+        "sites_down": [
+            {"id": s.id, "domain": s.domain.name, "problems": (s.last_health or {}).get("problems", [])}
+            for s in sites_live.select_related("domain")
+            if (s.last_health or {}).get("ok") is False
+        ],  # fmt: skip
+        "domains_expiring": [
+            {
+                "name": d.name,
+                "expires_at": d.expires_at,
+                "days_left": (d.expires_at - now.date()).days,
+                "site_id": getattr(getattr(d, "site", None), "id", None),
+            }
+            for d in Domain.objects.filter(expires_at__lte=soon).select_related("site").order_by("expires_at")[:10]
+        ],  # fmt: skip
+        "reviews": [
+            {"site_id": p.site_id, "domain": p.site.domain.name}
+            for p in WaybackSnapshotPlan.objects.filter(review_status="needs_review").select_related("site__domain")[
+                :10
+            ]
+        ],  # fmt: skip
+        "failed_jobs": [
+            {"id": j.id, "job_type": j.job_type, "object": j.object_repr, "error": (j.error or "")[:160]}
+            for j in _unresolved_failures(now - timedelta(hours=24))
+        ],  # fmt: skip
+        "servers_insecure": [
+            {
+                "name": s.name,
+                "failing": [c["label"] for c in s.security.get("checks", []) if not c.get("ok")]
+                or [s.security.get("error", "")],
+            }
+            for s in servers
+            if s.security and s.security.get("ok") is False
+        ],  # fmt: skip
+    }
+
+    # --- infrastructure, money, security ----------------------------------------------------------
+    staff = get_user_model().objects.filter(is_active=True, is_staff=True)
+    with_2fa = staff.filter(otp__confirmed_at__isnull=False).count()
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    buckets = {q.bucket: q.monthly_limit for q in ApiQuota.objects.all()}
+    spent_buckets = set(
+        AuditLog.objects.filter(created_at__gte=month_start, amount__isnull=False)
+        .exclude(details__bucket=None).values_list("details__bucket", flat=True)
+    )  # fmt: skip
+    return {
+        "days": days,
+        "daily": daily,
+        "kpis": kpis,
+        "attention": attention,
+        "sites_by_status": dict(Site.objects.values_list("status").annotate(n=Count("id"))),
+        "domains_by_status": dict(Domain.objects.values_list("status").annotate(n=Count("id"))),
+        "servers": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "provider": s.provider.name,
+                "status": s.status,
+                "sites": s.site_count,
+                "capacity": s.capacity,
+                "monthly_cost": str(s.monthly_cost),
+                "security_ok": (s.security or {}).get("ok"),
+                "tunnel": s.uses_tunnel,
+            }
+            for s in servers
+        ],  # fmt: skip
+        "monthly_cost": str(sum((s.monthly_cost for s in servers), Decimal("0"))),
+        "spend": [
+            {"bucket": b, "spent": str(month_spend(b)), "limit": str(buckets[b]) if b in buckets else None}
+            for b in sorted(set(buckets) | spent_buckets)
+        ],  # fmt: skip
+        "security": {
+            "operators": staff.count(),
+            "operators_2fa": with_2fa,
+            "servers": len(servers),
+            "servers_audit_ok": sum(1 for s in servers if (s.security or {}).get("ok")),
+        },
+        "recent_jobs": [
+            {
+                "id": j.id,
+                "job_type": j.job_type,
+                "status": j.status,
+                "object": j.object_repr,
+                "created_at": j.created_at,
+            }
+            for j in Job.objects.order_by("-created_at")[:8]
+        ],  # fmt: skip
+    }
