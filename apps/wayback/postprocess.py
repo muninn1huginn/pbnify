@@ -74,6 +74,7 @@ class Report:
     scripts_removed: int = 0  # "no JavaScript" mode: script tags, handlers and javascript: links
     script_files_removed: int = 0
     clamav: dict = field(default_factory=dict)
+    cms_links_removed: int = 0  # <link> to feeds, oEmbed, wp-json, next/prev: not files a static site has
     ie_conditionals_removed: int = 0
     comments_removed: int = 0
     links_swept: int = 0  # broken internal links the final pass still found (already counted above too)
@@ -283,6 +284,15 @@ def _strip_third_party(tree, page_url: str, rw: Rewriter, rel: str = "") -> None
     for node in tree.css("link"):
         rel = " ".join((node.attributes.get("rel") or "").lower().split())
         href = node.attributes.get("href") or ""
+        kind = (node.attributes.get("type") or "").lower()
+        # CMS plumbing a static copy cannot serve: RSS/Atom feeds, oEmbed, wp-json, pagination hints.
+        # (Language alternates carry hreflang and no type: they stay.)
+        if ("alternate" in rel.split() and kind and not kind.startswith("text/html")) or {"next", "prev"} & set(
+            rel.split()
+        ):
+            doomed.append(node)
+            report.cms_links_removed += 1
+            continue
         if (
             set(rel.split()) & DROP_LINK_RELS
             or TRACKERS.search(href)

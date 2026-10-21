@@ -193,3 +193,24 @@ def test_a_paragraph_pasted_into_href_is_just_a_broken_link(tmp_path):
     report = process_site(raw, out, Scope(host="old.test"), {r: f"http://old.test/{r}" for r in rels}, "old.test",
                           only=set(rels))  # fmt: skip
     assert report.broken_links_removed == 1 and 'href="a.html"' in (out / "index.html").read_text()
+
+
+def test_cms_plumbing_links_are_dropped_not_missing(tmp_path):
+    from apps.wayback.postprocess import process_site
+
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.mkdir()
+    (raw / "index.html").write_text(
+        '<html><head><link rel="alternate" type="application/rss+xml" href="/feed/">'
+        '<link rel="alternate" type="application/json+oembed" href="/wp-json/oembed/1.0/embed?url=x">'
+        '<link rel="next" href="/page/2/"><link rel="alternate" hreflang="es" href="/es/">'
+        "</head><body>Home</body></html>"
+    )
+    (raw / "es").mkdir()
+    (raw / "es" / "index.html").write_text("<html><body>ES</body></html>")
+    rels = ["index.html", "es/index.html"]
+    report = process_site(raw, out, Scope(host="old.test"), {r: f"http://old.test/{r}" for r in rels}, "old.test",
+                          only=set(rels))  # fmt: skip
+    html = (out / "index.html").read_text()
+    assert report.cms_links_removed == 3 and report.missing_assets == []
+    assert "feed" not in html and "oembed" not in html and 'hreflang="es"' in html
