@@ -1,13 +1,14 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import accounts, costs, crawlers, monitoring, providers, views
+from . import accounts, costs, crawlers, files, monitoring, providers, views
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
 router.register("sites", views.SiteViewSet, basename="site")
 router.register("jobs", views.JobViewSet, basename="job")
 router.register("servers", views.ServerViewSet, basename="server")
+router.register(r"servers/(?P<server_pk>\d+)/files", files.ServerFilesViewSet, basename="server-files")
 router.register("projects", accounts.ProjectViewSet, basename="project")
 router.register("users", accounts.UserViewSet, basename="user")
 router.register("invites", accounts.InviteViewSet, basename="invite")

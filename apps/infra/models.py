@@ -1,6 +1,8 @@
+import hashlib
 import ipaddress
 import re
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
@@ -127,6 +129,9 @@ class Server(TimeStamped):
     provisioned_at = models.DateTimeField(null=True, blank=True, help_text="When the Ansible role was applied")
     security = models.JSONField(default=dict, blank=True, help_text="Last security audit (apps.infra.security)")
     resources = models.JSONField(default=dict, blank=True, help_text="Last resource snapshot (apps.infra.resources)")
+    file_roots = models.JSONField(
+        default=list, blank=True, help_text="Directories the file manager may open; empty: the sites root"
+    )
     monthly_cost = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     paid_until = models.DateField(null=True, blank=True)
 
@@ -168,3 +173,52 @@ class PlacementPolicy(models.Model):
     def __str__(self):
         limits = (self.max_sites_per_subnet24, self.max_sites_per_asn, self.max_sites_per_provider)
         return "/24 ≤ {} · ASN ≤ {} · provider ≤ {}".format(*limits)
+
+
+class FileVersion(models.Model):
+    """What a file held before the file manager replaced it (apps.infra.files), to compare and restore."""
+
+    class Reason(models.TextChoices):
+        SAVE = "save", "Saved in the editor"
+        RESTORE = "restore", "Restored an older version"
+        UPLOAD = "upload", "Uploaded over it"
+
+    server = models.ForeignKey(Server, related_name="file_versions", on_delete=models.CASCADE)
+    path = models.CharField(max_length=1024)
+    content = models.BinaryField()
+    sha256 = models.CharField(max_length=64)
+    size = models.PositiveIntegerField()
+    reason = models.CharField(max_length=16, choices=Reason.choices, help_text="What replaced this content")
+    saved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                 on_delete=models.SET_NULL)  # fmt: skip
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        indexes = [models.Index(fields=["server", "path"])]
+
+    def __str__(self):
+        return f"{self.server} {self.path} @ {self.created_at:%Y-%m-%d %H:%M}"
+
+    @classmethod
+    def keep(cls, server, path: str, data: bytes, user, reason: str) -> None:
+        """Store the content unless the newest version already is it; FILE_MANAGER_VERSIONS are kept per file."""
+        digest = hashlib.sha256(data).hexdigest()
+        mine = cls.objects.filter(server=server, path=path)
+        if mine.values_list("sha256", flat=True).first() == digest:
+            return
+        cls.objects.create(server=server, path=path, content=data, sha256=digest, size=len(data), reason=reason,
+                           saved_by=user if getattr(user, "pk", None) else None)  # fmt: skip
+        stale = list(mine.values_list("pk", flat=True)[settings.FILE_MANAGER_VERSIONS :])
+        cls.objects.filter(pk__in=stale).delete()
+
+
+class FileLock(models.Model):
+    """A file being written by the file manager right now: one writer per file across all workers."""
+
+    server = models.ForeignKey(Server, related_name="+", on_delete=models.CASCADE)
+    path = models.CharField(max_length=1024)
+    acquired_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["server", "path"], name="uniq_file_lock")]

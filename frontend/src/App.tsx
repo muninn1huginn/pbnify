@@ -55,6 +55,7 @@ import ProvidersPage from "./pages/Providers";
 import ServersPage from "./pages/Servers";
 import SettingsPage from "./pages/Settings";
 import CrawlerAccessPage from "./pages/CrawlerAccess";
+import ServerFilesPage from "./pages/ServerFiles";
 import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 
@@ -199,6 +200,7 @@ function Shell() {
           <Route path="/jobs/:id" element={<JobDetailPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           {isAdmin && <Route path="/servers" element={<ServersPage />} />}
+          {isAdmin && <Route path="/servers/:id/files" element={<ServerFilesPage />} />}
           {isAdmin && <Route path="/providers" element={<ProvidersPage />} />}
           {isAdmin && <Route path="/settings" element={<SettingsPage />} />}
           {isAdmin && <Route path="/crawler-access" element={<CrawlerAccessPage />} />}

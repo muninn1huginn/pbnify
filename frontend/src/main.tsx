@@ -48,9 +48,11 @@ function onAuthError(error: unknown) {
 const queryClient = new QueryClient({
   queryCache: new QueryCache({ onError: onAuthError }),
   mutationCache: new MutationCache({
-    onError: (error) => {
+    onError: (error, _variables, _context, mutation) => {
       onAuthError(error);
-      notifyError(error);
+      // A mutation that shows its own UI for some statuses lists them: meta: { handles: [409] }
+      const handled = (mutation.meta?.handles as number[] | undefined) ?? [];
+      if (!(error instanceof ApiError && handled.includes(error.status))) notifyError(error);
     },
   }),
   defaultOptions: {

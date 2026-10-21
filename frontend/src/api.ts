@@ -39,6 +39,20 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   return data as T;
 }
 
+/** multipart/form-data (file uploads): the browser sets the boundary, errors read like api()'s. */
+export async function postForm<T>(path: string, form: FormData): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "X-CSRFToken": csrfToken() },
+    body: form,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as T;
+}
+
 export const post = <T>(path: string, body: unknown = {}) => api<T>(path, { method: "POST", body });
 export const patch = <T>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body });
 export const put = <T>(path: string, body: unknown) => api<T>(path, { method: "PUT", body });

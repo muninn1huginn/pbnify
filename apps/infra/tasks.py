@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 
 from apps.core.remote import remote_task
 
+from .files import errors as file_errors
 from .services import ServerInUse
 
 
@@ -30,6 +31,14 @@ def collect_resources(server_ids: list[int]) -> dict:
     from .resources import collect
 
     return {str(s.pk): collect(s) for s in Server.objects.select_related("provider").filter(pk__in=server_ids)}
+
+
+@remote_task(*file_errors.ALL)
+def file_op(server_id: int, user_id: int, op: str, params: dict) -> dict:
+    """A file manager operation (apps.infra.files) on the deploy worker, which holds the deploy key."""
+    from .files.ops import run
+
+    return run(server_id, user_id, op, params)
 
 
 @remote_task(ServerInUse)

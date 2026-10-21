@@ -156,6 +156,13 @@ DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
 DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
 HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
 
+# --- File manager (apps.infra.files) ------------------------------------------
+FILE_MANAGER_MAX_EDIT_BYTES = int(os.environ.get("FILE_MANAGER_MAX_EDIT_BYTES", str(2 * 1024 * 1024)))
+FILE_MANAGER_MAX_TRANSFER_BYTES = int(os.environ.get("FILE_MANAGER_MAX_TRANSFER_BYTES", str(200 * 1024 * 1024)))
+FILE_MANAGER_VERSIONS = int(os.environ.get("FILE_MANAGER_VERSIONS", "20"))  # kept per file
+# Uploads and downloads pass through here between the web app and the deploy worker: a volume both mount.
+FILE_TRANSFER_DIR = DATA_DIR / "transfer"
+
 # --- Crawler access (apps.crawlers) -------------------------------------------
 CRAWLER_ACCESS_LOG_DIR = os.environ.get("CRAWLER_ACCESS_LOG_DIR", "/var/log/caddy")
 # Nodes whose Caddy is built with github.com/mholt/caddy-ratelimit get a real per-client limit for 429 rules;

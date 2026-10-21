@@ -30,6 +30,7 @@ import {
   IconCheck,
   IconClockQuestion,
   IconCoin,
+  IconFolder,
   IconPencil,
   IconPlayerPause,
   IconRoute,
@@ -852,7 +853,7 @@ export default function ServersPage() {
                 <Table.Th w={150}>RAM</Table.Th>
                 <Table.Th>$/month</Table.Th>
                 <Table.Th>Audited</Table.Th>
-                <Table.Th w={150} />
+                <Table.Th w={180} />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -928,6 +929,13 @@ export default function ServersPage() {
                   </Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap" justify="flex-end">
+                      {s.status !== "creating" && s.status !== "deleted" && (
+                        <Tooltip label="Files">
+                          <ActionIcon variant="subtle" component={Link} to={`/servers/${s.id}/files`} aria-label={`Files on ${s.name}`}>
+                            <IconFolder size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                      )}
                       {s.status !== "creating" && s.status !== "deleted" && (
                         <Tooltip label={`Collect stats${s.resources?.collected_at ? ` (last ${ago(s.resources.collected_at)})` : ""}`}>
                           <ActionIcon variant="subtle" onClick={() => collectStats([s])} loading={collecting.includes(s.id)} aria-label={`Collect stats of ${s.name}`}>

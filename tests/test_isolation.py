@@ -48,6 +48,7 @@ SCOPED = "scoped"  # open to operators, answers only about what they may see (ch
 OPEN = "open"  # sign-in, own account, reference data: no objects of anyone else in it
 
 S = "api/^sites/(?P<pk>[^/.]+)/"
+F = r"api/^servers/(?P<server_pk>\d+)/files/"
 RULES: dict[str, dict[str, str]] = {
     "api/auth/me/": {"get": OPEN},
     "api/auth/login/": {"post": OPEN},
@@ -110,6 +111,27 @@ RULES: dict[str, dict[str, str]] = {
     "api/^servers/(?P<pk>[^/.]+)/capacity/$": {"post": ADMIN},
     "api/^servers/(?P<pk>[^/.]+)/cost/$": {"post": ADMIN},
     "api/^servers/(?P<pk>[^/.]+)/prepare/$": {"post": ADMIN},
+    # The file manager reaches into servers: admins only, every route.
+    **{
+        F + r: {m: ADMIN for m in methods}
+        for r, methods in {
+            "$": ["get"],
+            "read/$": ["get"],
+            "search/$": ["get"],
+            "download/$": ["get"],
+            "versions/$": ["get"],
+            r"versions/(?P<version_pk>\d+)/$": ["get"],
+            r"versions/(?P<version_pk>\d+)/restore/$": ["post"],
+            "roots/$": ["get", "put"],
+            "save/$": ["post"],
+            "make/$": ["post"],
+            "rename/$": ["post"],
+            "move/$": ["post"],
+            "copy/$": ["post"],
+            "remove/$": ["post"],
+            "upload/$": ["post"],
+        }.items()
+    },
     "api/^projects/$": {"get": SCOPED, "post": SCOPED},
     "api/^projects/(?P<pk>[^/.]+)/$": {m: THEIRS for m in ("get", "patch", "delete")},
     "api/^projects/(?P<pk>[^/.]+)/share/$": {"post": THEIRS},
@@ -174,7 +196,8 @@ def url_for(route: str, w) -> str:
               "servers": w["server"], "users": w["bob"], "invites": None, "crawler": None}  # fmt: skip
     kind = route.replace("^", "").split("/")[1]
     pk = target[kind].pk if target.get(kind) is not None else 1
-    path = "/" + route.replace("(?P<pk>[^/.]+)", str(pk)).replace("^", "").replace("$", "")
+    path = "/" + route.replace("(?P<pk>[^/.]+)", str(pk)).replace(r"(?P<server_pk>\d+)", str(pk))
+    path = path.replace(r"(?P<version_pk>\d+)", "1").replace("^", "").replace("$", "")
     return path.replace("<str:kind>", "registrar").replace("<int:pk>", str(w["registrar"].pk))
 
 
