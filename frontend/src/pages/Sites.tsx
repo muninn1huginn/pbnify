@@ -17,7 +17,6 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [domain, setDomain] = useState<string | null>(null);
   const [newDomain, setNewDomain] = useState("");
   const [registrar, setRegistrar] = useState<string | null>(null);
-  const [source, setSource] = useState<string | null>("owned");
   const [dns, setDns] = useState<string | null>(null);
   const [kind, setKind] = useState<string | null>("generated");
   const [locale, setLocale] = useState("en");
@@ -37,7 +36,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const create = useMutation({
     mutationFn: () =>
       post<SiteDetail>("/sites/", {
-        ...(existing ? { domain: Number(fixed?.id ?? domain) } : { new_domain: newDomain, registrar: registrar ? Number(registrar) : null, domain_source: source }),
+        ...(existing ? { domain: Number(fixed?.id ?? domain) } : { new_domain: newDomain, registrar: registrar ? Number(registrar) : null }),
         dns_provider: dnsValue ? Number(dnsValue) : null,
         kind,
         locale,
@@ -78,23 +77,13 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
           ) : (
             <>
               <TextInput label="Domain" placeholder="example.com" value={newDomain} onChange={(e) => setNewDomain(e.currentTarget.value)} />
-              <Group grow align="flex-start">
-                <Select
-                  label="Registrar"
-                  description="Where the domain is registered"
-                  data={meta.data?.registrars.map((r) => ({ value: String(r.id), label: r.name })) ?? []}
-                  value={registrar}
-                  onChange={setRegistrar}
-                />
-                <Select
-                  label="Source"
-                  description="Already owned: never bought again"
-                  data={meta.data?.domain_sources ?? []}
-                  value={source}
-                  onChange={setSource}
-                  allowDeselect={false}
-                />
-              </Group>
+              <Select
+                label="Registrar"
+                description="The account the domain is in: Launch checks it there and never buys it"
+                data={meta.data?.registrars.map((r) => ({ value: String(r.id), label: r.name })) ?? []}
+                value={registrar}
+                onChange={setRegistrar}
+              />
             </>
           ))}
         <Select

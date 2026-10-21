@@ -74,6 +74,20 @@ def test_unapproved_domain_is_not_bought(make_site):
     assert FakeRegistrar._owned == {}
 
 
+def test_domain_already_in_the_registrar_account_launches_without_buying(make_site):
+    from apps.domains.adapters import DomainInfo
+
+    site = make_site(name="mine.test", status=Domain.Status.CANDIDATE)
+    FakeRegistrar._owned["mine.test"] = DomainInfo(True, None, ["ns1.old.test", "ns2.old.test"], None)
+    try:
+        job, result = launch(site)
+    finally:
+        FakeRegistrar._owned.pop("mine.test", None)
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    assert site.domain.status != Domain.Status.CANDIDATE
+    assert not AuditLog.objects.filter(kind=AuditLog.Kind.PURCHASE).exists()
+
+
 def test_retry_failed_step(make_site):
     site = make_site(approved=False)
     job, _ = launch(site)

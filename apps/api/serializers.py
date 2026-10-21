@@ -118,13 +118,12 @@ class SiteCreateSerializer(SiteListSerializer):
     new_domain = serializers.CharField(max_length=253, required=False, allow_blank=True, write_only=True)
     registrar = serializers.PrimaryKeyRelatedField(queryset=Registrar.objects.all(), required=False, allow_null=True,
                                                    write_only=True)  # fmt: skip
-    domain_source = serializers.ChoiceField(choices=Domain.Source.choices, default=Domain.Source.OWNED, write_only=True)
     dns_provider = serializers.PrimaryKeyRelatedField(queryset=DnsProvider.objects.filter(is_active=True),
                                                       required=False, allow_null=True, write_only=True)  # fmt: skip
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
-            "template", "new_domain", "registrar", "domain_source", "dns_provider",
+            "template", "new_domain", "registrar", "dns_provider",
         ]  # fmt: skip
 
     def validate(self, data):
@@ -157,11 +156,10 @@ class SiteCreateSerializer(SiteListSerializer):
     def create(self, data):
         name = data.pop("new_domain", "")
         registrar = data.pop("registrar", None)
-        source = data.pop("domain_source")
         dns = data.pop("dns_provider", None)
         if name:
             # An existing free domain with this name (e.g. a candidate already in the pool) is reused.
-            domain, _ = Domain.objects.get_or_create(name=name, defaults={"registrar": registrar, "source": source})
+            domain, _ = Domain.objects.get_or_create(name=name, defaults={"registrar": registrar})
             data["domain"] = domain
         domain = data["domain"]
         if dns and not domain.dns_zone_id:

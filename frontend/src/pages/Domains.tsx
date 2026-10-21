@@ -30,10 +30,9 @@ function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => 
   const qc = useQueryClient();
   const [text, setText] = useState("");
   const [registrar, setRegistrar] = useState<string | null>(null);
-  const [source, setSource] = useState<string | null>("manual");
   const names = text.split(/[\s,;]+/).map((n) => n.trim()).filter(Boolean);
   const create = useMutation({
-    mutationFn: () => post<{ created: number; skipped_existing: string[] }>("/domains/bulk_create/", { names, registrar, source }),
+    mutationFn: () => post<{ created: number; skipped_existing: string[] }>("/domains/bulk_create/", { names, registrar }),
     onSuccess: (r) => {
       notifyOk(`Added ${r.created} domains${r.skipped_existing.length ? `, ${r.skipped_existing.length} already existed` : ""}`);
       qc.invalidateQueries({ queryKey: ["domains"] });
@@ -53,16 +52,13 @@ function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => 
           value={text}
           onChange={(e) => setText(e.currentTarget.value)}
         />
-        <Group grow>
-          <Select
-            label="Registrar"
-            clearable
-            data={meta.data?.registrars.map((r) => ({ value: String(r.id), label: r.name })) ?? []}
-            value={registrar}
-            onChange={setRegistrar}
-          />
-          <Select label="Source" data={meta.data?.domain_sources ?? []} value={source} onChange={setSource} />
-        </Group>
+        <Select
+          label="Registrar"
+          clearable
+          data={meta.data?.registrars.map((r) => ({ value: String(r.id), label: r.name })) ?? []}
+          value={registrar}
+          onChange={setRegistrar}
+        />
         <Group justify="space-between">
           <Text size="sm" c="dimmed">
             {names.length} domains
@@ -161,7 +157,6 @@ export default function DomainsPage() {
                 </Table.Th>
                 <Table.Th>Domain</Table.Th>
                 <Table.Th>Status</Table.Th>
-                <Table.Th>Source</Table.Th>
                 <Table.Th>Registrar</Table.Th>
                 <Table.Th>Score</Table.Th>
                 <Table.Th>Expires</Table.Th>
@@ -183,7 +178,6 @@ export default function DomainsPage() {
                   <Table.Td>
                     <StatusBadge value={d.status} label={labelOf(meta.data?.domain_statuses, d.status)} />
                   </Table.Td>
-                  <Table.Td>{labelOf(meta.data?.domain_sources, d.source)}</Table.Td>
                   <Table.Td>{d.registrar_name ?? "—"}</Table.Td>
                   <Table.Td>{d.score ?? "—"}</Table.Td>
                   <Table.Td>{d.expires_at ?? "—"}</Table.Td>

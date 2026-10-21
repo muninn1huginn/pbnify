@@ -278,11 +278,11 @@ def test_delete_refused_when_the_server_cannot_be_cleaned(api, make_site, monkey
 def test_site_with_a_new_domain_in_one_step(api, fakes):
     cf = DnsProvider.objects.create(name="cf", api_type="cloudflare")
     payload = {"new_domain": " https://PCLightning.com/ ", "registrar": fakes["registrar"].pk,
-               "domain_source": "owned", "dns_provider": cf.pk, "kind": "wayback"}  # fmt: skip
+               "dns_provider": cf.pk, "kind": "wayback"}  # fmt: skip
     r = api.post("/api/sites/", payload, format="json")
     assert r.status_code == 201, r.json()
     domain = Domain.objects.get(name="pclightning.com")
-    assert domain.source == "owned" and domain.registrar == fakes["registrar"] and domain.dns_provider == cf
+    assert domain.registrar == fakes["registrar"] and domain.dns_provider == cf
     assert r.json()["domain_name"] == "pclightning.com" and r.json()["wayback_plan"]
 
     again = api.post("/api/sites/", {"new_domain": "pclightning.com", "kind": "generated"}, format="json")

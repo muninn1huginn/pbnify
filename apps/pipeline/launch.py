@@ -48,10 +48,18 @@ def validate(ctx):
             raise ValueError(f"BrandProfile: missing {', '.join(missing)}")
         if brand.approval_status != BrandProfile.Approval.APPROVED:
             raise ValueError("BrandProfile is not approved by an operator")
-    if domain.source != Domain.Source.OWNED and domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):
-        raise ValueError("Domain is not approved for purchase yet")
     if domain.registrar_id is None:
         raise ValueError("Domain has no registrar")
+    if domain.source != Domain.Source.OWNED and domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):
+        # The registrar is the authority: a domain already in the account is ours and is never bought.
+        info = domain.registrar.adapter().get_info(domain.name)
+        if not info.owned:
+            raise ValueError(f"{domain.name} is not in the {domain.registrar} account and not approved for purchase")
+        domain.status = Domain.Status.PURCHASED
+        domain.expires_at = info.expires_at or domain.expires_at
+        domain.nameservers = info.nameservers or domain.nameservers
+        domain.save()
+        ctx.log(f"{domain.name} is in the {domain.registrar} account: no purchase needed")
     return {"domain": domain.name, "kind": site.kind}
 
 
