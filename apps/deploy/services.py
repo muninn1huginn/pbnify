@@ -38,13 +38,29 @@ def _mark_active(site, release: str) -> None:
     Release.objects.filter(site=site, name__in=names[: -settings.DEPLOY_KEEP_RELEASES]).update(pruned=True)
 
 
+def configure_site_web(site, deployer=None) -> dict:
+    """The site's Caddy snippet from everything that shapes it: kind, look and crawler access policy.
+    Validated and reloaded on the node; the previous snippet is kept there for restore_web."""
+    from apps.crawlers.policy import effective_policy
+
+    deployer = deployer or get_deployer(site.server)
+    # Restored sites keep their inline scripts and styles (or no scripts at all); generated ones get the strict policy.
+    plan = getattr(site, "wayback_plan", None) if site.kind == site.Kind.WAYBACK else None
+    access = effective_policy(site)
+    result = deployer.configure_web(site.domain.name, legacy=plan is not None,
+                                    scripts=not (plan and plan.strip_scripts), look=Look.for_site(site),
+                                    access=access)  # fmt: skip
+    return {**result, "access_hash": access.access_hash()}
+
+
 def activate_release(site, release: str) -> None:
     deployer = get_deployer(site.server)
     deployer.activate(site.domain.name, release)
-    # Restored sites keep their inline scripts and styles (or no scripts at all); generated ones get the strict policy.
-    plan = getattr(site, "wayback_plan", None) if site.kind == site.Kind.WAYBACK else None
-    deployer.configure_web(site.domain.name, legacy=plan is not None, scripts=not (plan and plan.strip_scripts),
-                           look=Look.for_site(site))  # fmt: skip
+    applied = configure_site_web(site, deployer)
+    from apps.crawlers.models import SiteAccessState
+    from apps.crawlers.services import record_applied
+
+    record_applied(SiteAccessState.objects.get_or_create(site=site)[0], applied["config"], applied["access_hash"])
     if site.current_release != release:
         site.previous_release = site.current_release
         site.current_release = release

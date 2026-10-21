@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "apps.wayback",
     "apps.projects",
     "apps.ai",
+    "apps.crawlers",
     "rest_framework",
     "apps.api",
 ]
@@ -155,6 +156,16 @@ DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
 DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
 HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
 
+# --- Crawler access (apps.crawlers) -------------------------------------------
+CRAWLER_ACCESS_LOG_DIR = os.environ.get("CRAWLER_ACCESS_LOG_DIR", "/var/log/caddy")
+# Nodes whose Caddy is built with github.com/mholt/caddy-ratelimit get a real per-client limit for 429 rules;
+# stock Caddy answers every matching request 429 with Retry-After.
+CRAWLER_RATE_LIMIT_PLUGIN = env_bool("CRAWLER_RATE_LIMIT_PLUGIN", False)
+CRAWLER_ROLLOUT_BATCH = int(os.environ.get("CRAWLER_ROLLOUT_BATCH", "5"))
+CRAWLER_LOG_READ_LIMIT = int(os.environ.get("CRAWLER_LOG_READ_LIMIT", str(20 * 1024 * 1024)))
+# A `caddy` binary to validate snippets with in fake mode (empty: the one on PATH, if any).
+CADDY_BIN = os.environ.get("CADDY_BIN", "")
+
 # --- Celery ------------------------------------------------------------------
 CELERY_BROKER_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 # Only remote calls (apps.core.remote) keep results, briefly: the web app waits for them.
@@ -180,6 +191,7 @@ CELERY_TASK_ROUTES = {
     "apps.builder.tasks.*": {"queue": "generation"},
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
     "apps.wayback.tasks.*": {"queue": "wayback"},
+    "apps.crawlers.tasks.*": {"queue": "deploy"},  # applies and log reads need the deploy key
 }
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
@@ -190,6 +202,10 @@ CELERY_BEAT_SCHEDULE = {
     },
     "uptime-check-hourly": {
         "task": "apps.monitoring.tasks.check_all_sites",
+        "schedule": 3600.0,
+    },
+    "crawler-experiment-metrics": {
+        "task": "apps.crawlers.tasks.collect_metrics",
         "schedule": 3600.0,
     },
     "domain-expiry-daily": {

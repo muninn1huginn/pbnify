@@ -46,6 +46,7 @@ import {
   type WaybackPlan,
 } from "../api";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from "../components/common";
+import CrawlerCard from "../components/CrawlerCard";
 import { notifyOk } from "../components/notify";
 
 const ACTIVE = ["pending", "running", "waiting"];
@@ -774,6 +775,7 @@ function PlacementCard({ siteId }: { siteId: number }) {
 
 function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
   const meta = useMeta();
+  const isAdmin = useMe().data?.role === "admin";
   const qc = useQueryClient();
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["site", String(site.id)] });
@@ -860,6 +862,7 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
       <HttpsCard siteId={site.id} placed={Boolean(site.server)} up={site.overview.uptime} />
       <ContentCard site={site} onOpen={onOpen} />
       <ReleasesCard siteId={site.id} releases={site.overview.releases} />
+      <CrawlerCard siteId={site.id} isAdmin={isAdmin} />
       <DeleteSite site={site} />
     </Stack>
   );

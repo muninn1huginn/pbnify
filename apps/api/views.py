@@ -472,6 +472,20 @@ class SiteViewSet(viewsets.ModelViewSet):
         brand = ser.save(site=site)
         return Response(s.BrandProfileSerializer(brand).data)
 
+    @action(detail=True, methods=["get", "put"])
+    def crawler_policy(self, request, pk=None):
+        """The site's crawler access policy (Crawler Access); PUT, admins: per-site overrides."""
+        from . import crawlers
+
+        return crawlers.site_policy(request, self.get_object())
+
+    @action(detail=True, methods=["post"])
+    def crawler_rollback(self, request, pk=None):
+        """Admins: the previous Caddy config back on the server."""
+        from . import crawlers
+
+        return crawlers.site_rollback(request, self.get_object())
+
     @action(detail=True, methods=["post"])
     def new_look(self, request, pk=None):
         """A new seed: other markup, paths, colours, service files and headers from the next build on."""

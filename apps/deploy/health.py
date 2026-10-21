@@ -20,12 +20,15 @@ def ssl_days_left(host: str, timeout: float = 10) -> int:
     return (expires - datetime.now(UTC)).days
 
 
-def http_health(domain: str) -> dict:
-    """200 on the homepage over valid HTTPS, no archive.org leftovers in HTML."""
+def http_health(domain: str, user_agent: str | None = None) -> dict:
+    """200 on the homepage over valid HTTPS, no archive.org leftovers in HTML. With `user_agent`, as that
+    client sees it (after a crawler policy change: a visitor and a search engine must both get the site)."""
     result = {"ok": False, "status_code": None, "ssl_days_left": None, "response_ms": None, "problems": []}
     started = time.monotonic()
+    headers = {"User-Agent": user_agent} if user_agent else None
     try:
-        resp = httpx.get(f"https://{domain}/", timeout=settings.HEALTHCHECK_TIMEOUT, follow_redirects=True)
+        resp = httpx.get(f"https://{domain}/", timeout=settings.HEALTHCHECK_TIMEOUT, follow_redirects=True,
+                         headers=headers)  # fmt: skip
     except httpx.HTTPError as exc:  # includes TLS verification failures
         result["problems"].append(f"HTTP: {exc}")
         return result

@@ -28,6 +28,7 @@ import {
   IconMoon,
   IconPlugConnected,
   IconServer,
+  IconRobot,
   IconSettings,
   IconShieldLock,
   IconSun,
@@ -53,6 +54,7 @@ import ProjectsPage from "./pages/Projects";
 import ProvidersPage from "./pages/Providers";
 import ServersPage from "./pages/Servers";
 import SettingsPage from "./pages/Settings";
+import CrawlerAccessPage from "./pages/CrawlerAccess";
 import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 
@@ -61,6 +63,7 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
   { to: "/", label: "Dashboard", icon: IconGauge },
   { to: "/sites", label: "Sites", icon: IconWorldWww, section: "Network" },
   { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Network" },
+  { to: "/crawler-access", label: "Crawler Access", icon: IconRobot, admin: true, section: "Network" },
   { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
   { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true, section: "Infrastructure" },
   { to: "/jobs", label: "Jobs & Logs", icon: IconActivity, section: "Activity" },
@@ -198,6 +201,7 @@ function Shell() {
           {isAdmin && <Route path="/servers" element={<ServersPage />} />}
           {isAdmin && <Route path="/providers" element={<ProvidersPage />} />}
           {isAdmin && <Route path="/settings" element={<SettingsPage />} />}
+          {isAdmin && <Route path="/crawler-access" element={<CrawlerAccessPage />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShell.Main>

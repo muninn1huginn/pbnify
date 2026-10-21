@@ -1,0 +1,150 @@
+import { Alert, Anchor, Button, Card, Code, Collapse, Group, Select, Stack, Table, Text } from "@mantine/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+
+import { api, post, put, type CrawlerAction, type CrawlerRule, type SiteCrawlerPolicy } from "../api";
+import { ACTIONS, ActionBadge } from "../pages/CrawlerAccess";
+import { fmtDate } from "./common";
+import { notifyOk } from "./notify";
+
+const SOURCE: Record<string, string> = { default: "platform rule", site: "this site" };
+
+/** The site's crawler access policy: what applies and why; admins set per-site overrides, apply and roll back. */
+export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdmin: boolean }) {
+  const qc = useQueryClient();
+  const key = ["site-crawler", siteId];
+  const policy = useQuery({ queryKey: key, queryFn: () => api<SiteCrawlerPolicy>(`/sites/${siteId}/crawler_policy/`) });
+  const rules = useQuery({ queryKey: ["crawler-rules"], queryFn: () => api<CrawlerRule[]>("/crawler/rules/"), enabled: isAdmin });
+  const [showConfig, setShowConfig] = useState(false);
+  const [ruleId, setRuleId] = useState<string | null>(null);
+  const [action, setAction] = useState<string | null>(null);
+  const picked = rules.data?.find((r) => String(r.id) === ruleId);
+  const set = useMutation({
+    mutationFn: (overrides: Record<string, CrawlerAction | null>) => put<SiteCrawlerPolicy>(`/sites/${siteId}/crawler_policy/`, { overrides }),
+    onSuccess: (p) => (notifyOk("Saved: apply to send it to the server"), qc.setQueryData(key, p), setRuleId(null), setAction(null)),
+  });
+  const apply = useMutation({
+    mutationFn: () => post<{ id: number; status: string }>("/crawler/apply/", { site_ids: [siteId], reason: "site policy" }),
+    onSuccess: (r) => (notifyOk(`Apply #${r.id}: ${r.status}`), qc.invalidateQueries({ queryKey: key })),
+  });
+  const rollback = useMutation({
+    mutationFn: () => post<{ restored: boolean; policy: SiteCrawlerPolicy }>(`/sites/${siteId}/crawler_rollback/`),
+    onSuccess: (r) => (notifyOk(r.restored ? "Previous config restored" : "Nothing to restore"), qc.setQueryData(key, r.policy)),
+  });
+  const p = policy.data;
+  if (!p) return null;
+  const last = p.last_result;
+  return (
+    <Card withBorder>
+      <Group justify="space-between" mb="xs">
+        <Text fw={600}>Crawler access</Text>
+        <Group gap="xs">
+          {isAdmin && p.deployed && p.pending && (
+            <Button size="xs" onClick={() => apply.mutate()} loading={apply.isPending}>
+              Apply
+            </Button>
+          )}
+          {isAdmin && p.deployed && p.has_previous && (
+            <Button size="xs" variant="default" onClick={() => window.confirm("Put the previous Caddy config back?") && rollback.mutate()} loading={rollback.isPending}>
+              Roll back config
+            </Button>
+          )}
+          {isAdmin && (
+            <Anchor component={Link} to="/crawler-access" size="sm">
+              All rules
+            </Anchor>
+          )}
+        </Group>
+      </Group>
+      <Stack gap="xs">
+        {p.pending && p.deployed && (
+          <Alert color="yellow" variant="light" py={6}>
+            The server does not have this policy yet.
+          </Alert>
+        )}
+        {last.at && !last.ok && (
+          <Alert color="red" variant="light" py={6}>
+            Last apply {last.rolled_back ? "rolled back" : "failed"}: {last.error}
+          </Alert>
+        )}
+        {p.entries.filter((e) => e.action !== "allow").length === 0 ? (
+          <Text size="sm" c="dimmed">
+            No rule acts on this site: every client gets the site.
+          </Text>
+        ) : (
+          <Table verticalSpacing={4}>
+            <Table.Tbody>
+              {p.entries
+                .filter((e) => e.action !== "allow" || e.source !== "default")
+                .map((e) => (
+                  <Table.Tr key={e.rule}>
+                    <Table.Td>{e.name}</Table.Td>
+                    <Table.Td>
+                      <ActionBadge action={e.action} />
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="xs" c="dimmed">
+                        {SOURCE[e.source] ?? e.source.replace(/^experiment:(\d+):/, "A/B test #$1, variant ")}
+                      </Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+            </Table.Tbody>
+          </Table>
+        )}
+        {isAdmin && rules.data && (
+          <Group align="end" gap="xs">
+            <Select
+              size="xs"
+              label="Override for this site"
+              placeholder="Client…"
+              searchable
+              w={200}
+              data={rules.data.map((r) => ({ value: String(r.id), label: r.name }))}
+              value={ruleId}
+              onChange={(id) => (setRuleId(id), setAction(id ? (p.overrides[id] ?? null) : null))}
+            />
+            <Select
+              size="xs"
+              w={190}
+              placeholder="Action…"
+              data={[
+                { value: "clear", label: "Follow the platform rule" },
+                ...ACTIONS.filter((a) => !(picked?.category === "search_engines" && (a.value === "forbid" || a.value === "throttle"))),
+              ]}
+              value={action}
+              onChange={setAction}
+              disabled={!ruleId}
+            />
+            <Button
+              size="xs"
+              variant="light"
+              disabled={!ruleId || !action}
+              loading={set.isPending}
+              onClick={() => ruleId && action && set.mutate({ [ruleId]: action === "clear" ? null : (action as CrawlerAction) })}
+            >
+              Set
+            </Button>
+          </Group>
+        )}
+        <Group gap="xs">
+          <Text size="xs" c="dimmed">
+            {p.applied_at ? `Applied ${fmtDate(p.applied_at)}` : "Not applied yet"}
+            {p.logging && " · access log on"}
+          </Text>
+          {p.caddy && (
+            <Anchor size="xs" onClick={() => setShowConfig((v) => !v)}>
+              {showConfig ? "Hide" : "Show"} Caddy rules
+            </Anchor>
+          )}
+        </Group>
+        <Collapse in={showConfig}>
+          <Code block style={{ fontSize: 11 }}>
+            {p.caddy}
+          </Code>
+        </Collapse>
+      </Stack>
+    </Card>
+  );
+}

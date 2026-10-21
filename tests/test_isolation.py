@@ -80,6 +80,8 @@ RULES: dict[str, dict[str, str]] = {
     S + "approve_brand/$": {"post": THEIRS},
     S + "brand/$": {"get": THEIRS, "put": THEIRS},
     S + "change_dns/$": {"post": THEIRS},
+    S + "crawler_policy/$": {"get": THEIRS, "put": THEIRS},
+    S + "crawler_rollback/$": {"post": THEIRS},
     S + "dns_check/$": {"post": THEIRS},
     S + "health_check/$": {"post": THEIRS},
     S + "jobs/$": {"get": THEIRS},
@@ -113,6 +115,22 @@ RULES: dict[str, dict[str, str]] = {
     "api/^users/(?P<pk>[^/.]+)/$": {"get": ADMIN, "patch": ADMIN},
     "api/^invites/$": {"get": ADMIN, "post": ADMIN},
     "api/^invites/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "delete")},
+    # Crawler access is platform-wide configuration: admins only (a site's own policy is a site route above).
+    "api/crawler/": {"get": ADMIN},
+    "api/crawler/apply/": {"post": ADMIN},
+    "api/crawler/changes/": {"get": ADMIN},
+    "api/crawler/overrides/bulk/": {"post": ADMIN},
+    "api/^crawler/rules/$": {"get": ADMIN, "post": ADMIN},
+    "api/^crawler/rules/bulk/$": {"post": ADMIN},
+    "api/^crawler/rules/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "put", "patch", "delete")},
+    "api/^crawler/rollouts/$": {"get": ADMIN},
+    "api/^crawler/rollouts/(?P<pk>[^/.]+)/$": {"get": ADMIN},
+    "api/^crawler/experiments/$": {"get": ADMIN, "post": ADMIN},
+    "api/^crawler/experiments/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "put", "patch", "delete")},
+    "api/^crawler/experiments/(?P<pk>[^/.]+)/collect/$": {"post": ADMIN},
+    "api/^crawler/experiments/(?P<pk>[^/.]+)/results/$": {"get": ADMIN},
+    "api/^crawler/experiments/(?P<pk>[^/.]+)/start/$": {"post": ADMIN},
+    "api/^crawler/experiments/(?P<pk>[^/.]+)/stop/$": {"post": ADMIN},
 }
 
 
@@ -150,7 +168,7 @@ def world(fakes):
 
 def url_for(route: str, w) -> str:
     target = {"sites": w["site"], "domains": w["domain"], "jobs": w["job"], "projects": w["project"],
-              "servers": w["server"], "users": w["bob"], "invites": None}  # fmt: skip
+              "servers": w["server"], "users": w["bob"], "invites": None, "crawler": None}  # fmt: skip
     kind = route.replace("^", "").split("/")[1]
     pk = target[kind].pk if target.get(kind) is not None else 1
     path = "/" + route.replace("(?P<pk>[^/.]+)", str(pk)).replace("^", "").replace("$", "")

@@ -86,12 +86,30 @@
     mode: "0644"
   notify: reload caddy
 
-- name: Deploy user may only reload Caddy via sudo
+- name: Deploy user may only reload Caddy and validate its config as the caddy user via sudo
   ansible.builtin.copy:
     dest: /etc/sudoers.d/deploy-caddy
-    content: "{{ deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy\n"
+    content: |
+      {{ deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy
+      {{ deploy_user }} ALL=(caddy) NOPASSWD: /usr/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
     mode: "0440"
     validate: visudo -cf %s
+
+# Sites with a crawler policy log requests to /var/log/caddy/<domain>.access.log (mode 0640, group caddy);
+# the platform reads them over SSH for the experiment metrics.
+- name: Deploy user may read Caddy's access logs
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    groups: caddy
+    append: true
+
+- name: Caddy log directory
+  ansible.builtin.file:
+    path: /var/log/caddy
+    state: directory
+    owner: caddy
+    group: caddy
+    mode: "0750"
 
 # --- Security -------------------------------------------------------------------------------
 # Every piece is verified independently by the platform afterwards (apps/infra/security.py); a server

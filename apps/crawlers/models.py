@@ -1,0 +1,202 @@
+"""Crawler access: one platform-wide registry of User-Agent rules, per-site overrides, A/B experiments.
+
+The policy lives here, apart from the site's look (apps.builder.look): the look decides how a site's files
+and headers read, this decides which automated clients a site answers and how. Both end up in the same
+per-site Caddy snippet (apps.deploy.caddy). Nothing blocks by default: a rule does something only after an
+admin enables it, and search engines can never be answered 403/429 (see .policy).
+"""
+
+import hashlib
+import secrets
+
+from django.conf import settings
+from django.db import models
+
+from apps.core.models import TimeStamped
+
+
+def new_experiment_seed() -> str:
+    return secrets.token_hex(8)
+
+
+class Category(models.TextChoices):
+    SEARCH_ENGINES = "search_engines", "Search Engines"
+    SEO_ANALYTICS = "seo_analytics", "SEO Analytics"
+    MONITORING = "monitoring", "Monitoring Services"
+    GENERIC = "generic", "Generic Crawlers"
+    CUSTOM = "custom", "Custom User-Agents"
+
+
+class Action(models.TextChoices):
+    ALLOW = "allow", "Allow"
+    FORBID = "forbid", "403 Forbidden"
+    THROTTLE = "throttle", "429 Too Many Requests"
+    LOG = "log", "Log Only"
+
+
+BLOCKING = (Action.FORBID, Action.THROTTLE)
+
+
+class CrawlerRule(TimeStamped):
+    """One User-Agent signature and what the platform does with it by default."""
+
+    class Match(models.TextChoices):
+        CONTAINS = "contains", "Contains (case-insensitive)"
+        REGEX = "regex", "Regular expression (RE2 subset, case-insensitive)"
+
+    name = models.CharField(max_length=80, unique=True)
+    category = models.CharField(max_length=32, choices=Category.choices, db_index=True)
+    pattern = models.CharField(max_length=200, help_text="Matched against the User-Agent header")
+    match = models.CharField(max_length=16, choices=Match.choices, default=Match.CONTAINS)
+    action = models.CharField(max_length=16, choices=Action.choices, default=Action.ALLOW)
+    enabled = models.BooleanField(default=False, help_text="Off: the rule applies only where a site or test sets it")
+    retry_after = models.PositiveIntegerField(default=3600, help_text="429: seconds in the Retry-After header")
+    rate_events = models.PositiveIntegerField(default=60, help_text="429 with the rate_limit plugin: requests…")
+    rate_window = models.PositiveIntegerField(default=60, help_text="…per this many seconds, per client address")
+    sample_user_agent = models.CharField(
+        max_length=300, blank=True, help_text="A real UA string of this client: probed after an apply"
+    )
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+
+    class Meta:
+        ordering = ["category", "name"]
+
+    def __str__(self):
+        return self.name
+
+
+class SiteCrawlerOverride(TimeStamped):
+    """This site answers this client differently from the platform default (whether the rule is on or not)."""
+
+    site = models.ForeignKey("sites.Site", related_name="crawler_overrides", on_delete=models.CASCADE)
+    rule = models.ForeignKey(CrawlerRule, related_name="overrides", on_delete=models.CASCADE)
+    action = models.CharField(max_length=16, choices=Action.choices)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "rule"], name="uniq_site_crawler_override")]
+
+    def __str__(self):
+        return f"{self.site}: {self.rule} → {self.action}"
+
+
+class SiteAccessState(TimeStamped):
+    """What is on the site's server now, and the last working config before it (for a rollback)."""
+
+    site = models.OneToOneField("sites.Site", related_name="access_state", on_delete=models.CASCADE)
+    applied_hash = models.CharField(max_length=64, blank=True, help_text="Hash of the access part now applied")
+    applied_config = models.TextField(blank=True)
+    previous_config = models.TextField(blank=True, help_text="Last config that passed its health check before")
+    applied_at = models.DateTimeField(null=True, blank=True)
+    last_result = models.JSONField(default=dict, blank=True)
+    log_offset = models.BigIntegerField(default=0, help_text="Bytes of the access log already read for metrics")
+
+    def __str__(self):
+        return f"Access state {self.site}"
+
+
+class Experiment(TimeStamped):
+    """Variants of how a fixed set of test clients is answered, each on its own group of sites.
+
+    Every variant controls the same rules on sites picked the same way and is measured by the same code over
+    the same time windows, so the groups differ only by the policy.
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        RUNNING = "running", "Running"
+        STOPPED = "stopped", "Stopped"
+
+    name = models.CharField(max_length=120, unique=True)
+    hypothesis = models.TextField(blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    rules = models.ManyToManyField(CrawlerRule, related_name="experiments",
+                                   help_text="The test clients: the only rules the variants change")  # fmt: skip
+    sites = models.ManyToManyField("sites.Site", related_name="crawler_experiments", blank=True,
+                                   help_text="The controlled group of sites split between the variants")  # fmt: skip
+    seed = models.CharField(max_length=32, default=new_experiment_seed, help_text="Drives the split; kept for audit")
+    started_at = models.DateTimeField(null=True, blank=True)
+    stopped_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.name
+
+    def bucket(self, site_id: int) -> int:
+        """0..9999, the same for the same seed and site: anyone can recompute where a site went and why."""
+        return int(hashlib.sha256(f"{self.seed}:{site_id}".encode()).hexdigest()[:8], 16) % 10000
+
+
+class ExperimentVariant(models.Model):
+    experiment = models.ForeignKey(Experiment, related_name="variants", on_delete=models.CASCADE)
+    key = models.CharField(max_length=8, help_text="A, B, C…")
+    name = models.CharField(max_length=80, blank=True)
+    action = models.CharField(max_length=16, choices=Action.choices, help_text="For every rule of the experiment")
+    weight = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ["experiment", "key"]
+        constraints = [models.UniqueConstraint(fields=["experiment", "key"], name="uniq_experiment_variant")]
+
+    def __str__(self):
+        return f"{self.experiment} {self.key}"
+
+
+class ExperimentAssignment(models.Model):
+    """Which variant a site got, recorded once when the experiment starts."""
+
+    experiment = models.ForeignKey(Experiment, related_name="assignments", on_delete=models.CASCADE)
+    site = models.ForeignKey("sites.Site", related_name="crawler_assignments", on_delete=models.CASCADE)
+    variant = models.ForeignKey(ExperimentVariant, related_name="assignments", on_delete=models.CASCADE)
+    bucket = models.PositiveIntegerField()
+    assigned_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["experiment", "site"], name="uniq_experiment_site")]
+
+    def __str__(self):
+        return f"{self.experiment}: {self.site} → {self.variant.key}"
+
+
+class ExperimentSample(models.Model):
+    """One collection over one site's new access-log lines, plus its server's load at that moment."""
+
+    experiment = models.ForeignKey(Experiment, related_name="samples", on_delete=models.CASCADE)
+    variant = models.ForeignKey(ExperimentVariant, related_name="samples", on_delete=models.CASCADE)
+    site = models.ForeignKey("sites.Site", related_name="+", on_delete=models.CASCADE)
+    collected_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    stats = models.JSONField(default=dict, help_text="see apps.crawlers.metrics.summarize")
+    server_load = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-collected_at"]
+
+
+class Rollout(TimeStamped):
+    """Applying the access policy to a set of sites: one canary first, then batches; the first failure halts it."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        HALTED = "halted", "Halted on a failure"
+
+    reason = models.CharField(max_length=200)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
+    site_ids = models.JSONField(default=list)
+    batch_size = models.PositiveSmallIntegerField(default=5)
+    results = models.JSONField(default=dict, blank=True, help_text="{site_id: {...}}")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Rollout #{self.pk} {self.reason}"

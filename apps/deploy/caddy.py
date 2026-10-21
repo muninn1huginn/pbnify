@@ -41,10 +41,22 @@ def security_headers(csp: str, look=None) -> list[str]:
 
 
 def caddy_site_config(
-    domain: str, root: str, *, behind_tunnel: bool = False, legacy: bool = False, scripts: bool = True, look=None
+    domain: str,
+    root: str,
+    *,
+    behind_tunnel: bool = False,
+    legacy: bool = False,
+    scripts: bool = True,
+    look=None,
+    access=None,
+    access_log: str = "",
 ) -> str:
     """Behind a Cloudflare Tunnel Caddy serves plain HTTP to cloudflared on the same host (HTTPS ends at
-    Cloudflare); otherwise it gets certificates itself."""
+    Cloudflare); otherwise it gets certificates itself. `access` is the site's crawler policy
+    (apps.crawlers.policy.AccessPolicy): its 403/429 answers come before the files, and with any rule or
+    experiment on the site its requests go to `access_log` as JSON for the metrics."""
+    from apps.crawlers.policy import access_log_block
+
     scheme = "http://" if behind_tunnel else ""
 
     def header_block(indent: str) -> str:
@@ -61,8 +73,10 @@ def caddy_site_config(
         f"\t@blocked path_regexp blocked {BLOCKED_FILES}\n"
         "\terror @hidden 404\n"
         "\terror @blocked 404\n"
+        f"{access.render() if access else ''}"
         "\tfile_server\n"
         f"{header_block(chr(9))}"
+        f"{access_log_block(access_log) if access is not None and access.logging and access_log else ''}"
         "\thandle_errors {\n"
         f"{header_block(chr(9) * 2)}"
         "\t\trewrite * /404.html\n"

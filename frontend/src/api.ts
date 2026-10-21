@@ -563,3 +563,130 @@ export interface ClaudeSettings {
   last_check: { ok?: boolean; error?: string; model?: string; display_name?: string; checked_at?: string };
   updated_at: string;
 }
+
+// --- crawler access ------------------------------------------------------------------
+export type CrawlerAction = "allow" | "forbid" | "throttle" | "log";
+
+export interface CrawlerRule {
+  id: number;
+  name: string;
+  category: string;
+  pattern: string;
+  match: "contains" | "regex";
+  action: CrawlerAction;
+  enabled: boolean;
+  retry_after: number;
+  rate_events: number;
+  rate_window: number;
+  sample_user_agent: string;
+  notes: string;
+  sites_overridden: number;
+  updated_at: string;
+}
+
+export interface CrawlerOverview {
+  categories: Choice[];
+  actions: Choice[];
+  matches: Choice[];
+  search_engine_tokens: string[];
+  rules: number;
+  enabled: number;
+  deployed_sites: { id: number; domain: string }[];
+  pending_sites: { id: number; domain: string }[];
+  running_experiments: number;
+}
+
+export interface ApplyResult {
+  domain?: string;
+  ok: boolean;
+  rolled_back?: boolean;
+  validated?: boolean;
+  error?: string;
+  warnings?: string[];
+  skipped?: string;
+  at?: string;
+}
+
+export interface Rollout {
+  id: number;
+  reason: string;
+  status: "pending" | "running" | "succeeded" | "halted";
+  site_ids: number[];
+  batch_size: number;
+  results: Record<string, ApplyResult>;
+  created_by: string | null;
+  created_at: string;
+  finished_at: string | null;
+  failed: number;
+  done: number;
+}
+
+export interface ExperimentVariant {
+  key: string;
+  name: string;
+  action: CrawlerAction;
+  weight: number;
+}
+
+export interface Experiment {
+  id: number;
+  name: string;
+  hypothesis: string;
+  status: "draft" | "running" | "stopped";
+  rules: number[];
+  sites: number[];
+  variants: ExperimentVariant[];
+  seed: string;
+  started_at: string | null;
+  stopped_at: string | null;
+  created_at: string;
+  site_count: number;
+}
+
+export interface VariantMetrics {
+  requests: number;
+  statuses: Record<string, number>;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  false_blocks: number;
+  search_engines_blocked: number;
+  repeats: number;
+  repeat_rate: number | null;
+}
+
+export interface ExperimentResults {
+  seed: string;
+  status: string;
+  started_at: string | null;
+  variants: (ExperimentVariant & {
+    sites: string[];
+    samples: number;
+    all: VariantMetrics;
+    test: VariantMetrics;
+    server: { cpu_pct: number | null; ram_pct: number | null; caddy_rss_mb: number | null; caddy_cpu_pct: number | null };
+  })[];
+  assignments: { site: string; variant: string; bucket: number; assigned_at: string }[];
+}
+
+export interface CrawlerChange {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  object: string;
+  details: Record<string, unknown>;
+}
+
+export interface SiteCrawlerPolicy {
+  site: number;
+  domain: string;
+  deployed: boolean;
+  logging: boolean;
+  entries: { rule: number; name: string; category: string; action: CrawlerAction; source: string }[];
+  overrides: Record<string, CrawlerAction>;
+  caddy: string;
+  pending: boolean;
+  applied_at: string | null;
+  has_previous: boolean;
+  last_result: ApplyResult & { via?: string };
+}

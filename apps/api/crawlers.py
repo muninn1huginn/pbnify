@@ -1,0 +1,388 @@
+"""Crawler Access: the User-Agent registry, per-site policies, rollouts, experiments, change log.
+
+Admins change everything here; an operator can see the policy of a site in their projects. A change to a
+rule or an override only changes what the platform would generate: servers get it through an apply (a
+rollout), which validates, health-checks and rolls back per site.
+"""
+
+from django.db import transaction
+from django.db.models import Count, Q
+from rest_framework import mixins, serializers, status, viewsets
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.response import Response
+
+from apps.core import remote
+from apps.core.models import AuditLog
+from apps.crawlers import tasks as crawler_tasks
+from apps.crawlers.models import (
+    Action,
+    Category,
+    CrawlerRule,
+    Experiment,
+    ExperimentVariant,
+    Rollout,
+    SiteAccessState,
+    SiteCrawlerOverride,
+)
+from apps.crawlers.policy import InvalidRule, effective_policy, validate_rule
+from apps.crawlers.services import (
+    ExperimentError,
+    audit,
+    deployed_sites,
+    pending_sites,
+    start_experiment,
+    start_rollout,
+    stop_experiment,
+)
+from apps.crawlers.signatures import SEARCH_ENGINE_TOKENS
+from apps.projects.access import sites_for
+
+from .permissions import IsAdmin, SecondFactorDone
+
+ADMIN = [IsAdmin, SecondFactorDone]
+
+
+def _choices(choices):
+    return [{"value": v, "label": label} for v, label in choices]
+
+
+def _bad(detail) -> Response:
+    return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+
+# --- registry -------------------------------------------------------------------------------------------
+class RuleSerializer(serializers.ModelSerializer):
+    sites_overridden = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = CrawlerRule
+        fields = ["id", "name", "category", "pattern", "match", "action", "enabled", "retry_after", "rate_events",
+                  "rate_window", "sample_user_agent", "notes", "sites_overridden", "updated_at"]  # fmt: skip
+
+    def validate(self, attrs):
+        merged = {f: attrs.get(f, getattr(self.instance, f, None)) for f in ("pattern", "match", "category", "action")}
+        merged["match"] = merged["match"] or CrawlerRule.Match.CONTAINS
+        merged["action"] = merged["action"] or Action.ALLOW
+        try:
+            validate_rule(**merged)
+            # an override or a running test may give the rule another action: none of them may block a search engine
+            if self.instance and merged["category"] == Category.SEARCH_ENGINES:
+                if self.instance.overrides.filter(action__in=[Action.FORBID, Action.THROTTLE]).exists():
+                    raise InvalidRule("Some sites block this client: clear their overrides first")
+        except InvalidRule as exc:
+            raise serializers.ValidationError({"pattern": str(exc)}) from exc
+        return attrs
+
+
+class RuleViewSet(viewsets.ModelViewSet):
+    permission_classes = ADMIN
+    serializer_class = RuleSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        qs = CrawlerRule.objects.annotate(sites_overridden=Count("overrides"))
+        if category := self.request.query_params.get("category"):
+            qs = qs.filter(category=category)
+        return qs
+
+    def perform_create(self, serializer):
+        rule = serializer.save(created_by=self.request.user)
+        audit("rule_created", rule, actor=self.request.user, **_rule_fields(rule))
+
+    def perform_update(self, serializer):
+        before = _rule_fields(serializer.instance)
+        rule = serializer.save()
+        after = _rule_fields(rule)
+        audit("rule_updated", rule, actor=self.request.user,
+              changes={k: [before[k], after[k]] for k in after if before[k] != after[k]})  # fmt: skip
+
+    def perform_destroy(self, instance):
+        if instance.experiments.filter(status=Experiment.Status.RUNNING).exists():
+            raise serializers.ValidationError({"detail": "A running experiment tests this client: stop it first"})
+        audit("rule_deleted", None, actor=self.request.user, name=instance.name, **_rule_fields(instance))
+        instance.delete()
+
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        """{"ids": [...], "enabled": bool?, "action": str?}: switch or re-point many rules at once."""
+        ids = request.data.get("ids") or []
+        changes = {k: request.data[k] for k in ("enabled", "action") if k in request.data}
+        if not ids or not changes:
+            return _bad("Give ids and enabled and/or action")
+        if "action" in changes and changes["action"] not in Action.values:
+            return _bad("Unknown action")
+        rules = list(CrawlerRule.objects.filter(pk__in=ids))
+        try:
+            for rule in rules:
+                validate_rule(pattern=rule.pattern, match=rule.match, category=rule.category,
+                              action=changes.get("action", rule.action))  # fmt: skip
+        except InvalidRule as exc:
+            return _bad(f"{rule.name}: {exc}")
+        with transaction.atomic():
+            CrawlerRule.objects.filter(pk__in=[r.pk for r in rules]).update(**changes)
+            audit("rules_bulk", None, actor=request.user, rules=[r.name for r in rules],
+                  **{("rule_action" if k == "action" else k): v for k, v in changes.items()})  # fmt: skip
+        return Response({"updated": len(rules)})
+
+
+def _rule_fields(rule) -> dict:
+    # "rule_action": the change log entry's own "action" names the event
+    return {"category": rule.category, "pattern": rule.pattern, "match": rule.match, "rule_action": rule.action,
+            "enabled": rule.enabled}  # fmt: skip
+
+
+@api_view(["GET"])
+@permission_classes(ADMIN)
+def overview(request):
+    deployed = deployed_sites()
+    return Response({
+        "categories": _choices(Category.choices),
+        "actions": _choices(Action.choices),
+        "matches": _choices(CrawlerRule.Match.choices),
+        "search_engine_tokens": SEARCH_ENGINE_TOKENS,
+        "rules": CrawlerRule.objects.count(),
+        "enabled": CrawlerRule.objects.filter(enabled=True).count(),
+        "deployed_sites": [{"id": s.pk, "domain": s.domain.name} for s in deployed.order_by("domain__name")],
+        "pending_sites": [{"id": s.pk, "domain": s.domain.name} for s in pending_sites(deployed)],
+        "running_experiments": Experiment.objects.filter(status=Experiment.Status.RUNNING).count(),
+    })  # fmt: skip
+
+
+# --- one site -------------------------------------------------------------------------------------------
+def _site_policy(site) -> dict:
+    policy = effective_policy(site)
+    state = SiteAccessState.objects.filter(site=site).first()
+    overrides = dict(SiteCrawlerOverride.objects.filter(site=site).values_list("rule_id", "action"))
+    return {
+        "site": site.pk,
+        "domain": site.domain.name,
+        "deployed": site.server_id is not None and bool(site.current_release),
+        "logging": policy.logging,
+        "entries": [
+            {"rule": e.rule_id, "name": e.name, "category": e.category, "action": e.action, "source": e.source}
+            for e in policy.entries
+        ],  # fmt: skip
+        "overrides": {str(k): v for k, v in overrides.items()},
+        "caddy": policy.render(),
+        "pending": (state.applied_hash if state else "") != policy.access_hash(),
+        "applied_at": state.applied_at if state else None,
+        "has_previous": bool(state and state.previous_config),
+        "last_result": state.last_result if state else {},
+    }
+
+
+def site_policy(request, site) -> Response:
+    """GET: the site's effective policy. PUT (admins) {"overrides": {rule_id: action|null}}: set or clear.
+    Served as /api/sites/<id>/crawler_policy/, so only those who see the site get here."""
+    if request.method == "PUT":
+        if not request.user.is_superuser:
+            return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
+        error = _set_overrides([site], request.data.get("overrides") or {}, request.user)
+        if error:
+            return _bad(error)
+    return Response(_site_policy(site))
+
+
+def _set_overrides(sites, overrides: dict, user) -> str | None:
+    rules = {str(r.pk): r for r in CrawlerRule.objects.filter(pk__in=[k for k in overrides if str(k).isdigit()])}
+    for rule_id, act in overrides.items():
+        rule = rules.get(str(rule_id))
+        if rule is None:
+            return f"No rule {rule_id}"
+        if act is None:
+            continue
+        if act not in Action.values:
+            return f"Unknown action {act}"
+        try:
+            validate_rule(pattern=rule.pattern, match=rule.match, category=rule.category, action=act)
+        except InvalidRule as exc:
+            return f"{rule.name}: {exc}"
+    with transaction.atomic():
+        for site in sites:
+            for rule_id, act in overrides.items():
+                rule = rules[str(rule_id)]
+                if act is None:
+                    SiteCrawlerOverride.objects.filter(site=site, rule=rule).delete()
+                else:
+                    SiteCrawlerOverride.objects.update_or_create(site=site, rule=rule, defaults={"action": act})
+        audit("overrides", None, actor=user, sites=[s.domain.name for s in sites][:500],
+              overrides={rules[str(k)].name: v for k, v in overrides.items()})  # fmt: skip
+    return None
+
+
+@api_view(["POST"])
+@permission_classes(ADMIN)
+def bulk_overrides(request):
+    """{"site_ids": [...], "overrides": {rule_id: action|null}}: the same per-site setting on many sites."""
+    sites = list(sites_for(request.user).filter(pk__in=request.data.get("site_ids") or []).select_related("domain"))
+    if not sites:
+        return _bad("No sites")
+    error = _set_overrides(sites, request.data.get("overrides") or {}, request.user)
+    return _bad(error) if error else Response({"sites": len(sites)})
+
+
+def site_rollback(request, site) -> Response:
+    """Put the site's previous Caddy config back on its server (the one before the last apply or deploy)."""
+    if not request.user.is_superuser:
+        return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
+    if site.server_id is None or not site.current_release:
+        return _bad("The site is not deployed")
+    try:
+        result = remote.call(crawler_tasks.rollback_site, site.pk, request.user.pk, queue="deploy")
+    except remote.RemoteFailed as exc:
+        return Response({"detail": f"Rollback failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
+    return Response({**result, "policy": _site_policy(site)})
+
+
+# --- applying -------------------------------------------------------------------------------------------
+class RolloutSerializer(serializers.ModelSerializer):
+    created_by = serializers.CharField(source="created_by.username", default=None)
+    failed = serializers.SerializerMethodField()
+    done = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Rollout
+        fields = ["id", "reason", "status", "site_ids", "batch_size", "results", "created_by", "created_at",
+                  "finished_at", "failed", "done"]  # fmt: skip
+
+    def get_failed(self, obj):
+        return sum(1 for r in obj.results.values() if not r.get("ok"))
+
+    def get_done(self, obj):
+        return len(obj.results)
+
+
+@api_view(["POST"])
+@permission_classes(ADMIN)
+def apply(request):
+    """{"site_ids": [...]?, "batch_size": n?}: apply the current policy; no ids = every site with changes."""
+    ids = request.data.get("site_ids")
+    if ids:
+        site_ids = list(deployed_sites().filter(pk__in=ids).values_list("pk", flat=True))
+    else:
+        site_ids = [s.pk for s in pending_sites()]
+    if not site_ids:
+        return _bad("Nothing to apply: no deployed site has changes")
+    size = request.data.get("batch_size")
+    rollout = start_rollout(site_ids, request.data.get("reason") or "policy change", request.user,
+                            int(size) if size else None)  # fmt: skip
+    return Response(RolloutSerializer(rollout).data, status=status.HTTP_201_CREATED)
+
+
+class RolloutViewSet(viewsets.ReadOnlyModelViewSet):
+    permission_classes = ADMIN
+    serializer_class = RolloutSerializer
+    queryset = Rollout.objects.select_related("created_by")
+
+
+# --- experiments ----------------------------------------------------------------------------------------
+class VariantSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExperimentVariant
+        fields = ["key", "name", "action", "weight"]
+
+
+class ExperimentSerializer(serializers.ModelSerializer):
+    variants = VariantSerializer(many=True)
+    site_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Experiment
+        fields = ["id", "name", "hypothesis", "status", "rules", "sites", "variants", "seed", "started_at",
+                  "stopped_at", "created_at", "site_count"]  # fmt: skip
+        read_only_fields = ["status", "seed", "started_at", "stopped_at"]
+
+    def get_site_count(self, obj):
+        return obj.sites.count()
+
+    def validate_variants(self, variants):
+        keys = [v["key"] for v in variants]
+        if len(variants) < 2 or len(set(keys)) != len(keys):
+            raise serializers.ValidationError("Two or more variants with distinct keys")
+        if any(v["weight"] < 1 for v in variants if "weight" in v):
+            raise serializers.ValidationError("Weights are 1 or more")
+        return variants
+
+    def save_variants(self, exp, variants):
+        exp.variants.all().delete()
+        for v in variants:
+            ExperimentVariant.objects.create(experiment=exp, **v)
+
+    def create(self, data):
+        variants = data.pop("variants")
+        exp = super().create(data)
+        self.save_variants(exp, variants)
+        return exp
+
+    def update(self, exp, data):
+        if exp.status != Experiment.Status.DRAFT:
+            raise serializers.ValidationError({"detail": "Only a draft can be changed"})
+        variants = data.pop("variants", None)
+        exp = super().update(exp, data)
+        if variants is not None:
+            self.save_variants(exp, variants)
+        return exp
+
+
+class ExperimentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin,
+                        mixins.UpdateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):  # fmt: skip
+    permission_classes = ADMIN
+    serializer_class = ExperimentSerializer
+    queryset = Experiment.objects.prefetch_related("variants", "rules", "sites")
+
+    def perform_create(self, serializer):
+        exp = serializer.save(created_by=self.request.user)
+        audit("experiment_created", exp, actor=self.request.user)
+
+    def perform_destroy(self, instance):
+        if instance.status == Experiment.Status.RUNNING:
+            raise serializers.ValidationError({"detail": "Stop the experiment first"})
+        audit("experiment_deleted", None, actor=self.request.user, name=instance.name)
+        instance.delete()
+
+    @action(detail=True, methods=["post"])
+    def start(self, request, pk=None):
+        try:
+            rollout = start_experiment(self.get_object(), request.user)
+        except ExperimentError as exc:
+            return _bad(str(exc))
+        return Response({"rollout": RolloutSerializer(rollout).data})
+
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        try:
+            rollout = stop_experiment(self.get_object(), request.user)
+        except ExperimentError as exc:
+            return _bad(str(exc))
+        return Response({"rollout": RolloutSerializer(rollout).data})
+
+    @action(detail=True, methods=["post"])
+    def collect(self, request, pk=None):
+        """Read the sites' new access-log lines now (the hourly collection does the same)."""
+        exp = self.get_object()
+        if exp.status != Experiment.Status.RUNNING:
+            return _bad("The experiment is not running")
+        try:
+            samples = remote.call(crawler_tasks.collect_now, exp.pk, queue="deploy", timeout=300)
+        except remote.RemoteFailed as exc:
+            return Response({"detail": f"Collection failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response({"samples": samples})
+
+    @action(detail=True, methods=["get"])
+    def results(self, request, pk=None):
+        exp = self.get_object()
+        rows = exp.assignments.select_related("site__domain", "variant").order_by("variant__key", "bucket")
+        assignments = [{"site": a.site.domain.name, "variant": a.variant.key, "bucket": a.bucket,
+                        "assigned_at": a.assigned_at} for a in rows]  # fmt: skip
+        return Response({"variants": crawler_tasks.results(exp), "assignments": assignments,
+                         "seed": exp.seed, "status": exp.status, "started_at": exp.started_at})  # fmt: skip
+
+
+# --- change log -----------------------------------------------------------------------------------------
+@api_view(["GET"])
+@permission_classes(ADMIN)
+def changes(request):
+    rows = AuditLog.objects.filter(kind=AuditLog.Kind.CONFIG).filter(Q(details__action__startswith="crawler_"))[:200]
+    return Response([{"id": r.pk, "at": r.created_at, "actor": r.actor_label, "action": r.details.get("action", ""),
+                      "object": r.object_repr, "details": {k: v for k, v in r.details.items() if k != "action"}}
+                     for r in rows])  # fmt: skip

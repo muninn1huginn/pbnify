@@ -30,7 +30,7 @@ Domains · DNS · servers · Wayback restoration · brand sites · deploys · HT
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![pytest](https://img.shields.io/badge/pytest-233%20tests-0A9EDC?logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-266%20tests-0A9EDC?logo=pytest&logoColor=white)
 
 </div>
 
@@ -130,6 +130,7 @@ Launch продовжує з місця зупинки. Тимчасові зб�
 | `apps/builder` | Статичний білдер сайтів із бренд-профілю (Jinja), i18n |
 | `apps/editorial` | Перевірені зовнішні джерела й партнери для редакційних посилань |
 | `apps/monitoring` | Аптайм-перевірки, алерти, строки доменів |
+| `apps/crawlers` | Crawler Access: єдиний реєстр User-Agent за категоріями, дії Allow / 403 / 429 / Log Only, перевизначення для окремого сайту, генерація правил Caddy (пошукові системи ніколи не отримують 403/429), застосування через `caddy validate` → health-check (як відвідувач і як пошукова система) → автоматичний відкат, поступовий rollout (спершу один сайт, потім пакети), A/B-експерименти з відтворюваним розподілом за seed і метриками з access-логів Caddy (запити, статуси, P50/P95, CPU/RAM, хибні блокування, повтори), журнал змін |
 | `frontend/` | SPA: Dashboard, Sites, Site detail (Overview / Wayback / Brand / Preview / Jobs), Jobs, Servers, Providers |
 | `ansible/roles/site_node` | Налаштування ноди: оновлення, nftables, fail2ban, SSH лише ключі, автооновлення безпеки, Caddy, deploy-користувач, cloudflared |
 
