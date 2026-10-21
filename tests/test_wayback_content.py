@@ -154,3 +154,28 @@ def test_download_queue_puts_styles_and_scripts_first(plan):
         plan.files.create(file_id=fid, original_url=f"http://glow.test/{fid}", timestamp="2016")
     order = [t.file_id for t in _pending_tasks(plan)]
     assert order[:2] == ["css/main.css", "js/menu.js"] and order[2] == "about.html" and order[-1] == "img/a.png"
+
+
+def test_a_new_snapshot_date_leaves_the_old_era_out(plan):
+    """Files of a previous date are removed from disk, and stray files never reach the processed site."""
+    from apps.wayback.downloader import raw_dir
+    from apps.wayback.ids import local_relpath
+    from apps.wayback.services import plan_files, postprocess
+
+    job, result = restore(plan, FakeArchive())
+    assert result.status == Job.Status.SUCCEEDED, job.error
+    page = plan.files.filter(status="saved", origin="cdx").exclude(file_id="").first()
+    plan.files.filter(pk=page.pk).update(file_id="spam/old-era.html")  # listed for the old date only
+    old = raw_dir(plan) / "spam/old-era.html"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_text("<html><body>squirrel pest control</body></html>")
+    stray = raw_dir(plan) / "parking/get/lightning.htm"  # on disk, but no longer in the plan at all
+    stray.parent.mkdir(parents=True)
+    stray.write_text("<html><body>Why am I seeing this web site?</body></html>")
+
+    plan_files(plan)
+    assert not old.exists() and not plan.files.filter(file_id="spam/old-era.html").exists()
+    postprocess(plan)
+    site = raw_dir(plan).parent / "site"
+    assert not (site / "parking").exists() and not (site / "spam").exists()
+    assert (site / local_relpath("")).exists()  # the current era's homepage is still there

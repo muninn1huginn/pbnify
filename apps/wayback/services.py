@@ -119,8 +119,12 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
     # Requisites found while downloading count as existing too: a later, larger plan may list them from the CDX.
     existing = {f.file_id: f for f in plan.files.all()}
     with transaction.atomic():
-        stale = [f.pk for fid, f in existing.items() if fid not in wanted and f.origin == WaybackFile.Origin.CDX]
-        WaybackFile.objects.filter(pk__in=stale).delete()
+        stale = [f for fid, f in existing.items() if fid not in wanted and f.origin == WaybackFile.Origin.CDX]
+        WaybackFile.objects.filter(pk__in=[f.pk for f in stale]).delete()
+        # Their files go too: after a date change they are another era of the domain (spam, parking).
+        root = raw_dir(plan)
+        for f in stale:
+            (root / local_relpath(f.file_id)).unlink(missing_ok=True)
         to_create, to_update = [], []
         for fid, cap in wanted.items():
             f = existing.get(fid)
@@ -170,8 +174,9 @@ def postprocess(plan: WaybackSnapshotPlan) -> dict:
     page_urls = {local_relpath(f.file_id): f.original_url for f in saved}
     out = plan_dir(plan) / "site"
     report = process_site(
-        raw_dir(plan), out, scope_for(plan), page_urls, plan.site.domain.name, outbound=plan.outbound_links
-    )
+        raw_dir(plan), out, scope_for(plan), page_urls, plan.site.domain.name, outbound=plan.outbound_links,
+        only=set(page_urls),
+    )  # fmt: skip
     plan.output_dir = str(out)
     plan.quality_report = {"postprocess": asdict(report)}
     plan.save(update_fields=["output_dir", "quality_report", "updated_at"])

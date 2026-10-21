@@ -376,12 +376,31 @@ def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
 
 
 def process_site(
-    raw: Path, out: Path, scope: Scope, page_urls: dict[str, str], domain: str, outbound: str = "remove"
+    raw: Path,
+    out: Path,
+    scope: Scope,
+    page_urls: dict[str, str],
+    domain: str,
+    outbound: str = "remove",
+    only: set[str] | None = None,
 ) -> Report:
-    """raw -> out. page_urls maps output relpath -> original URL (for resolving relative links)."""
+    """raw -> out. page_urls maps output relpath -> original URL (for resolving relative links).
+
+    only: the relpaths to take from raw (the plan's saved files); anything else on disk is left out.
+    """
     if out.exists():
         shutil.rmtree(out)
-    shutil.copytree(raw, out)
+
+    dirs = {p.rsplit("/", i)[0] for p in only or () for i in range(1, p.count("/") + 1)}
+
+    def ignore(directory: str, names: list[str]) -> list[str]:
+        if only is None:
+            return []
+        base = Path(directory).relative_to(raw).as_posix()
+        prefix = "" if base == "." else base + "/"
+        return [n for n in names if prefix + n not in (dirs if (Path(directory) / n).is_dir() else only)]
+
+    shutil.copytree(raw, out, ignore=ignore)
     report = Report()
     rw = Rewriter(out, scope, report, outbound)
     report.localized_cdn_files = (
