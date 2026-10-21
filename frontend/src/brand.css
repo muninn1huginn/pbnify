@@ -84,6 +84,19 @@
   box-shadow: 0 20px 60px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .04);
 }
 
+/* sign-in: a soft green glow behind the mark, and the feature pills under the pitch */
+.pb-halo { position: relative; display: grid; place-items: center; }
+.pb-halo::before {
+  content: ""; position: absolute; inset: -12%; z-index: -1; border-radius: 50%;
+  background: radial-gradient(circle, rgba(63, 191, 130, .38) 0%, rgba(63, 191, 130, .12) 45%, transparent 70%);
+  filter: blur(8px); animation: pb-ring 5s ease-in-out infinite;
+}
+.pb-chip {
+  padding: 6px 12px; border-radius: 999px; color: #dcebe3;
+  background: rgba(127, 240, 182, .07); border: 1px solid rgba(127, 240, 182, .18);
+}
+.pb-chip svg { color: var(--pb-green-1); }
+
 /* --- entrances ---------------------------------------------------------------------------------- */
 .pb-rise { animation: pb-rise .7s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes pb-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
@@ -100,7 +113,7 @@
 .pb-header-brand:hover .pb-header-mark { transform: rotate(-25deg) scale(1.08); }
 
 @media (prefers-reduced-motion: reduce) {
-  .pb-mark *, .pb-space::before, .pb-space::after, .pb-orbit, .pb-star, .pb-rise, .pb-word-b, .pb-live-dot {
+  .pb-mark *, .pb-halo::before, .pb-space::before, .pb-space::after, .pb-orbit, .pb-star, .pb-rise, .pb-word-b, .pb-live-dot {
     animation: none !important;
   }
 }

@@ -19,7 +19,7 @@ import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { post } from "./api";
-import { Wordmark, brandAsset } from "./components/Brand";
+import { BrandMark, Wordmark } from "./components/Brand";
 import { Loading, useMe } from "./components/common";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import DashboardPage from "./pages/Dashboard";
@@ -68,7 +68,9 @@ function Shell() {
           <Group gap="xs">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
             <Link to="/" className="pb-header-brand" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: 8 }}>
-              <img className="pb-header-mark" src={brandAsset("icon-64.png")} width={32} height={32} alt="" style={{ borderRadius: 8 }} />
+              <span className="pb-header-mark" style={{ display: "inline-flex" }}>
+                <BrandMark size={32} animated={false} />
+              </span>
               <Wordmark size={22} />
             </Link>
           </Group>
