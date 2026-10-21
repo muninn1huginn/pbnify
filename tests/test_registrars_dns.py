@@ -175,6 +175,12 @@ def test_cloudflare_verify_zone_and_records(transport):
             return httpx.Response(200, json={"success": True, "result": []})
         if path == "/client/v4/zones/z1/dns_records" and req.method == "POST":
             return httpx.Response(200, json={"success": True, "result": {"id": "r1"}})
+        if path == "/client/v4/accounts/acc/cfd_tunnel":
+            return httpx.Response(200, json={"success": True, "result": []})
+        if path == "/client/v4/zones/z1/settings/always_use_https":
+            if req.method == "PATCH":
+                created.append(json.loads(req.content))
+            return httpx.Response(200, json={"success": True, "result": {"id": "always_use_https", "value": "off"}})
         return httpx.Response(404, json={"success": False, "errors": [{"message": "nope"}]})
 
     transport(handler)
@@ -185,6 +191,7 @@ def test_cloudflare_verify_zone_and_records(transport):
     assert zone.status == "pending" and zone.nameservers[0] == "ada.ns.cloudflare.com"
     assert created[0]["account"] == {"id": "acc"}
     assert cf.upsert_record("z1", "A", "glow.com", "203.0.113.5") == "r1"
+    assert cf.harden_zone("z1") == {"always_use_https": "on"} and created[-1] == {"value": "on"}
 
 
 def test_cloudflare_check_works_without_account_settings_permission(transport):
@@ -199,7 +206,8 @@ def test_cloudflare_check_works_without_account_settings_permission(transport):
     transport(handler)
     cf = CloudflareDns(DnsProvider.objects.create(name="cf", api_type="cloudflare",
                                                   credentials={"api_token": "t", "account_id": "acc"}))  # fmt: skip
-    assert cf.verify() == {"token_status": "active", "zones": 1, "account": "acc"}
+    assert cf.verify() == {"token_status": "active", "zones": 1, "account": "acc",
+                           "missing_permissions": "Cloudflare Tunnel, DNS, Zone Settings"}  # fmt: skip
 
 
 def test_cloudflare_bad_token(transport):

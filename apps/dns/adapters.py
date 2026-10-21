@@ -27,6 +27,10 @@ class DnsAdapter:
     def ensure_zone(self, domain: str) -> Zone:
         raise NotImplementedError
 
+    def harden_zone(self, zone_id: str) -> dict:
+        """Zone-wide visitor settings (e.g. HTTP -> HTTPS); providers without such settings do nothing."""
+        return {}
+
     def upsert_record(
         self, zone_id: str, rtype: str, name: str, content: str, ttl: int = 300, proxied: bool = False
     ) -> str:
@@ -117,6 +121,20 @@ class CloudflareDns(DnsAdapter):
             token = self._req("GET", f"/accounts/{account_id}/tokens/verify")
         zones = self._req("GET", "/zones", params={"account.id": account_id, "per_page": 50})
         result = {"token_status": token.get("status"), "zones": len(zones)}
+        # Read probes for what launches need. Edit cannot be probed without changing something, and
+        # creating zones cannot be probed at all, so this catches a missing permission, not a read-only one.
+        probes = {"Cloudflare Tunnel": (self._tunnels(), {"per_page": 1})}
+        if zones:
+            probes["DNS"] = (f"/zones/{zones[0]['id']}/dns_records", {"per_page": 1})
+            probes["Zone Settings"] = (f"/zones/{zones[0]['id']}/settings/always_use_https", {})
+        missing = []
+        for name, (path, params) in probes.items():
+            try:
+                self._req("GET", path, params=params)
+            except DnsError:
+                missing.append(name)
+        if missing:
+            result["missing_permissions"] = ", ".join(missing)
         try:  # the account name needs Account Settings: Read, which the platform does not otherwise use
             result["account"] = self._req("GET", f"/accounts/{account_id}").get("name")
         except DnsError:
@@ -135,6 +153,12 @@ class CloudflareDns(DnsAdapter):
             )
         )
         return Zone(zone_id=zone["id"], nameservers=zone.get("name_servers", []), status=zone.get("status", ""))
+
+    def harden_zone(self, zone_id):
+        current = self._req("GET", f"/zones/{zone_id}/settings/always_use_https")
+        if current.get("value") != "on":
+            self._req("PATCH", f"/zones/{zone_id}/settings/always_use_https", json={"value": "on"})
+        return {"always_use_https": "on"}
 
     def upsert_record(self, zone_id, rtype, name, content, ttl=300, proxied=False):
         existing = self._req("GET", f"/zones/{zone_id}/dns_records", params={"type": rtype, "name": name})

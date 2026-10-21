@@ -365,3 +365,30 @@ def test_unreferenced_images_come_back_when_a_page_uses_them(archive, wb_site, a
     assert orphan.status == "saved"
     settings.WAYBACK_ONLY_REFERENCED_IMAGES = False  # switch off: every listed image is downloaded
     assert run_download(plan)["files"]["skipped"] >= 1  # only content-policy skips (media, oversize) remain
+
+
+def test_earlier_parking_era_is_not_used_to_fill_gaps():
+    """pclightning.com: chosen 2016, parked 2006 and 2012 -> files from 2012 and before stay out."""
+    from apps.wayback.cdx import Capture
+    from apps.wayback.snapshot import composite_file_list, older_era_floor
+
+    report = [
+        {"timestamp": "20250713083427", "rejected": ["parking / domain for sale"]},
+        {"timestamp": "20160109170341", "rejected": []},
+        {"timestamp": "20131219032856", "rejected": ["language pt ≠ baseline en"]},
+        {"timestamp": "20121024073124", "rejected": ["parking / domain for sale"]},
+        {"timestamp": "20101227221946", "rejected": ["HTTP 503"]},
+    ]
+    floor = older_era_floor(report, "20160109170341")
+    assert floor == "20131219032856" and older_era_floor(report[:2], "20160109170341") == ""
+    caps = [
+        Capture("20160109170341", "http://x.com/", "200", "text/html"),
+        Capture("20060326012447", "http://x.com/get/lightning/home.htm", "200", "text/html"),
+        Capture("20150101000000", "http://x.com/about.html", "200", "text/html"),
+    ]
+    kept = {c.original for c in composite_file_list(caps, "20170101000000", 100, floor=floor)}
+    assert kept == {"http://x.com/", "http://x.com/about.html"}
+
+
+def test_parking_lander_question_is_parking():
+    assert classify_html("<title>pclightning.com</title><body>Welcome. Why am I seeing this web site?</body>")["parked"]

@@ -174,6 +174,7 @@ def run_ansible(
                     "ansible_host": s.ssh_address,
                     "ansible_user": s.ssh_user,
                     "ansible_port": s.ssh_port,
+                    "ansible_python_interpreter": "/usr/bin/python3",  # no discovery warning, same on every node
                     "ssh_port": s.ssh_port,  # the role keeps sshd, nftables and fail2ban on this port
                     **host_vars.get(s.name, {}),
                 }

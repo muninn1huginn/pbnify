@@ -13,6 +13,7 @@ from apps.core.jobs import StepContext, StepRetry, register_pipeline
 from apps.core.models import AuditLog
 from apps.core.paid import ensure_budget, ensure_paid_allowed
 from apps.deploy import services as deploy
+from apps.dns.adapters import DnsError
 from apps.dns.models import DnsProvider, DnsRecord
 from apps.domains.models import Domain
 from apps.infra import services as infra
@@ -112,14 +113,21 @@ def _pick_dns_provider() -> DnsProvider:
 def setup_dns_zone(ctx):
     domain = _site(ctx).domain
     provider = domain.dns_provider or _pick_dns_provider()
-    zone = provider.adapter().ensure_zone(domain.name)
+    adapter = provider.adapter()
+    zone = adapter.ensure_zone(domain.name)
+    try:
+        settings_applied = adapter.harden_zone(zone.zone_id)
+    except DnsError as exc:  # a nice-to-have: the site works without it, so the launch goes on
+        settings_applied = {"warning": f"zone settings not changed: {exc}"[:300]}
+        ctx.log(settings_applied["warning"])
     domain.dns_provider = provider
     domain.dns_zone_id = zone.zone_id
     if zone.nameservers and sorted(domain.nameservers) != sorted(zone.nameservers):
         domain.registrar.adapter().set_nameservers(domain.name, zone.nameservers)
         domain.nameservers = zone.nameservers
     domain.save()
-    return {"provider": provider.name, "zone_id": zone.zone_id, "nameservers": zone.nameservers}
+    return {"provider": provider.name, "zone_id": zone.zone_id, "nameservers": zone.nameservers,
+            "zone_settings": settings_applied}  # fmt: skip
 
 
 def assign_server(ctx):

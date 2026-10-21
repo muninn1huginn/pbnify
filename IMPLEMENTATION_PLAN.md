@@ -11,12 +11,12 @@
 | Шифрування ключів API у БД | ✅ | Fernet, `FIELD_ENCRYPTION_KEY` |
 | Спільні ліміти зовнішніх API (Redis) | ✅ | `apps/core/ratelimit.py` |
 | Реєстратор: Porkbun + fake | 🟡 | Porkbun написаний за документацією API, на реальному акаунті не перевірявся |
-| DNS: Cloudflare + fake | 🟡 | так само |
+| DNS: Cloudflare + fake | ✅ | перевірено на реальному акаунті (pclightning.com, 2026-10-21): зона, NS, тунель, Always Use HTTPS |
 | Хостинг: Hetzner + fake, розміщення за ємністю | 🟡 | розміщення ✅; Hetzner на реальному акаунті не перевірявся |
-| Ansible-роль `site_node` (ОС, ufw, fail2ban, Caddy, deploy-користувач) | 🟡 | не запускалась на VPS |
+| Ansible-роль `site_node` (ОС, nftables, fail2ban, Caddy, deploy-користувач) | ✅ | пройшла на Proxmox LXC (Debian 12), аудит зелений; на хмарному VPS ще не запускалась |
 | Збірка стартової статики з BrandProfile | ✅ | Jinja-шаблон `site_templates/editorial-classic` |
-| Деплой rsync/SSH, релізи, атомарне перемикання, відкат | 🟡 | локальний деплоєр ✅; SSH-деплоєр не перевірявся |
-| Caddy-конфіг, HTTPS, health-check | 🟡 | реальний HTTPS-check не виконувався |
+| Деплой rsync/SSH, релізи, атомарне перемикання, відкат | ✅ | SSH-деплоєр перевірено на реальному сервері; відкат на реальному ще не пробували |
+| Caddy-конфіг, HTTPS, health-check | ✅ | https://pclightning.com живий через Cloudflare Tunnel, health-check зелений |
 | Адмінка з масовими діями | ✅ | запуск, передеплой, відкат, затвердження |
 | Docker Compose, окремі черги, щоденний бекап | 🟡 | не запускався: у середовищі розробки немає доступу до Docker |
 | Моніторинг (аптайм раз на годину, строки доменів, групування алертів, Telegram) | 🟡 | базова версія, повна — на етапі 6 |
@@ -141,10 +141,14 @@ DMZ 10.0.60.0/24: публічні 80/443 (195.114.97.109) належать ngin
 сайти отримують proxied CNAME на тунель, Caddy віддає HTTP для cloudflared. DNS сайту має бути в тому ж Cloudflare.
 Токену потрібне право Account → Cloudflare Tunnel → Edit. Вихід на Cloudflare :7844 з DMZ відкритий (перевірено).
 
-### Тест на реальній інфраструктурі (наступний крок)
-Hostinger (домен) → Cloudflare (DNS) → власний LXC на Proxmox (сервер). Потрібно від замовника: API-токен Hostinger,
-Cloudflare API token + Account ID, LXC (Debian 12) з deploy-ключем у /root/.ssh/authorized_keys, проброс 80/443
-з публічної IP на LXC.
+### Тест на реальній інфраструктурі — ✅ (2026-10-21)
+Hostinger (pclightning.com) → Cloudflare (зона, NS, тунель) → Proxmox LXC 220 `pbonica-node-1` (10.0.60.20) → HTTPS.
+Сайт — відновлена з Wayback версія 2005 року. По дорозі виправлено: `sudo` у ролі (немає в мінімальному LXC), змішування
+епох у Wayback (старі файли на диску потрапляли в сайт; паркінг/спам раніше обраного знімка більше не підтягується),
+Launch сам перевіряє в реєстратора, що домен уже в акаунті (без позначки «Already owned»), Cloudflare вмикає Always Use HTTPS.
+Токен Cloudflare: Zone → Zone/DNS/Zone Settings → Edit, Account → Cloudflare Tunnel → Edit, усі зони акаунта;
+Check на сторінці Providers показує, яких прав бракує (create zone перевірити заздалегідь не можна).
+На машині платформи без Docker потрібні `rsync` і `openssh-client` (у Docker-образі вже є).
 - ✅ Захист сервера одразу при додаванні: nftables (замість ufw — працює в непривілейованому LXC, перевірено в user netns),
   fail2ban на systemd-journal (у Debian 12 немає auth.log), SSH лише ключі, автооновлення безпеки, sysctl на VM.
   Після Ansible — незалежний аудит по SSH (`apps/infra/security.py`); сервер стає активним лише якщо всі перевірки пройшли.

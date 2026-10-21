@@ -101,7 +101,7 @@ class Server(TimeStamped):
     objects = ServerQuerySet.as_manager()
 
     def __str__(self):
-        return f"{self.name} ({self.ipv4 or '—'})"
+        return f"{self.name} ({self.ipv4 or self.ssh_host or '—'})"
 
     @property
     def uses_tunnel(self) -> bool:

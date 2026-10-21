@@ -114,8 +114,10 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
     plan.subdomain_prefixes = assign_prefixes(plan.source_host, plan.subdomains or [], main_segments - {""})
     plan.save(update_fields=["subdomain_prefixes", "updated_at"])
     scope = scope_for(plan)
+    # A manual date is the operator's call; the detected earlier era only bounds an automatic choice.
+    floor = "" if plan.timestamp_set_manually else plan.selection_report.get("floor", "")
     wanted = {scope.file_id(c.original): c for c in composite_file_list(
-        load_captures(plan), plan.cutoff_timestamp, settings.WAYBACK_MAX_FILES, scope)}  # fmt: skip
+        load_captures(plan), plan.cutoff_timestamp, settings.WAYBACK_MAX_FILES, scope, floor=floor)}  # fmt: skip
     # Requisites found while downloading count as existing too: a later, larger plan may list them from the CDX.
     existing = {f.file_id: f for f in plan.files.all()}
     with transaction.atomic():

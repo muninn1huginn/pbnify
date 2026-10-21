@@ -146,6 +146,17 @@ def choose(
     return chosen, report, baseline, era_cutoff
 
 
+def older_era_floor(report: list[dict], chosen: str) -> str:
+    """The newest rejected homepage sample older than the chosen one, or ''.
+
+    Captures up to it belong to an earlier era of the domain (parking, spam, another owner): a file
+    missing from the chosen era must not be filled in from there.
+    """
+    older_bad = [r["timestamp"] for r in report
+                 if r["timestamp"] < chosen and r["rejected"] and "HTTP" not in " ".join(r["rejected"])]  # fmt: skip
+    return max(older_bad, default="")
+
+
 async def _classify(client, cap: Capture) -> dict:
     resp = await archive_get(client, raw_url(cap.timestamp, cap.original))
     return classify_html(resp.text) if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}
@@ -184,16 +195,17 @@ async def select_snapshot(client: httpx.AsyncClient, captures: list[Capture]) ->
             chosen = homepage[lo - 1].timestamp
         if hi < len(homepage):
             cutoff = homepage[hi].timestamp
-    return chosen, cutoff, {"chosen": chosen, "cutoff": cutoff, "baseline_lang": baseline,
-                            "samples": report, "bisect": bisect_log}  # fmt: skip
+    return chosen, cutoff, {"chosen": chosen, "cutoff": cutoff, "floor": older_era_floor(report, chosen),
+                            "baseline_lang": baseline, "samples": report, "bisect": bisect_log}  # fmt: skip
 
 
 def composite_file_list(
-    captures: list[Capture], cutoff: str, max_files: int, scope: Scope | None = None
+    captures: list[Capture], cutoff: str, max_files: int, scope: Scope | None = None, floor: str = ""
 ) -> list[Capture]:
     """For each file id, the newest capture strictly before `cutoff` (wmd-straw's composite snapshot).
 
-    Files that only exist after the cutoff belong to a later era of the domain and are skipped.
+    Files that only exist after the cutoff belong to a later era of the domain and are skipped, and so
+    are captures up to `floor` (an earlier era: parking or spam before the chosen site).
     An empty cutoff means the site never changed hands: newest capture of everything.
     CSS/JS first (few, small, and without them no page renders), then HTML, then everything else,
     so the cap drops images before pages and never drops a stylesheet for a page.
@@ -201,7 +213,7 @@ def composite_file_list(
     """
     best: dict[str, Capture] = {}
     for c in captures:
-        if cutoff and c.timestamp >= cutoff:
+        if (cutoff and c.timestamp >= cutoff) or (floor and c.timestamp <= floor):
             continue
         if scope is not None and not (
             scope.in_date_range(c.timestamp)

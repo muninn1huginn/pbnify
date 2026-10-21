@@ -9,6 +9,7 @@ PARKED_PATTERNS = [
     r"domain (name )?(is|may be) for sale", r"buy this domain", r"this domain (has expired|is parked)",
     r"parked (free|domain)", r"sedo(parking)?\.com", r"parkingcrew", r"bodis\.com", r"dan\.com",
     r"hugedomains", r"afternic", r"undeveloped\.com", r"godaddy\.com/park", r"domain(s)? for sale",
+    r"why am i seeing this (web ?site|page)",
     r"домен (продается|продається|продаётся)", r"цей домен", r"этот домен",
 ]  # fmt: skip
 SPAM_TERMS = {

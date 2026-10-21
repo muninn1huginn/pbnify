@@ -138,6 +138,7 @@ export interface WaybackPlan {
   selection_report: {
     chosen?: string | null;
     cutoff?: string;
+    floor?: string;
     baseline_lang?: string;
     samples?: { timestamp: string; title?: string; lang?: string; text_len?: number; rejected: string[] }[];
   };
@@ -270,6 +271,7 @@ export interface SiteOverview {
     monthly_cost: string;
     ingress: "direct" | "cloudflare_tunnel";
     tunnel_id: string;
+    ssh_address: string | null;
   } | null;
   uptime: {
     last: { ok?: boolean; status_code?: number | null; response_ms?: number | null; problems?: string[]; checked_at?: string; mode?: string } | null;

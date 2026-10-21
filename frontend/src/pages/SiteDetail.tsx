@@ -416,7 +416,7 @@ function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: bo
             [
               "Reached via",
               server.ingress === "cloudflare_tunnel"
-                ? `Cloudflare Tunnel${server.tunnel_id ? ` ${server.tunnel_id.slice(0, 8)}…` : ""} (LAN ${server.ipv4 ?? "—"})`
+                ? `Cloudflare Tunnel${server.tunnel_id ? ` ${server.tunnel_id.slice(0, 8)}…` : ""} (LAN ${server.ssh_address ?? "—"})`
                 : [server.ipv4, server.ipv6].filter(Boolean).join(" · ") || "—",
             ],
             ["Region / ASN", [server.region, server.asn].filter(Boolean).join(" · ") || "—"],
@@ -934,7 +934,7 @@ function SnapshotCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
             Analyze archive
           </Button>
         </Group>
-        <SimpleGrid cols={3}>
+        <SimpleGrid cols={{ base: 2, sm: 4 }}>
           <div>
             <Text size="xs" c="dimmed">
               Chosen snapshot
@@ -946,6 +946,12 @@ function SnapshotCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
               Drop / change detected
             </Text>
             <Text fw={600}>{plan.cutoff_timestamp ? fmtTs(plan.cutoff_timestamp) : "none"}</Text>
+          </div>
+          <div>
+            <Text size="xs" c="dimmed">
+              Earlier era left out (up to)
+            </Text>
+            <Text fw={600}>{!plan.timestamp_set_manually && plan.selection_report.floor ? fmtTs(plan.selection_report.floor) : "none"}</Text>
           </div>
           <div>
             <Text size="xs" c="dimmed">

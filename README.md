@@ -14,6 +14,11 @@ uv run python manage.py createsuperuser && uv run python manage.py runserver   #
 ```
 Результат fake-деплою з'явиться у `var/local_nodes/<server>/sites/<domain>/current`.
 
+Для деплою на справжні сервери поза Docker на машині платформи потрібні `rsync` і `openssh-client`.
+У режимі `CELERY_TASK_ALWAYS_EAGER` задачі виконуються всередині процесу `runserver`: запускайте його з `--noreload`,
+інакше автоперезавантаження після правки коду обриває задачу, що виконується; відкладені повтори (крок «чекати»)
+самі не стартують — натисніть Launch/Restore ще раз.
+
 ## Frontend (React SPA)
 The operator UI is a React + TypeScript app in `frontend/` talking to the REST API under `/api/`.
 Django admin stays available at `/admin/` for low-level edits.

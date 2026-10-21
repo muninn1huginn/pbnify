@@ -39,7 +39,7 @@ function CheckResult({ check }: { check: Provider["last_check"] }) {
         Not checked yet
       </Text>
     );
-  const details = Object.entries(check).filter(([k]) => !["ok", "error", "checked_at", "cheapest_plan"].includes(k));
+  const details = Object.entries(check).filter(([k]) => !["ok", "error", "checked_at", "cheapest_plan", "missing_permissions"].includes(k));
   return (
     <Stack gap={2}>
       <Group gap={6}>
@@ -53,6 +53,11 @@ function CheckResult({ check }: { check: Provider["last_check"] }) {
       {check.error && (
         <Text size="xs" c="red" style={{ wordBreak: "break-word" }}>
           {check.error}
+        </Text>
+      )}
+      {Boolean(check.missing_permissions) && (
+        <Text size="xs" c="orange" style={{ wordBreak: "break-word" }}>
+          The token cannot use: {String(check.missing_permissions)}. Add them to the token in Cloudflare, or launches that need them fail.
         </Text>
       )}
       {details.length > 0 && (
