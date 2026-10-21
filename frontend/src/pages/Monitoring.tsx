@@ -5,7 +5,9 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, post, qs } from "../api";
+import type { CsvColumn } from "../lib/csv";
 import { StateBar, VIZ_CSS } from "../components/charts";
+import { CsvButton } from "../components/Export";
 import { Loading, Pager, ago, fmtDate, useMe } from "../components/common";
 import { notifyOk } from "../components/notify";
 import { useCurrentProject } from "../components/project";
@@ -46,6 +48,35 @@ type Monitoring = {
   sites: SiteRow[];
   expiring: Expiring[];
 };
+
+const siteCsv = (days: number): CsvColumn<SiteRow>[] => [
+  { label: "Site", value: (s) => s.domain },
+  { label: "Site status", value: (s) => s.status },
+  { label: "Server", value: (s) => s.server },
+  { label: "Up", value: (s) => s.up },
+  { label: "HTTP status", value: (s) => s.status_code },
+  { label: "Response ms", value: (s) => s.response_ms },
+  { label: `Uptime % (${days} d)`, value: (s) => s.uptime_pct },
+  { label: "Checks", value: (s) => s.checks },
+  { label: "Avg response ms", value: (s) => s.avg_response_ms },
+  { label: "Certificate days left", value: (s) => s.ssl_days_left },
+  { label: "Problems", value: (s) => s.problems.join("; ") },
+  { label: "Checked", value: (s) => s.checked_at },
+];
+const ALERT_CSV: CsvColumn<AlertRow>[] = [
+  { label: "Severity", value: (a) => a.severity },
+  { label: "Alert", value: (a) => a.message },
+  { label: "Affected", value: (a) => a.affected.join("; ") },
+  { label: "Opened", value: (a) => a.opened_at },
+  { label: "Resolved", value: (a) => a.resolved_at },
+];
+const EXPIRING_CSV: CsvColumn<Expiring>[] = [
+  { label: "What", value: (e) => (e.kind === "ssl" ? "certificate" : "domain") },
+  { label: "Name", value: (e) => e.name },
+  { label: "Expires", value: (e) => e.date },
+  { label: "Days left", value: (e) => e.days_left },
+  { label: "Auto-renew", value: (e) => e.auto_renew },
+];
 
 const GREEN = "#0ca30c";
 const YELLOW = "#fab219";
@@ -247,7 +278,10 @@ export default function MonitoringPage() {
             <IconAlertTriangle size={18} />
             <Text fw={600}>Alerts</Text>
           </Group>
-          <Switch size="sm" label={`Resolved in ${data.days} days`} checked={showResolved} onChange={(e) => setShowResolved(e.currentTarget.checked)} />
+          <Group gap="sm">
+            <Switch size="sm" label={`Resolved in ${data.days} days`} checked={showResolved} onChange={(e) => setShowResolved(e.currentTarget.checked)} />
+            <CsvButton name="alerts" columns={ALERT_CSV} rows={alerts} />
+          </Group>
         </Group>
         {alerts.length === 0 ? (
           <Text size="sm" c="dimmed" py="xs">
@@ -319,6 +353,9 @@ export default function MonitoringPage() {
             { value: "name", label: "Name" },
           ]}
         />
+        <div style={{ marginLeft: "auto" }}>
+          <CsvButton name="monitoring" columns={siteCsv(data.days)} rows={rows} />
+        </div>
       </Group>
 
       <Card withBorder padding={0}>
@@ -411,9 +448,12 @@ export default function MonitoringPage() {
       {rows.length > PAGE && <Pager count={rows.length} page={page} onChange={setPage} size={PAGE} />}
 
       <Card withBorder padding="md">
-        <Group gap={8} mb="xs">
-          <IconCalendarDue size={18} />
-          <Text fw={600}>Expiring in the next 90 days</Text>
+        <Group justify="space-between" mb="xs">
+          <Group gap={8}>
+            <IconCalendarDue size={18} />
+            <Text fw={600}>Expiring in the next 90 days</Text>
+          </Group>
+          <CsvButton name="expiring" columns={EXPIRING_CSV} rows={data.expiring} />
         </Group>
         {data.expiring.length === 0 ? (
           <Text size="sm" c="dimmed">

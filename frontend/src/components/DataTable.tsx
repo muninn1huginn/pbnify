@@ -1,0 +1,158 @@
+/**
+ * A list described once by its columns: the same definitions render the cells, sort, page and export the CSV,
+ * so what is on screen and what is downloaded cannot drift apart. Filtering stays with the page (it knows its
+ * data); the table sorts and pages whatever rows it is given, and exports all of them in the shown order.
+ */
+import { Group, Table, Text, UnstyledButton } from "@mantine/core";
+import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
+import { useMemo, useState, type ReactNode } from "react";
+
+import type { CsvColumn, CsvValue } from "../lib/csv";
+import { Pager } from "./common";
+import { CsvButton } from "./Export";
+
+export interface Column<T> {
+  key: string;
+  label: string;
+  /** The raw value: sorting, the CSV and (without `render`) the cell. */
+  value: (row: T) => CsvValue;
+  render?: (row: T) => ReactNode;
+  align?: "left" | "right" | "center";
+  width?: number | string;
+  sortable?: boolean;
+  /** false: on screen only (an action column); a string: the CSV header if it differs from `label` */
+  csv?: boolean | string;
+  /** extra CSV columns this one stands for (e.g. a "Sites 3/25" cell exports sites and capacity apart) */
+  extraCsv?: CsvColumn<T>[];
+}
+
+type Sort = { key: string; desc: boolean };
+
+function compare(a: CsvValue, b: CsvValue): number {
+  if (a === b) return 0;
+  if (a === null || a === undefined || a === "") return 1; // empty last, whichever way
+  if (b === null || b === undefined || b === "") return -1;
+  const na = typeof a === "string" ? Number(a) : a;
+  const nb = typeof b === "string" ? Number(b) : b;
+  if (typeof na === "number" && typeof nb === "number" && !Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+  return String(a).localeCompare(String(b), undefined, { numeric: true });
+}
+
+export function csvColumns<T>(columns: Column<T>[]): CsvColumn<T>[] {
+  return columns
+    .filter((c) => c.csv !== false)
+    .flatMap((c) => [{ label: typeof c.csv === "string" ? c.csv : c.label, value: c.value }, ...(c.extraCsv ?? [])]);
+}
+
+export default function DataTable<T>({
+  rows,
+  columns,
+  rowKey,
+  initialSort,
+  exportName,
+  pageSize = 50,
+  minWidth = 800,
+  toolbar,
+  footer,
+  empty = "Nothing to show",
+}: {
+  rows: T[];
+  columns: Column<T>[];
+  rowKey: (row: T) => string | number;
+  initialSort?: Sort;
+  exportName?: string;
+  pageSize?: number;
+  minWidth?: number;
+  /** filters and actions, shown left of the CSV button */
+  toolbar?: ReactNode;
+  /** a totals row over the given rows (all of them, not one page) */
+  footer?: (rows: T[]) => Partial<Record<string, ReactNode>>;
+  empty?: string;
+}) {
+  const [sort, setSort] = useState<Sort | undefined>(initialSort);
+  const [page, setPage] = useState(1);
+  const sorted = useMemo(() => {
+    const col = columns.find((c) => c.key === sort?.key);
+    if (!col || !sort) return rows;
+    const out = [...rows].sort((a, b) => compare(col.value(a), col.value(b)));
+    return sort.desc ? out.reverse() : out;
+  }, [rows, columns, sort]);
+  const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const current = Math.min(page, pages);
+  const shown = sorted.slice((current - 1) * pageSize, current * pageSize);
+  const totals = footer?.(sorted);
+
+  const head = (c: Column<T>) => {
+    if (c.sortable === false) return <Text size="sm" fw={600}>{c.label}</Text>;
+    const active = sort?.key === c.key;
+    const Icon = !active ? IconSelector : sort!.desc ? IconChevronDown : IconChevronUp;
+    return (
+      <UnstyledButton onClick={() => (setSort({ key: c.key, desc: active ? !sort!.desc : false }), setPage(1))}>
+        <Group gap={2} wrap="nowrap" justify={c.align === "right" ? "flex-end" : undefined}>
+          <Text size="sm" fw={600}>
+            {c.label}
+          </Text>
+          <Icon size={13} opacity={active ? 1 : 0.35} />
+        </Group>
+      </UnstyledButton>
+    );
+  };
+
+  return (
+    <div>
+      {(toolbar || exportName) && (
+        <Group justify="space-between" mb="xs" gap="xs" align="flex-end">
+          <Group gap="xs" align="flex-end">
+            {toolbar}
+          </Group>
+          {exportName && <CsvButton name={exportName} columns={csvColumns(columns)} rows={sorted} />}
+        </Group>
+      )}
+      <Table.ScrollContainer minWidth={minWidth}>
+        <Table highlightOnHover verticalSpacing={6} horizontalSpacing="sm" striped>
+          <Table.Thead>
+            <Table.Tr>
+              {columns.map((c) => (
+                <Table.Th key={c.key} w={c.width} ta={c.align}>
+                  {head(c)}
+                </Table.Th>
+              ))}
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {shown.map((r) => (
+              <Table.Tr key={rowKey(r)}>
+                {columns.map((c) => (
+                  <Table.Td key={c.key} ta={c.align}>
+                    {c.render ? c.render(r) : <Text size="sm">{c.value(r) == null || c.value(r) === "" ? "—" : String(c.value(r))}</Text>}
+                  </Table.Td>
+                ))}
+              </Table.Tr>
+            ))}
+            {shown.length === 0 && (
+              <Table.Tr>
+                <Table.Td colSpan={columns.length}>
+                  <Text size="sm" c="dimmed" ta="center" py="md">
+                    {empty}
+                  </Text>
+                </Table.Td>
+              </Table.Tr>
+            )}
+          </Table.Tbody>
+          {totals && sorted.length > 0 && (
+            <Table.Tfoot>
+              <Table.Tr>
+                {columns.map((c) => (
+                  <Table.Th key={c.key} ta={c.align}>
+                    {totals[c.key] ?? null}
+                  </Table.Th>
+                ))}
+              </Table.Tr>
+            </Table.Tfoot>
+          )}
+        </Table>
+      </Table.ScrollContainer>
+      {sorted.length > pageSize && <Pager count={sorted.length} page={current} onChange={setPage} size={pageSize} />}
+    </div>
+  );
+}

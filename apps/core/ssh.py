@@ -60,3 +60,23 @@ def forget(address: str, port: int = 22) -> None:
     """Drop a removed server's host key, so a new machine on the same address is trusted on first contact again."""
     host = address if port == 22 else f"[{address}]:{port}"
     subprocess.run(["ssh-keygen", "-R", host, "-f", str(known_hosts())], capture_output=True, check=False)
+
+
+def explain(stderr: str, target: str) -> str:
+    """What an ssh failure means for the operator, from OpenSSH's stderr; `target` is user@host."""
+    text = stderr.strip()
+    if "Permission denied (publickey" in text:
+        return (
+            f"{target} does not accept the platform's admin key: add it to that user's authorized_keys, or run Prepare"
+        )
+    if "IDENTIFICATION HAS CHANGED" in text or "Host key verification failed" in text:
+        return (f"{target} shows another host key than the platform recorded: if the machine was reinstalled, remove "
+                "the old server first; otherwise something stands in between")  # fmt: skip
+    for marker, meaning in (("Connection timed out", "does not answer on its SSH port"),
+                            ("No route to host", "cannot be reached (no route)"),
+                            ("Connection refused", "refuses connections on its SSH port"),
+                            ("Could not resolve hostname", "has a name that does not resolve")):  # fmt: skip
+        if marker in text:
+            return f"{target} {meaning}"
+    lines = [line for line in text.splitlines() if not line.startswith("Warning: Permanently added")]
+    return (lines[-1] if lines else "SSH failed")[:300]

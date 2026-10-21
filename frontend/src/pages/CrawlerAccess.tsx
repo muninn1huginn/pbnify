@@ -33,6 +33,7 @@ import {
   api,
   patch,
   post,
+  type ApplyResult,
   type CrawlerAction,
   type CrawlerChange,
   type CrawlerOverview,
@@ -45,7 +46,9 @@ import {
   type VariantMetrics,
 } from "../api";
 import { Loading, StatusBadge, fmtDate, labelOf } from "../components/common";
+import { CsvButton } from "../components/Export";
 import { notifyOk } from "../components/notify";
+import type { CsvColumn } from "../lib/csv";
 
 export const ACTION_COLORS: Record<CrawlerAction, string> = { allow: "teal", log: "blue", throttle: "orange", forbid: "red" };
 export const ACTIONS: { value: CrawlerAction; label: string }[] = [
@@ -77,6 +80,68 @@ function useInvalidate() {
     for (const key of ["crawler", "crawler-rules", "crawler-rollouts", "crawler-experiments", "crawler-changes"]) qc.invalidateQueries({ queryKey: [key] });
   };
 }
+
+// --- CSV --------------------------------------------------------------------------------------
+const RULE_CSV: CsvColumn<CrawlerRule>[] = [
+  { label: "Client", value: (r) => r.name },
+  { label: "Category", value: (r) => r.category },
+  { label: "Pattern", value: (r) => r.pattern },
+  { label: "Match", value: (r) => r.match },
+  { label: "Action", value: (r) => r.action },
+  { label: "Enabled", value: (r) => r.enabled },
+  { label: "Retry-After s", value: (r) => r.retry_after },
+  { label: "Rate events", value: (r) => r.rate_events },
+  { label: "Rate window s", value: (r) => r.rate_window },
+  { label: "Site overrides", value: (r) => r.sites_overridden },
+  { label: "Sample user agent", value: (r) => r.sample_user_agent },
+  { label: "Notes", value: (r) => r.notes },
+  { label: "Updated", value: (r) => r.updated_at },
+];
+type ApplyRow = { rollout: Rollout; site: string; res: ApplyResult };
+const APPLY_CSV: CsvColumn<ApplyRow>[] = [
+  { label: "Apply #", value: (a) => a.rollout.id },
+  { label: "Reason", value: (a) => a.rollout.reason },
+  { label: "Apply status", value: (a) => a.rollout.status },
+  { label: "By", value: (a) => a.rollout.created_by ?? "system" },
+  { label: "Started", value: (a) => a.rollout.created_at },
+  { label: "Site", value: (a) => a.res.domain ?? a.site },
+  { label: "OK", value: (a) => a.res.ok },
+  { label: "Rolled back", value: (a) => a.res.rolled_back },
+  { label: "Validated", value: (a) => a.res.validated },
+  { label: "Skipped", value: (a) => a.res.skipped },
+  { label: "Error", value: (a) => a.res.error },
+  { label: "Warnings", value: (a) => a.res.warnings?.join("; ") },
+  { label: "At", value: (a) => a.res.at },
+];
+type VariantRow = ExperimentResults["variants"][number];
+const variantCsv = (scope: "test" | "all"): CsvColumn<VariantRow>[] => [
+  { label: "Variant", value: (v) => v.key },
+  { label: "Name", value: (v) => v.name },
+  { label: "Action", value: (v) => v.action },
+  { label: "Weight", value: (v) => v.weight },
+  { label: "Sites", value: (v) => v.sites.join("; ") },
+  { label: "Samples", value: (v) => v.samples },
+  { label: "Traffic", value: () => (scope === "test" ? "test clients" : "all") },
+  { label: "Requests", value: (v) => v[scope].requests },
+  { label: "Statuses", value: (v) => Object.entries(v[scope].statuses).map(([k, n]) => `${k}:${n}`).join("; ") },
+  { label: "P50 ms", value: (v) => v[scope].p50_ms },
+  { label: "P95 ms", value: (v) => v[scope].p95_ms },
+  { label: "False blocks", value: (v) => v[scope].false_blocks },
+  { label: "Search engines blocked", value: (v) => v[scope].search_engines_blocked },
+  { label: "Repeats", value: (v) => v[scope].repeats },
+  { label: "Repeat rate", value: (v) => v[scope].repeat_rate },
+  { label: "Server CPU %", value: (v) => v.server.cpu_pct },
+  { label: "Server RAM %", value: (v) => v.server.ram_pct },
+  { label: "Caddy RSS MB", value: (v) => v.server.caddy_rss_mb },
+  { label: "Caddy CPU %", value: (v) => v.server.caddy_cpu_pct },
+];
+const CHANGE_CSV: CsvColumn<CrawlerChange>[] = [
+  { label: "When", value: (c) => c.at },
+  { label: "Who", value: (c) => c.actor },
+  { label: "What", value: (c) => c.action },
+  { label: "Object", value: (c) => c.object },
+  { label: "Details", value: (c) => JSON.stringify(c.details) },
+];
 
 // --- rules ------------------------------------------------------------------------------------
 const EMPTY_RULE: Partial<CrawlerRule> = {
@@ -230,9 +295,12 @@ function Rules({ overview }: { overview: CrawlerOverview }) {
           size="xs"
           style={{ overflowX: "auto", maxWidth: "100%" }}
         />
-        <Button leftSection={<IconPlus size={16} />} onClick={() => setEditing(EMPTY_RULE)}>
-          Add rule
-        </Button>
+        <Group gap="xs">
+          <CsvButton name="crawler-rules" columns={RULE_CSV} rows={shown} />
+          <Button leftSection={<IconPlus size={16} />} onClick={() => setEditing(EMPTY_RULE)}>
+            Add rule
+          </Button>
+        </Group>
       </Group>
       {picked.length > 0 && (
         <Card withBorder py="xs">
@@ -343,7 +411,12 @@ function Rollouts() {
   const [open, setOpen] = useState<number | null>(null);
   if (!rollouts.data) return <Loading />;
   if (!rollouts.data.results.length) return <Text c="dimmed">No applies yet.</Text>;
+  const perSite = rollouts.data.results.flatMap((r) => Object.entries(r.results).map(([site, res]) => ({ rollout: r, site, res })));
   return (
+    <Stack gap="xs">
+      <Group justify="flex-end">
+        <CsvButton name="crawler-applies" columns={APPLY_CSV} rows={perSite} label="CSV, one row per site" />
+      </Group>
     <Table.ScrollContainer minWidth={640}>
       <Table verticalSpacing="xs">
         <Table.Thead>
@@ -416,6 +489,7 @@ function Rollouts() {
         </Table.Tbody>
       </Table>
     </Table.ScrollContainer>
+    </Stack>
   );
 }
 
@@ -547,11 +621,14 @@ function ExperimentResultsView({ exp }: { exp: Experiment }) {
             { value: "all", label: "All traffic" },
           ]}
         />
-        {exp.status === "running" && (
-          <Button size="xs" variant="light" onClick={() => collect.mutate()} loading={collect.isPending}>
-            Collect now
-          </Button>
-        )}
+        <Group gap="xs">
+          <CsvButton name={`experiment-${exp.id}-${scope}`} columns={variantCsv(scope)} rows={res.data.variants} />
+          {exp.status === "running" && (
+            <Button size="xs" variant="light" onClick={() => collect.mutate()} loading={collect.isPending}>
+              Collect now
+            </Button>
+          )}
+        </Group>
       </Group>
       <Table.ScrollContainer minWidth={900}>
         <Table verticalSpacing="xs">
@@ -699,6 +776,10 @@ function Changes() {
   if (!changes.data) return <Loading />;
   if (!changes.data.length) return <Text c="dimmed">No changes yet.</Text>;
   return (
+    <Stack gap="xs">
+      <Group justify="flex-end">
+        <CsvButton name="crawler-changes" columns={CHANGE_CSV} rows={changes.data} />
+      </Group>
     <Table.ScrollContainer minWidth={640}>
       <Table verticalSpacing="xs" striped>
         <Table.Thead>
@@ -734,6 +815,7 @@ function Changes() {
         </Table.Tbody>
       </Table>
     </Table.ScrollContainer>
+    </Stack>
   );
 }
 

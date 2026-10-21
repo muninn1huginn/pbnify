@@ -484,12 +484,12 @@ def test_costs_recurring_spend_renewals_and_budgets(api, make_site, fakes):
 
     r = api.get("/api/costs/").json()
     s = r["summary"]
-    assert (s["monthly"], s["idle_monthly"], s["per_site"], s["spent_month"]) == ("10.00", "4.00", "10.00", "10.00")
-    assert s["renewals_90d"] == "10.00" and r["renewals"][0]["name"] == "paid.test"
+    # servers 10/month; the domain has no price recorded (make_site sets a purchase price of 10 a year)
+    assert (s["servers_monthly"], s["idle_monthly"], s["spent_month"]) == ("10.00", "4.00", "10.00")
+    assert s["run_rate_monthly"] == "10.83" and s["per_live_site"] == "10.83" and s["annual"] == "130.00"
     assert r["history"][-1]["values"] == {"domains": 10.0} and len(r["history"]) == 12
     assert {b["bucket"]: (b["limit"], b["spent"]) for b in r["budgets"]}["domains"] == ("50.00", "10.00")
     assert r["providers"][0]["idle_servers"] == 1
-
     assert api.put("/api/costs/budgets/servers/", {"limit": "25"}, format="json").json()["limit"] == "25.00"
     assert api.put("/api/costs/budgets/servers/", {"limit": "-1"}, format="json").status_code == 400
     api.put("/api/costs/budgets/domains/", {"limit": None}, format="json")

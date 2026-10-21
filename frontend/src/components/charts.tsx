@@ -1,13 +1,15 @@
 /**
  * Small SVG charts for the dashboard. Marks follow one spec: thin bars (≤24px) with a 4px rounded end and a
  * 2px surface gap, 2px lines with a ≥8px end dot ringed in the surface colour, hairline grid, labels in text
- * colours (never the series colour), a hover tooltip on every chart and a table view next to it.
+ * colours (never the series colour), a hover tooltip on every chart, and a table view and CSV next to it.
  * Colours are roles (CSS variables) with their own dark-mode steps; blue/red were checked for colour-blind
  * separation in both modes.
  */
 import { Box, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { useState, type ReactNode } from "react";
+
+import { CsvButton } from "./Export";
 
 export const VIZ_CSS = `
 .viz { --viz-surface:#fcfcfb; --viz-grid:#e1e0d9; --viz-axis:#c3c2b7; --viz-muted:#898781; --viz-ink:#0b0b0b;
@@ -59,15 +61,22 @@ export function ChartCard({
           )}
         </div>
         {table && (
-          <SegmentedControl
-            size="xs"
-            value={view}
-            onChange={setView}
-            data={[
-              { value: "chart", label: "Chart" },
-              { value: "table", label: "Table" },
-            ]}
-          />
+          <Group gap={6} wrap="nowrap">
+            <SegmentedControl
+              size="xs"
+              value={view}
+              onChange={setView}
+              data={[
+                { value: "chart", label: "Chart" },
+                { value: "table", label: "Table" },
+              ]}
+            />
+            <CsvButton
+              name={title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}
+              columns={table.columns.map((label, i) => ({ label, value: (r: (string | number)[]) => r[i] }))}
+              rows={table.rows}
+            />
+          </Group>
         )}
       </Group>
       {legend && view === "chart" && (

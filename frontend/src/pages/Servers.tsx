@@ -48,6 +48,9 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { api, post, put, qs, type Job, type Page, type ProvidersResponse, type Server, type ServerResources } from "../api";
 import { Meter, StateBar, VIZ_CSS } from "../components/charts";
+import { CsvButton } from "../components/Export";
+import ServerCostModal from "../components/ServerCostModal";
+import type { CsvColumn } from "../lib/csv";
 import { Loading, Pager, ago, fmtDate } from "../components/common";
 import { notifyError, notifyOk } from "../components/notify";
 
@@ -316,49 +319,6 @@ function CapacityModal({ server, onClose }: { server: Server; onClose: () => voi
   );
 }
 
-function CostModal({ server, onClose }: { server: Server; onClose: () => void }) {
-  const qc = useQueryClient();
-  const [value, setValue] = useState<number | string>(Number(server.monthly_cost || 0));
-  const save = useMutation({
-    mutationFn: () => post<Server>(`/servers/${server.id}/cost/`, { monthly_cost: value }),
-    onSuccess: (s) => {
-      notifyOk(`${server.name}: $${s.monthly_cost} a month`);
-      qc.invalidateQueries({ queryKey: ["servers"] });
-      qc.invalidateQueries({ queryKey: ["costs"] });
-      onClose();
-    },
-  });
-  const fromApi = server.provider_type !== "manual" && server.provider_type !== "fake";
-  return (
-    <Modal opened onClose={onClose} title={`Monthly cost of ${server.name}`}>
-      <Stack>
-        <NumberInput
-          label="USD per month"
-          description={
-            fromApi
-              ? "The provider's daily sync replaces this with the plan price from its API."
-              : "Own servers have no billing API: what the machine costs you (hosting, power, a share of the host)."
-          }
-          min={0}
-          decimalScale={2}
-          prefix="$"
-          value={value}
-          onChange={setValue}
-          data-autofocus
-        />
-        <Group justify="end">
-          <Button variant="default" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={() => save.mutate()} loading={save.isPending} disabled={value === ""}>
-            Save
-          </Button>
-        </Group>
-      </Stack>
-    </Modal>
-  );
-}
-
 function DeleteServer({ server, onClose }: { server: Server; onClose: () => void }) {
   const qc = useQueryClient();
   const [typed, setTyped] = useState("");
@@ -573,6 +533,19 @@ function ResourceDetails({ r }: { r: ServerResources }) {
   );
 }
 
+/** The gist of a collection error for the cell (the full text is in the tooltip). */
+function shortReason(error: string): string {
+  const rules: [RegExp, string][] = [
+    [/does not accept the platform's admin key/, "key not accepted: run Prepare"],
+    [/another host key/, "host key changed"],
+    [/does not answer|timed out|Timeout/i, "SSH port does not answer"],
+    [/refuses connections/, "SSH refused"],
+    [/cannot be reached|no route/i, "unreachable"],
+    [/does not resolve/, "name does not resolve"],
+  ];
+  return rules.find(([re]) => re.test(error))?.[1] ?? error;
+}
+
 function UsageCell({ r, kind }: { r: ServerResources | undefined; kind: "disk" | "memory" }) {
   if (!r?.collected_at)
     return (
@@ -583,9 +556,14 @@ function UsageCell({ r, kind }: { r: ServerResources | undefined; kind: "disk" |
   if (r.error)
     return (
       <Tooltip label={r.error} multiline w={300}>
-        <Text size="xs" c="red">
-          not collected
-        </Text>
+        <div>
+          <Text size="xs" c="red" fw={600}>
+            not collected {ago(r.collected_at)}
+          </Text>
+          <Text size="xs" c="red" lineClamp={2}>
+            {shortReason(r.error)}
+          </Text>
+        </div>
       </Tooltip>
     );
   const u = kind === "disk" ? (r.sites_disk?.mount !== "/" && r.sites_disk && r.sites_disk.pct > (r.disk?.pct ?? 0) ? r.sites_disk : r.disk) : r.memory;
@@ -603,6 +581,30 @@ function UsageCell({ r, kind }: { r: ServerResources | undefined; kind: "disk" |
 }
 
 const PAGE = 25;
+
+const SERVER_CSV: CsvColumn<Server>[] = [
+  { label: "Server", value: (s) => s.name },
+  { label: "Provider", value: (s) => s.provider_name },
+  { label: "Status", value: (s) => s.status },
+  { label: "State", value: (s) => STATE[stateOf(s).state].label },
+  { label: "State reason", value: (s) => stateOf(s).reason },
+  { label: "Region", value: (s) => s.region },
+  { label: "IPv4", value: (s) => s.ipv4 },
+  { label: "SSH host", value: (s) => s.ssh_host },
+  { label: "Ingress", value: (s) => s.ingress },
+  { label: "ASN", value: (s) => s.asn },
+  { label: "Subnet /24", value: (s) => s.subnet24 },
+  { label: "Sites", value: (s) => s.site_count },
+  { label: "Capacity", value: (s) => s.capacity },
+  { label: "Disk %", value: (s) => s.resources?.disk?.pct },
+  { label: "RAM %", value: (s) => s.resources?.memory?.pct },
+  { label: "Stats error", value: (s) => s.resources?.error },
+  { label: "Stats collected", value: (s) => s.resources?.collected_at },
+  { label: "USD per month", value: (s) => s.monthly_cost },
+  { label: "Audited", value: (s) => s.security?.checked_at },
+  { label: "Audit OK", value: (s) => (s.security?.checked_at ? s.security.ok : null) },
+  { label: "Created", value: (s) => s.created_at },
+];
 
 export default function ServersPage() {
   const qc = useQueryClient();
@@ -851,6 +853,9 @@ export default function ServersPage() {
             { value: "name", label: "Name" },
           ]}
         />
+        <div style={{ marginLeft: "auto" }}>
+          <CsvButton name="servers" columns={SERVER_CSV} rows={rows.map((x) => x.s)} />
+        </div>
       </Group>
 
       <Card withBorder padding={0}>
@@ -996,7 +1001,7 @@ export default function ServersPage() {
       {adding && <AddServer providers={own} cloudflare={cloudflare} onClose={() => setAdding(false)} />}
       {deleting && <DeleteServer server={deleting} onClose={() => setDeleting(null)} />}
       {resizing && <CapacityModal server={resizing} onClose={() => setResizing(null)} />}
-      {pricing && <CostModal server={pricing} onClose={() => setPricing(null)} />}
+      {pricing && <ServerCostModal server={pricing} onClose={() => setPricing(null)} />}
     </Stack>
   );
 }

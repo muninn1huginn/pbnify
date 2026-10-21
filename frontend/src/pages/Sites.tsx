@@ -1,10 +1,11 @@
-import { ActionIcon, Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title, Tooltip } from "@mantine/core";
+import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { IconFolder } from "@tabler/icons-react";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { CsvLink } from "../components/Export";
 import { api, filesLink, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta } from "../components/common";
 import { useCurrentProject } from "../components/project";
@@ -366,6 +367,9 @@ export default function SitesPage() {
             Expiring in ≤{expiring} days ✕
           </Button>
         )}
+        <div style={{ marginLeft: "auto" }}>
+          <CsvLink href={`/api/domains/export/${qs({ q: debouncedQ, site_status: siteStatus, site_kind: kind, status: domainStatus, has_site: hasSite, expiring_days: expiring, project })}`} />
+        </div>
       </Group>
       {selected.length > 0 && (
         <Card withBorder padding="sm" bg="var(--mantine-primary-color-light)">
@@ -519,11 +523,16 @@ export default function SitesPage() {
                     <Group gap={4} wrap="nowrap">
                       <Text size="sm">{d.site?.server_name ?? "—"}</Text>
                       {d.site?.server_id && d.site.files_path && (
-                        <Tooltip label="Site files">
-                          <ActionIcon size="sm" variant="subtle" component={Link} to={filesLink(d.site.server_id, d.site.files_path)} aria-label={`Files of ${d.name}`}>
-                            <IconFolder size={15} />
-                          </ActionIcon>
-                        </Tooltip>
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          component={Link}
+                          to={filesLink(d.site.server_id, d.site.files_path)}
+                          leftSection={<IconFolder size={13} />}
+                          aria-label={`Files of ${d.name}`}
+                        >
+                          Files
+                        </Button>
                       )}
                     </Group>
                   </Table.Td>

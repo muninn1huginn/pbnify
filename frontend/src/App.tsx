@@ -43,7 +43,7 @@ import { BrandMark, Wordmark } from "./components/Brand";
 import { Loading, useMe } from "./components/common";
 import { ProjectProvider, ProjectSwitcher } from "./components/project";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
-import CostsPage from "./pages/Costs";
+import CostsPage from "./pages/costs";
 import DashboardPage from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import InvitePage from "./pages/Invite";

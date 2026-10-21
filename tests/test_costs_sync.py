@@ -161,23 +161,23 @@ def test_sync_reports_registrars_it_cannot_read():
 def test_costs_use_registrar_prices_and_flag_lapsing_domains(transport):
     transport(hostinger_handler)
     reg = hostinger_registrar()
-    soon = (timezone.now() + timedelta(days=20)).date()
+    soon = timezone.localdate() + timedelta(days=20)
     Domain.objects.create(name="pclightning.com", registrar=reg, status="live")
     Domain.objects.create(name="glow.com", registrar=reg, status="live")
     c = admin()
     r = c.post("/api/costs/sync/", format="json").json()
     assert r["sync"]["registrars"][0]["updated"] == 2
     # pclightning: 20.19 a year; glow: 40.38 per 2 years
-    assert r["summary"]["domains_yearly"] == "40.38"
-    assert r["summary"]["domains_unpriced"] == 0 and r["summary"]["domains_manual_renewal"] == 1
-    assert [d["price_source"] for d in r["domains"]] == ["registrar", "registrar"]
+    assert r["summary"]["domains_yearly"] == "40.38" and r["quality"]["unpriced_domains"] == 0
+    rows = {d["name"]: d for d in c.get("/api/costs/domains/").json()["rows"]}
+    assert [rows[n]["price_source"] for n in ("glow.com", "pclightning.com")] == ["registrar", "registrar"]
+    assert rows["glow.com"]["yearly_cost"] == "20.19" and rows["glow.com"]["renewal_years"] == 2
     Domain.objects.filter(name="pclightning.com").update(expires_at=soon)
     r = c.get("/api/costs/").json()
-    assert r["summary"]["lapsing_90d"] == 1
-    row = r["renewals"][0]
-    assert row["name"] == "pclightning.com" and row["auto_renew"] is False and row["price"] == "20.19"
-    assert row["years"] == 1 and row["price_source"] == "registrar"
-    assert r["summary"]["renewals_90d"] == "0.00", "a domain that will not auto-renew is not counted as spend"
+    assert [d["name"] for d in r["lapsing"]] == ["pclightning.com"] and r["lapsing"][0]["renewal_price"] == "20.19"
+    month = next(f for f in r["forecast"] if f["month"] == soon.replace(day=1).isoformat())
+    assert month["domains_manual"] == "20.19" and month["domains_auto"] == "0.00", "at risk, not committed"
+    assert r["summary"]["at_risk_12_months"] == "20.19"
 
 
 # --- hosting ----------------------------------------------------------------------------------------------

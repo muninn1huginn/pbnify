@@ -40,7 +40,12 @@ from apps.wayback.services import ensure_plan
 from apps.wayback.services import reset as reset_plan
 
 from . import serializers as s
+from .export import csv_response
 from .permissions import AdminWrites
+
+
+def _site(domain):
+    return getattr(domain, "site", None)
 
 
 # --- auth -------------------------------------------------------------------------
@@ -222,6 +227,22 @@ class DomainViewSet(viewsets.ModelViewSet):
             q = p["q"].strip()
             qs = qs.filter(Q(name__icontains=q.lower()) | Q(site__brand__brand_name__icontains=q))
         return qs
+
+    @action(detail=False, methods=["get"])
+    def export(self, request):
+        """The Sites list as CSV: every row the current filters match, not one page of them."""
+        rows = self.get_queryset().select_related("site__domain")
+        return csv_response("sites", [
+            ("Domain", lambda d: d.name), ("Project", lambda d: d.project.name if d.project else None),
+            ("Domain status", lambda d: d.status), ("Source", lambda d: d.source),
+            ("Registrar", lambda d: d.registrar.name if d.registrar else None),
+            ("Expires", lambda d: d.expires_at), ("Auto-renew", lambda d: d.auto_renew),
+            ("Site", lambda d: getattr(_site(d), "status", None)),
+            ("Site type", lambda d: getattr(_site(d), "kind", None)),
+            ("Brand", lambda d: getattr(getattr(_site(d), "brand", None), "brand_name", None)),
+            ("Server", lambda d: getattr(getattr(_site(d), "server", None), "name", None)),
+            ("Live since", lambda d: getattr(_site(d), "went_live_at", None)), ("Added", lambda d: d.created_at),
+        ], rows.iterator(chunk_size=500))  # fmt: skip
 
     def perform_create(self, serializer):
         project = serializer.validated_data.get("project") or default_project(self.request.user)
@@ -609,6 +630,16 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
         if self.action == "retrieve":
             qs = qs.prefetch_related("steps")
         return qs
+
+    @action(detail=False, methods=["get"])
+    def export(self, request):
+        """The Jobs list as CSV, with the current filters."""
+        return csv_response("jobs", [
+            ("Job", lambda j: j.pk), ("Type", lambda j: j.job_type), ("Object", lambda j: j.object_repr),
+            ("Status", lambda j: j.status), ("Started by", lambda j: j.started_by.username if j.started_by else None),
+            ("Created", lambda j: j.created_at), ("Finished", lambda j: j.finished_at),
+            ("Error", lambda j: (j.error or "")[:1000]),
+        ], self.get_queryset().select_related("started_by").iterator(chunk_size=500))  # fmt: skip
 
     @action(detail=False, methods=["get"])
     def summary(self, request):

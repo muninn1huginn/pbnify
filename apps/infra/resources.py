@@ -112,7 +112,7 @@ def snapshot(server) -> dict:
         return parse(_ssh_root(server, script), tunnel=server.uses_tunnel)
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
         return {"collected_at": timezone.now().isoformat(), "ok": False, "error": str(exc)[:300],
-                "warnings": ["Could not collect: " + str(exc)[:200]]}  # fmt: skip
+                "warnings": [f"Could not collect: {exc}"[:300]]}  # fmt: skip
 
 
 def collect(server) -> dict:

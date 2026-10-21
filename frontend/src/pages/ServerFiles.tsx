@@ -54,9 +54,20 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api, type Server } from "../api";
 import { Loading, ago, fmtDate } from "../components/common";
+import { CsvButton } from "../components/Export";
 import { notifyOk } from "../components/notify";
 import { filesApi, fmtSize, isDir, isFile, type Entry, type FilesApi } from "../files/api";
 import FileEditor from "../files/FileEditor";
+import type { CsvColumn } from "../lib/csv";
+
+const ENTRY_CSV: CsvColumn<Entry>[] = [
+  { label: "Name", value: (e) => e.name },
+  { label: "Path", value: (e) => e.path },
+  { label: "Type", value: (e) => e.type },
+  { label: "Size, bytes", value: (e) => e.size },
+  { label: "Permissions", value: (e) => e.mode },
+  { label: "Modified", value: (e) => e.mtime },
+];
 
 type SortKey = "name" | "size" | "mtime";
 type Dialog =
@@ -328,6 +339,9 @@ export default function ServerFilesPage() {
                 {search.isFetching ? "searching…" : `${search.data?.results.length ?? 0} found for “${searched}”${search.data?.truncated ? " (stopped early: narrow it down)" : ""}`}
               </Text>
             )}
+            <div style={{ marginLeft: "auto" }}>
+              <CsvButton name={`files-${server.data?.name ?? id}`} columns={ENTRY_CSV} rows={rows} />
+            </div>
           </Group>
         </Card>
       )}

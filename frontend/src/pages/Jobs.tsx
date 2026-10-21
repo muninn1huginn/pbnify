@@ -15,6 +15,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { CsvLink } from "../components/Export";
 import { api, post, qs, type Job, type Page } from "../api";
 import { Loading, Pager, ago, fmtDate } from "../components/common";
 import { notifyOk } from "../components/notify";
@@ -158,6 +159,9 @@ export default function JobsPage() {
           data={(sum?.types ?? []).map((t) => ({ value: t.value, label: `${typeLabel(t.value)} (${t.count})` }))}
         />
         <TextInput placeholder="Search site, domain, server" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={240} leftSection={<IconSearch size={14} />} />
+        <div style={{ marginLeft: "auto" }}>
+          <CsvLink href={`/api/jobs/export/${qs({ status: statuses.join(","), job_type: jobType, q: debouncedQ, project })}`} />
+        </div>
       </Group>
 
       {isLoading ? (

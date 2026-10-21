@@ -64,3 +64,13 @@ def test_forgetting_a_removed_server_trusts_a_new_machine_on_its_address(setting
     stored = paramiko.HostKeys(settings.SSH_KNOWN_HOSTS)
     assert stored.lookup("203.0.113.7") is None
     assert stored.lookup("[203.0.113.7]:2222") is not None, "only that address and port"
+
+
+def test_ssh_failures_read_as_what_to_do():
+    assert "run Prepare" in ssh.explain("root@10.0.60.20: Permission denied (publickey).", "root@10.0.60.20")
+    assert "reinstalled" in ssh.explain("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@", "root@h")
+    assert ssh.explain("ssh: connect to host h port 22: Connection timed out", "root@h") == (
+        "root@h does not answer on its SSH port"
+    )
+    noisy = "Warning: Permanently added 'h' (ED25519) to the list of known hosts.\nsomething odd"
+    assert ssh.explain(noisy, "root@h") == "something odd"

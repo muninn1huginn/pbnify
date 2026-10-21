@@ -1,0 +1,125 @@
+/** Types and formatting the three Costs tabs share (shapes: apps/costs/ledger.py and overview.py). */
+import { Text, Tooltip } from "@mantine/core";
+
+export type PriceSource = "registrar" | "purchase" | null;
+export type Budget = { bucket: string; limit: string | null; spent: string };
+
+export type ServerRow = {
+  id: number;
+  name: string;
+  provider: string;
+  provider_id: number;
+  provider_type: string;
+  status: string;
+  region: string;
+  ipv4: string | null;
+  ssh_host: string;
+  asn: string;
+  ingress: string;
+  capacity: number;
+  sites: number;
+  live_sites: number;
+  utilization_pct: number | null;
+  monthly_cost: string;
+  cost_source: string;
+  cost_per_site: string | null;
+  idle: boolean;
+  unpriced: boolean;
+  projects: { id: number | null; name: string; sites: number }[];
+  disk_pct: number | null;
+  ram_pct: number | null;
+  resources_at: string | null;
+  paid_until: string | null;
+  created_at: string;
+};
+
+export type DomainRow = {
+  id: number;
+  name: string;
+  status: string;
+  source: string;
+  registered: boolean;
+  project_id: number | null;
+  project: string | null;
+  registrar_id: number | null;
+  registrar: string | null;
+  site_id: number | null;
+  site_status: string | null;
+  server: string | null;
+  expires_at: string | null;
+  days_left: number | null;
+  auto_renew: boolean;
+  renewal_price: string | null;
+  renewal_years: number | null;
+  yearly_cost: string | null;
+  price_source: PriceSource;
+  purchase_price: string | null;
+  purchased_at: string | null;
+  synced_at: string | null;
+  lapsing: boolean;
+};
+
+export type SyncState = {
+  id: number;
+  name: string;
+  api_type: string;
+  synced_at?: string;
+  ok?: boolean;
+  error?: string;
+  unsupported?: boolean;
+  updated?: number;
+  not_in_platform?: string[];
+  missing_at_registrar?: string[];
+  month_to_date?: string | null;
+  credit?: string | null;
+};
+
+export type Overview = {
+  today: string;
+  summary: {
+    run_rate_monthly: string;
+    servers_monthly: string;
+    domains_monthly: string;
+    domains_yearly: string;
+    annual: string;
+    next_12_months: string;
+    at_risk_12_months: string;
+    live_sites: number;
+    per_live_site: string | null;
+    servers: number;
+    idle_servers: number;
+    idle_monthly: string;
+    domains: number;
+    spent_month: string;
+    billed_month_to_date: string | null;
+  };
+  quality: { unpriced_servers: string[]; unpriced_domains: number; estimated_domains: number; never_synced_domains: number };
+  providers: { provider: string; provider_id: number; servers: number; sites: number; monthly: string; idle_servers: number; idle_monthly: string }[];
+  projects: { project: string; project_id: number | null; sites: number; servers_monthly: string; domains_monthly: string; monthly: string; per_site: string | null; share_pct: number | null }[];
+  top_servers: ServerRow[];
+  forecast: { month: string; servers: string; domains_auto: string; domains_manual: string; total: string }[];
+  history: { month: string; values: Record<string, number> }[];
+  buckets: string[];
+  budgets: Budget[];
+  lapsing: Pick<DomainRow, "id" | "name" | "registrar" | "project" | "expires_at" | "days_left" | "renewal_price" | "renewal_years" | "purchase_price">[];
+  recent: { id: number; at: string; kind: string; kind_label: string; object: string; amount: string; currency: string; bucket: string; actor: string }[];
+  sync: { registrars: SyncState[]; hosting: SyncState[] };
+};
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const usd = (v: string | number | null | undefined, digits = 2) =>
+  v == null ? "—" : `$${Number(v).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+export const monthLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: "short", year: "2-digit" });
+
+/** Where a price comes from: the registrar's API, or the purchase price as an estimate. */
+export function SourceMark({ source }: { source: PriceSource }) {
+  if (source !== "purchase") return null;
+  return (
+    <Tooltip label="Estimate: the purchase price. Sync reads the registrar's renewal price where its API has one.">
+      <Text span size="xs" c="dimmed">
+        {" "}
+        est.
+      </Text>
+    </Tooltip>
+  );
+}

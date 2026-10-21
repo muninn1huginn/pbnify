@@ -8,7 +8,7 @@ import subprocess
 
 from django.utils import timezone
 
-from apps.core.ssh import openssh_options
+from apps.core.ssh import explain, openssh_options
 
 PROBE = r"""
 echo "nft_drop=$(nft list chain inet filter input 2>/dev/null | grep -c 'policy drop')"
@@ -76,7 +76,7 @@ def _ssh_root(server, script: str) -> str:
            "-p", str(server.ssh_port), *keys, f"{server.ssh_user}@{server.ssh_address}", shell]  # fmt: skip
     proc = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0 and not proc.stdout:
-        raise RuntimeError(f"SSH to {server.ssh_address} failed: {proc.stderr.strip()[-300:]}")
+        raise RuntimeError(explain(proc.stderr, f"{server.ssh_user}@{server.ssh_address}"))
     return proc.stdout
 
 

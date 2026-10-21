@@ -65,6 +65,8 @@ RULES: dict[str, dict[str, str]] = {
     "api/costs/": {"get": ADMIN},
     "api/costs/budgets/<str:bucket>/": {"put": ADMIN},
     "api/costs/sync/": {"post": ADMIN},
+    "api/costs/servers/": {"get": ADMIN},
+    "api/costs/domains/": {"get": ADMIN},
     "api/monitoring/alerts/<int:pk>/resolve/": {"post": ADMIN},
     "api/providers/": {"get": SCOPED, "post": ADMIN},
     "api/providers/<str:kind>/<int:pk>/": {"patch": ADMIN, "delete": ADMIN},
@@ -73,6 +75,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^domains/approve_purchase/$": {"post": ADMIN},
     "api/^domains/bulk_create/$": {"post": SCOPED},
     "api/^domains/bulk_delete/$": {"post": SCOPED},
+    "api/^domains/export/$": {"get": SCOPED},
     "api/^domains/(?P<pk>[^/.]+)/$": {m: THEIRS for m in ("get", "patch", "delete")},
     "api/^sites/$": {"get": SCOPED, "post": SCOPED},
     "api/^sites/launch/$": {"post": SCOPED},
@@ -98,6 +101,7 @@ RULES: dict[str, dict[str, str]] = {
     S + "wayback/restore/$": {"post": THEIRS},
     "api/^jobs/$": {"get": SCOPED},
     "api/^jobs/summary/$": {"get": SCOPED},
+    "api/^jobs/export/$": {"get": SCOPED},
     "api/^jobs/(?P<pk>[^/.]+)/$": {"get": THEIRS},
     "api/^jobs/(?P<pk>[^/.]+)/retry/$": {"post": THEIRS},
     # Servers are shared infrastructure: operators read a brief view (no addresses) and change nothing.
@@ -245,6 +249,9 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     assert mon["sites"] == [] and all(domain.name not in a["affected"] for a in mon["alerts"]), "nothing of Bob's"
     assert len(bob.get("/api/monitoring/").json()["alerts"]) == 2
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1
+    for path in ("/api/domains/export/", "/api/jobs/export/"):  # CSV: the same rows as the list, no more
+        alice_csv, bob_csv = (b"".join(c.get(path).streaming_content).decode().splitlines() for c in (alice, bob))
+        assert len(alice_csv) == 1 and len(bob_csv) >= 2, path
 
     ids = {"ids": [site.pk]}
     assert alice.post("/api/sites/launch/", ids, format="json").json() == []
