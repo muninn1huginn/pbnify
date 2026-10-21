@@ -10,7 +10,6 @@ import {
   IconSettings,
   IconShieldLock,
   IconSun,
-  IconWorld,
   IconWorldWww,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,7 +20,6 @@ import { api, post, type Me } from "./api";
 import { Loading } from "./components/common";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import DashboardPage from "./pages/Dashboard";
-import DomainsPage from "./pages/Domains";
 import JobDetailPage from "./pages/JobDetail";
 import JobsPage from "./pages/Jobs";
 import LoginPage from "./pages/Login";
@@ -32,7 +30,6 @@ import SitesPage from "./pages/Sites";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: IconGauge },
-  { to: "/domains", label: "Domains", icon: IconWorld },
   { to: "/sites", label: "Sites", icon: IconWorldWww },
   { to: "/jobs", label: "Jobs", icon: IconActivity },
   { to: "/servers", label: "Servers", icon: IconServer },
@@ -112,7 +109,7 @@ function Shell() {
       <AppShell.Main>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
-          <Route path="/domains" element={<DomainsPage />} />
+          <Route path="/domains" element={<Navigate to="/sites" replace />} />
           <Route path="/sites" element={<SitesPage />} />
           <Route path="/sites/:id" element={<SiteDetailPage />} />
           <Route path="/jobs" element={<JobsPage />} />

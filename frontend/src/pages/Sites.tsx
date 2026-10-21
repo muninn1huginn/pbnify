@@ -1,10 +1,10 @@
-import { Anchor, Button, Card, Checkbox, Group, Modal, SegmentedControl, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type SiteDetail, type SiteRow } from "../api";
+import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type SiteDetail } from "../api";
 import { Loading, Pager, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 import { notifyOk } from "../components/notify";
 
@@ -114,17 +114,71 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   );
 }
 
+function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+  const meta = useMeta();
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  const [registrar, setRegistrar] = useState<string | null>(null);
+  const names = text.split(/[\s,;]+/).map((n) => n.trim()).filter(Boolean);
+  const create = useMutation({
+    mutationFn: () => post<{ created: number; skipped_existing: string[] }>("/domains/bulk_create/", { names, registrar }),
+    onSuccess: (r) => {
+      notifyOk(`Added ${r.created} domains${r.skipped_existing.length ? `, ${r.skipped_existing.length} already existed` : ""}`);
+      qc.invalidateQueries({ queryKey: ["domains"] });
+      setText("");
+      onClose();
+    },
+  });
+  return (
+    <Modal opened={opened} onClose={onClose} title="Add domains" size="lg">
+      <Stack>
+        <Textarea
+          label="Domains"
+          description="One per line, or separated by commas/spaces. Paste a CSV column straight in. Sites can be created on them afterwards."
+          autosize
+          minRows={6}
+          maxRows={16}
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+        />
+        <Select
+          label="Registrar"
+          clearable
+          data={meta.data?.registrars.map((r) => ({ value: String(r.id), label: r.name })) ?? []}
+          value={registrar}
+          onChange={setRegistrar}
+        />
+        <Group justify="space-between">
+          <Text size="sm" c="dimmed">
+            {names.length} domains
+          </Text>
+          <Button onClick={() => create.mutate()} disabled={!names.length} loading={create.isPending}>
+            Add
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** Domains and the sites on them, in one table: every site has a domain, a domain may not have a site yet. */
 export default function SitesPage() {
   const meta = useMeta();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const status = params.get("status") ?? "";
+  const siteStatus = params.get("status") ?? "";
   const kind = params.get("kind") ?? "";
+  const domainStatus = params.get("domain_status") ?? "";
+  const hasSite = params.get("has_site") ?? "";
+  const expiring = params.get("expiring_days") ?? "";
   const [q, setQ] = useState("");
   const [debouncedQ] = useDebouncedValue(q, 300);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<number[]>([]);
+  const [selected, setSelected] = useState<Domain[]>([]);
   const [newOpened, newModal] = useDisclosure();
+  const [addOpened, addModal] = useDisclosure();
+  const [siteFor, setSiteFor] = useState<{ id: number; name: string } | null>(null);
+  const [maxPrice, setMaxPrice] = useState<number | string>(15);
 
   const setFilter = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
@@ -135,66 +189,131 @@ export default function SitesPage() {
   };
 
   const { data, isLoading } = useQuery({
-    queryKey: ["sites", debouncedQ, status, kind, page],
-    queryFn: () => api<Page<SiteRow>>(`/sites/${qs({ q: debouncedQ, status, kind, page })}`),
+    queryKey: ["domains", "with-sites", debouncedQ, siteStatus, kind, domainStatus, hasSite, expiring, page],
+    queryFn: () =>
+      api<Page<Domain>>(
+        `/domains/${qs({ q: debouncedQ, site_status: siteStatus, site_kind: kind, status: domainStatus, has_site: hasSite, expiring_days: expiring, page })}`,
+      ),
     placeholderData: keepPreviousData,
   });
+  const rows = data?.results ?? [];
+  const isSelected = (d: Domain) => selected.some((x) => x.id === d.id);
+  const toggle = (d: Domain) => setSelected(isSelected(d) ? selected.filter((x) => x.id !== d.id) : [...selected, d]);
+  const allSelected = rows.length > 0 && rows.every(isSelected);
+  const siteIds = selected.flatMap((d) => (d.site ? [d.site.id] : []));
+  const purchasable = selected.filter((d) => ["candidate", "checked"].includes(d.status)).length;
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["domains"] });
+    qc.invalidateQueries({ queryKey: ["sites"] });
+    qc.invalidateQueries({ queryKey: ["jobs"] });
+  };
 
   const bulk = useMutation({
-    mutationFn: (what: "launch" | "redeploy") => post<Job[]>(`/sites/${what}/`, { ids: selected }),
+    mutationFn: (what: "launch" | "redeploy") => post<Job[]>(`/sites/${what}/`, { ids: siteIds }),
     onSuccess: (jobs) => {
       const failed = jobs.filter((j) => j.status === "failed").length;
       notifyOk(`${jobs.length} jobs started${failed ? `, ${failed} failed immediately — see Jobs` : ""}`);
       setSelected([]);
-      qc.invalidateQueries({ queryKey: ["sites"] });
-      qc.invalidateQueries({ queryKey: ["jobs"] });
+      refresh();
+    },
+  });
+  const approve = useMutation({
+    mutationFn: () => post<{ approved: number }>("/domains/approve_purchase/", { ids: selected.map((d) => d.id), max_price: maxPrice }),
+    onSuccess: (r) => {
+      notifyOk(`Approved for purchase: ${r.approved}`);
+      setSelected([]);
+      refresh();
     },
   });
 
-  const rows = data?.results ?? [];
   const [deleting, setDeleting] = useState(false);
   const [typed, setTyped] = useState("");
   const [everything, setEverything] = useState(true);
-  const phrase = `delete ${selected.length} sites`;
+  const phrase = `delete ${selected.length}`;
   const bulkDelete = useMutation({
-    mutationFn: () => post<{ deleted: string[]; failed: Record<string, string> }>("/sites/bulk_delete/", { ids: selected, everything, confirm: typed }),
+    mutationFn: () =>
+      post<{ deleted: string[]; failed: Record<string, string>; kept: string[] }>("/domains/bulk_delete/", {
+        ids: selected.map((d) => d.id),
+        everything,
+        confirm: typed,
+      }),
     onSuccess: (r) => {
       const failed = Object.entries(r.failed);
-      notifyOk(`Deleted ${r.deleted.length}${failed.length ? `; not deleted: ${failed.map(([d, e]) => `${d} (${e})`).join("; ")}` : ""}`);
-      setSelected(failed.length ? rows.filter((s) => s.domain_name in r.failed).map((s) => s.id) : []);
+      notifyOk(
+        `Deleted ${r.deleted.length}` +
+          (r.kept.length ? `; kept ${r.kept.length} domains without a site` : "") +
+          (failed.length ? `; not deleted: ${failed.map(([d, e]) => `${d} (${e})`).join("; ")}` : ""),
+      );
+      setSelected(selected.filter((d) => d.name in r.failed));
       setDeleting(false);
       setTyped("");
-      qc.invalidateQueries({ queryKey: ["sites"] });
-      qc.invalidateQueries({ queryKey: ["domains"] });
+      refresh();
     },
   });
-
-  const allSelected = rows.length > 0 && rows.every((s) => selected.includes(s.id));
 
   return (
     <Stack>
       <Group justify="space-between">
         <Title order={2}>Sites</Title>
-        <Button onClick={newModal.open}>New site</Button>
+        <Group gap="xs">
+          <Button variant="light" onClick={addModal.open}>
+            Add domains
+          </Button>
+          <Button onClick={newModal.open}>New site</Button>
+        </Group>
       </Group>
       <NewSiteModal opened={newOpened} onClose={newModal.close} />
-      <Group align="end">
-        <TextInput placeholder="Search domain or brand" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={240} />
-        <Select placeholder="Status" clearable data={meta.data?.site_statuses ?? []} value={status || null} onChange={(v) => setFilter("status", v)} w={180} />
-        <Select placeholder="Type" clearable data={meta.data?.site_kinds ?? []} value={kind || null} onChange={(v) => setFilter("kind", v)} w={220} />
+      <AddDomainsModal opened={addOpened} onClose={addModal.close} />
+      {siteFor && <NewSiteModal opened onClose={() => setSiteFor(null)} domain={siteFor} />}
+      <Group align="end" gap="xs">
+        <TextInput placeholder="Search domain or brand" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} />
+        <Select
+          placeholder="Site"
+          clearable
+          data={[
+            { value: "true", label: "With a site" },
+            { value: "false", label: "Without a site" },
+          ]}
+          value={hasSite || null}
+          onChange={(v) => setFilter("has_site", v)}
+          w={150}
+        />
+        <Select placeholder="Site status" clearable data={meta.data?.site_statuses ?? []} value={siteStatus || null} onChange={(v) => setFilter("status", v)} w={160} />
+        <Select placeholder="Type" clearable data={meta.data?.site_kinds ?? []} value={kind || null} onChange={(v) => setFilter("kind", v)} w={200} />
+        <Select
+          placeholder="Domain status"
+          clearable
+          data={meta.data?.domain_statuses ?? []}
+          value={domainStatus || null}
+          onChange={(v) => setFilter("domain_status", v)}
+          w={160}
+        />
+        {expiring && (
+          <Button size="xs" variant="light" color="orange" onClick={() => setFilter("expiring_days", null)}>
+            Expiring in ≤{expiring} days ✕
+          </Button>
+        )}
       </Group>
       {selected.length > 0 && (
         <Card withBorder padding="sm" bg="var(--mantine-primary-color-light)">
-          <Group>
+          <Group align="end">
             <Text size="sm" fw={600}>
-              {selected.length} selected
+              {selected.length} selected{siteIds.length !== selected.length ? ` (${siteIds.length} with a site)` : ""}
             </Text>
-            <Button size="xs" onClick={() => bulk.mutate("launch")} loading={bulk.isPending && bulk.variables === "launch"}>
+            <Button size="xs" onClick={() => bulk.mutate("launch")} disabled={!siteIds.length} loading={bulk.isPending && bulk.variables === "launch"}>
               Launch
             </Button>
-            <Button size="xs" variant="light" onClick={() => bulk.mutate("redeploy")} loading={bulk.isPending && bulk.variables === "redeploy"}>
+            <Button size="xs" variant="light" onClick={() => bulk.mutate("redeploy")} disabled={!siteIds.length} loading={bulk.isPending && bulk.variables === "redeploy"}>
               Rebuild & redeploy
             </Button>
+            {purchasable > 0 && (
+              <>
+                <NumberInput size="xs" w={130} prefix="$" label="Max price each" value={maxPrice} onChange={setMaxPrice} min={1} />
+                <Button size="xs" variant="light" onClick={() => approve.mutate()} loading={approve.isPending}>
+                  Approve purchase ({purchasable})
+                </Button>
+              </>
+            )}
             <Button size="xs" variant="light" color="red" onClick={() => setDeleting(true)}>
               Delete
             </Button>
@@ -207,20 +326,15 @@ export default function SitesPage() {
           </Text>
         </Card>
       )}
-      <Modal opened={deleting} onClose={() => setDeleting(false)} title={`Delete ${selected.length} sites?`}>
+      <Modal opened={deleting} onClose={() => setDeleting(false)} title={`Delete ${selected.length}?`}>
         <Stack>
-          <Text size="sm">
-            {rows
-              .filter((s) => selected.includes(s.id))
-              .map((s) => s.domain_name)
-              .join(", ")}
-          </Text>
+          <Text size="sm">{selected.map((d) => d.name).join(", ")}</Text>
           <Text size="sm">This cannot be undone. Live sites stop being served right away.</Text>
           <Checkbox
             checked={everything}
             onChange={(e) => setEverything(e.currentTarget.checked)}
             label="Remove everything"
-            description="Also delete their DNS zones, point the name servers back to the registrars and remove the domains from the platform. The domains stay registered to you."
+            description="Also delete the DNS zones, point the name servers back to the registrars and remove the domains from the platform (with or without a site). The domains stay registered to you. Untick to delete only the sites and keep the domains."
           />
           <TextInput label={`Type "${phrase}" to confirm`} value={typed} onChange={(e) => setTyped(e.currentTarget.value)} data-autofocus />
           <Group justify="end">
@@ -228,7 +342,7 @@ export default function SitesPage() {
               Cancel
             </Button>
             <Button color="red" onClick={() => bulkDelete.mutate()} loading={bulkDelete.isPending} disabled={typed.trim().toLowerCase() !== phrase}>
-              Delete {selected.length} sites
+              Delete {selected.length}
             </Button>
           </Group>
         </Stack>
@@ -236,49 +350,66 @@ export default function SitesPage() {
       {isLoading ? (
         <Loading />
       ) : (
-        <Table.ScrollContainer minWidth={760}>
+        <Table.ScrollContainer minWidth={900}>
           <Table striped highlightOnHover verticalSpacing="xs">
             <Table.Thead>
               <Table.Tr>
                 <Table.Th w={36}>
                   <Checkbox
                     checked={allSelected}
-                    onChange={() => setSelected(allSelected ? [] : rows.map((s) => s.id))}
+                    onChange={() => setSelected(allSelected ? selected.filter((x) => !rows.some((d) => d.id === x.id)) : [...selected, ...rows.filter((d) => !isSelected(d))])}
                     aria-label="Select page"
                   />
                 </Table.Th>
                 <Table.Th>Domain</Table.Th>
-                <Table.Th>Brand</Table.Th>
+                <Table.Th>Site</Table.Th>
                 <Table.Th>Type</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th>Locale</Table.Th>
+                <Table.Th>Domain status</Table.Th>
+                <Table.Th>Registrar</Table.Th>
                 <Table.Th>Server</Table.Th>
+                <Table.Th>Expires</Table.Th>
                 <Table.Th>Live since</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {rows.map((s) => (
-                <Table.Tr key={s.id}>
+              {rows.map((d) => (
+                <Table.Tr key={d.id}>
                   <Table.Td>
-                    <Checkbox
-                      checked={selected.includes(s.id)}
-                      onChange={() => setSelected(selected.includes(s.id) ? selected.filter((x) => x !== s.id) : [...selected, s.id])}
-                      aria-label={`Select ${s.domain_name}`}
-                    />
+                    <Checkbox checked={isSelected(d)} onChange={() => toggle(d)} aria-label={`Select ${d.name}`} />
                   </Table.Td>
                   <Table.Td>
-                    <Anchor component={Link} to={`/sites/${s.id}`} fw={500}>
-                      {s.domain_name}
-                    </Anchor>
+                    {d.site ? (
+                      <Anchor component={Link} to={`/sites/${d.site.id}`} fw={500}>
+                        {d.name}
+                      </Anchor>
+                    ) : (
+                      <Text fw={500} size="sm">
+                        {d.name}
+                      </Text>
+                    )}
+                    {d.site?.brand_name && (
+                      <Text size="xs" c="dimmed">
+                        {d.site.brand_name}
+                      </Text>
+                    )}
                   </Table.Td>
-                  <Table.Td>{s.brand_name ?? "—"}</Table.Td>
-                  <Table.Td>{labelOf(meta.data?.site_kinds, s.kind)}</Table.Td>
                   <Table.Td>
-                    <StatusBadge value={s.status} label={labelOf(meta.data?.site_statuses, s.status)} />
+                    {d.site ? (
+                      <StatusBadge value={d.site.status} label={labelOf(meta.data?.site_statuses, d.site.status)} />
+                    ) : (
+                      <Button size="compact-xs" variant="light" onClick={() => setSiteFor({ id: d.id, name: d.name })}>
+                        Create site
+                      </Button>
+                    )}
                   </Table.Td>
-                  <Table.Td>{s.locale}</Table.Td>
-                  <Table.Td>{s.server_name ?? "—"}</Table.Td>
-                  <Table.Td>{fmtDate(s.went_live_at)}</Table.Td>
+                  <Table.Td>{d.site ? labelOf(meta.data?.site_kinds, d.site.kind) : "—"}</Table.Td>
+                  <Table.Td>
+                    <StatusBadge value={d.status} label={labelOf(meta.data?.domain_statuses, d.status)} />
+                  </Table.Td>
+                  <Table.Td>{d.registrar_name ?? "—"}</Table.Td>
+                  <Table.Td>{d.site?.server_name ?? "—"}</Table.Td>
+                  <Table.Td>{d.expires_at ?? "—"}</Table.Td>
+                  <Table.Td>{fmtDate(d.site?.went_live_at ?? null)}</Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>

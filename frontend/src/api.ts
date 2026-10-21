@@ -97,6 +97,15 @@ export interface Domain {
   purchase_price: string | null;
   purchase_approved_at: string | null;
   site_id: number | null;
+  site: {
+    id: number;
+    kind: string;
+    status: string;
+    locale: string;
+    server_name: string | null;
+    brand_name: string | null;
+    went_live_at: string | null;
+  } | null;
   created_at: string;
 }
 

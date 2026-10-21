@@ -79,7 +79,7 @@ export default function DashboardPage() {
         <Stat label="Wayback review" value={data.wayback_review} hint="restores waiting for a human" to="/sites?kind=wayback" />
         <Stat label="Servers" value={data.servers.total} hint={`${data.servers.empty} without sites`} to="/servers" />
         <Stat label="Server cost / month" value={`$${data.servers.monthly_cost}`} />
-        <Stat label="Domains expiring ≤30d" value={data.domains_expiring_30d} to="/domains" />
+        <Stat label="Domains expiring ≤30d" value={data.domains_expiring_30d} to="/sites?expiring_days=30" />
         <Card withBorder padding="md">
           <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
             Capacity used

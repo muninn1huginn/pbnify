@@ -333,17 +333,20 @@ def test_delete_everything_gives_the_domain_back(api, make_site, monkeypatch):
     assert FakeRegistrar._owned["gone.test"].nameservers == FakeRegistrar.default_nameservers
 
 
-def test_bulk_delete_goes_on_past_a_failure(api, make_site, monkeypatch):
+def test_bulk_delete_goes_on_past_a_failure(api, make_site, fakes, monkeypatch):
     from apps.deploy import deployers
     from apps.sites.models import Site
 
     sites = [make_site(f"bulk{i}.test") for i in range(3)]
     for site in sites:
         assert run_job(create_job("launch_site", site).pk).status == "succeeded"
-    ids = [s.pk for s in sites]
-    assert (
-        api.post("/api/sites/bulk_delete/", {"ids": ids, "confirm": "delete 2 sites"}, format="json").status_code == 400
-    )
+    bare = Domain.objects.create(name="bare.test", registrar=fakes["registrar"])
+    ids = [s.domain_id for s in sites] + [bare.pk]
+    wrong = api.post("/api/domains/bulk_delete/", {"ids": ids, "confirm": "delete 3"}, format="json")
+    assert wrong.status_code == 400
+
+    kept = api.post("/api/domains/bulk_delete/", {"ids": [bare.pk], "confirm": "delete 1"}, format="json").json()
+    assert kept["kept"] == ["bare.test"] and Domain.objects.filter(pk=bare.pk).exists()  # no site, domain stays
 
     original = deployers.LocalDeployer.remove
 
@@ -353,8 +356,20 @@ def test_bulk_delete_goes_on_past_a_failure(api, make_site, monkeypatch):
         return original(self, domain)
 
     monkeypatch.setattr(deployers.LocalDeployer, "remove", flaky)
-    r = api.post("/api/sites/bulk_delete/", {"ids": ids, "confirm": "Delete 3 sites", "everything": True},
+    r = api.post("/api/domains/bulk_delete/", {"ids": ids, "confirm": "Delete 4", "everything": True},
                  format="json").json()  # fmt: skip
-    assert sorted(r["deleted"]) == ["bulk0.test", "bulk2.test"] and list(r["failed"]) == ["bulk1.test"]
+    assert sorted(r["deleted"]) == ["bare.test", "bulk0.test", "bulk2.test"] and list(r["failed"]) == ["bulk1.test"]
     assert list(Site.objects.values_list("domain__name", flat=True)) == ["bulk1.test"]
-    assert not Domain.objects.filter(name__in=["bulk0.test", "bulk2.test"]).exists()
+    assert list(Domain.objects.values_list("name", flat=True)) == ["bulk1.test"]
+
+
+def test_domains_list_carries_sites_and_their_filters(api, make_site, fakes):
+    site = make_site("shop.test", brand_name="Glow Shop")
+    Domain.objects.create(name="spare.test", registrar=fakes["registrar"])
+    rows = api.get("/api/domains/").json()["results"]
+    by_name = {r["name"]: r for r in rows}
+    assert by_name["shop.test"]["site"]["id"] == site.pk and by_name["shop.test"]["site"]["brand_name"] == "Glow Shop"
+    assert by_name["spare.test"]["site"] is None
+    names = lambda q: [r["name"] for r in api.get(f"/api/domains/?{q}").json()["results"]]  # noqa: E731
+    assert names("has_site=false") == ["spare.test"] and names(f"site_status={site.status}") == ["shop.test"]
+    assert names("q=glow") == ["shop.test"] and names("site_kind=wayback") == []

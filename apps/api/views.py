@@ -194,16 +194,23 @@ class DomainViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "patch", "delete"]
 
     def get_queryset(self):
-        qs = Domain.objects.select_related("registrar", "site").order_by("name")
+        qs = Domain.objects.select_related("registrar", "site__server", "site__brand").order_by("name")
         p = self.request.query_params
         if p.get("status"):
             qs = qs.filter(status__in=p["status"].split(","))
+        if p.get("site_status"):
+            qs = qs.filter(site__status__in=p["site_status"].split(","))
+        if p.get("site_kind"):
+            qs = qs.filter(site__kind__in=p["site_kind"].split(","))
+        if p.get("expiring_days", "").isdigit():
+            qs = qs.filter(expires_at__lte=timezone.now().date() + timedelta(days=int(p["expiring_days"])))
         if p.get("source"):
             qs = qs.filter(source=p["source"])
         if p.get("has_site") in ("true", "false"):
             qs = qs.filter(site__isnull=p["has_site"] == "false")
         if p.get("q"):
-            qs = qs.filter(name__icontains=p["q"].strip().lower())
+            q = p["q"].strip()
+            qs = qs.filter(Q(name__icontains=q.lower()) | Q(site__brand__brand_name__icontains=q))
         return qs
 
     def perform_destroy(self, instance):
@@ -222,6 +229,37 @@ class DomainViewSet(viewsets.ModelViewSet):
             [Domain(name=n, registrar=d.get("registrar"), source=d["source"]) for n in sorted(names - existing)]
         )
         return Response({"created": len(names - existing), "skipped_existing": sorted(existing)})
+
+    @action(detail=False, methods=["post"])
+    def bulk_delete(self, request):
+        """Delete the sites on these domains, one by one; one that cannot be cleaned up does not stop the rest.
+
+        everything=True also gives each domain back (name servers, DNS zone) and removes it from the platform,
+        with or without a site. Guarded like a single delete: confirm must be "delete <N>".
+        """
+        from apps.deploy.services import release_domain
+
+        domains = list(Domain.objects.filter(pk__in=_ids(request)).select_related("site", "registrar", "dns_provider"))
+        if request.data.get("confirm", "").strip().lower() != f"delete {len(domains)}":
+            return Response({"detail": f'Type "delete {len(domains)}" to confirm'}, status=400)
+        everything = bool(request.data.get("everything"))
+        deleted, failed, kept = [], {}, []
+        for domain in domains:
+            try:
+                if getattr(domain, "site", None) is not None:
+                    delete_site(domain.site, request.user, everything=everything)
+                elif everything:
+                    released = release_domain(domain)
+                    AuditLog.record(AuditLog.Kind.CONFIG, domain, actor=request.user, action="domain_removed",
+                                    **released)  # fmt: skip
+                    domain.delete()
+                else:
+                    kept.append(domain.name)  # no site to delete, and the domain was to stay
+                    continue
+                deleted.append(domain.name)
+            except Exception as exc:  # noqa: BLE001 - per-domain report; the others go on
+                failed[domain.name] = str(exc)[:300]
+        return Response({"deleted": deleted, "failed": failed, "kept": kept})
 
     @action(detail=False, methods=["post"])
     def approve_purchase(self, request):
@@ -280,26 +318,6 @@ class SiteViewSet(viewsets.ModelViewSet):
     def launch(self, request):
         jobs = launch_sites(Site.objects.filter(pk__in=_ids(request)).select_related("domain"), user=request.user)
         return Response(s.JobListSerializer(jobs, many=True).data)
-
-    @action(detail=False, methods=["post"])
-    def bulk_delete(self, request):
-        """Delete several sites one by one; one that cannot be cleaned up does not stop the others.
-
-        Guarded like a single delete: the body must carry confirm="delete <N> sites".
-        """
-        sites = list(Site.objects.filter(pk__in=_ids(request)).select_related("domain", "server"))
-        if request.data.get("confirm", "").strip().lower() != f"delete {len(sites)} sites":
-            return Response({"detail": f'Type "delete {len(sites)} sites" to confirm'}, status=400)
-        everything = bool(request.data.get("everything"))
-        deleted, failed = [], {}
-        for site in sites:
-            name = site.domain.name
-            try:
-                delete_site(site, request.user, everything=everything)
-                deleted.append(name)
-            except (SiteBusy, UndeployFailed) as exc:
-                failed[name] = str(exc)[:300]
-        return Response({"deleted": deleted, "failed": failed})
 
     @action(detail=False, methods=["post"])
     def redeploy(self, request):

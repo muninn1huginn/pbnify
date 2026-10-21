@@ -22,13 +22,25 @@ class RegistrarSerializer(serializers.ModelSerializer):
 class DomainSerializer(serializers.ModelSerializer):
     registrar_name = serializers.CharField(source="registrar.name", read_only=True, default=None)
     site_id = serializers.IntegerField(source="site.id", read_only=True, default=None)
+    site = serializers.SerializerMethodField()
+
+    def get_site(self, domain):
+        """The site on the domain, if any: the Sites page lists domains and their sites in one table."""
+        site = getattr(domain, "site", None)
+        if site is None:
+            return None
+        brand = getattr(site, "brand", None)
+        return {"id": site.id, "kind": site.kind, "status": site.status, "locale": site.locale,
+                "server_name": site.server.name if site.server_id else None,
+                "brand_name": brand.brand_name if brand else None,
+                "went_live_at": site.went_live_at}  # fmt: skip
 
     class Meta:
         model = Domain
         fields = [
             "id", "name", "source", "status", "registrar", "registrar_name", "expires_at", "auto_renew",
             "whois_privacy", "metric_dr", "metric_rd", "spam_score", "score", "purchase_price",
-            "purchase_approved_at", "notes", "site_id", "created_at",
+            "purchase_approved_at", "notes", "site_id", "site", "created_at",
         ]  # fmt: skip
         read_only_fields = ["status", "expires_at", "purchase_approved_at", "score", "created_at"]
 
