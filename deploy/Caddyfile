@@ -1,0 +1,16 @@
+# The platform's front door (the proxy service in docker-compose.yml): HTTPS, then the Django app.
+# deploy.sh fills these from .env: SITE_ADDRESS is a domain (a Let's Encrypt certificate) or https://<IP>
+# with TLS_MODE "tls internal" (a certificate from Caddy's own CA: the browser asks to trust it once).
+{
+	{$CADDY_GLOBAL}
+	# Browsers send no server name (SNI) when they connect to an IP: without this Caddy has no certificate to pick.
+	default_sni {$DEFAULT_SNI}
+}
+
+{$SITE_ADDRESS} {
+	{$TLS_MODE}
+	encode zstd gzip
+	# Caddy sets X-Forwarded-For itself (it ignores one sent by the client); Django trusts it from this
+	# network only (TRUSTED_PROXIES).
+	reverse_proxy web:8000
+}

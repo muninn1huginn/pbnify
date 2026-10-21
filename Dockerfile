@@ -14,7 +14,12 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --group ops
 COPY . .
+# The collections are not in git (ansible/requirements.yml pins them): fetched here when the tree lacks them.
+RUN ansible-galaxy collection install -r ansible/requirements.yml -p ansible/collections
 COPY --from=frontend /frontend/dist /app/frontend/dist
-RUN useradd -m app && mkdir -p /data && chown app /data
+# Static files belong to the image (/app is not writable at run time); the key only lets settings load.
+RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput
+# uid 1000: deploy.sh gives the SSH keys in secrets/ to this uid (file secrets keep the host's owner and mode)
+RUN useradd -m -u 1000 app && mkdir -p /data && chown app /data
 USER app
 CMD ["gunicorn", "config.wsgi:application", "-b", "0.0.0.0:8000", "-w", "3"]

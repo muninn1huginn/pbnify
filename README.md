@@ -30,7 +30,7 @@ Domains · DNS · servers · Wayback restoration · brand sites · deploys · HT
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![pytest](https://img.shields.io/badge/pytest-156%20tests-0A9EDC?logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-233%20tests-0A9EDC?logo=pytest&logoColor=white)
 
 </div>
 
@@ -80,8 +80,9 @@ PBNify — внутрішня платформа, що бере домен, як
 
 ```mermaid
 flowchart LR
-    Operator((Operator)) -->|HTTPS + 2FA| SPA[React SPA<br/>Mantine · TanStack Query]
-    SPA -->|REST /api| Django[Django + DRF]
+    Operator((Operator)) -->|HTTPS + 2FA| Proxy[Caddy<br/>TLS · 80/443]
+    Proxy --> SPA[React SPA<br/>Mantine · TanStack Query]
+    SPA -->|REST /api| Django[Django + DRF<br/>no private SSH keys]
     Django --> PG[(PostgreSQL)]
     Django -->|enqueue| Redis[(Redis)]
     Redis --> Workers[Celery workers<br/>provisioning · deploy · wayback<br/>generation · monitoring]
@@ -90,7 +91,8 @@ flowchart LR
     Workers -->|API| CF[Cloudflare<br/>DNS · Tunnel]
     Workers -->|API| Hosting[Hosting<br/>Vultr · DigitalOcean]
     Workers -->|CDX + raw| WA[(Web Archive)]
-    Workers -->|Ansible · SSH · rsync| Nodes[Site nodes<br/>Caddy · nftables · fail2ban<br/>cloudflared]
+    Django -->|SSH work, waits for the answer| Workers
+    Workers -->|Ansible · SSH · rsync<br/>deploy key · admin key| Nodes[Site nodes<br/>Caddy · nftables · fail2ban<br/>cloudflared]
     Visitors((Visitors)) -->|HTTPS| CF -->|tunnel or A/AAAA| Nodes
 ```
 
@@ -117,12 +119,12 @@ Launch продовжує з місця зупинки. Тимчасові зб�
 | Модуль | Відповідальність |
 |---|---|
 | `apps/api` | REST API для SPA, дашборд, прев'ю в пісочниці, огляд сайту, перевірка провайдерів |
-| `apps/core` | Задачі й кроки (jobs), журнал аудиту, бюджети й захист платних операцій, шифрування секретів, ліміти зовнішніх API, 2FA й блокування входу, IP-allowlist |
+| `apps/core` | Задачі й кроки (jobs), віддалені виклики у воркер із потрібним ключем (`remote.py`), журнал аудиту, бюджети й захист платних операцій, шифрування секретів, ліміти зовнішніх API, 2FA й блокування входу, IP-allowlist |
 | `apps/domains` | Домени, реєстратори (адаптери), перевірка власності, повернення NS |
 | `apps/dns` | DNS-провайдери: зони, записи, Always Use HTTPS, Cloudflare Tunnel, live-перевірка через DoH |
 | `apps/infra` | Сервери, хостинг-адаптери, розміщення за ємністю, Ansible, аудит безпеки, перевірка з'єднання, видалення серверів |
 | `apps/deploy` | Збірка й rsync-деплой, релізи й відкат, конфіг Caddy з CSP, health-check, видалення сайтів |
-| `apps/pipeline` | Пайплайни Launch, переїзд на інший сервер чи DNS, підготовка сервера, масовий запуск |
+| `apps/pipeline` | Пайплайни Launch, переїзд на інший сервер чи DNS, підготовка сервера, масовий запуск, масове видалення у фоні |
 | `apps/wayback` | CDX-індекс, вибір знімка й епох, планування файлів, завантажувач, постобробка, санітизація, сканер шкідливого коду, оцінка якості |
 | `apps/sites` | Сайти, бренд-профілі, шаблони, контент-план і статті |
 | `apps/builder` | Статичний білдер сайтів із бренд-профілю (Jinja), i18n |
@@ -155,11 +157,18 @@ Launch продовжує з місця зупинки. Тимчасові зб�
 **Сервери**
 - nftables (вхідне — лише SSH і веб; з тунелем — лише SSH), fail2ban, SSH тільки ключі, автооновлення безпеки.
 - Ключ платформи працює лише з адреси платформи (`from=…,restrict`); незалежний аудит після кожного налаштування.
+- Два ключі: **deploy** (користувач `deploy`) і **admin** (root/sudo, лише на `worker-provisioning`); консоль (`web`)
+  приватних ключів не має. Ключі хостів перевіряються (trust on first use), при видаленні сервера — забуваються.
 
 **Платформа**
 - 2FA (TOTP) для операторів, обов'язкова в продакшні; блокування після 5 невдалих входів; Django admin — лише через той самий вхід.
 - Сесії 12 год, продакшн не стартує з дефолтним `DJANGO_SECRET_KEY`, IP-allowlist для консолі.
 - Прев'ю відновлених сайтів — у пісочниці (CSP `sandbox`, opaque origin) за короткоживучими підписаними URL.
+- Оператор бачить лише свої проєкти; `tests/test_isolation.py` дає кожному маршруту API правило доступу й перевіряє,
+  що чуже недосяжне — новий маршрут без правила валить тести.
+- Усе, що стає шляхом, аргументом SSH чи конфігом (домени, хости, імена серверів), перевіряється в моделі.
+- Секрети в БД — Fernet із ротацією ключа (`FIELD_ENCRYPTION_KEY=новий,старий` + `rotate_encryption_key`).
+- За проксі клієнт визначається за `X-Forwarded-For` лише від довіреної адреси (`TRUSTED_PROXIES`); HSTS.
 
 ## Швидкий старт
 
@@ -175,7 +184,8 @@ uv run python manage.py runserver --noreload 0.0.0.0:8000
 
 > У режимі `CELERY_TASK_ALWAYS_EAGER` задачі виконуються всередині `runserver`: запускайте з `--noreload`, інакше
 > автоперезавантаження обірве задачу. Відкладені повтори («waiting») без Celery самі не стартують — натисніть дію ще раз.
-> Для деплою на справжні сервери поза Docker на машині платформи потрібні `rsync` і `openssh-client`.
+> Для деплою на справжні сервери поза Docker на машині платформи потрібні `rsync` і `openssh-client`, а також
+> Ansible-колекції: `uv run ansible-galaxy collection install -r ansible/requirements.yml -p ansible/collections`.
 
 Фронтенд у режимі розробки: `cd frontend && npm run dev` (http://localhost:5173, проксі `/api`, `/preview`, `/admin` на Django :8000).
 
@@ -189,27 +199,68 @@ uv run python manage.py wayback_trial bam.gov girlshealth.gov # пробне в�
 
 ## Продакшн
 
+Усе піднімає один скрипт — `deploy.sh`: на цьому хості чи на іншому, за IP-адресою чи з доменом
+(`pbnify.dev`, `pbnify.net`). Запускати його можна скільки завгодно разів: секрети в `.env`, SSH-ключі в `secrets/`
+і всі дані лишаються, образи перезбираються, сервіси перезапускаються.
+
 ```bash
-cp .env.example .env            # секрети, FIELD_ENCRYPTION_KEY, ADMIN_IP_ALLOWLIST, TRUSTED_PROXIES, REQUIRE_2FA
-mkdir -p secrets
-ssh-keygen -t ed25519 -N "" -C pbnify-deploy -f secrets/deploy_key   # або наявний ключ разом із .pub
-ssh-keygen -t ed25519 -N "" -C pbnify-admin  -f secrets/admin_key
-docker compose up -d --build
-docker compose exec web python manage.py createsuperuser
+./deploy.sh                                          # цей хост, https://<його IP>
+./deploy.sh --domain pbnify.dev --allow 10.8.0.0/24  # цей хост, https://pbnify.dev
+./deploy.sh --host root@203.0.113.5 --domain pbnify.net --allow any   # інший хост по SSH
+./deploy.sh --admin boss                             # створити першого адміна (спитає пароль)
+./deploy.sh --help                                   # усі опції
 ```
+
+**Що потрібно на хості:** Docker із плагіном Compose (`--install-docker` поставить його сам, від root), `openssl`,
+`ssh-keygen`, `curl`; вільні порти 80 і 443. Для `--host` — SSH-доступ і `rsync` на обох машинах.
+
+**Що робить скрипт**
+1. Перший запуск створює `.env` з новими секретами: ключ Django, ключ шифрування, пароль PostgreSQL.
+2. Генерує два SSH-ключі в `secrets/` (deploy і admin), якщо їх ще немає.
+3. Записує в `.env` адресу консолі, дозволені мережі й довірений проксі.
+4. Збирає образи (`docker compose build`) і запускає сервіси.
+5. Чекає, поки відповість застосунок і HTTPS через проксі, і друкує підсумок: адресу, час, стан сервісів.
+
+**Режими адреси**
+
+| | Сертифікат | Хто може відкрити консоль |
+|---|---|---|
+| за IP (за замовчуванням) | від власного CA Caddy: браузер один раз попросить йому довіритися | приватні мережі (10/8, 172.16/12, 192.168/16) |
+| `--domain` | Let's Encrypt; A-запис має вказувати на хост, порти 80/443 відкриті ззовні | лише те, що задано в `--allow` (обовʼязково на першому деплої: мережі VPN/офісу або `any`) |
+
+Без `--domain`/`--ip` повторний запуск лишає адресу й мережі попереднього деплою.
+
+**Інший хост:** `--host user@host` копіює код через `rsync` у `--dir` (за замовчуванням `/opt/pbnify`) і запускає там
+той самий скрипт. `.env`, `secrets/` і дані цільового хоста не передаються й не видаляються: вони належать йому.
+
+**Час** (стенд, 8 ядер): перший запуск з нуля — близько хвилини (збірка ≈ 47 с разом із завантаженням образів),
+повторний деплой після змін у коді — 20–30 с.
+
+**Як влаштовано.** Перед застосунком стоїть Caddy (`deploy/Caddyfile`) — єдиний сервіс із відкритими портами;
+`web` назовні не слухає. Django довіряє `X-Forwarded-For` лише від фіксованої адреси Caddy (`TRUSTED_PROXIES`),
+тож allowlist і блокування входу бачать справжню адресу клієнта. Усі сервіси перезапускаються після перезавантаження
+хоста (`restart: unless-stopped`).
 
 Два SSH-ключі, кожен лише там, де потрібен: **deploy** (користувач `deploy`: релізи, конфіги Caddy) є у
 `worker-deploy` і `worker-provisioning`, **admin** (root або sudo-користувач: налаштування, аудит, видалення)
 є лише у `worker-provisioning`. `web` бачить тільки публічні половини: усе, що ходить на сервери по SSH, він
 доручає воркеру й чекає відповіді (`apps/core/remote.py`).
 
-> Перехід з одного ключа: покладіть `secrets/admin_key{,.pub}` і перезапустіть Compose, потім натисніть
-> **Prepare** на кожному сервері. Поки цього не зроблено, адмінські входи пробують і старий deploy-ключ; після
-> Prepare на сервері лишається admin-ключ для root, а deploy-ключ — лише для користувача `deploy`.
+> Перехід з одного ключа: `./deploy.sh` сам створить `secrets/admin_key` (deploy-ключ лишиться той самий), потім
+> натисніть **Prepare** на кожному сервері. Поки цього не зроблено, адмінські входи пробують і старий deploy-ключ;
+> після Prepare на сервері лишається admin-ключ для root, а deploy-ключ — лише для користувача `deploy`.
 
-Сервіси Compose: `web` (gunicorn), `worker-provisioning`, `worker-deploy`, `worker-generation`, `worker-wayback`,
-`worker-monitoring`, `beat`, `db`, `redis`, `backup` (щоденний `pg_dump`).
-Ansible-колекції: `ansible-galaxy collection install -r ansible/requirements.yml`.
+**Щодня**
+
+```bash
+docker compose ps                          # стан сервісів
+docker compose logs -f web proxy           # логи консолі й проксі (сертифікати)
+docker compose exec web python manage.py createsuperuser
+./deploy.sh                                # оновлення: git pull (або rsync з --host), потім цей скрипт
+```
+
+Сервіси Compose: `proxy` (Caddy), `web` (gunicorn), `worker-provisioning`, `worker-deploy`, `worker-generation`,
+`worker-wayback`, `worker-monitoring`, `beat`, `db`, `redis`, `backup` (щоденний `pg_dump`).
 
 Реальні покупки працюють лише за `PAID_OPERATIONS_ENABLED=true` **і** увімкненому прапорці у провайдера,
 а купівля домену ще й потребує підтвердження оператора.
@@ -219,26 +270,31 @@ Ansible-колекції: `ansible-galaxy collection install -r ansible/requirem
 | Змінна | Призначення |
 |---|---|
 | `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | Django |
-| `DATABASE_URL`, `REDIS_URL` | PostgreSQL і Redis (черги, ліміти, лічильники входу) |
+| `DATABASE_URL`, `REDIS_URL`, `POSTGRES_PASSWORD` | PostgreSQL і Redis (черги, ліміти, лічильники входу, відповіді воркерів) |
 | `FIELD_ENCRYPTION_KEY` | Fernet-ключ для секретів у БД; для ротації `новий,старий`, потім `manage.py rotate_encryption_key` |
 | `ADMIN_IP_ALLOWLIST` | Мережі (VPN/офіс), з яких доступна консоль |
+| `TRUSTED_PROXIES` | Адреса проксі, якому вірити в `X-Forwarded-For` (deploy.sh ставить адресу Caddy) |
+| `SECURE_SSL_REDIRECT`, `SECURE_HSTS_SECONDS` | Редирект на HTTPS у Django (зазвичай робить Caddy) і HSTS |
 | `REQUIRE_2FA` | Обов'язкова 2FA (за замовчуванням увімкнена поза DEBUG) |
 | `SESSION_COOKIE_AGE` | Тривалість сесії, с (12 год) |
 | `PAID_OPERATIONS_ENABLED` | Глобальний вимикач платних операцій |
 | `PLATFORM_PUBLIC_IP` | Публічна IP платформи (білі списки провайдерів) |
 | `PLATFORM_SSH_EXTRA_SOURCES` | Додаткові адреси, з яких ключ платформи може входити на сервери |
-| `DEPLOY_SSH_USER`, `DEPLOY_SSH_KEY_PATH`, `DEPLOY_REMOTE_ROOT` | Деплой на ноди |
+| `DEPLOY_SSH_USER`, `DEPLOY_SSH_KEY_PATH`, `DEPLOY_REMOTE_ROOT` | Деплой на ноди (deploy-ключ) |
+| `ADMIN_SSH_KEY_PATH` | Admin-ключ (root/sudo на серверах); не задано — той самий, що deploy |
 | `PBNIFY_DATA_DIR` | Каталог даних (ключі, архіви, збірки); старе `PBONICA_DATA_DIR` теж працює |
 | `CELERY_TASK_ALWAYS_EAGER`, `RATE_LIMIT_BACKEND` | Режим розробки без Celery/Redis |
 | `RATE_LIMIT_*`, `WAYBACK_*` | Ліміти зовнішніх API, налаштування відновлення |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Алерти в Telegram |
+| `SITE_ADDRESS`, `TLS_MODE`, `DEFAULT_SNI`, `CADDY_GLOBAL` | Адреса й сертифікат проксі (заповнює deploy.sh) |
+| `PBNIFY_SUBNET`, `PBNIFY_PROXY_IP` | Підмережа Compose і фіксована адреса Caddy в ній |
 
 Повний перелік — у [`.env.example`](.env.example).
 
 ## Тести й якість
 
 ```bash
-uv run pytest                                   # 156 тестів: пайплайни, провайдери, Wayback, безпека, API
+uv run pytest                                   # 233 тести: пайплайни, провайдери, Wayback, безпека, ізоляція, API
 uv run ruff check . && uv run ruff format --check .
 cd frontend && npx tsc --noEmit && npm run build
 ```
@@ -252,9 +308,11 @@ Cloudflare чи реєстратор тести не викликають.
 apps/                   Django-застосунки (див. «Модулі»)
 config/                 налаштування, Celery, URL
 frontend/               React SPA (Vite, Mantine), бренд у frontend/public/brand
-ansible/                роль site_node і колекції
+ansible/                роль site_node; колекції — за ansible/requirements.yml (ставляться при збірці образу)
 site_templates/         шаблони згенерованих сайтів
 tests/                  pytest
 docker-compose.yml      продакшн-стек
+deploy.sh               розгортання одним скриптом (цей хост чи інший, IP чи домен)
+deploy/Caddyfile        HTTPS-проксі перед консоллю
 IMPLEMENTATION_PLAN.md  стан робіт і відкриті питання
 ```

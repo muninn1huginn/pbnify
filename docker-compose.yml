@@ -7,6 +7,7 @@ x-public-keys: &public-keys
 
 x-app: &app
   build: .
+  restart: unless-stopped
   env_file: .env
   volumes:
     - data:/data
@@ -18,22 +19,44 @@ x-app: &app
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: pbnify
       POSTGRES_USER: pbnify
-      POSTGRES_PASSWORD: pbnify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pbnify}  # deploy.sh generates one; "pbnify" for older installs
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pbnify"]
       interval: 5s
   redis:
     image: redis:7
+    restart: unless-stopped
+  # HTTPS in front of the app (deploy/Caddyfile): the only service with ports open to the outside.
+  proxy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-https://localhost}
+      TLS_MODE: ${TLS_MODE:-tls internal}
+      CADDY_GLOBAL: ${CADDY_GLOBAL:-}
+      DEFAULT_SNI: ${DEFAULT_SNI:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    # A fixed address: the app trusts X-Forwarded-For from this one only (TRUSTED_PROXIES), not from the
+    # subnet's gateway, which is where Docker's port forwarding can make any client appear from.
+    networks:
+      default:
+        ipv4_address: ${PBNIFY_PROXY_IP:-172.31.250.250}
+    depends_on: [web]
   web:
     <<: *app
     # Threads: a request waiting for a worker (an audit, a delete over SSH) does not hold up the console.
     # The timeout outlasts the longest such wait (removing a server: 300 s in ServerViewSet.destroy).
-    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3 --worker-class gthread --threads 8 --timeout 330"
-    ports: ["127.0.0.1:8000:8000"]  # expose only via VPN/reverse proxy
+    command: sh -c "python manage.py migrate --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3 --worker-class gthread --threads 8 --timeout 330"
+    # No port of its own: reached through the proxy only.
   # Separate workers so mass generation never starves monitoring.
   worker-provisioning:
     <<: *app
@@ -57,7 +80,8 @@ services:
     command: celery -A config beat -s /data/celerybeat-schedule
   backup:
     image: postgres:16
-    environment: { PGPASSWORD: pbnify }
+    restart: unless-stopped
+    environment: { PGPASSWORD: "${POSTGRES_PASSWORD:-pbnify}" }
     volumes: [backups:/backups]
     entrypoint: sh -c 'while true; do pg_dump -h db -U pbnify -Fc pbnify > /backups/pbnify-$$(date +%F).dump; find /backups -name "*.dump" -mtime +14 -delete; sleep 86400; done'
     depends_on: [db]
@@ -76,3 +100,12 @@ volumes:
   pgdata:
   data:
   backups:
+  caddy_data:
+  caddy_config:
+
+# A fixed subnet, so the app can tell its proxy (TRUSTED_PROXIES) from a client.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${PBNIFY_SUBNET:-172.31.250.0/24}
