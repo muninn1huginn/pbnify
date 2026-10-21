@@ -18,7 +18,9 @@ class HostingProvider(TimeStamped):
     regions = models.JSONField(default=list, blank=True, help_text='E.g. ["fsn1", "nbg1"]')
     default_plan = models.CharField(max_length=64, blank=True, help_text="VPS type/plan, e.g. cx22")
     default_image = models.CharField(max_length=64, default="debian-12")
-    default_capacity = models.PositiveSmallIntegerField(default=6, help_text="Max sites per server")
+    default_capacity = models.PositiveSmallIntegerField(
+        default=25, help_text="Max sites per server (static sites: a 1 vCPU / 1 GB VPS serves 20–30 easily)"
+    )
     monthly_cost = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     is_active = models.BooleanField(default=True)
     last_check = models.JSONField(default=dict, blank=True, help_text="Result of the last credential check")
@@ -91,7 +93,7 @@ class Server(TimeStamped):
     subnet24 = models.CharField(max_length=18, blank=True, db_index=True)
     region = models.CharField(max_length=32, blank=True)
     os = models.CharField(max_length=32, blank=True)
-    capacity = models.PositiveSmallIntegerField(default=6)
+    capacity = models.PositiveSmallIntegerField(default=25)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CREATING, db_index=True)
     provisioned_at = models.DateTimeField(null=True, blank=True, help_text="When the Ansible role was applied")
     security = models.JSONField(default=dict, blank=True, help_text="Last security audit (apps.infra.security)")

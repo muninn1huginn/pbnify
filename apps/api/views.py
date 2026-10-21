@@ -575,6 +575,23 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
 
         return Response({"public_key": ensure_deploy_key()})
 
+    @action(detail=True, methods=["post"])
+    def capacity(self, request, pk=None):
+        """How many sites this server may hold: {"capacity": n}; never below the sites already on it."""
+        server = self.get_object()
+        try:
+            value = int(request.data.get("capacity"))
+        except (TypeError, ValueError):
+            return Response({"detail": "capacity must be a number"}, status=400)
+        on_it = server.sites.exclude(status="archived").count()
+        if not max(on_it, 1) <= value <= 500:
+            return Response({"detail": f"capacity must be between {max(on_it, 1)} and 500"}, status=400)
+        AuditLog.record(AuditLog.Kind.CONFIG, server, actor=request.user, action="server_capacity",
+                        old=server.capacity, new=value)  # fmt: skip
+        server.capacity = value
+        server.save(update_fields=["capacity", "updated_at"])
+        return Response(self.get_serializer(Server.objects.with_load().get(pk=server.pk)).data)
+
     @action(detail=False, methods=["get", "put"], url_path="placement_policy")
     def placement_policy(self, request):
         """Limits that spread the network: most sites per /24, ASN and hosting provider (empty = no limit)."""

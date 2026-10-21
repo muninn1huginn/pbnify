@@ -1,5 +1,5 @@
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, List, Modal, PasswordInput, SegmentedControl, Tooltip, NumberInput, Progress, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { IconCheck, IconX } from "@tabler/icons-react";
+import { ActionIcon, Alert, Badge, Button, Card, Code, CopyButton, Group, List, Modal, PasswordInput, SegmentedControl, Tooltip, NumberInput, Progress, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { IconCheck, IconPencil, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -30,7 +30,7 @@ function AddServer({
     ssh_user: "root",
     ssh_port: 22,
     region: "",
-    capacity: 6,
+    capacity: 25,
   });
   const [password, setPassword] = useState("");
   const [checked, setChecked] = useState<{ target: string; result: ConnectionCheck } | null>(null);
@@ -241,6 +241,41 @@ function PlacementRules() {
   );
 }
 
+function CapacityModal({ server, onClose }: { server: Server; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [value, setValue] = useState<number>(server.capacity);
+  const save = useMutation({
+    mutationFn: () => post<Server>(`/servers/${server.id}/capacity/`, { capacity: value }),
+    onSuccess: () => {
+      notifyOk(`${server.name} may hold ${value} sites`);
+      qc.invalidateQueries({ queryKey: ["servers"] });
+      onClose();
+    },
+  });
+  return (
+    <Modal opened onClose={onClose} title={`Capacity of ${server.name}`}>
+      <Stack>
+        <NumberInput
+          label="Sites per server"
+          description={`Static sites are light: a 1 vCPU / 1 GB VPS serves 20–30 of them. Now ${server.site_count} on it.`}
+          min={Math.max(server.site_count, 1)}
+          max={500}
+          value={value}
+          onChange={(v) => setValue(Number(v) || 1)}
+        />
+        <Group justify="end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => save.mutate()} loading={save.isPending}>
+            Save
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 function DeleteServer({ server, onClose }: { server: Server; onClose: () => void }) {
   const qc = useQueryClient();
   const [typed, setTyped] = useState("");
@@ -341,6 +376,7 @@ export default function ServersPage() {
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Server | null>(null);
+  const [resizing, setResizing] = useState<Server | null>(null);
   const { data, isLoading } = useQuery({
     queryKey: ["servers", page],
     queryFn: () => api<Page<Server>>(`/servers/${qs({ page })}`),
@@ -431,9 +467,16 @@ export default function ServersPage() {
                   </Table.Td>
                   <Table.Td>
                     <Progress value={(100 * s.site_count) / Math.max(1, s.capacity)} size="sm" />
-                    <Text size="xs" c="dimmed">
-                      {s.site_count} / {s.capacity} sites{s.site_count === 0 ? " — idle cost" : ""}
-                    </Text>
+                    <Group gap={4} wrap="nowrap">
+                      <Text size="xs" c="dimmed">
+                        {s.site_count} / {s.capacity} sites{s.site_count === 0 ? " — idle cost" : ""}
+                      </Text>
+                      <Tooltip label="Change how many sites it may hold">
+                        <ActionIcon size="xs" variant="subtle" onClick={() => setResizing(s)} aria-label={`Capacity of ${s.name}`}>
+                          <IconPencil size={12} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Group>
                   </Table.Td>
                   <Table.Td>{s.monthly_cost}</Table.Td>
                   <Table.Td>{fmtDate(s.created_at)}</Table.Td>
@@ -460,6 +503,7 @@ export default function ServersPage() {
       {data && <Pager count={data.count} page={page} onChange={setPage} />}
       {adding && <AddServer providers={own} cloudflare={cloudflare} onClose={() => setAdding(false)} />}
       {deleting && <DeleteServer server={deleting} onClose={() => setDeleting(null)} />}
+      {resizing && <CapacityModal server={resizing} onClose={() => setResizing(null)} />}
     </Stack>
   );
 }

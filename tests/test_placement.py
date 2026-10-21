@@ -157,3 +157,14 @@ def test_policy_api(api):
                                                    "max_sites_per_provider": None}, format="json")  # fmt: skip
     assert r.status_code == 200 and r.json()["max_sites_per_asn"] == 5
     assert api.put("/api/servers/placement_policy/", {"max_sites_per_asn": -1}, format="json").status_code == 400
+
+
+def test_capacity_defaults_to_25_and_can_be_changed(api, make_site, own):
+    server = Server.objects.create(provider=own, name="big", ipv4="203.0.113.50", status="active")
+    assert server.capacity == 25 and HostingProvider(name="x", api_type="vultr").default_capacity == 25
+    site = make_site("on-it.test")
+    site.server = server
+    site.save()
+    assert api.post(f"/api/servers/{server.pk}/capacity/", {"capacity": 0}, format="json").status_code == 400
+    r = api.post(f"/api/servers/{server.pk}/capacity/", {"capacity": 30}, format="json")
+    assert r.status_code == 200 and r.json()["capacity"] == 30

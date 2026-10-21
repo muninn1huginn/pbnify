@@ -103,7 +103,7 @@ function EditModal({ provider, onClose }: { provider: Provider; onClose: () => v
     auto_provision: provider.auto_provision ?? false,
     regions: (provider.regions ?? []).join(", "),
     default_plan: provider.default_plan ?? "",
-    default_capacity: provider.default_capacity ?? 6,
+    default_capacity: provider.default_capacity ?? 25,
     max_zones: provider.max_zones ?? "",
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
