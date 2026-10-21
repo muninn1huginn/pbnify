@@ -283,3 +283,14 @@ def test_ssh_failures_reach_the_operator(monkeypatch, admin):
         ConnectionPool().get(server)
     r = client(admin).get(f"/api/servers/{server.pk}/files/")
     assert r.status_code == 502 and "run Prepare" in r.json()["detail"]
+
+
+def test_sftp_opens_new_files_writable_and_exclusive(monkeypatch):
+    """paramiko's "x" alone creates a file it then refuses to write: "w" must be there too (found on a real node)."""
+    from apps.infra.files.fs import SftpFs
+
+    fs = SftpFs.__new__(SftpFs)
+    opened = []
+    fs.sftp = type("Sftp", (), {"open": lambda self, path, mode: opened.append(mode)})()
+    fs.open_write("/srv/sites/x.tmp")
+    assert "w" in opened[0] and "x" in opened[0]

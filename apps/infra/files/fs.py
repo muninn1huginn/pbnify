@@ -176,7 +176,8 @@ class SftpFs:
         return f
 
     def open_write(self, path):
-        return self.sftp.open(path, "xb")
+        # paramiko: "w" opens for writing (and create/truncate), "x" adds O_EXCL; "x" alone is not writable
+        return self.sftp.open(path, "wxb")
 
     def mkdir(self, path):
         self.sftp.mkdir(path)

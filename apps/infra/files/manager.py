@@ -94,14 +94,17 @@ class FileManager:
         self.fs = fs or pool.get(server)
 
     # ---------------------------------------------------------------- server calls and errors
-    def _call(self, fn, *args):
-        """A file-system call with low-level errors turned into FileErrors for the operator."""
+    def _call(self, fn, *args, path: str | None = None):
+        """A file-system call with low-level errors turned into FileErrors naming the path (by default the first
+        argument)."""
         try:
             return fn(*args)
         except FileError:
             raise
         except (paramiko.SSHException, EOFError, OSError) as exc:
-            raise self._convert(exc, args[0] if args and isinstance(args[0], str) else "") from exc
+            if path is None:
+                path = args[0] if args and isinstance(args[0], str) else ""
+            raise self._convert(exc, path) from exc
 
     def _convert(self, exc: Exception, path: str) -> FileError:
         if isinstance(exc, paramiko.SSHException | EOFError | TimeoutError):
@@ -188,7 +191,7 @@ class FileManager:
         if size > limit:
             raise TooLarge(f"{path} is {size:,} bytes; the editor opens files up to {limit:,} bytes: download it")
         with self._call(self.fs.open_read, path) as f:
-            return self._call(f.read, limit + 1)
+            return self._call(f.read, limit + 1, path=path)
 
     def read(self, path: str) -> dict:
         path = self.resolve(path)
@@ -227,7 +230,7 @@ class FileManager:
         tmp = posixpath.join(posixpath.dirname(path), f".{posixpath.basename(path)}.{uuid.uuid4().hex[:8]}.tmp")
         try:
             with self._call(self.fs.open_write, tmp) as f:
-                self._call(f.write, data)
+                self._call(f.write, data, path=path)
             if mode is not None:
                 self._call(self.fs.chmod, tmp, stat.S_IMODE(mode))
             self._call(self.fs.replace, tmp, path)
