@@ -153,3 +153,20 @@ def test_stale_running_job_is_reaped_and_resumable(make_site):
 
     reset_step(job)
     assert run_job(job.pk).status == Job.Status.SUCCEEDED
+
+
+def test_dev_runner_retries_waiting_jobs(make_site):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.core import devrunner
+
+    site = make_site()
+    job = create_job("launch_site", site)
+    Job.objects.filter(pk=job.pk).update(status=Job.Status.WAITING)
+    assert devrunner.due_jobs() == []  # just went waiting: give the transient problem a minute
+    Job.objects.filter(pk=job.pk).update(updated_at=timezone.now() - timedelta(minutes=2))
+    assert devrunner.run_due_once() == [job.pk]
+    job.refresh_from_db()
+    assert job.status == Job.Status.SUCCEEDED

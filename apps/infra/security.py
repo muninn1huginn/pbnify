@@ -21,7 +21,7 @@ echo "updates_enabled=$(systemctl is-enabled unattended-upgrades 2>/dev/null)"
 echo "updates_periodic=$(apt-config dump 2>/dev/null | grep -c 'APT::Periodic::Unattended-Upgrade "1"')"
 echo "cloudflared=$(systemctl is-active cloudflared 2>/dev/null)"
 keys=$(cat /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys 2>/dev/null)
-echo "key_unrestricted=$(echo "$keys" | grep -F pbonica-deploy | grep -vc '^from=')"
+echo "key_unrestricted=$(echo "$keys" | grep -E 'pbnify-deploy|pbonica-deploy' | grep -vc '^from=')"
 echo "listening=$(ss -Hltn 2>/dev/null | awk '{n=split($4,a,":"); print a[n]}' | sort -un | paste -sd, -)"
 """
 

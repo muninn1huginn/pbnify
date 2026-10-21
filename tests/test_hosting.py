@@ -12,7 +12,7 @@ from apps.infra.adapters import DigitalOceanHosting, HostingError, VultrHosting
 from apps.infra.models import HostingProvider, Server
 
 pytestmark = pytest.mark.django_db
-PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDeployKeyForTests pbonica-deploy"
+PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDeployKeyForTests pbnify-deploy"
 
 
 class Api:
@@ -82,7 +82,7 @@ def test_vultr_create_is_idempotent_and_uploads_key_once(api):
     assert info.ipv4 is None and info.status != "running"  # 0.0.0.0 = not assigned yet
     body = created[0]
     assert body["os_id"] == 2136 and body["sshkey_id"] == ["key-1"] and body["label"] == "node-1"
-    assert ("POST", "/v2/ssh-keys", {"name": "pbonica-deploy", "ssh_key": PUB}) in recorder.calls
+    assert ("POST", "/v2/ssh-keys", {"name": "pbnify-deploy", "ssh_key": PUB}) in recorder.calls
 
     # Second attempt (e.g. after a crash): found by label, nothing is created again.
     api({("GET", "/v2/instances"): {"instances": [{"id": "abc", "label": "node-1", "main_ip": "203.0.113.5",

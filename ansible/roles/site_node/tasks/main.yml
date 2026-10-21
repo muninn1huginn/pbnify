@@ -89,9 +89,15 @@
 - name: "SSH: keys only, no passwords or keyboard-interactive, few auth attempts (drop-in wins: read first)"
   ansible.builtin.template:
     src: sshd-hardening.conf.j2
-    dest: /etc/ssh/sshd_config.d/10-pbonica.conf
+    dest: /etc/ssh/sshd_config.d/10-pbnify.conf
     mode: "0644"
     validate: /usr/sbin/sshd -t -f %s
+  notify: restart ssh
+
+- name: "SSH: drop the drop-in from before the rename (same content, now 10-pbnify.conf)"
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d/10-pbonica.conf
+    state: absent
   notify: restart ssh
 
 - name: "Firewall: nftables (works inside LXC, unlike ufw which loads modules and writes /proc/sys)"
@@ -146,7 +152,7 @@
   ansible.posix.sysctl:
     name: "{{ item.key }}"
     value: "{{ item.value }}"
-    sysctl_file: /etc/sysctl.d/90-pbonica.conf
+    sysctl_file: /etc/sysctl.d/90-pbnify.conf
     reload: true
   loop:
     - { key: net.ipv4.tcp_syncookies, value: "1" }
@@ -157,6 +163,11 @@
     - { key: net.ipv6.conf.all.accept_redirects, value: "0" }
     - { key: net.ipv4.icmp_echo_ignore_broadcasts, value: "1" }
   when: ansible_virtualization_type not in ["lxc", "docker", "container", "podman", "openvz"]
+
+- name: "Kernel: drop the sysctl file from before the rename (same settings, now 90-pbnify.conf)"
+  ansible.builtin.file:
+    path: /etc/sysctl.d/90-pbonica.conf
+    state: absent
 
 # --- Cloudflare Tunnel (servers without their own public IP) ----------------------------------
 - name: cloudflared apt repository

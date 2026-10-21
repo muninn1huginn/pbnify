@@ -95,7 +95,7 @@ def ensure_deploy_key() -> str:
     if not pub.exists():
         key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         subprocess.run(
-            ["ssh-keygen", "-t", "ed25519", "-N", "", "-C", "pbonica-deploy", "-f", str(key), "-q"], check=True
+            ["ssh-keygen", "-t", "ed25519", "-N", "", "-C", "pbnify-deploy", "-f", str(key), "-q"], check=True
         )
     return pub.read_text().strip()
 
@@ -229,7 +229,7 @@ RELEASE_SCRIPT = r"""
 systemctl disable --now cloudflared >/dev/null 2>&1
 rm -f /etc/caddy/sites/*.caddy && systemctl reload caddy >/dev/null 2>&1
 for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
-  [ -f "$f" ] && sed -i '/pbonica-deploy/d' "$f"
+  [ -f "$f" ] && sed -i -e '/pbnify-deploy/d' -e '/pbonica-deploy/d' "$f"
 done
 echo released
 """

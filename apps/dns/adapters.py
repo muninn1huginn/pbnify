@@ -49,8 +49,9 @@ class DnsAdapter:
         raise NotImplementedError
 
     # Cloudflare Tunnel (remotely managed): only providers that have it implement these.
-    def ensure_tunnel(self, name: str) -> dict:
-        """{"id": ..., "token": ...} of the tunnel with this name, created if missing."""
+    def ensure_tunnel(self, name: str, tunnel_id: str = "") -> dict:
+        """{"id": ..., "token": ...} of the server's tunnel: the known one (renamed to `name` if needed), else the
+        one with this name, else a new one."""
         raise NotImplementedError
 
     def set_tunnel_ingress(self, tunnel_id: str, hostnames: list[str], service: str) -> None:
@@ -89,7 +90,10 @@ class FakeDns(DnsAdapter):
         for key in [k for k in records if k[1] == name and k[0] in ADDRESS_TYPES and k[0] not in keep]:
             del records[key]
 
-    def ensure_tunnel(self, name):
+    def ensure_tunnel(self, name, tunnel_id=""):
+        old = next((n for n, t in self.tunnels.items() if tunnel_id and t["id"] == tunnel_id), None)
+        if old and old != name:
+            self.tunnels[name] = self.tunnels.pop(old)
         tunnel = self.tunnels.setdefault(name, {"id": f"tun-{len(self.tunnels) + 1}", "ingress": []})
         return {"id": tunnel["id"], "token": f"fake-token-{tunnel['id']}"}
 
@@ -205,7 +209,16 @@ class CloudflareDns(DnsAdapter):
     def _tunnels(self) -> str:
         return f"/accounts/{self.credentials['account_id']}/cfd_tunnel"
 
-    def ensure_tunnel(self, name):
+    def ensure_tunnel(self, name, tunnel_id=""):
+        if tunnel_id:
+            try:
+                known = self._req("GET", f"{self._tunnels()}/{tunnel_id}")
+            except DnsError:
+                known = None
+            if known and not known.get("deleted_at"):
+                if known.get("name") != name:  # e.g. after the service rename: same tunnel, new name
+                    self._req("PATCH", f"{self._tunnels()}/{tunnel_id}", json={"name": name})
+                return {"id": tunnel_id, "token": self._req("GET", f"{self._tunnels()}/{tunnel_id}/token")}
         found = self._req("GET", self._tunnels(), params={"name": name, "is_deleted": "false"})
         if found:
             tunnel_id = found[0]["id"]

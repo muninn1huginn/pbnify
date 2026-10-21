@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from apps.core import http
 
-DEPLOY_KEY_NAME = "pbonica-deploy"
+DEPLOY_KEY_NAME = "pbnify-deploy"  # providers' keys are matched by content, so the old name's entry is reused
 
 
 class HostingError(http.ProviderError):

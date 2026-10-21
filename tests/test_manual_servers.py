@@ -196,14 +196,16 @@ def test_removing_servers_cleans_up_everywhere(api, own, fakes, monkeypatch):
     from apps.infra import security
 
     cf = DnsProvider.objects.create(name="cf", api_type="fake")
-    FakeDns.tunnels["pbonica-lxc-t"] = {"id": "tun-9", "ingress": []}
+    FakeDns.tunnels["pbnify-lxc-t"] = {"id": "tun-9", "ingress": []}
     scripts = []
     monkeypatch.setattr(security, "_ssh_root", lambda server, script: scripts.append(script) or "released\n")
     lxc = Server.objects.create(provider=own, name="lxc-t", ssh_host="10.0.60.20", ingress="cloudflare_tunnel",
                                 tunnel_provider=cf, tunnel_id="tun-9", status="active")  # fmt: skip
     r = api.delete(f"/api/servers/{lxc.pk}/?confirm=lxc-t").json()
-    assert r["platform_access_removed"] and r["tunnel_deleted"] == "tun-9" and "pbonica-lxc-t" not in FakeDns.tunnels
-    assert "sed -i '/pbonica-deploy/d'" in scripts[0] and "cloudflared" in scripts[0]  # no way back in
+    assert r["platform_access_removed"] and r["tunnel_deleted"] == "tun-9" and "pbnify-lxc-t" not in FakeDns.tunnels
+    assert (
+        "/pbnify-deploy/d" in scripts[0] and "/pbonica-deploy/d" in scripts[0] and "cloudflared" in scripts[0]
+    )  # no way back in
     assert AuditLog.objects.filter(kind="server_delete", details__server="lxc-t").exists()
 
     vultr = HostingProvider.objects.create(name="v", api_type="vultr")

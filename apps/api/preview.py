@@ -40,7 +40,7 @@ def _resolve(root: Path, path: str) -> Path:
     return target
 
 
-SALT = "pbonica.preview"
+SALT = "pbnify.preview"
 TOKEN_MAX_AGE = 12 * 3600
 
 
