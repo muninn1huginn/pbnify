@@ -527,15 +527,19 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
         )
 
     def destroy(self, request, pk=None):
+        """Remove the server everywhere (see remove_server). ?confirm=<server name> guards against misclicks."""
+        from apps.infra.services import ServerInUse, remove_server
+
         server = self.get_object()
-        if server.provider.has_api:
-            return Response({"detail": "Provider servers are removed through the provider"}, status=400)
-        if server.sites.exists():
-            return Response({"detail": f"{server.sites.count()} sites still use this server; move them first"},
-                            status=status.HTTP_409_CONFLICT)  # fmt: skip
-        AuditLog.record(AuditLog.Kind.CONFIG, server, actor=request.user, action="server_removed", ipv4=server.ipv4)
-        server.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        if request.query_params.get("confirm", "").strip() != server.name:
+            return Response({"detail": "Type the server name to confirm"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(remove_server(server, request.user))
+        except ServerInUse as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except Exception as exc:  # noqa: BLE001 - provider/Cloudflare errors reach the operator
+            return Response({"detail": f"Removal failed, the server is still listed (try again): {exc}"[:500]},
+                            status=status.HTTP_502_BAD_GATEWAY)  # fmt: skip
 
     def get_queryset(self):
         qs = Server.objects.select_related("provider").with_load().order_by("name")

@@ -53,9 +53,9 @@ def test_add_prepare_and_remove_an_own_server(api, own, fakes, monkeypatch):
     with pytest.raises(infra.PlacementError):
         infra.provider_for_new_server()
 
-    assert api.delete(f"/api/servers/{server.pk}/").status_code == 204
-    vultr = HostingProvider.objects.create(name="v", api_type="vultr")
-    assert api.delete(f"/api/servers/{Server.objects.create(provider=vultr, name='v1').pk}/").status_code == 400
+    assert api.delete(f"/api/servers/{server.pk}/").status_code == 400  # no confirmation
+    r = api.delete(f"/api/servers/{server.pk}/?confirm=lxc-demo")
+    assert r.status_code == 200 and not Server.objects.filter(pk=server.pk).exists()
 
 
 GOOD = """nft_drop=1
@@ -186,3 +186,37 @@ def test_connection_endpoint_never_logs_the_password(api, monkeypatch):
     assert "s3cret" not in str(list(AuditLog.objects.values_list("details", flat=True)))
     bad = api.post("/api/servers/test_connection/", {"host": "x", "user": "bad user"}, format="json")
     assert bad.status_code == 400
+
+
+def test_removing_servers_cleans_up_everywhere(api, own, fakes, monkeypatch):
+    from apps.core.models import AuditLog
+    from apps.dns.adapters import FakeDns
+    from apps.dns.models import DnsProvider
+    from apps.infra import adapters as infra_adapters
+    from apps.infra import security
+
+    cf = DnsProvider.objects.create(name="cf", api_type="fake")
+    FakeDns.tunnels["pbonica-lxc-t"] = {"id": "tun-9", "ingress": []}
+    scripts = []
+    monkeypatch.setattr(security, "_ssh_root", lambda server, script: scripts.append(script) or "released\n")
+    lxc = Server.objects.create(provider=own, name="lxc-t", ssh_host="10.0.60.20", ingress="cloudflare_tunnel",
+                                tunnel_provider=cf, tunnel_id="tun-9", status="active")  # fmt: skip
+    r = api.delete(f"/api/servers/{lxc.pk}/?confirm=lxc-t").json()
+    assert r["platform_access_removed"] and r["tunnel_deleted"] == "tun-9" and "pbonica-lxc-t" not in FakeDns.tunnels
+    assert "sed -i '/pbonica-deploy/d'" in scripts[0] and "cloudflared" in scripts[0]  # no way back in
+    assert AuditLog.objects.filter(kind="server_delete", details__server="lxc-t").exists()
+
+    vultr = HostingProvider.objects.create(name="v", api_type="vultr")
+    vps = Server.objects.create(provider=vultr, name="v1", provider_server_id="abc", status="active")
+    destroyed = []
+    monkeypatch.setattr(infra_adapters.VultrHosting, "delete_server", lambda self, sid: destroyed.append(sid))
+    assert api.delete(f"/api/servers/{vps.pk}/?confirm=v1").json()["destroyed_at_provider"] == "abc"
+    assert destroyed == ["abc"]
+
+    def refused(self, sid):
+        raise RuntimeError("Vultr API: 503")
+
+    vps2 = Server.objects.create(provider=vultr, name="v2", provider_server_id="def", status="active")
+    monkeypatch.setattr(infra_adapters.VultrHosting, "delete_server", refused)
+    r = api.delete(f"/api/servers/{vps2.pk}/?confirm=v2")
+    assert r.status_code == 502 and Server.objects.filter(pk=vps2.pk).exists()  # still listed: retry

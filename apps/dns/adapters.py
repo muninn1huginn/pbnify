@@ -56,6 +56,10 @@ class DnsAdapter:
     def set_tunnel_ingress(self, tunnel_id: str, hostnames: list[str], service: str) -> None:
         raise NotImplementedError
 
+    def delete_tunnel(self, tunnel_id: str) -> None:
+        """Remove the tunnel (dropping any connector still attached); an already missing one is fine."""
+        raise NotImplementedError
+
 
 ADDRESS_TYPES = ("A", "AAAA", "CNAME")
 
@@ -88,6 +92,10 @@ class FakeDns(DnsAdapter):
     def ensure_tunnel(self, name):
         tunnel = self.tunnels.setdefault(name, {"id": f"tun-{len(self.tunnels) + 1}", "ingress": []})
         return {"id": tunnel["id"], "token": f"fake-token-{tunnel['id']}"}
+
+    def delete_tunnel(self, tunnel_id):
+        for name in [n for n, t in self.tunnels.items() if t["id"] == tunnel_id]:
+            del self.tunnels[name]
 
     def set_tunnel_ingress(self, tunnel_id, hostnames, service):
         for tunnel in self.tunnels.values():
@@ -205,6 +213,14 @@ class CloudflareDns(DnsAdapter):
         created = self._req("POST", self._tunnels(), json={"name": name, "config_src": "cloudflare"})
         token = created.get("token") or self._req("GET", f"{self._tunnels()}/{created['id']}/token")
         return {"id": created["id"], "token": token}
+
+    def delete_tunnel(self, tunnel_id):
+        try:
+            self._req("DELETE", f"{self._tunnels()}/{tunnel_id}/connections")
+            self._req("DELETE", f"{self._tunnels()}/{tunnel_id}")
+        except DnsError as exc:
+            if "not found" not in str(exc).lower() and "1003" not in str(exc):
+                raise
 
     def set_tunnel_ingress(self, tunnel_id, hostnames, service):
         rules = [{"hostname": h, "service": service} for h in hostnames] + [{"service": "http_status:404"}]

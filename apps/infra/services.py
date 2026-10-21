@@ -218,3 +218,49 @@ def place_site(site, *, user=None) -> Server:
     site.server = server
     site.save(update_fields=["server", "updated_at"])
     return server
+
+
+class ServerInUse(Exception):
+    pass
+
+
+# Run on an own machine when it leaves the platform: the platform keeps no way in and nothing keeps running.
+RELEASE_SCRIPT = r"""
+systemctl disable --now cloudflared >/dev/null 2>&1
+rm -f /etc/caddy/sites/*.caddy && systemctl reload caddy >/dev/null 2>&1
+for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
+  [ -f "$f" ] && sed -i '/pbonica-deploy/d' "$f"
+done
+echo released
+"""
+
+
+def remove_server(server: Server, user=None) -> dict:
+    """Take a server off the platform for good. Refused while sites use it.
+
+    A provider VPS is destroyed (billing stops); an own machine stays, but the platform's key, cloudflared
+    and site configs are removed from it (best effort: it may already be gone). The Cloudflare tunnel is
+    deleted. A failing provider or Cloudflare call stops before the platform forgets the server: retry.
+    """
+    from apps.core.models import AuditLog
+
+    from .security import _ssh_root
+
+    if server.sites.exists():
+        raise ServerInUse(f"{server.sites.count()} sites still use this server; move or delete them first")
+    summary = {"server": server.name, "provider": server.provider.name}
+    own = not server.provider.has_api and not server.provider.is_fake
+    if own and server.ssh_address:
+        try:
+            summary["platform_access_removed"] = "released" in _ssh_root(server, RELEASE_SCRIPT)
+        except Exception as exc:  # noqa: BLE001 - the machine may be gone already; the rest must still happen
+            summary["cleanup_warning"] = f"could not log in to clean up the machine: {exc}"[:300]
+    if server.tunnel_id and server.tunnel_provider is not None:
+        server.tunnel_provider.adapter().delete_tunnel(server.tunnel_id)
+        summary["tunnel_deleted"] = server.tunnel_id
+    if not own and server.provider_server_id:
+        server.provider.adapter().delete_server(server.provider_server_id)
+        summary["destroyed_at_provider"] = server.provider_server_id
+    AuditLog.record(AuditLog.Kind.SERVER_DELETE, server, actor=user, ipv4=server.ipv4, **summary)
+    server.delete()
+    return summary

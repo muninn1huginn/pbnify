@@ -190,6 +190,52 @@ function AddServer({
   );
 }
 
+function DeleteServer({ server, onClose }: { server: Server; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [typed, setTyped] = useState("");
+  const own = server.provider_type === "manual";
+  const remove = useMutation({
+    mutationFn: () =>
+      api<{ cleanup_warning?: string }>(`/servers/${server.id}/?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" }),
+    onSuccess: (r) => {
+      notifyOk(`${server.name} deleted${r.cleanup_warning ? ` — ${r.cleanup_warning}` : ""}`);
+      qc.invalidateQueries({ queryKey: ["servers"] });
+      onClose();
+    },
+  });
+  return (
+    <Modal opened onClose={onClose} title={`Delete ${server.name}?`}>
+      <Stack>
+        <List size="sm" spacing={4}>
+          {own ? (
+            <List.Item>
+              The machine itself stays yours. The platform logs in once more to remove its SSH key, cloudflared and the
+              site configs, so it keeps no way in.
+            </List.Item>
+          ) : server.provider_type === "fake" ? (
+            <List.Item>Test server: removed from the platform.</List.Item>
+          ) : (
+            <List.Item>
+              The VPS is destroyed at {server.provider_name}: its disk is gone and billing stops.
+            </List.Item>
+          )}
+          {server.ingress === "cloudflare_tunnel" && <List.Item>Its Cloudflare Tunnel is deleted.</List.Item>}
+          <List.Item>The server disappears from the platform. This cannot be undone.</List.Item>
+        </List>
+        <TextInput label={`Type ${server.name} to confirm`} value={typed} onChange={(e) => setTyped(e.currentTarget.value)} data-autofocus />
+        <Group justify="end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button color="red" onClick={() => remove.mutate()} loading={remove.isPending} disabled={typed.trim() !== server.name}>
+            Delete
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 function Security({ server, onCheck, checking }: { server: Server; onCheck: () => void; checking: boolean }) {
   const sec = server.security ?? {};
   if (sec.fake)
@@ -243,6 +289,7 @@ export default function ServersPage() {
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<Server | null>(null);
   const { data, isLoading } = useQuery({
     queryKey: ["servers", page],
     queryFn: () => api<Page<Server>>(`/servers/${qs({ page })}`),
@@ -267,10 +314,6 @@ export default function ServersPage() {
       notifyOk(`${s.name}: ${s.security.ok ? "all security checks pass" : "security issues found"}`);
       qc.invalidateQueries({ queryKey: ["servers"] });
     },
-  });
-  const remove = useMutation({
-    mutationFn: (id: number) => api(`/servers/${id}/`, { method: "DELETE" }),
-    onSuccess: () => (notifyOk("Server removed"), qc.invalidateQueries({ queryKey: ["servers"] })),
   });
   return (
     <Stack>
@@ -338,16 +381,18 @@ export default function ServersPage() {
                   <Table.Td>{s.monthly_cost}</Table.Td>
                   <Table.Td>{fmtDate(s.created_at)}</Table.Td>
                   <Table.Td>
-                    {s.provider_type === "manual" && (
-                      <Group gap={4} wrap="nowrap">
+                    <Group gap={4} wrap="nowrap">
+                      {s.provider_type === "manual" && (
                         <Button size="compact-xs" variant="light" onClick={() => prepare.mutate(s.id)} loading={prepare.isPending && prepare.variables === s.id}>
                           {s.status === "active" ? "Re-apply" : "Prepare"}
                         </Button>
-                        <Button size="compact-xs" variant="subtle" color="red" disabled={s.site_count > 0} onClick={() => remove.mutate(s.id)}>
-                          Remove
+                      )}
+                      <Tooltip label="Move or delete its sites first" disabled={s.site_count === 0}>
+                        <Button size="compact-xs" variant="subtle" color="red" disabled={s.site_count > 0} onClick={() => setDeleting(s)}>
+                          Delete
                         </Button>
-                      </Group>
-                    )}
+                      </Tooltip>
+                    </Group>
                   </Table.Td>
                 </Table.Tr>
               ))}
@@ -357,6 +402,7 @@ export default function ServersPage() {
       )}
       {data && <Pager count={data.count} page={page} onChange={setPage} />}
       {adding && <AddServer providers={own} cloudflare={cloudflare} onClose={() => setAdding(false)} />}
+      {deleting && <DeleteServer server={deleting} onClose={() => setDeleting(null)} />}
     </Stack>
   );
 }
