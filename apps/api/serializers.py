@@ -1,8 +1,10 @@
 import re
 
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.core.models import Job, JobStep
+from apps.dns.models import DnsProvider
 from apps.domains.models import Domain, Registrar
 from apps.infra.models import Server
 from apps.sites.models import BrandProfile, Site, Template
@@ -104,6 +106,68 @@ class SiteListSerializer(serializers.ModelSerializer):
         fields = ["id", "domain", "domain_name", "kind", "status", "locale", "server", "server_name", "brand_name",
                   "current_release", "went_live_at", "created_at"]  # fmt: skip
         read_only_fields = ["status", "server", "current_release", "went_live_at", "created_at"]
+
+
+DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
+
+
+class SiteCreateSerializer(SiteListSerializer):
+    """A site on an existing free domain, or on a new one created in the same step."""
+
+    domain = serializers.PrimaryKeyRelatedField(queryset=Domain.objects.all(), required=False, allow_null=True)
+    new_domain = serializers.CharField(max_length=253, required=False, allow_blank=True, write_only=True)
+    registrar = serializers.PrimaryKeyRelatedField(queryset=Registrar.objects.all(), required=False, allow_null=True,
+                                                   write_only=True)  # fmt: skip
+    domain_source = serializers.ChoiceField(choices=Domain.Source.choices, default=Domain.Source.OWNED, write_only=True)
+    dns_provider = serializers.PrimaryKeyRelatedField(queryset=DnsProvider.objects.filter(is_active=True),
+                                                      required=False, allow_null=True, write_only=True)  # fmt: skip
+
+    class Meta(SiteListSerializer.Meta):
+        fields = SiteListSerializer.Meta.fields + [
+            "template", "new_domain", "registrar", "domain_source", "dns_provider",
+        ]  # fmt: skip
+
+    def validate(self, data):
+        name = data.get("new_domain", "").strip().lower().rstrip(".")
+        if name.startswith(("http://", "https://")) or "/" in name:
+            name = name.split("://")[-1].split("/")[0]
+        domain = data.get("domain")
+        if bool(domain) == bool(name):
+            raise serializers.ValidationError({"domain": "Choose an existing domain or enter a new one"})
+        if name:
+            if not DOMAIN_RE.match(name):
+                raise serializers.ValidationError({"new_domain": f"{name!r} is not a valid domain name"})
+            existing = Domain.objects.filter(name=name).first()
+            if existing and hasattr(existing, "site"):
+                raise serializers.ValidationError({"new_domain": f"{name} already has a site"})
+            if not existing and not data.get("registrar"):
+                raise serializers.ValidationError({"registrar": "Choose the registrar the domain is at"})
+            data["new_domain"] = name
+        elif hasattr(domain, "site"):
+            raise serializers.ValidationError({"domain": f"{domain.name} already has a site"})
+        dns = data.get("dns_provider")
+        target = domain or Domain.objects.filter(name=name).first()
+        if dns and target and target.dns_zone_id and target.dns_provider_id != dns.pk:
+            raise serializers.ValidationError({
+                "dns_provider": f"{target.name} already has a zone at {target.dns_provider}; change it on the site page"
+            })  # fmt: skip
+        return data
+
+    @transaction.atomic
+    def create(self, data):
+        name = data.pop("new_domain", "")
+        registrar = data.pop("registrar", None)
+        source = data.pop("domain_source")
+        dns = data.pop("dns_provider", None)
+        if name:
+            # An existing free domain with this name (e.g. a candidate already in the pool) is reused.
+            domain, _ = Domain.objects.get_or_create(name=name, defaults={"registrar": registrar, "source": source})
+            data["domain"] = domain
+        domain = data["domain"]
+        if dns and not domain.dns_zone_id:
+            domain.dns_provider = dns
+            domain.save(update_fields=["dns_provider", "updated_at"])
+        return super().create(data)
 
 
 class SiteDetailSerializer(SiteListSerializer):

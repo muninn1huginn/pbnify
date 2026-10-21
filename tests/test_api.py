@@ -3,6 +3,7 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
 from apps.core.jobs import create_job, run_job
+from apps.dns.models import DnsProvider
 from apps.domains.models import Domain
 from apps.wayback import cdx
 from apps.wayback.models import WaybackSnapshotPlan
@@ -272,3 +273,34 @@ def test_delete_refused_when_the_server_cannot_be_cleaned(api, make_site, monkey
     r = api.delete(f"/api/sites/{site.pk}/?confirm=glow.test")
     assert r.status_code == 502 and "nothing was deleted" in r.json()["detail"]
     assert Site.objects.filter(pk=site.pk).exists()
+
+
+def test_site_with_a_new_domain_in_one_step(api, fakes):
+    cf = DnsProvider.objects.create(name="cf", api_type="cloudflare")
+    payload = {"new_domain": " https://PCLightning.com/ ", "registrar": fakes["registrar"].pk,
+               "domain_source": "owned", "dns_provider": cf.pk, "kind": "wayback"}  # fmt: skip
+    r = api.post("/api/sites/", payload, format="json")
+    assert r.status_code == 201, r.json()
+    domain = Domain.objects.get(name="pclightning.com")
+    assert domain.source == "owned" and domain.registrar == fakes["registrar"] and domain.dns_provider == cf
+    assert r.json()["domain_name"] == "pclightning.com" and r.json()["wayback_plan"]
+
+    again = api.post("/api/sites/", {"new_domain": "pclightning.com", "kind": "generated"}, format="json")
+    assert again.status_code == 400 and "already has a site" in str(again.json())
+    assert api.post("/api/sites/", {"new_domain": "free.test", "kind": "generated"}, format="json").status_code == 400
+    assert api.post("/api/sites/", {"new_domain": "not a domain", "registrar": fakes["registrar"].pk,
+                                    "kind": "generated"}, format="json").status_code == 400  # fmt: skip
+    assert api.post("/api/sites/", {"kind": "generated"}, format="json").status_code == 400
+
+
+def test_site_on_an_existing_domain_keeps_its_zone(api, fakes):
+    cf = DnsProvider.objects.create(name="cf", api_type="cloudflare")
+    zoned = Domain.objects.create(name="zoned.test", registrar=fakes["registrar"], dns_provider=fakes["dns"],
+                                  dns_zone_id="z1")  # fmt: skip
+    r = api.post("/api/sites/", {"domain": zoned.pk, "dns_provider": cf.pk, "kind": "generated"}, format="json")
+    assert r.status_code == 400 and "already has a zone" in str(r.json())
+    free = Domain.objects.create(name="free.test", registrar=fakes["registrar"])
+    r = api.post("/api/sites/", {"domain": free.pk, "dns_provider": cf.pk, "kind": "generated"}, format="json")
+    assert r.status_code == 201
+    free.refresh_from_db()
+    assert free.dns_provider == cf

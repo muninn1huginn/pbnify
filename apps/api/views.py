@@ -192,7 +192,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         return Response(summary)
 
     def get_serializer_class(self):
-        return s.SiteDetailSerializer if self.action != "list" else s.SiteListSerializer
+        return {"list": s.SiteListSerializer, "create": s.SiteCreateSerializer}.get(self.action, s.SiteDetailSerializer)
 
     def get_queryset(self):
         qs = Site.objects.select_related("domain", "server", "brand", "template").order_by("domain__name")
@@ -205,10 +205,13 @@ class SiteViewSet(viewsets.ModelViewSet):
             qs = qs.filter(Q(domain__name__icontains=p["q"]) | Q(brand__brand_name__icontains=p["q"]))
         return qs
 
-    def perform_create(self, serializer):
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         site = serializer.save()
         if site.kind == Site.Kind.WAYBACK:
             ensure_plan(site)
+        return Response(s.SiteDetailSerializer(site, context=self.get_serializer_context()).data, status=201)
 
     @action(detail=False, methods=["post"])
     def launch(self, request):

@@ -23,6 +23,7 @@ import { Link } from "react-router-dom";
 import { api, post, qs, type Domain, type Page } from "../api";
 import { Loading, Pager, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 import { notifyOk } from "../components/notify";
+import { NewSiteModal } from "./Sites";
 
 function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const meta = useMeta();
@@ -84,6 +85,7 @@ export default function DomainsPage() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<number[]>([]);
   const [maxPrice, setMaxPrice] = useState<number | string>(15);
+  const [siteFor, setSiteFor] = useState<{ id: number; name: string } | null>(null);
   const [addOpened, add] = useDisclosure();
 
   const { data, isLoading } = useQuery({
@@ -191,7 +193,9 @@ export default function DomainsPage() {
                         open
                       </Anchor>
                     ) : (
-                      "—"
+                      <Button size="compact-xs" variant="light" onClick={() => setSiteFor({ id: d.id, name: d.name })}>
+                        Create site
+                      </Button>
                     )}
                   </Table.Td>
                   <Table.Td>{fmtDate(d.created_at)}</Table.Td>
@@ -202,6 +206,7 @@ export default function DomainsPage() {
         </Table.ScrollContainer>
       )}
       {data && <Pager count={data.count} page={page} onChange={setPage} />}
+      {siteFor && <NewSiteModal opened onClose={() => setSiteFor(null)} domain={siteFor} />}
     </Stack>
   );
 }

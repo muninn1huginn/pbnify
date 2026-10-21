@@ -1,50 +1,113 @@
-import { Anchor, Button, Card, Checkbox, Group, Modal, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Anchor, Button, Card, Checkbox, Group, Modal, SegmentedControl, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { api, post, qs, type Domain, type Job, type Page, type SiteDetail, type SiteRow } from "../api";
+import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type SiteDetail, type SiteRow } from "../api";
 import { Loading, Pager, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 import { notifyOk } from "../components/notify";
 
-function NewSiteModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string } }) {
   const meta = useMeta();
   const navigate = useNavigate();
+  const [mode, setMode] = useState("new");
   const [search, setSearch] = useState("");
   const [debounced] = useDebouncedValue(search, 250);
   const [domain, setDomain] = useState<string | null>(null);
+  const [newDomain, setNewDomain] = useState("");
+  const [registrar, setRegistrar] = useState<string | null>(null);
+  const [source, setSource] = useState<string | null>("owned");
+  const [dns, setDns] = useState<string | null>(null);
   const [kind, setKind] = useState<string | null>("generated");
   const [locale, setLocale] = useState("en");
   const [template, setTemplate] = useState<string | null>(null);
+  const existing = Boolean(fixed) || mode === "existing";
   const domains = useQuery({
     queryKey: ["domains-free", debounced],
     queryFn: () => api<Page<Domain>>(`/domains/${qs({ q: debounced, has_site: "false" })}`),
-    enabled: opened,
+    enabled: opened && !fixed && mode === "existing",
   });
+  const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<ProvidersResponse>("/providers/"), enabled: opened });
+  const dnsOptions = (providers.data?.providers ?? [])
+    .filter((p) => p.kind === "dns" && p.is_active)
+    .map((p) => ({ value: String(p.id), label: `${p.name} (${p.api_type})`, fake: p.api_type === "fake" }));
+  // Default to a real DNS provider: "automatic" picks the least loaded one, which may be a test fake.
+  const dnsValue = dns ?? dnsOptions.find((o) => !o.fake)?.value ?? null;
   const create = useMutation({
-    mutationFn: () => post<SiteDetail>("/sites/", { domain: Number(domain), kind, locale, template: template ? Number(template) : null }),
+    mutationFn: () =>
+      post<SiteDetail>("/sites/", {
+        ...(existing ? { domain: Number(fixed?.id ?? domain) } : { new_domain: newDomain, registrar: registrar ? Number(registrar) : null, domain_source: source }),
+        dns_provider: dnsValue ? Number(dnsValue) : null,
+        kind,
+        locale,
+        template: template ? Number(template) : null,
+      }),
     onSuccess: (site) => {
       onClose();
       navigate(`/sites/${site.id}`);
     },
   });
+  const ready = existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar);
   return (
-    <Modal opened={opened} onClose={onClose} title="New site">
+    <Modal opened={opened} onClose={onClose} title={fixed ? `New site on ${fixed.name}` : "New site"} size="lg">
       <Stack>
+        {!fixed && (
+          <SegmentedControl
+            value={mode}
+            onChange={setMode}
+            data={[
+              { value: "new", label: "New domain" },
+              { value: "existing", label: "Domain from the list" },
+            ]}
+          />
+        )}
+        {!fixed &&
+          (mode === "existing" ? (
+            <Select
+              label="Domain"
+              description="Domains that do not have a site yet"
+              searchable
+              searchValue={search}
+              onSearchChange={setSearch}
+              data={domains.data?.results.map((d) => ({ value: String(d.id), label: d.name })) ?? []}
+              value={domain}
+              onChange={setDomain}
+              nothingFoundMessage="No free domains"
+            />
+          ) : (
+            <>
+              <TextInput label="Domain" placeholder="example.com" value={newDomain} onChange={(e) => setNewDomain(e.currentTarget.value)} />
+              <Group grow align="flex-start">
+                <Select
+                  label="Registrar"
+                  description="Where the domain is registered"
+                  data={meta.data?.registrars.map((r) => ({ value: String(r.id), label: r.name })) ?? []}
+                  value={registrar}
+                  onChange={setRegistrar}
+                />
+                <Select
+                  label="Source"
+                  description="Already owned: never bought again"
+                  data={meta.data?.domain_sources ?? []}
+                  value={source}
+                  onChange={setSource}
+                  allowDeselect={false}
+                />
+              </Group>
+            </>
+          ))}
         <Select
-          label="Domain"
-          description="Domains that do not have a site yet"
-          searchable
-          searchValue={search}
-          onSearchChange={setSearch}
-          data={domains.data?.results.map((d) => ({ value: String(d.id), label: d.name })) ?? []}
-          value={domain}
-          onChange={setDomain}
-          nothingFoundMessage="No free domains — add them on the Domains page"
+          label="DNS provider"
+          description="Launch creates the zone here and points the registrar's name servers at it"
+          data={dnsOptions}
+          value={dnsValue}
+          onChange={setDns}
+          clearable
+          placeholder="Automatic"
         />
-        <Select label="Type" data={meta.data?.site_kinds ?? []} value={kind} onChange={setKind} />
         <Group grow>
+          <Select label="Type" data={meta.data?.site_kinds ?? []} value={kind} onChange={setKind} allowDeselect={false} />
           <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />
           <Select
             label="Template"
@@ -54,7 +117,7 @@ function NewSiteModal({ opened, onClose }: { opened: boolean; onClose: () => voi
             onChange={setTemplate}
           />
         </Group>
-        <Button onClick={() => create.mutate()} disabled={!domain || !kind} loading={create.isPending}>
+        <Button onClick={() => create.mutate()} disabled={!ready || !kind} loading={create.isPending}>
           Create
         </Button>
       </Stack>
