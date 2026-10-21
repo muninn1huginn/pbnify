@@ -659,17 +659,30 @@ export default function ServersPage() {
   };
 
   // Resource snapshots: read-only SSH from the provisioning worker; all requested servers in one call.
+  // Queued on the provisioning worker (202); the page follows each server's resources.collected_at until all are
+  // newer than the request, showing which are still to come.
   const collectStats = async (targets: Server[]) => {
-    setCollecting(targets.map((s) => s.id));
+    const ids = targets.map((s) => s.id);
+    setCollecting(ids);
     try {
-      const r = await post<Record<string, ServerResources>>("/servers/collect_stats/", { ids: targets.map((s) => s.id) });
-      const warned = Object.values(r).filter((x) => x.warnings?.length).length;
-      notifyOk(`Stats from ${plural(Object.keys(r).length, "server")}${warned ? `, ${warned} with warnings` : ""}`);
+      const { started_at } = await post<{ servers: number[]; started_at: string }>("/servers/collect_stats/", { ids });
+      const deadline = Date.now() + 15 * 60_000;
+      let fresh: Server[] = [];
+      for (;;) {
+        const page = await api<Page<Server>>(`/servers/${qs({ page_size: 500 })}`);
+        qc.setQueryData(["servers", "all"], page);
+        fresh = page.results.filter((s) => ids.includes(s.id) && (s.resources?.collected_at ?? "") >= started_at);
+        setCollecting(ids.filter((id) => !fresh.some((s) => s.id === id)));
+        if (fresh.length === ids.length || Date.now() > deadline) break;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      const warned = fresh.filter((s) => s.resources?.warnings?.length).length;
+      const missing = ids.length - fresh.length;
+      notifyOk(`Stats from ${plural(fresh.length, "server")}${warned ? `, ${warned} with warnings` : ""}${missing ? `; ${missing} did not answer in time` : ""}`);
     } catch (e) {
       notifyError(e);
     } finally {
       setCollecting([]);
-      qc.invalidateQueries({ queryKey: ["servers"] });
     }
   };
 
@@ -730,8 +743,8 @@ export default function ServersPage() {
           </Text>
         </div>
         <Group gap="xs">
-          <Button variant="light" leftSection={<IconChartBar size={16} />} loading={collecting.length > 1} disabled={!collectable.length} onClick={() => collectStats(collectable)}>
-            Collect stats
+          <Button variant="light" leftSection={<IconChartBar size={16} />} disabled={!collectable.length || collecting.length > 0} onClick={() => collectStats(collectable)}>
+            {collecting.length > 0 ? `Collecting… ${collecting.length} to go` : "Collect stats"}
           </Button>
           <Button variant="light" leftSection={<IconShieldCheck size={16} />} loading={auditing.length > 0} disabled={!auditable.length} onClick={() => runAudits(auditable)}>
             Audit all ({auditable.length})

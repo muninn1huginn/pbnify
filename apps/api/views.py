@@ -695,20 +695,21 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
 
     @action(detail=False, methods=["post"])
     def collect_stats(self, request):
-        """Resource snapshot (disk, memory, load, uptime, services) of {"ids": [...]} or, without ids, of every
-        server that exists. Read-only SSH from the provisioning worker; kept on each server."""
+        """Resource snapshots (disk, memory, load, uptime, services) of {"ids": [...]} or, without ids, of every
+        server that exists: queued for the provisioning worker (read-only SSH, several servers at once), answered
+        at once with 202. Each snapshot lands on its server; the page follows resources.collected_at."""
         if not is_admin(request.user):
             return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
         servers = Server.objects.exclude(status__in=[Server.Status.CREATING, Server.Status.DELETED])
         if ids := request.data.get("ids"):
             servers = servers.filter(pk__in=ids)
         ids = list(servers.values_list("pk", flat=True))
-        try:
-            result = remote.call(infra_tasks.collect_resources, ids, queue="provisioning",
-                                 timeout=min(600, 60 + 30 * len(ids)))  # fmt: skip
-        except remote.RemoteFailed as exc:
-            return Response({"detail": f"Collection failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
-        return Response(result)
+        started_at = timezone.now()
+        if settings.CELERY_TASK_ALWAYS_EAGER:
+            infra_tasks.collect_resources(ids)
+        else:
+            infra_tasks.collect_resources.apply_async(args=[ids], queue="provisioning")
+        return Response({"servers": ids, "started_at": started_at}, status=status.HTTP_202_ACCEPTED)
 
     @action(detail=False, methods=["get"], url_path="deploy_key")
     def deploy_key(self, request):

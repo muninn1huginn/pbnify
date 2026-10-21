@@ -157,6 +157,7 @@ DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
 HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
 # Sites the hourly uptime check probes at once (threads doing HTTP; the database is written by one).
 MONITOR_CONCURRENCY = int(os.environ.get("MONITOR_CONCURRENCY", "32"))
+COLLECT_CONCURRENCY = int(os.environ.get("COLLECT_CONCURRENCY", "16"))  # servers read at once by Collect stats
 
 # --- File manager (apps.infra.files) ------------------------------------------
 FILE_MANAGER_MAX_EDIT_BYTES = int(os.environ.get("FILE_MANAGER_MAX_EDIT_BYTES", str(2 * 1024 * 1024)))
@@ -170,7 +171,8 @@ CRAWLER_ACCESS_LOG_DIR = os.environ.get("CRAWLER_ACCESS_LOG_DIR", "/var/log/cadd
 # Nodes whose Caddy is built with github.com/mholt/caddy-ratelimit get a real per-client limit for 429 rules;
 # stock Caddy answers every matching request 429 with Retry-After.
 CRAWLER_RATE_LIMIT_PLUGIN = env_bool("CRAWLER_RATE_LIMIT_PLUGIN", False)
-CRAWLER_ROLLOUT_BATCH = int(os.environ.get("CRAWLER_ROLLOUT_BATCH", "5"))
+CRAWLER_ROLLOUT_BATCH = int(os.environ.get("CRAWLER_ROLLOUT_BATCH", "10"))  # servers per wave after the canary
+CRAWLER_ROLLOUT_PARALLEL = int(os.environ.get("CRAWLER_ROLLOUT_PARALLEL", "10"))  # servers worked on at once
 CRAWLER_LOG_READ_LIMIT = int(os.environ.get("CRAWLER_LOG_READ_LIMIT", str(20 * 1024 * 1024)))
 # A `caddy` binary to validate snippets with in fake mode (empty: the one on PATH, if any).
 CADDY_BIN = os.environ.get("CADDY_BIN", "")

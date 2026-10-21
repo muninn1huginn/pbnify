@@ -24,21 +24,54 @@ class DeployError(Exception):
 
 
 VALIDATE = "/usr/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
-# The snippet arrives on stdin. Exit 3: caddy validate refused it; 4: the reload did. Either way the old one
-# is back. Validation runs as the caddy user (sudoers from the Ansible role): it opens the log files Caddy writes.
-SAFE_WRITE = (
-    'set -u; f={f}; cp -p "$f" "$f.prev" 2>/dev/null; had=$?; '
-    'cat > "$f.new" && mv -f "$f.new" "$f" || exit 5; '
-    'restore() {{ if [ $had -eq 0 ]; then cp -p "$f.prev" "$f"; else rm -f "$f"; fi; }}; '
-    f"if sudo -n -l -u caddy {VALIDATE} >/dev/null 2>&1; then "
-    f'if ! out=$(sudo -n -u caddy {VALIDATE} 2>&1); then restore; echo "$out" | tail -n 5 >&2; exit 3; fi; '
-    "echo validated; fi; "
-    "if ! sudo /usr/bin/systemctl reload caddy; then restore; sudo /usr/bin/systemctl reload caddy; exit 4; fi"
-)
-RESTORE = (
-    'set -u; f={f}; if [ -f "$f.prev" ]; then cp -p "$f.prev" "$f"; echo restored; else rm -f "$f"; fi; '
-    "sudo /usr/bin/systemctl reload caddy"
-)
+SNIPPETS = "/etc/caddy/sites"  # imported by the main Caddyfile (Ansible role); <domain>.caddy.prev is not
+
+
+def write_script(configs: dict[str, str], directory: str = SNIPPETS) -> str:
+    """A shell script that installs several site snippets as one change: each working snippet is kept as
+    <domain>.caddy.prev, the new ones are written, the whole config is validated once (as the caddy user, who
+    opens the log files Caddy writes; sudoers from the Ansible role) and reloaded once. If either refuses, every
+    snippet of the batch goes back. Exit 3: validate refused; 4: the reload did; 5: a write failed."""
+    lines = [
+        "set -u",
+        f"cd {shlex.quote(directory)} || exit 5",
+        f"N='{_names(configs)}'",
+        'restore() { for n in $N; do if [ -f "$n.caddy.had" ]; then cp -p "$n.caddy.prev" "$n.caddy"; '
+        'else rm -f "$n.caddy"; fi; rm -f "$n.caddy.had"; done; }',
+        'for n in $N; do rm -f "$n.caddy.had"; '
+        'if [ -f "$n.caddy" ]; then cp -p "$n.caddy" "$n.caddy.prev" && touch "$n.caddy.had"; fi; done',
+    ]
+    for domain, conf in configs.items():
+        f = f"{domain}.caddy"
+        # base64 lines are a multiple of 4 characters long: the 3-letter terminator never occurs in them
+        lines += [f"base64 -d > {f}.new <<'B64'", base64.encodebytes(conf.encode()).decode().rstrip("\n"), "B64",
+                  f"mv -f {f}.new {f} || {{ restore; exit 5; }}"]  # fmt: skip
+    lines += [
+        f"if sudo -n -l -u caddy {VALIDATE} >/dev/null 2>&1; then",
+        f'  if ! out=$(sudo -n -u caddy {VALIDATE} 2>&1); then restore; echo "$out" | tail -n 5 >&2; exit 3; fi',
+        "  echo validated",
+        "fi",
+        "if ! sudo /usr/bin/systemctl reload caddy; then restore; sudo /usr/bin/systemctl reload caddy; exit 4; fi",
+        'for n in $N; do rm -f "$n.caddy.had"; done',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def restore_script(domains: list[str], directory: str = SNIPPETS) -> str:
+    """Each snippet back to its .prev (the one before the last write), or removed without one; one reload."""
+    return (f"set -u; cd {shlex.quote(directory)} || exit 5; "
+            f"for n in {_names(domains)}; do "
+            'if [ -f "$n.caddy.prev" ]; then cp -p "$n.caddy.prev" "$n.caddy"; echo "restored $n"; '
+            'else rm -f "$n.caddy"; fi; done; sudo /usr/bin/systemctl reload caddy\n')  # fmt: skip
+
+
+def _names(domains) -> str:
+    """Domain names for a shell word list: validated ([a-z0-9.-] only), so they need no quoting."""
+    for domain in domains:
+        validate_domain_name(domain)
+    return " ".join(domains)
+
+
 LOAD_REPORT = (
     "nproc; cat /proc/loadavg; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; ps -C caddy -o rss=,pcpu= | head -n 1"
 )
@@ -72,7 +105,15 @@ def _local_load_report() -> str:
     return proc.stdout
 
 
-class LocalDeployer:
+class WebConfig:
+    """configure_web for one site: render its snippet and write it as a batch of one."""
+
+    def configure_web(self, domain: str, **render) -> dict:
+        conf = self.render_web(domain, **render)
+        return {"config": conf, "validated": self.write_web({domain: conf})}
+
+
+class LocalDeployer(WebConfig):
     """Fake-mode deployer: a directory per fake server under LOCAL_DEPLOY_ROOT."""
 
     def __init__(self, server):
@@ -99,41 +140,53 @@ class LocalDeployer:
     def access_log_path(self, domain: str) -> Path:
         return self.node_root / "logs" / f"{domain}.access.log"
 
-    def configure_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None,
-                      access=None) -> dict:  # fmt: skip
-        """Same steps as on a node: keep the old snippet, write the new one, validate (with a local `caddy`
-        binary, when there is one), put the old one back if that fails."""
-        caddy_dir = self.node_root / "caddy"
-        caddy_dir.mkdir(parents=True, exist_ok=True)
-        self.access_log_path(domain).parent.mkdir(parents=True, exist_ok=True)
-        conf = caddy_site_config(domain, str(self.site_root(domain)), behind_tunnel=self.server.uses_tunnel,
+    def render_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None,
+                   access=None) -> str:  # fmt: skip
+        return caddy_site_config(domain, str(self.site_root(domain)), behind_tunnel=self.server.uses_tunnel,
                                  legacy=legacy, scripts=scripts, look=look, access=access,
                                  access_log=str(self.access_log_path(domain)))  # fmt: skip
-        path, prev = caddy_dir / f"{domain}.caddy", caddy_dir / f"{domain}.caddy.prev"
-        if path.exists():
-            shutil.copy2(path, prev)
-        path.write_text(conf)
-        validated = False
-        if caddy := (settings.CADDY_BIN or shutil.which("caddy")):
-            main = caddy_dir / "Caddyfile.validate"
-            main.write_text(f"{{\n\tadmin off\n\tauto_https disable_certs\n}}\nimport {path}\n")
-            proc = subprocess.run([caddy, "validate", "--config", str(main), "--adapter", "caddyfile"],
-                                  capture_output=True, text=True, timeout=60)  # fmt: skip
-            if proc.returncode != 0:
-                self.restore_web(domain)
-                raise DeployError(f"caddy validate: {proc.stderr.strip()[-1500:]}")
-            validated = True
-        return {"config": conf, "validated": validated}
 
-    def restore_web(self, domain: str) -> bool:
-        """Back to the snippet before the last configure_web; without one, the site's snippet is removed."""
+    def write_web(self, configs: dict[str, str]) -> bool:
+        """The node's steps on a local directory: keep the old snippets, write the new ones, validate them together
+        (with a local `caddy` binary, when there is one), put every old one back if that fails."""
         caddy_dir = self.node_root / "caddy"
-        path, prev = caddy_dir / f"{domain}.caddy", caddy_dir / f"{domain}.caddy.prev"
-        if prev.exists():
-            shutil.copy2(prev, path)
-            return True
-        path.unlink(missing_ok=True)
-        return False
+        caddy_dir.mkdir(parents=True, exist_ok=True)
+        had = []
+        for domain, conf in configs.items():
+            self.access_log_path(domain).parent.mkdir(parents=True, exist_ok=True)
+            path = caddy_dir / f"{domain}.caddy"
+            if path.exists():
+                shutil.copy2(path, caddy_dir / f"{domain}.caddy.prev")
+                had.append(domain)
+            path.write_text(conf)
+        caddy = settings.CADDY_BIN or shutil.which("caddy")
+        if not caddy:
+            return False
+        main = caddy_dir / "Caddyfile.validate"
+        main.write_text("{\n\tadmin off\n\tauto_https disable_certs\n}\n"
+                        + "".join(f"import {caddy_dir / f'{d}.caddy'}\n" for d in configs))  # fmt: skip
+        proc = subprocess.run([caddy, "validate", "--config", str(main), "--adapter", "caddyfile"],
+                              capture_output=True, text=True, timeout=60)  # fmt: skip
+        if proc.returncode != 0:
+            for domain in configs:
+                if domain in had:
+                    shutil.copy2(caddy_dir / f"{domain}.caddy.prev", caddy_dir / f"{domain}.caddy")
+                else:
+                    (caddy_dir / f"{domain}.caddy").unlink(missing_ok=True)
+            raise DeployError(f"caddy validate: {proc.stderr.strip()[-1500:]}")
+        return True
+
+    def restore_web(self, domains: list[str]) -> list[str]:
+        """Each snippet back to the one before the last write; one without a previous snippet is removed."""
+        caddy_dir, restored = self.node_root / "caddy", []
+        for domain in domains:
+            path, prev = caddy_dir / f"{domain}.caddy", caddy_dir / f"{domain}.caddy.prev"
+            if prev.exists():
+                shutil.copy2(prev, path)
+                restored.append(domain)
+            else:
+                path.unlink(missing_ok=True)
+        return restored
 
     def read_access_log(self, domain: str, offset: int) -> tuple[str, int]:
         """New lines since `offset` and the offset to continue from; a rotated (shorter) log starts over."""
@@ -162,7 +215,7 @@ class LocalDeployer:
             shutil.rmtree(self.site_root(domain) / "releases" / old, ignore_errors=True)
 
 
-class SshDeployer:
+class SshDeployer(WebConfig):
     def __init__(self, server):
         if not server.ssh_address:
             raise DeployError(f"Server {server} has no IPv4 or SSH address")
@@ -218,21 +271,20 @@ class SshDeployer:
         validate_domain_name(domain)
         return f"{settings.CRAWLER_ACCESS_LOG_DIR}/{domain}.access.log"
 
-    def configure_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None,
-                      access=None) -> dict:  # fmt: skip
-        """Keep the working snippet as <domain>.caddy.prev, write the new one, `caddy validate` the whole
-        config as the caddy user, reload. If either fails, the old snippet goes back and Caddy keeps (or gets
-        back) the config it had. The platform's health check decides afterwards whether to restore_web."""
-        conf = caddy_site_config(domain, self.site_root(domain), behind_tunnel=self.server.uses_tunnel,
+    def render_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None,
+                   access=None) -> str:  # fmt: skip
+        return caddy_site_config(domain, self.site_root(domain), behind_tunnel=self.server.uses_tunnel,
                                  legacy=legacy, scripts=scripts, look=look, access=access,
                                  access_log=self.access_log_path(domain))  # fmt: skip
-        out = self.ssh(SAFE_WRITE.format(f=shlex.quote(f"/etc/caddy/sites/{domain}.caddy")), conf)
-        # Nodes prepared before the validate permission existed: reload alone still refuses a broken config.
-        return {"config": conf, "validated": "validated" in out.split()}
 
-    def restore_web(self, domain: str) -> bool:
-        out = self.ssh(RESTORE.format(f=shlex.quote(f"/etc/caddy/sites/{domain}.caddy")))
-        return "restored" in out.split()
+    def write_web(self, configs: dict[str, str]) -> bool:
+        """Every snippet in one SSH session, one validate, one reload (write_script); all go back on a refusal.
+        Returns whether `caddy validate` ran: nodes prepared before it was allowed rely on the reload's check."""
+        return "validated" in self.ssh("sh -s", write_script(configs)).split()
+
+    def restore_web(self, domains: list[str]) -> list[str]:
+        out = self.ssh("sh -s", restore_script(domains))
+        return [line.split()[1] for line in out.splitlines() if line.startswith("restored ")]
 
     def read_access_log(self, domain: str, offset: int) -> tuple[str, int]:
         f = shlex.quote(self.access_log_path(domain))

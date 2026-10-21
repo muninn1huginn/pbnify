@@ -24,13 +24,14 @@ def audit_server(server_id: int) -> dict:
     return audit(Server.objects.select_related("provider").get(pk=server_id))
 
 
-@remote_task()
-def collect_resources(server_ids: list[int]) -> dict:
-    """{server_id: snapshot} for each server, one after another (read-only SSH with the admin key)."""
+@shared_task(acks_late=True)
+def collect_resources(server_ids: list[int]) -> int:
+    """Resource snapshots of these servers, in the background on the provisioning worker (it holds the admin
+    key); the Servers page follows each server's resources.collected_at."""
     from .models import Server
-    from .resources import collect
+    from .resources import collect_many
 
-    return {str(s.pk): collect(s) for s in Server.objects.select_related("provider").filter(pk__in=server_ids)}
+    return len(collect_many(Server.objects.select_related("provider").filter(pk__in=server_ids)))
 
 
 @remote_task(*file_errors.ALL)

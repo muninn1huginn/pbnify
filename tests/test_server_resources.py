@@ -82,7 +82,35 @@ def test_collect_stats_endpoint(fakes, settings):
     a = Server.objects.create(provider=fakes["hosting"], name="a", status=Server.Status.ACTIVE)
     b = Server.objects.create(provider=fakes["hosting"], name="b", status=Server.Status.ACTIVE)
     r = c.post("/api/servers/collect_stats/", {"ids": [a.pk]}, format="json")
-    assert r.status_code == 200 and set(r.json()) == {str(a.pk)}
+    assert r.status_code == 202 and r.json()["servers"] == [a.pk] and r.json()["started_at"]
+    assert c.get(f"/api/servers/{a.pk}/").json()["resources"]["collected_at"] >= r.json()["started_at"]
+    assert not c.get(f"/api/servers/{b.pk}/").json()["resources"]
     r = c.post("/api/servers/collect_stats/", {}, format="json")
-    assert set(r.json()) == {str(a.pk), str(b.pk)}
-    assert c.get(f"/api/servers/{a.pk}/").json()["resources"]["collected_at"]
+    assert sorted(r.json()["servers"]) == sorted([a.pk, b.pk])
+    assert c.get(f"/api/servers/{b.pk}/").json()["resources"]["collected_at"]
+
+
+def test_many_servers_are_read_in_parallel(fakes, monkeypatch, settings):
+    import threading
+    import time
+
+    from apps.infra.resources import collect_many
+
+    settings.COLLECT_CONCURRENCY = 8
+    running, peak, lock = 0, 0, threading.Lock()
+
+    def slow(server):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.05)
+        with lock:
+            running -= 1
+        return {"collected_at": "now", "ok": True, "name": server.name}
+
+    monkeypatch.setattr("apps.infra.resources.snapshot", slow)
+    servers = [Server.objects.create(provider=fakes["hosting"], name=f"s{i}") for i in range(16)]
+    results = collect_many(servers)
+    assert peak > 1 and all(results[s.pk]["name"] == s.name for s in servers)
+    assert Server.objects.get(name="s3").resources["name"] == "s3"

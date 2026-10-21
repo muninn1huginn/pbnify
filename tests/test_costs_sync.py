@@ -226,3 +226,17 @@ def test_own_servers_take_a_cost_by_hand(fakes):
     assert AuditLog.objects.get(details__action="server_cost").details == {"action": "server_cost", "old": "0.00",
                                                                            "new": "7.50"}  # fmt: skip
     assert sync_provider(own)["unsupported"]
+
+
+def test_hostinger_reads_every_page_if_its_api_paginates(transport):
+    pages = {1: PORTFOLIO[:2], 2: PORTFOLIO[2:4], 3: PORTFOLIO[4:]}
+
+    def handler(req):
+        if req.url.path == "/api/domains/v1/portfolio":
+            page = int(req.url.params.get("page", 1))
+            return httpx.Response(200, json={"data": pages[page], "meta": {"current_page": page, "last_page": 3}})
+        return hostinger_handler(req)
+
+    transport(handler)
+    got = HostingerRegistrar(hostinger_registrar()).portfolio()
+    assert len(got) == 5, "all three pages, the deleted domain left out"

@@ -178,7 +178,8 @@ class ExperimentSample(models.Model):
 
 
 class Rollout(TimeStamped):
-    """Applying the access policy to a set of sites: one canary first, then batches; the first failure halts it."""
+    """Applying the access policy to a set of sites: one canary server first, then waves of servers; the first
+    failure halts it."""
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -189,7 +190,7 @@ class Rollout(TimeStamped):
     reason = models.CharField(max_length=200)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
     site_ids = models.JSONField(default=list)
-    batch_size = models.PositiveSmallIntegerField(default=5)
+    batch_size = models.PositiveSmallIntegerField(default=10, help_text="Servers per wave after the canary")
     results = models.JSONField(default=dict, blank=True, help_text="{site_id: {...}}")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
                                    on_delete=models.SET_NULL)  # fmt: skip

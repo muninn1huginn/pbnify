@@ -6,6 +6,7 @@ key and runs read-only commands; the web app never holds the key. The last snaps
 
 import shlex
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 from django.conf import settings
 from django.utils import timezone
@@ -95,8 +96,9 @@ def _run_local(script: str) -> str:
     return subprocess.run(["sh", "-s"], input=script, capture_output=True, text=True, timeout=60).stdout
 
 
-def collect(server) -> dict:
-    """Probe the server, keep the snapshot on it and return it."""
+def snapshot(server) -> dict:
+    """The server's resources, read over SSH (or on this machine for a fake server). No database access, so many
+    can run in threads at once (collect_many)."""
     if server.provider.is_fake:
         sites = settings.LOCAL_DEPLOY_ROOT / server.name / "sites"
         result = parse(_run_local(PROBE.format(sites=shlex.quote(str(sites)))))
@@ -104,13 +106,26 @@ def collect(server) -> dict:
         result["warnings"] = [w for w in result["warnings"] if "caddy" not in w]
         result["ok"] = not result["warnings"]
         result["fake"] = True
-    else:
-        script = PROBE.format(sites=shlex.quote(settings.DEPLOY_REMOTE_ROOT))
-        try:
-            result = parse(_ssh_root(server, script), tunnel=server.uses_tunnel)
-        except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
-            result = {"collected_at": timezone.now().isoformat(), "ok": False, "error": str(exc)[:300],
-                      "warnings": ["Could not collect: " + str(exc)[:200]]}  # fmt: skip
-    server.resources = result
-    server.save(update_fields=["resources", "updated_at"])
-    return result
+        return result
+    script = PROBE.format(sites=shlex.quote(settings.DEPLOY_REMOTE_ROOT))
+    try:
+        return parse(_ssh_root(server, script), tunnel=server.uses_tunnel)
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
+        return {"collected_at": timezone.now().isoformat(), "ok": False, "error": str(exc)[:300],
+                "warnings": ["Could not collect: " + str(exc)[:200]]}  # fmt: skip
+
+
+def collect(server) -> dict:
+    """Probe the server, keep the snapshot on it and return it."""
+    return collect_many([server])[server.pk]
+
+
+def collect_many(servers) -> dict[int, dict]:
+    """Snapshots of many servers, COLLECT_CONCURRENCY read at once; each kept on its server."""
+    servers = list(servers)
+    with ThreadPoolExecutor(max_workers=max(1, settings.COLLECT_CONCURRENCY)) as pool:
+        results = dict(zip((s.pk for s in servers), pool.map(snapshot, servers), strict=True))
+    for server in servers:
+        server.resources = results[server.pk]
+        server.save(update_fields=["resources", "updated_at"])
+    return results

@@ -443,12 +443,25 @@ class HostingerRegistrar(RegistrarAdapter):
             return None
 
     def verify(self):
-        domains = self._call("GET", "/portfolio") or []
+        domains = self.list_domains()
         return {"account": "hostinger", "domains": len(domains),
                 "active": sum(d.get("status") == "active" for d in domains)}  # fmt: skip
 
+    def _all(self, path: str) -> list[dict]:
+        """A whole collection. Today Hostinger answers these with one plain list (checked live: page and
+        per_page are ignored); should it switch to its paginated {data, meta} shape, every page is read."""
+        body, rows, page = self._call("GET", path), [], 1
+        while isinstance(body, dict) and isinstance(body.get("data"), list):
+            rows += body["data"]
+            meta = body.get("meta") or {}
+            if page >= int(meta.get("last_page") or 1):
+                return rows
+            page += 1
+            body = self._call("GET", f"{path}{'&' if '?' in path else '?'}page={page}")
+        return rows + (body or [])
+
     def list_domains(self) -> list[dict]:
-        return self._call("GET", "/portfolio") or []
+        return self._all("/portfolio")
 
     def portfolio(self):
         """Domains from /portfolio; renewal price and auto-renew from the billing subscriptions.
@@ -456,7 +469,7 @@ class HostingerRegistrar(RegistrarAdapter):
         A subscription does not name its domain (".COM Domain"): it is the one with the same TLD and the same
         expiry. When that is not unique the domain keeps its expiry and gets no price, never a wrong one."""
         domains = self.list_domains()
-        subs = self._call("GET", self.BILLING + "/subscriptions") or []
+        subs = self._all(self.BILLING + "/subscriptions")
         by_key: dict[tuple, list[dict]] = {}
         for sub in subs:
             name = (sub.get("name") or "").strip().lower()

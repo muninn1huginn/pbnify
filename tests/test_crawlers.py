@@ -29,7 +29,7 @@ from apps.crawlers.models import (
     SiteCrawlerOverride,
 )
 from apps.crawlers.policy import AccessPolicy, Entry, InvalidRule, effective_policy, validate_rule
-from apps.crawlers.services import apply_site, batches, pending_sites, start_experiment, start_rollout
+from apps.crawlers.services import apply_site, pending_sites, start_experiment, start_rollout, waves
 from apps.crawlers.signatures import BROWSER_SAMPLES, SEARCH_ENGINE_SAMPLES
 from apps.crawlers.tasks import collect_metrics, results
 from apps.deploy.caddy import caddy_site_config
@@ -285,22 +285,40 @@ def test_rollback_endpoint_puts_the_previous_config_back(make_site):
     assert AuditLog.objects.filter(details__action="crawler_rollback").exists()
 
 
-def test_rollout_goes_canary_first_and_halts_on_the_first_failure(make_site, monkeypatch):
+def test_rollout_goes_server_by_server_canary_first_and_halts_on_a_failure(make_site, monkeypatch):
+    # fake servers hold 2 sites each: 5 sites on 3 servers
     sites = [launch(make_site(f"s{i}.test")) for i in range(5)]
-    assert batches([1, 2, 3, 4, 5, 6], 2) == [[1], [2, 3], [4, 5], [6]]
+    servers = list(dict.fromkeys(s.server_id for s in sites))
+    assert len(servers) == 3
+    assert waves([1, 2, 3, 4, 5, 6], 2) == [[1], [2, 3], [4, 5], [6]]
     rule("AhrefsBot", Action.FORBID)
-    failing = sites[2].pk
+    writes = []
+    real_write = LocalDeployer.write_web
 
-    def flaky(site):
-        return {"ok": False, "error": "boom"} if site.pk == failing else apply_site(site)
+    def counting(self, configs):
+        writes.append(sorted(configs))
+        return real_write(self, configs)
 
-    monkeypatch.setattr("apps.crawlers.services.apply_site", flaky)
-    rollout = start_rollout([s.pk for s in sites], "test", batch_size=2)
+    monkeypatch.setattr(LocalDeployer, "write_web", counting)
+    on_second = {s.domain.name for s in sites if s.server_id == servers[1]}
+    from apps.crawlers import services
+
+    real_health = services._health
+
+    def health(site, deployer, policy):
+        return (["status 502"], []) if site.domain.name in on_second else real_health(site, deployer, policy)
+
+    monkeypatch.setattr(services, "_health", health)
+    rollout = start_rollout([s.pk for s in sites], "test", batch_size=1)
     assert rollout.status == Rollout.Status.HALTED
-    ids = [s.pk for s in sites]
-    # canary [0], batch [1, 2] fails on 2: [3, 4] never touched
-    assert set(rollout.results) == {str(i) for i in ids[:3]}
-    assert pending_sites() == sites[2:]
+    assert len(writes) == 2 and all(len(w) == 2 for w in writes), "one write per server, both its sites at once"
+    third = [s for s in sites if s.server_id == servers[2]]
+    assert not any(str(s.pk) in rollout.results for s in third), "the server after the failure is never touched"
+    failed = [rollout.results[str(s.pk)] for s in sites if s.domain.name in on_second]
+    assert all(r["rolled_back"] and not r["ok"] for r in failed)
+    assert all("crawler_forbid" not in snippet(s).read_text() for s in sites if s.domain.name in on_second)
+    assert all("crawler_forbid" in snippet(s).read_text() for s in sites if s.server_id == servers[0])
+    assert set(pending_sites()) == {s for s in sites if s.server_id != servers[0]}
 
 
 # --- experiments ------------------------------------------------------------------------------------------
@@ -401,28 +419,73 @@ def test_server_load_report_is_parsed():
     assert parse_server_load("garbage") == {}
 
 
-def test_ssh_deployer_keeps_validates_and_restores(monkeypatch, make_site):
-    """The node-side script: old snippet kept, validate as caddy, reload; restore on refusal."""
-    from apps.deploy.deployers import RESTORE, SAFE_WRITE, SshDeployer
+SUDO_STUB = """#!/bin/sh
+# stands in for sudo on a node: validate and reload succeed unless the test says otherwise
+case "$*" in
+  "-n -l -u caddy "*) exit 0 ;;
+  "-n -u caddy "*)
+    [ -n "${FAIL_VALIDATE:-}" ] && { echo "Error: adapting config: bad directive" >&2; exit 1; }
+    exit 0 ;;
+  *"reload caddy"*)  # with FAIL_RELOAD the first reload fails, the one after the restore succeeds
+    echo reload >> "$RELOADS"
+    [ -n "${FAIL_RELOAD:-}" ] && [ ! -e "$RELOADS.once" ] && { touch "$RELOADS.once"; exit 1; }
+    exit 0 ;;
+esac
+exit 1
+"""
+
+
+@pytest.mark.parametrize("failure", [None, "FAIL_VALIDATE", "FAIL_RELOAD"])
+def test_node_script_installs_a_batch_or_puts_every_snippet_back(tmp_path, failure):
+    """The script SshDeployer sends, run by a real shell on a directory standing in for /etc/caddy/sites."""
+    from apps.deploy.deployers import restore_script, write_script
+
+    sites, bin_dir = tmp_path / "sites", tmp_path / "bin"
+    sites.mkdir()
+    bin_dir.mkdir()
+    (bin_dir / "sudo").write_text(SUDO_STUB)
+    (bin_dir / "sudo").chmod(0o755)
+    (sites / "a.test.caddy").write_text("old a\n")  # b.test has no snippet yet
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RELOADS": str(tmp_path / "reloads")}
+    if failure:
+        env[failure] = "1"
+    new = {"a.test": "new a `$(touch pwned)` ' \" \\\n", "b.test": "new b\n"}
+    proc = subprocess.run(["sh", "-s"], input=write_script(new, str(sites)), env=env, capture_output=True, text=True)
+    reloads = (tmp_path / "reloads").read_text().count("reload") if (tmp_path / "reloads").exists() else 0
+    assert not (sites / "pwned").exists() and not list(sites.glob("*.had")) and not list(sites.glob("*.new"))
+    if failure is None:
+        assert proc.returncode == 0 and "validated" in proc.stdout and reloads == 1
+        assert (sites / "a.test.caddy").read_text() == new["a.test"], "content arrives byte for byte"
+        assert (sites / "b.test.caddy").read_text() == "new b\n" and (
+            sites / "a.test.caddy.prev"
+        ).read_text() == "old a\n"
+        out = subprocess.run(["sh", "-s"], input=restore_script(["a.test", "b.test"], str(sites)), env=env,
+                             capture_output=True, text=True)  # fmt: skip
+        assert out.stdout.split() == ["restored", "a.test"]
+        assert (sites / "a.test.caddy").read_text() == "old a\n" and not (sites / "b.test.caddy").exists()
+    else:
+        assert proc.returncode == (3 if failure == "FAIL_VALIDATE" else 4)
+        assert (sites / "a.test.caddy").read_text() == "old a\n" and not (sites / "b.test.caddy").exists()
+        assert reloads == (0 if failure == "FAIL_VALIDATE" else 2), "a refused reload is followed by one of the old"
+
+
+def test_ssh_deployer_sends_one_script_per_batch(monkeypatch, make_site):
+    from apps.deploy.deployers import SshDeployer
 
     calls = []
     monkeypatch.setattr(SshDeployer, "ssh", lambda self, cmd, input_text=None: calls.append((cmd, input_text))
-                        or "validated\n")  # fmt: skip
+                        or "validated\nrestored glow.test\n")  # fmt: skip
     site = make_site()
-    from apps.infra.models import HostingProvider, Server
-
     own = HostingProvider.objects.create(name="own", api_type="manual")
     server = Server.objects.create(provider=own, name="n1", ipv4="203.0.113.9", status=Server.Status.ACTIVE)
     d = SshDeployer(server)
     out = d.configure_web(site.domain.name, access=effective_policy(site))
-    assert out["validated"] and calls[0][0] == SAFE_WRITE.format(f="/etc/caddy/sites/glow.test.caddy")
-    assert calls[0][1] == out["config"]
-    for piece in ('cp -p "$f" "$f.prev"', "sudo -n -u caddy /usr/bin/caddy validate", "restore; ", "exit 3"):
-        assert piece in calls[0][0]
-    d.restore_web("glow.test")
-    assert calls[1][0] == RESTORE.format(f="/etc/caddy/sites/glow.test.caddy")
+    assert out["validated"] and calls[0][0] == "sh -s" and "glow.test.caddy" in calls[0][1]
+    assert d.restore_web(["glow.test"]) == ["glow.test"]
     with pytest.raises(ValidationError):
         d.access_log_path("x;rm -rf /")
+    with pytest.raises(ValidationError):
+        d.write_web({"x;rm -rf /": "boom"})
 
 
 # --- API --------------------------------------------------------------------------------------------------

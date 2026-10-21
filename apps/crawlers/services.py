@@ -1,10 +1,19 @@
 """Applying crawler policies to sites safely, and running experiments.
 
-An apply goes through the same path as a deploy (apps.deploy.services.configure_site_web): the node keeps
-the working snippet, validates the new one with `caddy validate`, reloads. Then the platform checks the site
-over HTTP as a visitor and as a search engine; if either does not get the site, the old snippet goes back.
-Changes to many sites go out as a rollout: one canary site, then batches; the first failure stops it.
+Sites are applied a server at a time, the way a deploy writes one (apps.deploy.deployers.write_script): all of
+that server's snippets in one SSH session, the working ones kept, one `caddy validate`, one reload, all put
+back if either refuses. Then each site is checked over HTTP as a visitor and as a search engine; a site that
+does not answer gets its previous snippet back. A rollout goes to one canary server first, then to waves of
+servers in parallel; the first failure stops it.
+
+Each server's part runs in three steps so that the slow middle one can run in threads: prepared from the
+database (_prepare), carried out over the network without touching the database (_carry_out), and recorded
+in the database (_record).
 """
+
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 
 from django.conf import settings
 from django.db import transaction
@@ -13,11 +22,11 @@ from django.utils import timezone
 from apps.core.models import AuditLog
 from apps.deploy.deployers import get_deployer
 from apps.deploy.health import http_health, local_health
-from apps.deploy.services import configure_site_web
+from apps.deploy.services import site_web_config
 from apps.sites.models import Site
 
 from .models import Action, Experiment, ExperimentAssignment, Rollout, SiteAccessState
-from .policy import InvalidRule, effective_policy, policies_for, validate_rule
+from .policy import InvalidRule, policies_for, validate_rule
 from .signatures import HEALTH_BROWSER_UA, HEALTH_SEARCH_ENGINE_UA
 
 EXPECTED_STATUS = {Action.FORBID: 403, Action.THROTTLE: 429}
@@ -61,31 +70,85 @@ def _health(site, deployer, policy) -> tuple[list[str], list[str]]:
     return problems, warnings
 
 
+@dataclass
+class ServerPart:
+    """One server's sites in an apply: their snippets and policies, prepared from the database."""
+
+    server: object
+    deployer: object
+    sites: list
+    configs: dict[str, str] = field(default_factory=dict)  # domain -> snippet
+    policies: dict = field(default_factory=dict)  # site id -> AccessPolicy
+
+
+def _prepare(server, sites) -> ServerPart:
+    part = ServerPart(server, get_deployer(server), sites, policies=policies_for(sites))
+    for site in sites:
+        part.configs[site.domain.name] = site_web_config(site, part.deployer, part.policies[site.pk])
+    return part
+
+
+def _carry_out(part: ServerPart) -> dict[int, dict]:
+    """Write, validate, reload, check each site, put back the ones that fail. Network only: runs in a thread."""
+    at = timezone.now().isoformat()
+    results = {s.pk: {"domain": s.domain.name, "server": part.server.name, "at": at, "ok": False,
+                      "rolled_back": False} for s in part.sites}  # fmt: skip
+    try:
+        validated = part.deployer.write_web(part.configs)
+    except Exception as exc:  # noqa: BLE001 - validate/reload/SSH refusals: the node already put the old ones back
+        for r in results.values():
+            r["error"] = str(exc)[-1500:]
+        return results
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        checks = dict(zip(part.sites, pool.map(lambda s: _health(s, part.deployer, part.policies[s.pk]),
+                                               part.sites), strict=True))  # fmt: skip
+    failing = [s for s, (problems, _) in checks.items() if problems]
+    if failing:
+        try:
+            part.deployer.restore_web([s.domain.name for s in failing])
+        except Exception as exc:  # noqa: BLE001 - reported on each failing site below
+            for s in failing:
+                results[s.pk]["restore_error"] = str(exc)[-500:]
+    for site, (problems, warnings) in checks.items():
+        r = results[site.pk]
+        r.update(validated=validated, warnings=warnings)
+        if problems:
+            r.update(rolled_back=True, error="; ".join(problems)[:1500])
+        else:
+            r["ok"] = True
+    return results
+
+
+def _record(part: ServerPart, results: dict[int, dict]) -> None:
+    states = {st.site_id: st for st in SiteAccessState.objects.filter(site__in=part.sites)}
+    for site in part.sites:
+        state = states.get(site.pk) or SiteAccessState.objects.create(site=site)
+        result = results[site.pk]
+        if result["ok"]:
+            record_applied(state, part.configs[site.domain.name], part.policies[site.pk].access_hash(), result)
+        else:
+            state.last_result = result
+            state.save(update_fields=["last_result", "updated_at"])
+
+
+def apply_sites(sites) -> dict[int, dict]:
+    """Apply the current policy to these sites, their servers in parallel (CRAWLER_ROLLOUT_PARALLEL at once)."""
+    by_server = defaultdict(list)
+    for site in sites:
+        by_server[site.server_id].append(site)
+    parts = [_prepare(group[0].server, group) for group in by_server.values()]
+    with ThreadPoolExecutor(max_workers=max(1, settings.CRAWLER_ROLLOUT_PARALLEL)) as pool:
+        outcomes = list(pool.map(_carry_out, parts))
+    results = {}
+    for part, outcome in zip(parts, outcomes, strict=True):
+        _record(part, outcome)
+        results.update(outcome)
+    return results
+
+
 def apply_site(site) -> dict:
     """Generate, validate, apply, check; put the previous config back if the site stopped answering."""
-    deployer = get_deployer(site.server)
-    state, _ = SiteAccessState.objects.get_or_create(site=site)
-    policy = effective_policy(site)
-    result = {"domain": site.domain.name, "at": timezone.now().isoformat(), "ok": False, "rolled_back": False}
-    try:
-        applied = configure_site_web(site, deployer)
-    except Exception as exc:  # noqa: BLE001 - validate/reload/SSH refusals: the node already kept the old config
-        result["error"] = str(exc)[-1500:]
-        state.last_result = result
-        state.save(update_fields=["last_result", "updated_at"])
-        return result
-    result["validated"] = applied["validated"]
-    problems, warnings = _health(site, deployer, policy)
-    result["warnings"] = warnings
-    if problems:
-        deployer.restore_web(site.domain.name)
-        result.update(rolled_back=True, error="; ".join(problems)[:1500])
-        state.last_result = result
-        state.save(update_fields=["last_result", "updated_at"])
-        return result
-    result["ok"] = True
-    record_applied(state, applied["config"], applied["access_hash"], result)
-    return result
+    return apply_sites([site])[site.pk]
 
 
 def record_applied(state: SiteAccessState, config: str, access_hash: str, result: dict | None = None) -> None:
@@ -99,7 +162,7 @@ def record_applied(state: SiteAccessState, config: str, access_hash: str, result
 def rollback_site(site, actor=None) -> dict:
     """The node's previous snippet back (the one before the last apply or deploy)."""
     state, _ = SiteAccessState.objects.get_or_create(site=site)
-    restored = get_deployer(site.server).restore_web(site.domain.name)
+    restored = bool(get_deployer(site.server).restore_web([site.domain.name]))
     if restored and state.previous_config:
         state.applied_config, state.previous_config = state.previous_config, state.applied_config
         state.applied_hash = ""  # unknown which policy that was: the site shows as pending until the next apply
@@ -125,9 +188,9 @@ def start_rollout(site_ids: list[int], reason: str, actor=None, batch_size: int 
     return rollout
 
 
-def batches(ids: list[int], size: int) -> list[list[int]]:
-    """A canary site alone, then batches of `size`."""
-    return [ids[:1]] + [ids[i : i + size] for i in range(1, len(ids), size)] if ids else []
+def waves(server_ids: list[int], size: int) -> list[list[int]]:
+    """A canary server alone, then waves of `size` servers."""
+    return [server_ids[:1]] + [server_ids[i : i + size] for i in range(1, len(server_ids), size)] if server_ids else []
 
 
 def run_rollout(rollout_id: int) -> str:
@@ -136,22 +199,21 @@ def run_rollout(rollout_id: int) -> str:
         return rollout.status
     rollout.status = Rollout.Status.RUNNING
     rollout.save(update_fields=["status", "updated_at"])
-    sites = {s.pk: s for s in deployed_sites().filter(pk__in=rollout.site_ids)}
-    for batch in batches(rollout.site_ids, rollout.batch_size):
-        failed = False
-        for site_id in batch:
-            if str(site_id) in rollout.results:
-                continue  # resumed after a worker restart
-            site = sites.get(site_id)
-            result = apply_site(site) if site else {"ok": True, "skipped": "not deployed"}
-            rollout.results[str(site_id)] = result
-            rollout.save(update_fields=["results", "updated_at"])
-            failed = failed or not result["ok"]
-        if failed:
+    todo = [s for s in deployed_sites().filter(pk__in=rollout.site_ids)
+            if str(s.pk) not in rollout.results]  # a resumed rollout skips what is done  # fmt: skip
+    for site_id in set(rollout.site_ids) - {s.pk for s in todo} - {int(k) for k in rollout.results}:
+        rollout.results[str(site_id)] = {"ok": True, "skipped": "not deployed"}
+    by_server = defaultdict(list)
+    for site in sorted(todo, key=lambda s: rollout.site_ids.index(s.pk)):
+        by_server[site.server_id].append(site)
+    rollout.status = Rollout.Status.SUCCEEDED
+    for wave in waves(list(by_server), rollout.batch_size):
+        results = apply_sites([site for server_id in wave for site in by_server[server_id]])
+        rollout.results.update({str(k): v for k, v in results.items()})
+        rollout.save(update_fields=["results", "updated_at"])
+        if not all(r["ok"] for r in results.values()):
             rollout.status = Rollout.Status.HALTED
             break
-    else:
-        rollout.status = Rollout.Status.SUCCEEDED
     rollout.finished_at = timezone.now()
     rollout.save(update_fields=["status", "finished_at", "updated_at"])
     audit("rollout_finished", rollout, status=rollout.status,

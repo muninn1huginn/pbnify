@@ -164,7 +164,7 @@ function RuleModal({ rule, onClose, overview }: { rule: Partial<CrawlerRule> | n
 
 function ApplyBar({ overview }: { overview: CrawlerOverview }) {
   const invalidate = useInvalidate();
-  const [batch, setBatch] = useState<number>(5);
+  const [batch, setBatch] = useState<number>(10);
   const apply = useMutation({
     mutationFn: () => post<Rollout>("/crawler/apply/", { batch_size: batch }),
     onSuccess: (r) => (notifyOk(`Rollout #${r.id}: ${r.status}`), invalidate()),
@@ -184,11 +184,12 @@ function ApplyBar({ overview }: { overview: CrawlerOverview }) {
             .slice(0, 8)
             .map((s) => s.domain)
             .join(", ")}
-          {pending.length > 8 ? ` and ${pending.length - 8} more` : ""}. An apply goes to one site first, then in batches; each site is validated with{" "}
-          <Code>caddy validate</Code>, checked over HTTP as a visitor and as a search engine, and rolled back if it fails. The first failure stops the rollout.
+          {pending.length > 8 ? ` and ${pending.length - 8} more` : ""}. An apply goes server by server: one canary server first, then waves of servers in parallel. Each server gets all its sites' snippets at once,
+          one <Code>caddy validate</Code> and one reload; each site is then checked over HTTP as a visitor and as a search engine, and a site that fails gets its
+          previous config back. The first failure stops the rollout.
         </Text>
         <Group align="end">
-          <NumberInput label="Batch size" min={1} max={100} w={120} value={batch} onChange={(v) => setBatch(Number(v) || 1)} />
+          <NumberInput label="Servers per wave" min={1} max={100} w={140} value={batch} onChange={(v) => setBatch(Number(v) || 1)} />
           <Button onClick={() => apply.mutate()} loading={apply.isPending}>
             Apply to {pending.length} site{pending.length === 1 ? "" : "s"}
           </Button>
