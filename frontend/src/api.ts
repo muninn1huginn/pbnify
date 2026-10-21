@@ -157,6 +157,13 @@ export interface WaybackPlan {
       score: number;
       threshold: number;
       review_reasons: string[];
+      security?: {
+        malware_removed: string[];
+        hidden_link_blocks_removed: string[];
+        spam_pages: string[];
+        sensitive_files_removed: string[];
+        clamav: string;
+      };
     };
     postprocess?: {
       trackers_removed?: number;

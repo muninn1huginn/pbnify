@@ -1172,6 +1172,44 @@ function CleanupSummary({ post }: { post?: WaybackPlan["quality_report"]["postpr
   );
 }
 
+function SecuritySummary({ security }: { security?: NonNullable<WaybackPlan["quality_report"]["summary"]>["security"] }) {
+  if (!security) return null;
+  const groups: [string, string[]][] = [
+    ["Malicious code or redirects to other sites removed", security.malware_removed],
+    ["Hidden SEO spam links removed", security.hidden_link_blocks_removed],
+    ["Pages with spam topics (kept — check them)", security.spam_pages],
+    ["Dumps, backups, configs and dotfiles removed", security.sensitive_files_removed],
+  ];
+  const found = groups.filter(([, items]) => items.length);
+  return (
+    <Alert
+      color={found.length ? "orange" : "teal"}
+      variant="light"
+      icon={found.length ? <IconAlertTriangle size={18} /> : <IconCheck size={18} />}
+      title={found.length ? "Security: removed from the old site — check the preview" : "Security: nothing malicious found"}
+    >
+      {found.map(([label, items]) => (
+        <div key={label}>
+          <Text size="sm" fw={500}>
+            {label}: {items.length}
+          </Text>
+          <List size="xs" mb={4}>
+            {items.slice(0, 10).map((item) => (
+              <List.Item key={item} style={{ wordBreak: "break-all" }}>
+                {item}
+              </List.Item>
+            ))}
+            {items.length > 10 && <List.Item>… and {items.length - 10} more</List.Item>}
+          </List>
+        </div>
+      ))}
+      <Text size="xs" c="dimmed">
+        ClamAV: {security.clamav}. Published sites may load only their own files (Content-Security-Policy), so a missed script cannot pull in code or send data anywhere.
+      </Text>
+    </Alert>
+  );
+}
+
 function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
   const qc = useQueryClient();
   const invalidate = () => {
@@ -1275,6 +1313,7 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
             </div>
           </SimpleGrid>
           <CleanupSummary post={plan.quality_report.postprocess} />
+          <SecuritySummary security={q.security} />
           {q.review_reasons.length > 0 && (
             <Alert color="orange" icon={<IconAlertTriangle size={18} />} title="Needs manual review">
               <List size="sm">

@@ -220,6 +220,15 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
         reasons.append(f"broken internal links {100 * broken_pct:.0f}% > {100 * limit:.0f}%")
     if score < settings.WAYBACK_QUALITY_THRESHOLD:
         reasons.append(f"score {score} < threshold {settings.WAYBACK_QUALITY_THRESHOLD}")
+    # A site that was hacked once may carry more than the signatures know: a person looks before launch.
+    if post.get("malware_removed"):
+        reasons.append(f"malicious code or redirects to other sites removed in {len(post['malware_removed'])} places")
+    if post.get("hidden_link_blocks_removed"):
+        reasons.append(f"hidden SEO spam links removed on {len(post['hidden_link_blocks_removed'])} pages")
+    if post.get("spam_pages"):
+        reasons.append(f"spam topics on {len(post['spam_pages'])} pages")
+    if (post.get("clamav") or {}).get("infected"):
+        reasons.append(f"ClamAV removed {len(post['clamav']['infected'])} infected files")
     result = {
         "pages_total": len(html),
         "pages_restored": sum(f.status == saved for f in html),
@@ -228,6 +237,13 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
         "assets_missing": assets_needed - assets_restored,  # failed downloads + not in the archive
         "assets_not_archived": not_archived,
         "third_party_removed": post.get("external_resources_removed", 0),
+        "security": {
+            "malware_removed": post.get("malware_removed", []),
+            "hidden_link_blocks_removed": post.get("hidden_link_blocks_removed", []),
+            "spam_pages": post.get("spam_pages", []),
+            "sensitive_files_removed": post.get("sensitive_files_removed", []),
+            "clamav": (post.get("clamav") or {}).get("status", "not run"),
+        },
         "broken_links_pct": round(100 * broken_pct, 1),
         "score": score,
         "threshold": settings.WAYBACK_QUALITY_THRESHOLD,

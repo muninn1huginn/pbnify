@@ -14,8 +14,9 @@ PARKED_PATTERNS = [
 ]  # fmt: skip
 SPAM_TERMS = {
     "casino": r"\bcasino|\bslots?\b|\bpoker\b|\bbetting\b|\bsportsbook|казино|ставки на спорт",
-    "pharma": r"\bviagra|\bcialis|\bpharmacy\b|\bpills?\b.*\bonline|\blevitra",
-    "adult": r"\bporn|\bescort|\bxxx\b|\bsex ?cams?\b",
+    # "pharmacy" alone and "XXX" (a placeholder) are ordinary words on real sites
+    "pharma": r"\bviagra|\bcialis|\blevitra|online pharmacy|pharmacy online|\b(?:buy|cheap) \w* ?pills\b",
+    "adult": r"\bporn|\bescort|\bsex ?cams?\b",
     "loans": r"\bpayday loans?|\bfast loans?|кредит онлайн|займ",
     "replica": r"\breplica (watch|bag)|\bcheap (jerseys|ugg|nike)",
 }

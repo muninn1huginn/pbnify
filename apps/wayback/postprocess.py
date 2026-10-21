@@ -23,7 +23,9 @@ from selectolax.lexbor import LexborHTMLParser
 from apps.core.links import broken_links
 from apps.deploy.caddy import BLOCKED_FILES
 
+from .classify import classify_html
 from .ids import local_relpath
+from .malware import clamav_scan, hidden_spam_links, leaves_site, script_threat
 from .requisites import WAYBACK_PREFIX
 from .sanitize import (
     DROP_LINK_RELS,
@@ -65,6 +67,10 @@ class Report:
     missing_assets_removed: int = 0  # references dropped, counted per page
     missing_assets: list[str] = field(default_factory=list)  # distinct files those references pointed to
     sensitive_files_removed: list[str] = field(default_factory=list)  # dumps, backups, configs, dotfiles
+    malware_removed: list[str] = field(default_factory=list)  # "<file>: <signature>" (scripts, handlers, redirects)
+    hidden_link_blocks_removed: list[str] = field(default_factory=list)  # injected SEO spam, "<page>: N links"
+    spam_pages: list[str] = field(default_factory=list)  # "<page>: casino, pharma" — kept, but sent to review
+    clamav: dict = field(default_factory=dict)
     ie_conditionals_removed: int = 0
     comments_removed: int = 0
     links_swept: int = 0  # broken internal links the final pass still found (already counted above too)
@@ -183,13 +189,42 @@ def _remove_all(nodes, unwrap=()) -> None:
         node.decompose()
 
 
-def _strip_third_party(tree, page_url: str, rw: Rewriter) -> None:
-    """Remove trackers, injected third-party code, embeds, verification tags and old-owner plumbing."""
+def _strip_malware(tree, rel: str, page_url: str, rw: Rewriter) -> list:
+    """Injected malware and SEO spam in the page itself; returns the nodes to remove."""
+    report, doomed = rw.report, []
+    for node in tree.css("script"):
+        text = node.text() or ""
+        if TRACKERS.search(text) or TRACKERS.search(node.attributes.get("src") or ""):
+            continue  # e.g. the old GA loader document.write(unescape(...)): removed below as a tracker
+        threat = script_threat(text, page_url, rw.site_hosts)
+        if threat:
+            doomed.append(node)
+            report.malware_removed.append(f"{rel}: {threat}")
+    for node in tree.css("*"):
+        for attr, value in list(node.attributes.items()):
+            if attr.lower().startswith("on") and value:
+                threat = script_threat(value, page_url, rw.site_hosts)
+                if threat:
+                    del node.attrs[attr]
+                    report.malware_removed.append(f"{rel}: {threat} in {attr}")
+    for node in tree.css("[style]"):
+        links = hidden_spam_links(node, page_url, rw.site_hosts)
+        if links:
+            doomed.append(node)
+            report.hidden_link_blocks_removed.append(f"{rel}: {links} links")
+    return doomed
+
+
+def _strip_third_party(tree, page_url: str, rw: Rewriter, rel: str = "") -> None:
+    """Remove malware, trackers, injected third-party code, embeds, verification tags and old-owner plumbing."""
     report = rw.report
-    doomed = []
+    doomed = _strip_malware(tree, rel, page_url, rw)
+    malicious = {n.mem_id for n in doomed}
     for node in tree.css("script"):
         src = node.attributes.get("src") or ""
         text = node.text() or ""
+        if node.mem_id in malicious:
+            continue
         if ARCHIVE_LEFTOVER.search(src) or ARCHIVE_LEFTOVER.search(text):
             doomed.append(node)
         elif TRACKERS.search(src) or TRACKERS.search(text) or injects_external(text, page_url, rw.site_hosts):
@@ -234,9 +269,14 @@ def _strip_third_party(tree, page_url: str, rw: Rewriter) -> None:
         if VERIFICATION_META.search(key):
             doomed.append(node)
             report.verification_meta_removed += 1
-        elif key.lower() == "refresh" and rw.is_external(content.partition("url=")[2].strip(" '\""), page_url):
-            doomed.append(node)
-            report.external_resources_removed += 1
+        elif key.lower() == "refresh" and rw.is_external(
+            target := content.partition("url=")[2].strip(" '\""), page_url
+        ):
+            doomed.append(node)  # a refresh away from the restored site never works here
+            if leaves_site(target, page_url, rw.site_hosts):
+                report.malware_removed.append(f"{rel}: redirect to {target}")
+            else:
+                report.external_resources_removed += 1
     doomed += tree.css("base")  # would re-point every relative URL at the old host
     for node in tree.css("form"):
         doomed.append(node)
@@ -264,7 +304,7 @@ def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
     html, n = IE_HIDDEN_BLOCK.subn("", html)
     report.ie_conditionals_removed += n
     tree = LexborHTMLParser(html)
-    _strip_third_party(tree, page_url, rw)
+    _strip_third_party(tree, page_url, rw, rel)
 
     doomed, unwrap = [], []
     for node in tree.css("*"):
@@ -320,6 +360,9 @@ def process_html(path: Path, rel: str, page_url: str, rw: Rewriter) -> None:
     html = WAYBACK_PREFIX.sub("", html)
     path.write_text(html, encoding="utf-8")
     report.pages += 1
+    spam = classify_html(html)["spam"]
+    if spam:
+        report.spam_pages.append(f"{rel}: {', '.join(spam)}")
 
 
 def _dedupe(nodes):
@@ -432,7 +475,11 @@ def process_site(
             path.write_text(rewrite_css(decode_html(path.read_bytes()), rel, page_url, rw), encoding="utf-8")
         elif suffix == ".js":
             code = WAYBACK_PREFIX.sub("", decode_html(path.read_bytes()))
-            if not rel.startswith("_ext/") and (
+            threat = None if TRACKERS.search(code) else script_threat(code, page_url, rw.site_hosts)
+            if threat:
+                code = f"/* removed by pbonica: malicious code ({threat}) */\n"
+                report.malware_removed.append(f"{rel}: {threat}")
+            elif not rel.startswith("_ext/") and (
                 TRACKERS.search(code) or injects_external(code, page_url, rw.site_hosts)
             ):
                 code = "/* removed by pbonica: this file loaded analytics or third-party code */\n"
@@ -443,6 +490,7 @@ def process_site(
     write_meta_files(out, domain)
     sweep_broken_links(out, report)
     report.outbound_domains = dict(rw._outbound_domains.most_common(50))
+    report.clamav = clamav_scan(out)
     report.missing_assets = sorted(rw._missing)[:5000]
     for path in out.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in (".html", ".htm", ".css", ".js"):
