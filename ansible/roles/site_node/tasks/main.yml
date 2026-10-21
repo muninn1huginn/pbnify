@@ -6,7 +6,7 @@
 
 - name: Base packages
   ansible.builtin.apt:
-    name: [nftables, fail2ban, python3-systemd, unattended-upgrades, apt-listchanges, rsync, debian-keyring,
+    name: [sudo, nftables, fail2ban, python3-systemd, unattended-upgrades, apt-listchanges, rsync, debian-keyring,
            debian-archive-keyring, apt-transport-https, curl, python3-debian]
     state: present
 
