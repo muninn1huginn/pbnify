@@ -74,7 +74,8 @@ def test_tunnel_needs_the_domain_on_the_same_cloudflare_account(make_site, fakes
 def test_audit_requires_cloudflared_on_tunnel_servers():
     probe = "\n".join([
         "nft_drop=1", "nft_enabled=enabled", "f2b_active=active", "f2b_sshd=yes", "ssh_password=no", "ssh_kbd=no",
-        "ssh_root=prohibit-password", "updates_enabled=enabled", "updates_periodic=1", "cloudflared=inactive",
+        "ssh_root=prohibit-password", "updates_enabled=enabled", "updates_periodic=1", "key_unrestricted=0",
+        "cloudflared=inactive",
     ])  # fmt: skip
     assert parse(probe)["ok"] is True  # direct servers do not need it
     result = parse(probe, tunnel=True)

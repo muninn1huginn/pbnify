@@ -67,6 +67,7 @@ ssh_kbd=no
 ssh_root=without-password
 updates_enabled=enabled
 updates_periodic=1
+key_unrestricted=0
 listening=22,80,443
 """
 
@@ -75,7 +76,8 @@ def test_audit_parses_the_probe():
     from apps.infra.security import failures, parse
 
     good = parse(GOOD)
-    assert good["ok"] and good["listening_ports"] == ["22", "80", "443"] and len(good["checks"]) == 9
+    assert good["ok"] and good["listening_ports"] == ["22", "80", "443"] and len(good["checks"]) == 10
+    assert not parse(GOOD.replace("key_unrestricted=0", "key_unrestricted=1"))["ok"]  # key usable from anywhere
     bad = parse(GOOD.replace("f2b_sshd=yes", "f2b_sshd=no").replace("ssh_password=no", "ssh_password=yes"))
     assert not bad["ok"]
     assert failures(bad) == ("fail2ban guards SSH: the sshd jail is not running (got no); "

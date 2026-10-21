@@ -20,6 +20,8 @@ echo "ssh_root=$(sshd -T 2>/dev/null | awk '/^permitrootlogin /{print $2}')"
 echo "updates_enabled=$(systemctl is-enabled unattended-upgrades 2>/dev/null)"
 echo "updates_periodic=$(apt-config dump 2>/dev/null | grep -c 'APT::Periodic::Unattended-Upgrade "1"')"
 echo "cloudflared=$(systemctl is-active cloudflared 2>/dev/null)"
+keys=$(cat /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys 2>/dev/null)
+echo "key_unrestricted=$(echo "$keys" | grep -F pbonica-deploy | grep -vc '^from=')"
 echo "listening=$(ss -Hltn 2>/dev/null | awk '{n=split($4,a,":"); print a[n]}' | sort -un | paste -sd, -)"
 """
 
@@ -38,6 +40,8 @@ CHECKS = {
                         "unattended-upgrades is not enabled"),
     "updates_periodic": ("Daily update schedule", lambda v: v not in ("", "0"),
                          "APT::Periodic::Unattended-Upgrade is not 1"),
+    "key_unrestricted": ("Platform key works only from the platform", lambda v: v == "0",
+                         "authorized_keys has the platform key without from=: re-apply the setup"),
 }  # fmt: skip
 
 

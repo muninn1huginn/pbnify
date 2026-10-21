@@ -184,6 +184,7 @@ def run_ansible(
                 "deploy_user": settings.DEPLOY_SSH_USER,
                 "sites_root": settings.DEPLOY_REMOTE_ROOT,
                 "deploy_public_key": ensure_deploy_key(),
+                "ssh_key_extra_sources": settings.PLATFORM_SSH_EXTRA_SOURCES,
                 **(extra_vars or {}),
             },
         }

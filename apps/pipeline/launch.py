@@ -269,7 +269,8 @@ def prepare_standalone_server(ctx):
     from apps.infra.models import Server
 
     server = Server.objects.get(pk=ctx.job.object_id)
-    output = _prepare(ctx, server)
+    # Re-apply on an active server: the role is idempotent and brings it up to the current hardening.
+    output = infra.provision_server(server) if server.status == Server.Status.ACTIVE else _prepare(ctx, server)
     return {"server": server.name, "ssh": server.ssh_address, "ansible": output[-1500:]}
 
 

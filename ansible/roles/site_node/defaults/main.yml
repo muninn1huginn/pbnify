@@ -5,3 +5,5 @@ ssh_port: 22
 # Behind a Cloudflare Tunnel nothing but SSH comes in: the web reaches Caddy through cloudflared.
 web_inbound: true
 cloudflared_token: ""
+# Extra addresses the platform key may be used from (e.g. a second platform IP); the connecting one is always in.
+ssh_key_extra_sources: []

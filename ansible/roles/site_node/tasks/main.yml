@@ -31,11 +31,31 @@
     shell: /bin/bash
     create_home: true
 
-- name: Deploy user authorized key
+# The platform's key opens this server only from the platform: a stolen copy is useless anywhere else.
+# The address is the one this server sees the platform connect from (LAN or public, NAT included).
+- name: Address the platform connects from
+  ansible.builtin.shell: echo "${SSH_CONNECTION%% *}"
+  become: false
+  register: platform_source
+  changed_when: false
+
+- name: Allowed sources for the platform key
+  ansible.builtin.set_fact:
+    platform_key_sources: "{{ ([platform_source.stdout | trim] + ssh_key_extra_sources) | select | unique | join(',') }}"
+
+- name: Deploy user authorized key (platform only, no forwarding or pty)
   ansible.posix.authorized_key:
     user: "{{ deploy_user }}"
     key: "{{ deploy_public_key }}"
+    key_options: "{{ ('from=\"' ~ platform_key_sources ~ '\",restrict') if platform_key_sources else 'restrict' }}"
   when: deploy_public_key | length > 0
+
+- name: Admin login with the platform key (platform only, no forwarding or pty)
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user }}"
+    key: "{{ deploy_public_key }}"
+    key_options: "{{ ('from=\"' ~ platform_key_sources ~ '\",restrict') if platform_key_sources else 'restrict' }}"
+  when: deploy_public_key | length > 0 and platform_key_sources | length > 0
 
 - name: Sites root and Caddy snippets dir owned by deploy user
   ansible.builtin.file:
