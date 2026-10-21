@@ -25,13 +25,14 @@ import {
   Title,
   Tooltip,
 } from "@mantine/core";
-import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconRefresh, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconFolder, IconRefresh, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import {
   api,
+  filesLink,
   patch,
   post,
   put,
@@ -382,7 +383,7 @@ function DnsCard({ siteId, dns }: { siteId: number; dns: SiteOverview["dns"] }) 
   );
 }
 
-function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: boolean; server: SiteOverview["server"] }) {
+function ServerCard({ siteId, deployed, server, filesPath }: { siteId: number; deployed: boolean; server: SiteOverview["server"]; filesPath: string }) {
   const [moving, setMoving] = useState(false);
   const isAdmin = useMe().data?.role === "admin";
   const servers = useQuery({
@@ -395,9 +396,16 @@ function ServerCard({ siteId, deployed, server }: { siteId: number; deployed: bo
       <Group justify="space-between" mb="xs">
         <Text fw={600}>Server</Text>
         {deployed && (
-          <Button size="xs" variant="subtle" onClick={() => setMoving(true)}>
-            Change server
-          </Button>
+          <Group gap={4}>
+            {isAdmin && server && filesPath && (
+              <Button size="xs" variant="subtle" leftSection={<IconFolder size={14} />} component={Link} to={filesLink(server.id, filesPath)}>
+                Files
+              </Button>
+            )}
+            <Button size="xs" variant="subtle" onClick={() => setMoving(true)}>
+              Change server
+            </Button>
+          </Group>
         )}
       </Group>
       {moving && server && (
@@ -858,7 +866,7 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
       {!site.current_release && <PlacementCard siteId={site.id} />}
       <DomainCard d={site.overview.domain} />
       <DnsCard siteId={site.id} dns={site.overview.dns} />
-      <ServerCard siteId={site.id} deployed={Boolean(site.server && site.current_release)} server={site.overview.server} />
+      <ServerCard siteId={site.id} deployed={Boolean(site.server && site.current_release)} server={site.overview.server} filesPath={site.remote_path} />
       <HttpsCard siteId={site.id} placed={Boolean(site.server)} up={site.overview.uptime} />
       <ContentCard site={site} onOpen={onOpen} />
       <ReleasesCard siteId={site.id} releases={site.overview.releases} />

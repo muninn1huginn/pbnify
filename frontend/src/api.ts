@@ -121,6 +121,9 @@ export interface Domain {
     server_name: string | null;
     brand_name: string | null;
     went_live_at: string | null;
+    /** admins only: where the site lies on its server, for the file manager (null until deployed) */
+    server_id?: number | null;
+    files_path?: string | null;
   } | null;
   project: number | null;
   project_name: string | null;
@@ -421,6 +424,9 @@ export interface ServerResources {
   services?: Record<string, string>;
   warnings?: string[];
 }
+
+/** The file manager opened at a directory of a server (admins). */
+export const filesLink = (serverId: number, path?: string | null) => `/servers/${serverId}/files${path ? qs({ path }) : ""}`;
 
 export interface Dashboard {
   days: number;

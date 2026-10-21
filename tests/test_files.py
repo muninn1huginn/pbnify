@@ -294,3 +294,24 @@ def test_sftp_opens_new_files_writable_and_exclusive(monkeypatch):
     fs.sftp = type("Sftp", (), {"open": lambda self, path, mode: opened.append(mode)})()
     fs.open_write("/srv/sites/x.tmp")
     assert "w" in opened[0] and "x" in opened[0]
+
+
+def test_sites_list_links_admins_to_the_site_files(make_site, admin):
+    from apps.core.jobs import create_job, run_job
+
+    site = make_site()
+    run_job(create_job("launch_site", site).pk)
+    site.refresh_from_db()
+    row = next(d for d in client(admin).get("/api/domains/").json()["results"] if d["name"] == "glow.test")
+    assert row["site"]["server_id"] == site.server_id and row["site"]["files_path"] == site.remote_path
+    listing = FileManager(site.server, admin).listdir(row["site"]["files_path"])
+    assert "current" in {e["name"] for e in listing["entries"]}, "the link opens the site's own directory"
+    from apps.projects.models import Project, ProjectMember
+
+    operator = get_user_model().objects.create_user("op", password="pw-12345", is_staff=True)
+    project = Project.objects.create(name="Shared", owner=admin)
+    site.domain.project = project
+    site.domain.save()
+    ProjectMember.objects.create(project=project, user=operator)
+    row = next(d for d in client(operator).get("/api/domains/").json()["results"] if d["name"] == "glow.test")
+    assert row["site"]["id"] == site.pk and "files_path" not in row["site"], "operators see the site, not its path"

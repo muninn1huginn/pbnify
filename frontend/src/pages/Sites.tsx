@@ -1,10 +1,11 @@
-import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title, Tooltip } from "@mantine/core";
+import { IconFolder } from "@tabler/icons-react";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { api, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
+import { api, filesLink, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta } from "../components/common";
 import { useCurrentProject } from "../components/project";
 import { notifyOk } from "../components/notify";
@@ -514,7 +515,18 @@ export default function SitesPage() {
                     <StatusBadge value={d.status} label={labelOf(meta.data?.domain_statuses, d.status)} />
                   </Table.Td>
                   <Table.Td>{d.registrar_name ?? "—"}</Table.Td>
-                  <Table.Td>{d.site?.server_name ?? "—"}</Table.Td>
+                  <Table.Td>
+                    <Group gap={4} wrap="nowrap">
+                      <Text size="sm">{d.site?.server_name ?? "—"}</Text>
+                      {d.site?.server_id && d.site.files_path && (
+                        <Tooltip label="Site files">
+                          <ActionIcon size="sm" variant="subtle" component={Link} to={filesLink(d.site.server_id, d.site.files_path)} aria-label={`Files of ${d.name}`}>
+                            <IconFolder size={15} />
+                          </ActionIcon>
+                        </Tooltip>
+                      )}
+                    </Group>
+                  </Table.Td>
                   <Table.Td>{d.expires_at ?? "—"}</Table.Td>
                   <Table.Td>{fmtDate(d.site?.went_live_at ?? null)}</Table.Td>
                 </Table.Tr>

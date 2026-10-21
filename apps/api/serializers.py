@@ -61,10 +61,15 @@ class DomainSerializer(serializers.ModelSerializer):
         if site is None:
             return None
         brand = getattr(site, "brand", None)
-        return {"id": site.id, "kind": site.kind, "status": site.status, "locale": site.locale,
-                "server_name": site.server.name if site.server_id else None,
-                "brand_name": brand.brand_name if brand else None,
-                "went_live_at": site.went_live_at}  # fmt: skip
+        row = {"id": site.id, "kind": site.kind, "status": site.status, "locale": site.locale,
+               "server_name": site.server.name if site.server_id else None,
+               "brand_name": brand.brand_name if brand else None,
+               "went_live_at": site.went_live_at}  # fmt: skip
+        request = self.context.get("request")
+        if request is not None and request.user.is_superuser:  # the file manager is for admins only
+            row["server_id"] = site.server_id
+            row["files_path"] = site.remote_path or None  # set once the site is deployed
+        return row
 
     class Meta:
         model = Domain
