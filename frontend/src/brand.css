@@ -1,0 +1,106 @@
+/* Pbonica brand: the orbiting globe from the logo, brought to life. Everything stops for prefers-reduced-motion. */
+:root {
+  --pb-green-1: #7ff0b6;
+  --pb-green-2: #3fbf82;
+  --pb-green-3: #1f7a52;
+  --pb-space: #101413;
+  --pb-space-2: #17201d;
+}
+
+/* --- wordmark ------------------------------------------------------------------------------- */
+.pb-word { font-weight: 800; letter-spacing: -0.02em; line-height: 1; white-space: nowrap; }
+.pb-word .pb-word-a { color: var(--mantine-color-text); }
+.pb-word .pb-word-b {
+  background: linear-gradient(100deg, var(--pb-green-3), var(--pb-green-1) 40%, var(--pb-green-2) 60%, var(--pb-green-3));
+  background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: pb-shimmer 6s ease-in-out infinite;
+}
+.pb-on-dark .pb-word .pb-word-a { color: #eef2f0; }
+.pb-tagline { letter-spacing: 0.42em; text-transform: uppercase; font-weight: 500; color: #a9b3ae; }
+@keyframes pb-shimmer { 0%, 100% { background-position: 100% 0; } 50% { background-position: 0 0; } }
+
+/* --- the mark --------------------------------------------------------------------------------- */
+.pb-mark { overflow: visible; }
+.pb-mark .pb-float { animation: pb-float 6s ease-in-out infinite; transform-box: view-box; transform-origin: center; }
+.pb-mark .pb-meridian { transform-box: fill-box; transform-origin: center; animation: pb-turn 8s linear infinite; }
+.pb-mark .pb-glint { animation: pb-pulse 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.pb-mark .pb-ring-glow { animation: pb-ring 4s ease-in-out infinite; }
+.pb-mark:hover .pb-meridian { animation-duration: 2.4s; }
+@keyframes pb-float { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-4%) rotate(-2deg); } }
+/* a meridian seen while the globe turns: full width -> edge-on -> full width on the far side */
+@keyframes pb-turn {
+  0% { transform: scaleX(1); opacity: .9; }
+  25% { transform: scaleX(0.02); opacity: .35; }
+  50% { transform: scaleX(1); opacity: .15; }
+  75% { transform: scaleX(0.02); opacity: .35; }
+  100% { transform: scaleX(1); opacity: .9; }
+}
+@keyframes pb-pulse { 0%, 100% { transform: scale(1); opacity: .85; } 50% { transform: scale(1.6); opacity: .35; } }
+@keyframes pb-ring { 0%, 100% { opacity: .35; } 50% { opacity: .8; } }
+
+/* --- space backdrop (sign-in and the dashboard banner) ---------------------------------------- */
+.pb-space {
+  position: relative; overflow: hidden; isolation: isolate;
+  background: radial-gradient(120% 90% at 20% 10%, #1b2a24 0%, var(--pb-space) 55%, #0b0e0d 100%);
+  color: #eef2f0;
+}
+.pb-space::before, .pb-space::after {
+  content: ""; position: absolute; z-index: -1; border-radius: 50%; filter: blur(60px); opacity: .55;
+}
+.pb-space::before {
+  width: 46vmax; height: 46vmax; left: -12vmax; top: -16vmax;
+  background: radial-gradient(circle, rgba(63, 191, 130, .55), transparent 65%);
+  animation: pb-drift 18s ease-in-out infinite alternate;
+}
+.pb-space::after {
+  width: 38vmax; height: 38vmax; right: -14vmax; bottom: -18vmax;
+  background: radial-gradient(circle, rgba(127, 240, 182, .35), transparent 65%);
+  animation: pb-drift 22s ease-in-out infinite alternate-reverse;
+}
+@keyframes pb-drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(8vmax, 6vmax) scale(1.15); } }
+
+.pb-orbit {
+  position: absolute; z-index: -1; left: 50%; top: 50%; border-radius: 50%;
+  border: 1px solid rgba(127, 240, 182, .14); transform: translate(-50%, -50%) rotate(-18deg);
+}
+.pb-orbit > i {
+  position: absolute; width: 8px; height: 8px; border-radius: 50%; top: 50%; left: -4px; margin-top: -4px;
+  background: var(--pb-green-2); box-shadow: 0 0 12px 3px rgba(63, 191, 130, .6);
+}
+.pb-orbit-spin { animation: pb-spin 40s linear infinite; }
+.pb-orbit-spin.pb-rev { animation-direction: reverse; animation-duration: 60s; }
+@keyframes pb-spin { from { transform: translate(-50%, -50%) rotate(-18deg); } to { transform: translate(-50%, -50%) rotate(342deg); } }
+
+.pb-star {
+  position: absolute; z-index: -1; width: 2px; height: 2px; border-radius: 50%; background: #dff7ea;
+  animation: pb-twinkle 4s ease-in-out infinite;
+}
+@keyframes pb-twinkle { 0%, 100% { opacity: .15; transform: scale(1); } 50% { opacity: .9; transform: scale(1.8); } }
+
+.pb-glass {
+  background: rgba(20, 27, 24, .62); border: 1px solid rgba(127, 240, 182, .16);
+  backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+
+/* --- entrances ---------------------------------------------------------------------------------- */
+.pb-rise { animation: pb-rise .7s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes pb-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+.pb-lift { transition: transform .25s ease, box-shadow .25s ease; }
+.pb-lift:hover { transform: translateY(-3px); box-shadow: 0 10px 28px rgba(0, 0, 0, .18); }
+
+.pb-live-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--pb-green-2);
+  box-shadow: 0 0 0 0 rgba(63, 191, 130, .7); animation: pb-ping 2s ease-out infinite;
+}
+@keyframes pb-ping { 0% { box-shadow: 0 0 0 0 rgba(63, 191, 130, .7); } 100% { box-shadow: 0 0 0 10px rgba(63, 191, 130, 0); } }
+
+.pb-header-mark { transition: transform .6s cubic-bezier(.2, .8, .2, 1); }
+.pb-header-brand:hover .pb-header-mark { transform: rotate(-25deg) scale(1.08); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-mark *, .pb-space::before, .pb-space::after, .pb-orbit, .pb-star, .pb-rise, .pb-word-b, .pb-live-dot {
+    animation: none !important;
+  }
+}

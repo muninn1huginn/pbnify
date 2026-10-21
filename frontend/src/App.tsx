@@ -17,6 +17,7 @@ import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { api, post, type Me } from "./api";
+import { Wordmark, brandAsset } from "./components/Brand";
 import { Loading } from "./components/common";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import DashboardPage from "./pages/Dashboard";
@@ -65,9 +66,10 @@ function Shell() {
         <Group h="100%" px="md" justify="space-between">
           <Group gap="xs">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
-            <Text fw={700} size="lg" c="var(--mantine-primary-color-filled)">
-              Pbonica
-            </Text>
+            <Link to="/" className="pb-header-brand" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: 8 }}>
+              <img className="pb-header-mark" src={brandAsset("icon-64.png")} width={32} height={32} alt="" style={{ borderRadius: 8 }} />
+              <Wordmark size={22} />
+            </Link>
           </Group>
           <Group gap="xs">
             <Text size="sm" c="dimmed">

@@ -4,7 +4,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { api, type Dashboard } from "../api";
+import { api, type Dashboard, type Me } from "../api";
+import { BrandMark, CountUp, Orbits, Stars } from "../components/Brand";
 import { ChartCard, HBars, LegendKey, LineChart, Meter, Sparkline, StackedColumns, VIZ_CSS } from "../components/charts";
 import { Loading, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 
@@ -32,12 +33,12 @@ function Delta({ now, before, unit = "", upIsGood = true, digits = 0 }: { now: n
 
 function Tile({ label, value, children, to }: { label: string; value: ReactNode; children?: ReactNode; to?: string }) {
   const body = (
-    <Card withBorder padding="md" h="100%">
+    <Card withBorder padding="md" h="100%" className="pb-lift">
       <Text size="sm" c="dimmed">
         {label}
       </Text>
       <Text fz={26} fw={600} lh={1.25}>
-        {value}
+        {typeof value === "string" || typeof value === "number" ? <CountUp value={value} /> : value}
       </Text>
       {children}
     </Card>
@@ -137,6 +138,7 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
 export default function DashboardPage() {
   const meta = useMeta();
   const navigate = useNavigate();
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/auth/me/"), staleTime: 60_000 });
   const [days, setDays] = useState("30");
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ["dashboard", days],
@@ -150,35 +152,66 @@ export default function DashboardPage() {
   const used = data.servers.reduce((s, x) => s + x.sites, 0);
   const capacity = data.servers.reduce((s, x) => s + x.capacity, 0);
   const jobsTable = daily.map((d) => [d.date, d.jobs_succeeded, d.jobs_failed]);
+  const a = data.attention;
+  const attentionCount =
+    a.sites_down.length + a.alerts.length + a.servers_insecure.length + a.failed_jobs.length + a.reviews.length + a.domains_expiring.length;
+  const hour = new Date().getHours();
+  const greeting = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const rise = (i: number) => ({ className: "pb-rise", style: { animationDelay: `${i * 0.07}s` } });
 
   return (
     <Stack style={{ opacity: isFetching ? 0.7 : 1, transition: "opacity .2s" }}>
       <style>{VIZ_CSS}</style>
-      <Group justify="space-between">
-        <Title order={2}>Dashboard</Title>
-        <SegmentedControl
-          value={days}
-          onChange={setDays}
-          data={[
-            { value: "7", label: "7 days" },
-            { value: "30", label: "30 days" },
-            { value: "90", label: "90 days" },
-          ]}
-        />
-      </Group>
+      <Box className="pb-space pb-on-dark pb-rise" p={{ base: "md", sm: "xl" }} style={{ borderRadius: 16 }}>
+        <Stars count={40} />
+        <Orbits />
+        <Group justify="space-between" align="center" wrap="wrap" gap="lg">
+          <Group gap="lg" wrap="nowrap">
+            <BrandMark size={112} />
+            <div>
+              <Text size="sm" c="#a9b3ae">
+                {greeting}
+                {me.data?.username ? `, ${me.data.username}` : ""}
+              </Text>
+              <Title order={2} c="#eef2f0">
+                Dashboard
+              </Title>
+              <Group gap={8} mt={6} wrap="nowrap">
+                <span className="pb-live-dot" style={attentionCount ? { background: "#fab219" } : undefined} />
+                <Text size="sm" c="#cfe9dc">
+                  {attentionCount ? `${attentionCount} things need your attention` : "All systems normal"} · <CountUp value={k.sites_live} /> live ·{" "}
+                  {k.uptime.uptime_pct === null ? "no checks yet" : <>uptime <CountUp value={`${k.uptime.uptime_pct}%`} /></>}
+                </Text>
+              </Group>
+            </div>
+          </Group>
+          <SegmentedControl
+            value={days}
+            onChange={setDays}
+            data={[
+              { value: "7", label: "7 days" },
+              { value: "30", label: "30 days" },
+              { value: "90", label: "90 days" },
+            ]}
+            styles={{ root: { background: "rgba(255,255,255,.06)" }, label: { color: "#cfe9dc" } }}
+          />
+        </Group>
+      </Box>
 
-      <Attention a={data.attention} />
+      <div {...rise(1)}>
+        <Attention a={data.attention} />
+      </div>
 
-      <Grid>
+      <Grid {...rise(2)}>
         <Grid.Col span={{ base: 12, md: 4 }}>
-          <Card withBorder padding="lg" h="100%">
+          <Card withBorder padding="lg" h="100%" className="pb-lift">
             <Text size="sm" c="dimmed">
               Sites live
             </Text>
             <Group justify="space-between" align="flex-end" wrap="nowrap">
               <Anchor component={Link} to="/sites?status=live" underline="never" c="inherit">
                 <Text fz={56} fw={600} lh={1.1}>
-                  {k.sites_live}
+                  <CountUp value={k.sites_live} />
                 </Text>
               </Anchor>
               <Sparkline values={daily.map((d) => d.sites_live)} width={140} height={44} />
@@ -228,7 +261,7 @@ export default function DashboardPage() {
         </Grid.Col>
       </Grid>
 
-      <Grid>
+      <Grid {...rise(3)}>
         <Grid.Col span={{ base: 12, lg: 7 }}>
           <ChartCard
             title="Jobs per day"
@@ -263,7 +296,7 @@ export default function DashboardPage() {
         </Grid.Col>
       </Grid>
 
-      <SimpleGrid cols={{ base: 1, md: 3 }}>
+      <SimpleGrid cols={{ base: 1, md: 3 }} {...rise(4)}>
         <ChartCard title="Sites by status" table={{ columns: ["Status", "Sites"], rows: Object.entries(data.sites_by_status).map(([s, n]) => [labelOf(meta.data?.site_statuses, s), n]) }}>
           <HBars
             items={Object.entries(data.sites_by_status)
@@ -312,7 +345,7 @@ export default function DashboardPage() {
         </Card>
       </SimpleGrid>
 
-      <Grid>
+      <Grid {...rise(5)}>
         <Grid.Col span={{ base: 12, lg: 7 }}>
           <Card withBorder>
             <Text fw={600} mb="xs">
