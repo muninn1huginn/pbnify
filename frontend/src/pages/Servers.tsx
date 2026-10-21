@@ -1,10 +1,10 @@
-import { Alert, Badge, Button, Code, CopyButton, Group, List, Modal, PasswordInput, SegmentedControl, Tooltip, NumberInput, Progress, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, List, Modal, PasswordInput, SegmentedControl, Tooltip, NumberInput, Progress, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { IconCheck, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api, post, qs, type Job, type Page, type ProvidersResponse, type Server } from "../api";
+import { api, post, put, qs, type Job, type Page, type ProvidersResponse, type Server } from "../api";
 import { Loading, Pager, StatusBadge, fmtDate } from "../components/common";
 import { notifyOk } from "../components/notify";
 
@@ -190,6 +190,57 @@ function AddServer({
   );
 }
 
+type Policy = { max_sites_per_subnet24: number | null; max_sites_per_asn: number | null; max_sites_per_provider: number | null };
+
+/** Limits that keep the network spread out; automatic placement never breaks them (a hand pick may, with a warning). */
+function PlacementRules() {
+  const qc = useQueryClient();
+  const policy = useQuery({ queryKey: ["placement-policy"], queryFn: () => api<Policy>("/servers/placement_policy/") });
+  const [form, setForm] = useState<Policy | null>(null);
+  const value = form ?? policy.data;
+  const save = useMutation({
+    mutationFn: () => put<Policy>("/servers/placement_policy/", value),
+    onSuccess: (p) => {
+      qc.setQueryData(["placement-policy"], p);
+      setForm(null);
+      notifyOk("Placement rules saved");
+    },
+  });
+  if (!value) return null;
+  const field = (key: keyof Policy, label: string, description: string) => (
+    <NumberInput
+      label={label}
+      description={description}
+      placeholder="No limit"
+      min={1}
+      value={value[key] ?? ""}
+      onChange={(v) => setForm({ ...value, [key]: v === "" ? null : Number(v) })}
+    />
+  );
+  return (
+    <Card withBorder>
+      <Group justify="space-between" align="flex-start">
+        <div>
+          <Text fw={600}>Placement rules</Text>
+          <Text size="xs" c="dimmed" maw={720}>
+            Automatic placement picks the server whose /24, ASN and provider are shared with the fewest network sites, then the
+            lightest one, and never breaks these limits: if every server with room would, a new VPS is ordered where it adds the
+            least footprint. Hand-picked servers may break them, with a warning.
+          </Text>
+        </div>
+        <Button size="xs" onClick={() => save.mutate()} disabled={!form} loading={save.isPending}>
+          Save
+        </Button>
+      </Group>
+      <SimpleGrid cols={{ base: 1, sm: 3 }} mt="sm">
+        {field("max_sites_per_subnet24", "Sites per /24", "Most network sites on servers in one /24")}
+        {field("max_sites_per_asn", "Sites per ASN", "Most sites in one network (e.g. AS24940 Hetzner)")}
+        {field("max_sites_per_provider", "Sites per provider", "Most sites at one hosting provider")}
+      </SimpleGrid>
+    </Card>
+  );
+}
+
 function DeleteServer({ server, onClose }: { server: Server; onClose: () => void }) {
   const qc = useQueryClient();
   const [typed, setTyped] = useState("");
@@ -328,6 +379,7 @@ export default function ServersPage() {
           </Text>
         )}
       </Group>
+      <PlacementRules />
       {isLoading ? (
         <Loading />
       ) : (
@@ -362,6 +414,11 @@ export default function ServersPage() {
                     {s.ssh_host && (
                       <Text size="xs" c="dimmed">
                         SSH {s.ssh_host}
+                      </Text>
+                    )}
+                    {(s.asn || s.subnet24) && (
+                      <Text size="xs" c="dimmed">
+                        {[s.asn, s.subnet24].filter(Boolean).join(" · ")}
                       </Text>
                     )}
                   </Table.Td>

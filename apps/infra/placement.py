@@ -4,40 +4,80 @@ The launch pipeline uses the same functions, so what the operator sees before la
 A server or DNS provider set by hand is kept; 'auto' means the rules below.
 """
 
+from dataclasses import dataclass
+
 from django.db.models import Count, Q
 
 from apps.dns.models import DnsProvider
 
-from .models import Server
+from .models import HostingProvider, PlacementPolicy, Server
+
+# How much sharing each footprint costs when servers are compared (a shared /24 is the strongest signal).
+WEIGHTS = {"subnet24": 3, "asn": 2, "provider": 1}
 
 
-def _network_sites(server: Server, exclude_site_id=None):
-    """Other sites of the network that share this server's /24 and ASN (footprint neighbours)."""
+@dataclass
+class Footprint:
+    """Other network sites that would share this server's /24, ASN and provider."""
+
+    subnet24: int = 0
+    asn: int = 0
+    provider: int = 0
+
+    @property
+    def penalty(self) -> int:
+        return sum(WEIGHTS[k] * getattr(self, k) for k in WEIGHTS)
+
+    def text(self) -> str:
+        return f"shares its /24 with {self.subnet24}, ASN with {self.asn}, provider with {self.provider} network sites"
+
+
+def _others(exclude_site_id=None):
     from apps.sites.models import Site
 
-    others = Site.objects.exclude(status="archived").exclude(server=None)
-    if exclude_site_id:
-        others = others.exclude(pk=exclude_site_id)
-    same_subnet = others.filter(server__subnet24=server.subnet24).count() if server.subnet24 else 0
-    same_asn = others.filter(server__asn=server.asn).count() if server.asn else 0
-    return same_subnet, same_asn
+    qs = Site.objects.exclude(status="archived").exclude(server=None)
+    return qs.exclude(pk=exclude_site_id) if exclude_site_id else qs
 
 
-def describe_server(server: Server, site=None) -> dict:
+def footprint(server: Server, exclude_site_id=None) -> Footprint:
+    others = _others(exclude_site_id)
+    return Footprint(
+        subnet24=others.filter(server__subnet24=server.subnet24).count() if server.subnet24 else 0,
+        asn=others.filter(server__asn=server.asn).count() if server.asn else 0,
+        provider=others.filter(server__provider=server.provider_id).count(),
+    )
+
+
+def broken_rules(fp: Footprint, policy: PlacementPolicy, server: Server) -> list[str]:
+    """Rules this placement would break (counting the new site itself)."""
+    out = []
+    cap = policy.max_sites_per_subnet24
+    if cap is not None and server.subnet24 and fp.subnet24 + 1 > cap:
+        out.append(f"more than {policy.max_sites_per_subnet24} sites in {server.subnet24}")
+    if policy.max_sites_per_asn is not None and server.asn and fp.asn + 1 > policy.max_sites_per_asn:
+        out.append(f"more than {policy.max_sites_per_asn} sites in {server.asn}")
+    if policy.max_sites_per_provider is not None and fp.provider + 1 > policy.max_sites_per_provider:
+        out.append(f"more than {policy.max_sites_per_provider} sites at {server.provider.name}")
+    return out
+
+
+def describe_server(server: Server, site=None, policy: PlacementPolicy | None = None) -> dict:
+    policy = policy or PlacementPolicy.current()
     load = getattr(server, "site_count", None)
     if load is None:
         load = server.sites.exclude(status="archived").count()
     here = site is not None and site.server_id == server.pk
+    fp = footprint(server, site.pk if site else None)
     warnings = []
     if server.status != Server.Status.ACTIVE:
         warnings.append(f"not ready ({server.status})")
     if load - (1 if here else 0) >= server.capacity:
         warnings.append(f"full ({load}/{server.capacity})")
-    same_subnet, same_asn = _network_sites(server, site.pk if site else None)
-    if same_subnet:
-        warnings.append(f"{same_subnet} other sites in the same /24 ({server.subnet24})")
-    if same_asn:
-        warnings.append(f"{same_asn} other sites in the same ASN ({server.asn})")
+    warnings += [f"breaks the rule: {r}" for r in broken_rules(fp, policy, server)]
+    if fp.subnet24:
+        warnings.append(f"{fp.subnet24} other sites in the same /24 ({server.subnet24})")
+    if fp.asn:
+        warnings.append(f"{fp.asn} other sites in the same ASN ({server.asn})")
     return {
         "id": server.pk,
         "name": server.name,
@@ -49,26 +89,62 @@ def describe_server(server: Server, site=None) -> dict:
         "asn": server.asn,
         "tunnel": server.uses_tunnel,
         "tunnel_provider": server.tunnel_provider_id,
+        "footprint_penalty": fp.penalty,
         "warnings": warnings,
     }
 
 
-def recommend_server(site) -> tuple[Server | None, str]:
-    """(server, why). None means a new VPS will be ordered, or nothing can host it (the reason says which)."""
+@dataclass
+class Choice:
+    server: Server | None
+    provider: HostingProvider | None  # set when a new VPS is to be ordered there
+    why: str
+
+
+def choose(site, policy: PlacementPolicy | None = None) -> Choice:
+    """The automatic choice: among active servers with room, those that break no rule, then the smallest
+    shared footprint, then the lightest load. Failing that, a new VPS at the allowed provider that adds the
+    least footprint (then the cheapest). A hand-picked or deployed server always wins."""
     from .services import PlacementError, provider_for_new_server
 
+    policy = policy or PlacementPolicy.current()
     if site.server_id:
-        if site.current_release:
-            return site.server, "deployed here; use Change server to move it"
-        return site.server, "set for this site"
-    best = Server.objects.with_free_capacity().order_by("site_count", "created_at").first()
-    if best is not None:
-        return best, f"least loaded active server with room ({best.site_count}/{best.capacity} sites)"
+        why = "deployed here; use Change server to move it" if site.current_release else "set for this site"
+        return Choice(site.server, None, why)
+    ranked = []
+    for server in Server.objects.with_free_capacity().select_related("provider"):
+        fp = footprint(server, site.pk)
+        ranked.append((bool(broken_rules(fp, policy, server)), fp.penalty, server.site_count / server.capacity,
+                       server.created_at, server, fp))  # fmt: skip
+    ranked.sort(key=lambda r: r[:4])
+    if ranked and not ranked[0][0]:
+        server, fp = ranked[0][4], ranked[0][5]
+        return Choice(server, None, f"smallest footprint among servers with room: {fp.text()}; "
+                                    f"{server.site_count}/{server.capacity} sites")  # fmt: skip
+    blocked = f"every server with room breaks a rule ({', '.join(broken_rules(ranked[0][5], policy, ranked[0][4]))})" \
+        if ranked else "no server has room"  # fmt: skip
+    providers = []
+    for provider in HostingProvider.objects.filter(is_active=True, auto_provision=True).exclude(
+        api_type=HostingProvider.ApiType.MANUAL
+    ):
+        on_it = _others(site.pk).filter(server__provider=provider).count()
+        if policy.max_sites_per_provider is None or on_it + 1 <= policy.max_sites_per_provider:
+            providers.append((on_it, provider.monthly_cost, provider.pk, provider))
+    if providers:
+        on_it, _, _, provider = min(providers)
+        return Choice(None, provider, f"{blocked}: a new VPS will be ordered at {provider.name} "
+                                      f"({on_it} network sites there)")  # fmt: skip
     try:
-        provider = provider_for_new_server()
+        provider_for_new_server()
     except PlacementError:
-        return None, "no server has room and no provider may order one: add a server"
-    return None, f"no server has room: a new VPS will be ordered at {provider.name} (cheapest allowed)"
+        return Choice(None, None, f"{blocked}, and no provider may order a server: add one")
+    return Choice(None, None, f"{blocked}, and every provider allowed to order servers is at its limit")
+
+
+def recommend_server(site) -> tuple[Server | None, str]:
+    """(server, why). None means a new VPS will be ordered, or nothing can host it (the reason says which)."""
+    c = choose(site)
+    return c.server, c.why
 
 
 def _least_used_dns() -> DnsProvider | None:
@@ -100,6 +176,7 @@ def tunnel_conflict(server: Server | None, dns: DnsProvider | None) -> str:
 
 
 def placement(site) -> dict:
+    policy = PlacementPolicy.current()
     server, server_why = recommend_server(site)
     dns, dns_why, dns_locked = recommend_dns(site, server)
     servers = (
@@ -118,7 +195,7 @@ def placement(site) -> dict:
             "id": server.pk if server else None,
             "name": server.name if server else None,
             "reason": server_why,
-            "options": [describe_server(s, site) for s in servers],
+            "options": [describe_server(s, site, policy) for s in servers],
         },
         "dns": {
             "manual": bool(site.domain.dns_provider_id),

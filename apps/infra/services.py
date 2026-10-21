@@ -156,6 +156,10 @@ def provision_server(server: Server) -> str:
     server.status = Server.Status.ACTIVE
     server.provisioned_at = timezone.now()
     server.save(update_fields=["status", "provisioned_at", "updated_at"])
+    if not server.provider.is_fake:
+        from .asn import fill_asn
+
+        fill_asn(server)  # the network it is in, for spreading sites (a hint: an empty result changes nothing)
     return out
 
 
@@ -210,11 +214,24 @@ def run_ansible(
 
 def place_site(site, *, user=None) -> Server:
     """Assign a server to the site (idempotent: keeps an existing assignment)."""
+    from .placement import choose
+
     if site.server_id:
         return site.server
-    server = pick_server()
+    choice = choose(site)  # the same rules the operator sees on the Placement card
+    server = None
+    if choice.server is not None:
+        with transaction.atomic():  # a parallel launch may have filled it meanwhile
+            locked = Server.objects.select_for_update().get(pk=choice.server.pk)
+            if locked.sites.exclude(status="archived").count() < locked.capacity:
+                server = locked
+        if server is None:
+            choice = choose(site)
+            server = choice.server
     if server is None:
-        server = create_server(provider_for_new_server(), user=user)  # prepared by the next pipeline step
+        if choice.provider is None:
+            raise PlacementError(choice.why)
+        server = create_server(choice.provider, user=user)  # prepared by the next pipeline step
     site.server = server
     site.save(update_fields=["server", "updated_at"])
     return server

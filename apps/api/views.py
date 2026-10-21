@@ -575,6 +575,20 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
 
         return Response({"public_key": ensure_deploy_key()})
 
+    @action(detail=False, methods=["get", "put"], url_path="placement_policy")
+    def placement_policy(self, request):
+        """Limits that spread the network: most sites per /24, ASN and hosting provider (empty = no limit)."""
+        from apps.infra.models import PlacementPolicy
+
+        policy = PlacementPolicy.current()
+        if request.method == "PUT":
+            ser = s.PlacementPolicySerializer(policy, data=request.data)
+            ser.is_valid(raise_exception=True)
+            ser.save()
+            AuditLog.record(AuditLog.Kind.CONFIG, policy, actor=request.user, action="placement_policy",
+                            **{k: v for k, v in ser.validated_data.items()})  # fmt: skip
+        return Response(s.PlacementPolicySerializer(policy).data)
+
     @action(detail=False, methods=["post"], url_path="test_connection")
     def test_connection(self, request):
         """Log in to a server about to be added; a password, if given, is used once to install the platform key."""

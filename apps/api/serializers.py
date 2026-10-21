@@ -265,6 +265,15 @@ class ServerSerializer(serializers.ModelSerializer):
         return data
 
 
+class PlacementPolicySerializer(serializers.ModelSerializer):
+    class Meta:
+        from apps.infra.models import PlacementPolicy
+
+        model = PlacementPolicy
+        fields = ["max_sites_per_subnet24", "max_sites_per_asn", "max_sites_per_provider", "updated_at"]
+        read_only_fields = ["updated_at"]
+
+
 class ConnectionCheckSerializer(serializers.Serializer):
     host = serializers.CharField(max_length=253)
     port = serializers.IntegerField(min_value=1, max_value=65535, default=22)

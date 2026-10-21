@@ -115,3 +115,24 @@ class Server(TimeStamped):
         if self.ipv4 and not self.subnet24:
             self.subnet24 = ".".join(self.ipv4.split(".")[:3]) + ".0/24"
         super().save(*args, **kwargs)
+
+
+class PlacementPolicy(models.Model):
+    """Limits that keep the network's footprint spread out. Empty = no limit. One row (pk=1)."""
+
+    max_sites_per_subnet24 = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="Most network sites on servers in one /24"
+    )
+    max_sites_per_asn = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Most sites in one ASN")
+    max_sites_per_provider = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="Most sites at one hosting provider"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def current(cls) -> "PlacementPolicy":
+        return cls.objects.get_or_create(pk=1)[0]
+
+    def __str__(self):
+        limits = (self.max_sites_per_subnet24, self.max_sites_per_asn, self.max_sites_per_provider)
+        return "/24 ≤ {} · ASN ≤ {} · provider ≤ {}".format(*limits)
