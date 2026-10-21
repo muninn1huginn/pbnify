@@ -143,18 +143,18 @@ function LaunchPath({ path }: { path: SiteOverview["launch_path"] }) {
 
 function Rows({ rows }: { rows: [string, React.ReactNode][] }) {
   return (
-    <Table verticalSpacing={4}>
-      <Table.Tbody>
-        {rows.map(([k, v]) => (
-          <Table.Tr key={k}>
-            <Table.Th w={130} fw={500} c="dimmed">
-              {k}
-            </Table.Th>
-            <Table.Td>{v ?? "—"}</Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+    <SimpleGrid cols={{ base: 1, xs: 2, sm: Math.min(rows.length, 4), lg: Math.min(rows.length, 7) }} spacing="md" verticalSpacing="sm">
+      {rows.map(([k, v], i) => (
+        <div key={k || i}>
+          <Text size="xs" c="dimmed" fw={500}>
+            {k || "\u00a0"}
+          </Text>
+          <Text component="div" size="sm" style={{ wordBreak: "break-word" }}>
+            {v ?? "—"}
+          </Text>
+        </div>
+      ))}
+    </SimpleGrid>
   );
 }
 
@@ -693,98 +693,69 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
   });
   const health = site.last_health;
   return (
-    <Grid>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <Card withBorder>
-          <Table verticalSpacing={6}>
-            <Table.Tbody>
-              <Table.Tr>
-                <Table.Th w={150}>Status</Table.Th>
-                <Table.Td>
-                  <StatusBadge value={site.status} label={labelOf(meta.data?.site_statuses, site.status)} />
-                </Table.Td>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Th>Type</Table.Th>
-                <Table.Td>{labelOf(meta.data?.site_kinds, site.kind)}</Table.Td>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Th>Server</Table.Th>
-                <Table.Td>{site.server_name ?? "not placed yet"}</Table.Td>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Th>Release</Table.Th>
-                <Table.Td>
-                  {site.current_release || "—"}
-                  {site.previous_release && (
-                    <Text span size="xs" c="dimmed">
-                      {" "}
-                      (previous {site.previous_release})
-                    </Text>
-                  )}
-                </Table.Td>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Th>Health</Table.Th>
-                <Table.Td>
-                  {health?.checked_at ? (
-                    <>
-                      <StatusBadge value={health.ok ? "passed" : "failed"} label={health.ok ? "OK" : "failing"} />{" "}
-                      <Text span size="xs" c="dimmed">
-                        {fmtDate(health.checked_at)}
-                      </Text>
-                      {health.problems?.map((p) => (
-                        <Text key={p} size="xs" c="red">
-                          {p}
-                        </Text>
-                      ))}
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </Table.Td>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Th>Live since</Table.Th>
-                <Table.Td>{fmtDate(site.went_live_at)}</Table.Td>
-              </Table.Tr>
-            </Table.Tbody>
-          </Table>
-          <Group mt="md">
-            <Button onClick={() => run.mutate("launch")} loading={run.isPending && run.variables === "launch"}>
+    <Stack>
+      <Card withBorder>
+        <Group justify="space-between" mb="xs">
+          <Text fw={600}>Site</Text>
+          <Group gap="xs">
+            <Button size="xs" onClick={() => run.mutate("launch")} loading={run.isPending && run.variables === "launch"}>
               Launch
             </Button>
-            <Button variant="light" onClick={() => run.mutate("redeploy")} disabled={!site.server} loading={run.isPending && run.variables === "redeploy"}>
+            <Button size="xs" variant="light" onClick={() => run.mutate("redeploy")} disabled={!site.server} loading={run.isPending && run.variables === "redeploy"}>
               Rebuild & redeploy
             </Button>
-            <Button variant="subtle" color="orange" onClick={() => rollback.mutate()} disabled={!site.previous_release} loading={rollback.isPending}>
+            <Button size="xs" variant="subtle" color="orange" onClick={() => rollback.mutate()} disabled={!site.previous_release} loading={rollback.isPending}>
               Roll back
             </Button>
           </Group>
-        </Card>
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <DomainCard d={site.overview.domain} />
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <DnsCard siteId={site.id} dns={site.overview.dns} />
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <ServerCard siteId={site.id} deployed={Boolean(site.server && site.current_release)} server={site.overview.server} />
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <HttpsCard siteId={site.id} placed={Boolean(site.server)} up={site.overview.uptime} />
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <ContentCard site={site} onOpen={onOpen} />
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 6 }}>
-        <ReleasesCard siteId={site.id} releases={site.overview.releases} />
-      </Grid.Col>
-      <Grid.Col span={12}>
-        <DeleteSite site={site} />
-      </Grid.Col>
-    </Grid>
+        </Group>
+        <Rows
+          rows={[
+            ["Status", <StatusBadge value={site.status} label={labelOf(meta.data?.site_statuses, site.status)} />],
+            ["Type", labelOf(meta.data?.site_kinds, site.kind)],
+            ["Server", site.server_name ?? "not placed yet"],
+            [
+              "Release",
+              <>
+                {site.current_release || "—"}
+                {site.previous_release && (
+                  <Text span size="xs" c="dimmed">
+                    {" "}
+                    (previous {site.previous_release})
+                  </Text>
+                )}
+              </>,
+            ],
+            [
+              "Health",
+              health?.checked_at ? (
+                <>
+                  <StatusBadge value={health.ok ? "passed" : "failed"} label={health.ok ? "OK" : "failing"} />{" "}
+                  <Text span size="xs" c="dimmed">
+                    {fmtDate(health.checked_at)}
+                  </Text>
+                  {health.problems?.map((p) => (
+                    <Text key={p} size="xs" c="red">
+                      {p}
+                    </Text>
+                  ))}
+                </>
+              ) : (
+                "—"
+              ),
+            ],
+            ["Live since", fmtDate(site.went_live_at)],
+          ]}
+        />
+      </Card>
+      <DomainCard d={site.overview.domain} />
+      <DnsCard siteId={site.id} dns={site.overview.dns} />
+      <ServerCard siteId={site.id} deployed={Boolean(site.server && site.current_release)} server={site.overview.server} />
+      <HttpsCard siteId={site.id} placed={Boolean(site.server)} up={site.overview.uptime} />
+      <ContentCard site={site} onOpen={onOpen} />
+      <ReleasesCard siteId={site.id} releases={site.overview.releases} />
+      <DeleteSite site={site} />
+    </Stack>
   );
 }
 
