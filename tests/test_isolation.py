@@ -89,6 +89,7 @@ RULES: dict[str, dict[str, str]] = {
     S + "wayback/reset/$": {"post": THEIRS},
     S + "wayback/restore/$": {"post": THEIRS},
     "api/^jobs/$": {"get": SCOPED},
+    "api/^jobs/summary/$": {"get": SCOPED},
     "api/^jobs/(?P<pk>[^/.]+)/$": {"get": THEIRS},
     "api/^jobs/(?P<pk>[^/.]+)/retry/$": {"post": THEIRS},
     # Servers are shared infrastructure: operators read a brief view (no addresses) and change nothing.
@@ -188,6 +189,7 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
         assert bob.get(path).json()["count"] >= 1, path
     assert alice.get(f"/api/dashboard/?project={project.pk}").json()["kpis"]["sites_total"] == 0
     assert alice.get(f"/api/jobs/?project={project.pk}").json()["count"] == 0
+    assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1
 
     ids = {"ids": [site.pk]}
     assert alice.post("/api/sites/launch/", ids, format="json").json() == []

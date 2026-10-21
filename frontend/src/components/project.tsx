@@ -68,7 +68,7 @@ export function ProjectSwitcher({ onPick }: { onPick?: () => void }) {
       <Menu.Target>
         <UnstyledButton className="pb-project-switch" aria-label="Current project">
           {project ? <IconFolder size={16} /> : <IconFolders size={16} />}
-          <Text size="sm" fw={500} truncate maw={180}>
+          <Text size="sm" fw={500} truncate maw={{ base: 120, sm: 180 }}>
             {project?.name ?? "All projects"}
           </Text>
           <IconChevronDown size={14} />

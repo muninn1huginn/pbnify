@@ -241,7 +241,7 @@ export default function DashboardPage() {
               </Text>
               <Delta now={k.jobs.success_pct} before={k.jobs_before.success_pct} unit=" pp" digits={1} />
             </Tile>
-            <Tile label="Jobs now" value={k.jobs_active} to="/jobs?status=running,pending,waiting">
+            <Tile label="Jobs now" value={k.jobs_active} to="/jobs?status=pending,running">
               <Text size="xs" c="dimmed">
                 running · {k.jobs_waiting} waiting to retry
               </Text>

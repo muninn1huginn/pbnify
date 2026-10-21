@@ -1,11 +1,52 @@
-import { ActionIcon, Alert, Badge, Button, Card, Code, CopyButton, Group, List, Modal, PasswordInput, SegmentedControl, Tooltip, NumberInput, Progress, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { IconCheck, IconPencil, IconX } from "@tabler/icons-react";
+import {
+  ActionIcon,
+  Alert,
+  Anchor,
+  Badge,
+  Box,
+  Button,
+  Card,
+  Code,
+  Collapse,
+  CopyButton,
+  Group,
+  List,
+  Modal,
+  NumberInput,
+  PasswordInput,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Stack,
+  Table,
+  Text,
+  TextInput,
+  Title,
+  Tooltip,
+} from "@mantine/core";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconClockQuestion,
+  IconCoin,
+  IconPencil,
+  IconPlayerPause,
+  IconRoute,
+  IconSearch,
+  IconServer,
+  IconShieldCheck,
+  IconStack2,
+  IconTool,
+  IconTrash,
+  IconX,
+} from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api, post, put, qs, type Job, type Page, type ProvidersResponse, type Server } from "../api";
-import { Loading, Pager, StatusBadge, fmtDate } from "../components/common";
+import { Meter, StateBar, VIZ_CSS } from "../components/charts";
+import { Loading, Pager, ago, fmtDate } from "../components/common";
 import { notifyOk } from "../components/notify";
 
 type ConnectionCheck = { ok: boolean; checks: { label: string; ok: boolean; value: string; hint?: string }[] };
@@ -218,26 +259,23 @@ function PlacementRules() {
     />
   );
   return (
-    <Card withBorder>
-      <Group justify="space-between" align="flex-start">
-        <div>
-          <Text fw={600}>Placement rules</Text>
-          <Text size="xs" c="dimmed" maw={720}>
-            Automatic placement picks the server whose /24, ASN and provider are shared with the fewest network sites, then the
-            lightest one, and never breaks these limits: if every server with room would, a new VPS is ordered where it adds the
-            least footprint. Hand-picked servers may break them, with a warning.
-          </Text>
-        </div>
+    <Stack gap="sm">
+      <Group justify="space-between" align="flex-start" wrap="nowrap">
+        <Text size="xs" c="dimmed" maw={720}>
+          Automatic placement picks the server whose /24, ASN and provider are shared with the fewest network sites, then the
+          lightest one, and never breaks these limits: if every server with room would, a new VPS is ordered where it adds the
+          least footprint. Hand-picked servers may break them, with a warning.
+        </Text>
         <Button size="xs" onClick={() => save.mutate()} disabled={!form} loading={save.isPending}>
           Save
         </Button>
       </Group>
-      <SimpleGrid cols={{ base: 1, sm: 3 }} mt="sm">
+      <SimpleGrid cols={{ base: 1, sm: 3 }}>
         {field("max_sites_per_subnet24", "Sites per /24", "Most network sites on servers in one /24")}
         {field("max_sites_per_asn", "Sites per ASN", "Most sites in one network (e.g. AS24940 Hetzner)")}
         {field("max_sites_per_provider", "Sites per provider", "Most sites at one hosting provider")}
       </SimpleGrid>
-    </Card>
+    </Stack>
   );
 }
 
@@ -322,31 +360,41 @@ function DeleteServer({ server, onClose }: { server: Server; onClose: () => void
   );
 }
 
-function Security({ server, onCheck, checking }: { server: Server; onCheck: () => void; checking: boolean }) {
-  const sec = server.security ?? {};
-  if (sec.fake)
-    return (
-      <Text size="xs" c="dimmed">
-        test node
-      </Text>
-    );
+// --- list ---------------------------------------------------------------------------------------
+type State = "failing" | "warning" | "unchecked" | "ok" | "inactive";
+const STATE: Record<State, { label: string; color: string; icon: typeof IconCheck; rank: number }> = {
+  failing: { label: "Needs a fix", color: "#d03b3b", icon: IconX, rank: 0 },
+  warning: { label: "Warning", color: "#fab219", icon: IconAlertTriangle, rank: 1 },
+  unchecked: { label: "Not audited", color: "#898781", icon: IconClockQuestion, rank: 2 },
+  ok: { label: "Healthy", color: "#0ca30c", icon: IconCheck, rank: 3 },
+  inactive: { label: "Off", color: "#c3c2b7", icon: IconPlayerPause, rank: 4 },
+};
+const ORDER: State[] = ["failing", "warning", "unchecked", "ok", "inactive"];
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** One state per server for the list, worst first, and why. */
+function stateOf(s: Server): { state: State; reason: string } {
+  const sec = s.security ?? {};
   const failed = (sec.checks ?? []).filter((c) => !c.ok);
-  const badge = !sec.checked_at ? (
-    <Badge color="gray" variant="light" radius="sm">
-      not checked
-    </Badge>
-  ) : sec.ok ? (
-    <Badge color="teal" variant="light" radius="sm">
-      secure
-    </Badge>
-  ) : (
-    <Badge color="red" variant="light" radius="sm">
-      {sec.error ? "unreachable" : `${failed.length} issue${failed.length === 1 ? "" : "s"}`}
-    </Badge>
-  );
+  if (s.status === "error") return { state: "failing", reason: "Setup failed: run Prepare again, its job says why" };
+  if (s.status === "deleted") return { state: "inactive", reason: "Deleted" };
+  if (s.status === "draining") return { state: "inactive", reason: "Draining: takes no new sites" };
+  if (sec.error) return { state: "failing", reason: `Unreachable: ${sec.error}` };
+  if (sec.checked_at && !sec.ok) return { state: "failing", reason: `${plural(failed.length, "security issue")}: ${failed.map((c) => c.label).join(", ")}` };
+  if (s.status === "provisioning") return { state: "warning", reason: "Being set up: it takes sites once the audit passes" };
+  if (!sec.fake && !sec.checked_at) return { state: "unchecked", reason: "No security audit yet: press Audit" };
+  if (s.site_count >= s.capacity) return { state: "warning", reason: `Full: ${s.site_count} of ${s.capacity} sites` };
+  return { state: "ok", reason: "" };
+}
+
+function StateBadge({ server }: { server: Server }) {
+  const { state, reason } = stateOf(server);
+  const st = STATE[state];
+  const Icon = st.icon;
+  const sec = server.security ?? {};
   const details = (
     <Stack gap={2}>
-      {sec.error && <Text size="xs">{sec.error}</Text>}
+      {reason && <Text size="xs" fw={600}>{reason}</Text>}
       {(sec.checks ?? []).map((c) => (
         <Text key={c.key} size="xs">
           {c.ok ? "✓" : "✗"} {c.label}
@@ -354,33 +402,94 @@ function Security({ server, onCheck, checking }: { server: Server; onCheck: () =
         </Text>
       ))}
       {sec.listening_ports && <Text size="xs">Listening: {sec.listening_ports.join(", ")} (firewall allows 22, 80, 443)</Text>}
-      {sec.checked_at && <Text size="xs">Checked {fmtDate(sec.checked_at)}</Text>}
+      {sec.checked_at && <Text size="xs">Audited {fmtDate(sec.checked_at)}</Text>}
+      {sec.fake && <Text size="xs">Test node: nothing to audit</Text>}
     </Stack>
   );
   return (
-    <Group gap={4} wrap="nowrap">
-      <Tooltip label={details} multiline w={360} disabled={!sec.checked_at}>
-        {badge}
-      </Tooltip>
-      {server.provider_type === "manual" && (
-        <Button size="compact-xs" variant="subtle" onClick={onCheck} loading={checking}>
-          Check
-        </Button>
-      )}
-    </Group>
+    <Tooltip label={details} multiline w={380} withArrow disabled={!reason && !sec.checked_at && !sec.fake}>
+      <Group gap={6} wrap="nowrap">
+        <Icon size={15} color={st.color} />
+        <Text size="sm">{st.label}</Text>
+      </Group>
+    </Tooltip>
   );
 }
 
+function Tile({ icon: Icon, title, value, active, onClick, children }: {
+  icon: typeof IconCheck; title: string; value: React.ReactNode; active?: boolean; onClick?: () => void; children: React.ReactNode;
+}) {
+  return (
+    <Card
+      withBorder
+      padding="md"
+      onClick={onClick}
+      className={onClick ? "pb-lift" : undefined}
+      style={{ cursor: onClick ? "pointer" : undefined, outline: active ? "2px solid var(--mantine-primary-color-filled)" : undefined }}
+    >
+      <Group justify="space-between" mb={6} wrap="nowrap">
+        <Group gap={8} wrap="nowrap">
+          <Icon size={20} />
+          <Text fw={600}>{title}</Text>
+        </Group>
+        <Text fz={26} fw={600} lh={1}>
+          {value}
+        </Text>
+      </Group>
+      <Stack gap={6}>{children}</Stack>
+    </Card>
+  );
+}
+
+/** Limits that keep the network spread out, folded to one line until they need changing. */
+function PlacementSummary() {
+  const [open, setOpen] = useState(false);
+  const policy = useQuery({ queryKey: ["placement-policy"], queryFn: () => api<Policy>("/servers/placement_policy/") });
+  const v = policy.data;
+  const limit = (n: number | null | undefined, what: string) => (n ? `≤ ${n} per ${what}` : `no ${what} limit`);
+  return (
+    <Card withBorder padding="sm">
+      <Group justify="space-between" wrap="nowrap">
+        <Group gap={8} wrap="nowrap">
+          <IconRoute size={18} />
+          <Text fw={600} size="sm">
+            Placement rules
+          </Text>
+          {v && (
+            <Text size="sm" c="dimmed" visibleFrom="sm">
+              {limit(v.max_sites_per_subnet24, "/24")} · {limit(v.max_sites_per_asn, "ASN")} · {limit(v.max_sites_per_provider, "provider")}
+            </Text>
+          )}
+        </Group>
+        <Button size="compact-sm" variant="subtle" onClick={() => setOpen(!open)}>
+          {open ? "Hide" : "Change"}
+        </Button>
+      </Group>
+      <Collapse in={open}>
+        <Box mt="sm">
+          <PlacementRules />
+        </Box>
+      </Collapse>
+    </Card>
+  );
+}
+
+const PAGE = 25;
+
 export default function ServersPage() {
   const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const providerFilter = params.get("provider") ?? "";
+  const setProviderFilter = (v: string | null) => (setParams(v ? { provider: v } : {}, { replace: true }), setPage(1));
+  const [state, setState] = useState<"all" | "attention" | "ok" | "inactive">("all");
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState("problems");
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Server | null>(null);
   const [resizing, setResizing] = useState<Server | null>(null);
-  const { data, isLoading } = useQuery({
-    queryKey: ["servers", page],
-    queryFn: () => api<Page<Server>>(`/servers/${qs({ page })}`),
-  });
+  const [auditing, setAuditing] = useState<number[]>([]);
+  const { data, isLoading } = useQuery({ queryKey: ["servers", "all"], queryFn: () => api<Page<Server>>(`/servers/${qs({ page_size: 500 })}`) });
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<ProvidersResponse>("/providers/") });
   const cloudflare = (providers.data?.providers ?? [])
     .filter((p) => p.kind === "dns" && ["cloudflare", "fake"].includes(p.api_type) && p.is_active)
@@ -395,81 +504,236 @@ export default function ServersPage() {
       qc.invalidateQueries({ queryKey: ["servers"] });
     },
   });
-  const audit = useMutation({
-    mutationFn: (id: number) => post<Server>(`/servers/${id}/audit/`),
-    onSuccess: (s) => {
-      notifyOk(`${s.name}: ${s.security.ok ? "all security checks pass" : "security issues found"}`);
-      qc.invalidateQueries({ queryKey: ["servers"] });
-    },
-  });
+
+  // Audits log in over SSH (on the provisioning worker): a few at a time.
+  const runAudits = async (targets: Server[]) => {
+    setAuditing(targets.map((s) => s.id));
+    const queue = [...targets];
+    let bad = 0;
+    await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        for (let s = queue.shift(); s; s = queue.shift()) {
+          try {
+            const r = await post<Server>(`/servers/${s.id}/audit/`);
+            if (!r.security.ok) bad += 1;
+          } catch {
+            bad += 1;
+          }
+          setAuditing((a) => a.filter((id) => id !== s!.id));
+          qc.invalidateQueries({ queryKey: ["servers"] });
+        }
+      }),
+    );
+    setAuditing([]);
+    notifyOk(`Audited ${plural(targets.length, "server")}${bad ? `, ${bad} with issues` : ", all secure"}`);
+  };
+
+  if (isLoading || !data) return <Loading />;
+  const all = data.results;
+  const live = all.filter((s) => s.status !== "deleted");
+  const auditable = live.filter((s) => !s.security?.fake);
+  const withState = all.map((s) => ({ s, ...stateOf(s) }));
+  const attention = withState.filter((x) => STATE[x.state].rank <= 1).length;
+  const used = live.reduce((a, s) => a + s.site_count, 0);
+  const cap = live.reduce((a, s) => a + s.capacity, 0);
+  const idle = live.filter((s) => s.site_count === 0);
+  const full = live.filter((s) => s.site_count >= s.capacity).length;
+  const cost = live.reduce((a, s) => a + Number(s.monthly_cost || 0), 0);
+  const idleCost = idle.reduce((a, s) => a + Number(s.monthly_cost || 0), 0);
+  const secure = auditable.filter((s) => s.security?.ok).length;
+  const issues = auditable.filter((s) => s.security?.checked_at && !s.security.ok).length;
+  const byProvider = Object.entries(
+    live.reduce<Record<string, { id: number; n: number; cost: number }>>((acc, s) => {
+      const p = (acc[s.provider_name] ??= { id: s.provider, n: 0, cost: 0 });
+      p.n += 1;
+      p.cost += Number(s.monthly_cost || 0);
+      return acc;
+    }, {}),
+  ).sort((a, b) => b[1].cost - a[1].cost || b[1].n - a[1].n);
+  const providerOptions = byProvider.map(([name, p]) => ({ value: String(p.id), label: `${name} (${p.n})` }));
+
+  const rows = withState
+    .filter((x) => !providerFilter || String(x.s.provider) === providerFilter)
+    .filter((x) => (state === "all" ? true : state === "attention" ? STATE[x.state].rank <= 1 : state === "ok" ? x.state === "ok" : x.state === "inactive"))
+    .filter((x) => !q || `${x.s.name} ${x.s.ipv4 ?? ""} ${x.s.ssh_host} ${x.s.region} ${x.s.provider_name}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) =>
+      sort === "name"
+        ? a.s.name.localeCompare(b.s.name)
+        : sort === "load"
+          ? b.s.site_count / Math.max(1, b.s.capacity) - a.s.site_count / Math.max(1, a.s.capacity)
+          : sort === "cost"
+            ? Number(b.s.monthly_cost) - Number(a.s.monthly_cost)
+            : sort === "newest"
+              ? Date.parse(b.s.created_at) - Date.parse(a.s.created_at)
+              : STATE[a.state].rank - STATE[b.state].rank || a.s.name.localeCompare(b.s.name),
+    );
+  const shown = rows.slice((page - 1) * PAGE, page * PAGE);
+
   return (
     <Stack>
-      <Group justify="space-between">
-        <Title order={2}>Servers</Title>
-        {own.length > 0 ? (
-          <Button onClick={() => setAdding(true)}>Add server</Button>
-        ) : (
-          <Text size="sm" c="dimmed">
-            To add a server you already run, create an "Own server (no API)" provider on{" "}
-            <Link to="/providers">Providers</Link>.
+      <Group justify="space-between" align="flex-end">
+        <div>
+          <Title order={2}>Servers</Title>
+          <Text size="sm" c="dimmed" mt={2}>
+            The machines the sites run on. Accounts and credentials are on{" "}
+            <Anchor component={Link} to="/providers?kind=hosting" size="sm">
+              Providers
+            </Anchor>
+            .
           </Text>
-        )}
+        </div>
+        <Group gap="xs">
+          <Button variant="light" leftSection={<IconShieldCheck size={16} />} loading={auditing.length > 0} disabled={!auditable.length} onClick={() => runAudits(auditable)}>
+            Audit all ({auditable.length})
+          </Button>
+          {own.length > 0 ? (
+            <Button onClick={() => setAdding(true)}>Add server</Button>
+          ) : (
+            <Tooltip label='Create an "Own server (no API)" provider on Providers first' withArrow>
+              <Button disabled>Add server</Button>
+            </Tooltip>
+          )}
+        </Group>
       </Group>
-      <PlacementRules />
-      {isLoading ? (
-        <Loading />
-      ) : (
-        <Table.ScrollContainer minWidth={900}>
-          <Table striped verticalSpacing="xs">
+
+      <style>{VIZ_CSS}</style>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
+        <Tile icon={IconServer} title="Servers" value={live.length} active={state === "attention"} onClick={() => (setState(state === "attention" ? "all" : "attention"), setPage(1))}>
+          <Text size="sm">
+            <b>{live.filter((s) => s.status === "active").length}</b> active
+            {live.some((s) => s.status === "provisioning") ? ` · ${live.filter((s) => s.status === "provisioning").length} being set up` : ""}
+          </Text>
+          <StateBar parts={ORDER.map((k) => ({ key: k, label: STATE[k].label, color: STATE[k].color, n: withState.filter((x) => x.state === k).length }))} />
+          {attention > 0 && (
+            <Text size="xs" c="red.7" fw={600}>
+              {attention} need attention
+            </Text>
+          )}
+        </Tile>
+        <Tile icon={IconStack2} title="Site slots" value={`${used}/${cap}`} active={sort === "load"} onClick={() => (setSort(sort === "load" ? "problems" : "load"), setPage(1))}>
+          {cap > 0 && <Meter value={used} max={cap} />}
+          <Text size="sm">
+            {cap ? `${Math.round((100 * used) / cap)}% used` : "no servers yet"}
+            {full ? ` · ${full} full` : ""}
+          </Text>
+          <Text size="xs" c="dimmed">
+            {idle.length ? `${plural(idle.length, "server")} without sites` : "every server carries sites"}
+          </Text>
+        </Tile>
+        <Tile icon={IconShieldCheck} title="Security" value={`${secure}/${auditable.length}`}>
+          <StateBar
+            parts={[
+              { key: "ok", label: "Secure", color: STATE.ok.color, n: secure },
+              { key: "bad", label: "With issues", color: STATE.failing.color, n: issues },
+              { key: "never", label: "Not audited", color: STATE.unchecked.color, n: auditable.length - secure - issues },
+            ]}
+            empty="nothing to audit"
+          />
+          <Text size="xs" c="dimmed">
+            A server takes sites only while its audit passes
+          </Text>
+        </Tile>
+        <Tile icon={IconCoin} title="Cost" value={`$${cost.toFixed(0)}`}>
+          <Text size="sm">
+            per month{idleCost > 0 ? ` · $${idleCost.toFixed(2)} on idle servers` : ""}
+          </Text>
+          {byProvider.slice(0, 3).map(([name, p]) => (
+            <Group key={name} justify="space-between" gap={4} wrap="nowrap">
+              <Anchor size="xs" component="button" onClick={() => setProviderFilter(String(p.id))} truncate>
+                {name}
+              </Anchor>
+              <Text size="xs" c="dimmed">
+                {plural(p.n, "server")} · ${p.cost.toFixed(2)}
+              </Text>
+            </Group>
+          ))}
+        </Tile>
+      </SimpleGrid>
+
+      <PlacementSummary />
+
+      <Group gap="sm" align="center" wrap="wrap">
+        <SegmentedControl
+          value={state}
+          onChange={(v) => (setState(v as typeof state), setPage(1))}
+          data={[
+            { value: "all", label: `All ${all.length}` },
+            { value: "attention", label: `Needs attention ${attention}` },
+            { value: "ok", label: "Healthy" },
+            { value: "inactive", label: "Off" },
+          ]}
+        />
+        <Select w={210} placeholder="All providers" clearable data={providerOptions} value={providerFilter || null} onChange={setProviderFilter} />
+        <TextInput placeholder="Search name, IP, region" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} leftSection={<IconSearch size={14} />} />
+        <Select
+          w={170}
+          value={sort}
+          onChange={(v) => setSort(v ?? "problems")}
+          allowDeselect={false}
+          data={[
+            { value: "problems", label: "Problems first" },
+            { value: "load", label: "Most loaded" },
+            { value: "cost", label: "Most expensive" },
+            { value: "newest", label: "Newest" },
+            { value: "name", label: "Name" },
+          ]}
+        />
+      </Group>
+
+      <Card withBorder padding={0}>
+        <Table.ScrollContainer minWidth={980}>
+          <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>Provider</Table.Th>
-                <Table.Th>IPv4</Table.Th>
-                <Table.Th>Region</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th>Security</Table.Th>
-                <Table.Th w={160}>Load</Table.Th>
+                <Table.Th>Server</Table.Th>
+                <Table.Th>Address</Table.Th>
+                <Table.Th>State</Table.Th>
+                <Table.Th w={190}>Load</Table.Th>
                 <Table.Th>$/month</Table.Th>
-                <Table.Th>Created</Table.Th>
-                <Table.Th />
+                <Table.Th>Audited</Table.Th>
+                <Table.Th w={120} />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {data?.results.map((s) => (
-                <Table.Tr key={s.id}>
-                  <Table.Td fw={500}>{s.name}</Table.Td>
-                  <Table.Td>{s.provider_name}</Table.Td>
+              {shown.map(({ s }) => (
+                <Table.Tr key={s.id} style={{ opacity: s.status === "deleted" || s.status === "draining" ? 0.6 : 1 }}>
                   <Table.Td>
-                    {s.ingress === "cloudflare_tunnel" ? (
-                      <Badge size="xs" variant="light" color="orange" mr={4}>
-                        tunnel
-                      </Badge>
-                    ) : null}
-                    {s.ipv4 ?? "—"}
-                    {s.ssh_host && (
-                      <Text size="xs" c="dimmed">
-                        SSH {s.ssh_host}
-                      </Text>
-                    )}
-                    {(s.asn || s.subnet24) && (
-                      <Text size="xs" c="dimmed">
-                        {[s.asn, s.subnet24].filter(Boolean).join(" · ")}
-                      </Text>
-                    )}
-                  </Table.Td>
-                  <Table.Td>{s.region || "—"}</Table.Td>
-                  <Table.Td>
-                    <StatusBadge value={s.status} />
+                    <Group gap={10} wrap="nowrap">
+                      <IconServer size={18} color="var(--mantine-color-dimmed)" />
+                      <div style={{ minWidth: 0 }}>
+                        <Text fw={600} size="sm">
+                          {s.name}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {s.provider_name}
+                          {s.region ? ` · ${s.region}` : ""} · {s.status}
+                        </Text>
+                      </div>
+                    </Group>
                   </Table.Td>
                   <Table.Td>
-                    <Security server={s} onCheck={() => audit.mutate(s.id)} checking={audit.isPending && audit.variables === s.id} />
-                  </Table.Td>
-                  <Table.Td>
-                    <Progress value={(100 * s.site_count) / Math.max(1, s.capacity)} size="sm" />
                     <Group gap={4} wrap="nowrap">
+                      {s.ingress === "cloudflare_tunnel" && (
+                        <Badge size="xs" variant="light" color="orange">
+                          tunnel
+                        </Badge>
+                      )}
+                      <Text size="sm">{s.ipv4 ?? (s.ingress === "cloudflare_tunnel" ? "no public IP" : "—")}</Text>
+                    </Group>
+                    {(s.ssh_host || s.asn || s.subnet24) && (
                       <Text size="xs" c="dimmed">
-                        {s.site_count} / {s.capacity} sites{s.site_count === 0 ? " — idle cost" : ""}
+                        {[s.ssh_host && `SSH ${s.ssh_host}`, s.asn, s.subnet24].filter(Boolean).join(" · ")}
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    <StateBadge server={s} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Meter value={s.site_count} max={Math.max(1, s.capacity)} />
+                    <Group gap={4} wrap="nowrap" mt={2}>
+                      <Text size="xs" c="dimmed">
+                        {s.site_count} / {s.capacity} sites{s.site_count === 0 ? " · idle" : ""}
                       </Text>
                       <Tooltip label="Change how many sites it may hold">
                         <ActionIcon size="xs" variant="subtle" onClick={() => setResizing(s)} aria-label={`Capacity of ${s.name}`}>
@@ -478,29 +742,55 @@ export default function ServersPage() {
                       </Tooltip>
                     </Group>
                   </Table.Td>
-                  <Table.Td>{s.monthly_cost}</Table.Td>
-                  <Table.Td>{fmtDate(s.created_at)}</Table.Td>
                   <Table.Td>
-                    <Group gap={4} wrap="nowrap">
-                      {s.provider_type === "manual" && (
-                        <Button size="compact-xs" variant="light" onClick={() => prepare.mutate(s.id)} loading={prepare.isPending && prepare.variables === s.id}>
-                          {s.status === "active" ? "Re-apply" : "Prepare"}
-                        </Button>
+                    <Text size="sm">${Number(s.monthly_cost || 0).toFixed(2)}</Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Tooltip label={s.security?.checked_at ? fmtDate(s.security.checked_at) : "never"}>
+                      <Text size="sm" c="dimmed">
+                        {s.security?.fake ? "—" : ago(s.security?.checked_at)}
+                      </Text>
+                    </Tooltip>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap={4} wrap="nowrap" justify="flex-end">
+                      {!s.security?.fake && (
+                        <Tooltip label="Audit now (read-only)">
+                          <ActionIcon variant="subtle" onClick={() => runAudits([s])} loading={auditing.includes(s.id)} aria-label={`Audit ${s.name}`}>
+                            <IconShieldCheck size={16} />
+                          </ActionIcon>
+                        </Tooltip>
                       )}
-                      <Tooltip label="Move or delete its sites first" disabled={s.site_count === 0}>
-                        <Button size="compact-xs" variant="subtle" color="red" disabled={s.site_count > 0} onClick={() => setDeleting(s)}>
-                          Delete
-                        </Button>
+                      {s.provider_type === "manual" && (
+                        <Tooltip label={s.status === "active" ? "Re-apply the setup" : "Prepare (set it up)"}>
+                          <ActionIcon variant="subtle" onClick={() => prepare.mutate(s.id)} loading={prepare.isPending && prepare.variables === s.id} aria-label={`Prepare ${s.name}`}>
+                            <IconTool size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                      )}
+                      <Tooltip label={s.site_count > 0 ? "Move or delete its sites first" : "Delete"}>
+                        <ActionIcon variant="subtle" color="red" disabled={s.site_count > 0} onClick={() => setDeleting(s)} aria-label={`Delete ${s.name}`}>
+                          <IconTrash size={16} />
+                        </ActionIcon>
                       </Tooltip>
                     </Group>
                   </Table.Td>
                 </Table.Tr>
               ))}
+              {shown.length === 0 && (
+                <Table.Tr>
+                  <Table.Td colSpan={7}>
+                    <Text size="sm" c="dimmed" ta="center" py="md">
+                      {all.length ? "Nothing matches these filters" : "No servers yet: placement orders them, or add one you already run"}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              )}
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
-      )}
-      {data && <Pager count={data.count} page={page} onChange={setPage} />}
+      </Card>
+      {rows.length > PAGE && <Pager count={rows.length} page={page} onChange={setPage} size={PAGE} />}
       {adding && <AddServer providers={own} cloudflare={cloudflare} onClose={() => setAdding(false)} />}
       {deleting && <DeleteServer server={deleting} onClose={() => setDeleting(null)} />}
       {resizing && <CapacityModal server={resizing} onClose={() => setResizing(null)} />}

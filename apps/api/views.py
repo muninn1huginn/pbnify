@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
@@ -574,8 +575,16 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
     def get_serializer_class(self):
         return s.JobDetailSerializer if self.action == "retrieve" else s.JobListSerializer
 
+    def _visible(self):
+        """The jobs this user may see, in the chosen project if one is."""
+        qs = jobs_for(self.request.user)
+        project = self.request.query_params.get("project", "")
+        if project.isdigit():
+            qs = qs.filter(pk__in=jobs_in_project(self.request.user, int(project)).values("pk"))
+        return qs
+
     def get_queryset(self):
-        qs = jobs_for(self.request.user).select_related("content_type").order_by("-created_at")
+        qs = self._visible().select_related("content_type").order_by("-created_at")
         p = self.request.query_params
         if p.get("status"):
             qs = qs.filter(status__in=p["status"].split(","))
@@ -583,11 +592,28 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.filter(job_type=p["job_type"])
         if p.get("q"):
             qs = qs.filter(object_repr__icontains=p["q"])
-        if p.get("project", "").isdigit():
-            qs = qs.filter(pk__in=jobs_in_project(self.request.user, int(p["project"])).values("pk"))
         if self.action == "retrieve":
             qs = qs.prefetch_related("steps")
         return qs
+
+    @action(detail=False, methods=["get"])
+    def summary(self, request):
+        """Counts for the Jobs page tiles: by status now, finished in the last 24 h, and by job type."""
+        from django.db.models import Count
+
+        qs = self._visible()
+        since = timezone.now() - timedelta(hours=24)
+        by_status = dict(qs.order_by().values_list("status").annotate(n=Count("id")))
+        recent = dict(qs.filter(finished_at__gte=since).order_by().values_list("status").annotate(n=Count("id")))
+        types = qs.order_by().values("job_type").annotate(n=Count("id")).order_by("-n", "job_type")
+        return Response({
+            "running": by_status.get(Job.Status.RUNNING, 0) + by_status.get(Job.Status.PENDING, 0),
+            "waiting": by_status.get(Job.Status.WAITING, 0),
+            "failed_24h": recent.get(Job.Status.FAILED, 0),
+            "succeeded_24h": recent.get(Job.Status.SUCCEEDED, 0),
+            "total": sum(by_status.values()),
+            "types": [{"value": t["job_type"], "count": t["n"]} for t in types],
+        })  # fmt: skip
 
     @action(detail=True, methods=["post"])
     def retry(self, request, pk=None):
@@ -603,10 +629,18 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(s.JobDetailSerializer(job).data)
 
 
+class ServerPagination(PageNumberPagination):
+    """The Servers page filters and sorts in the browser, like Providers: it asks for all of them at once."""
+
+    page_size_query_param = "page_size"
+    max_page_size = 500
+
+
 class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
     """Servers from providers are created by placement; 'Own server' ones are added here by hand."""
 
     permission_classes = [*viewsets.GenericViewSet.permission_classes, AdminWrites]
+    pagination_class = ServerPagination
 
     def get_serializer_class(self):
         return s.ServerSerializer if is_admin(self.request.user) else s.ServerBriefSerializer
@@ -716,6 +750,9 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
 
     def get_queryset(self):
         qs = Server.objects.select_related("provider").with_load().order_by("name")
-        if self.request.query_params.get("status"):
-            qs = qs.filter(status=self.request.query_params["status"])
+        p = self.request.query_params
+        if p.get("status"):
+            qs = qs.filter(status=p["status"])
+        if p.get("provider", "").isdigit():
+            qs = qs.filter(provider_id=int(p["provider"]))
         return qs

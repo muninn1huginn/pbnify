@@ -5,7 +5,7 @@
  * Colours are roles (CSS variables) with their own dark-mode steps; blue/red were checked for colour-blind
  * separation in both modes.
  */
-import { Box, Group, SegmentedControl, Table, Text } from "@mantine/core";
+import { Box, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { useState, type ReactNode } from "react";
 
@@ -380,5 +380,27 @@ export function Meter({ value, max, warnAt = 0.75, critAt = 0.9 }: { value: numb
       <rect x={0} y={0} width={100} height={8} rx={4} fill="var(--viz-track)" />
       <rect x={0} y={0} width={Math.max(ratio * 100, ratio > 0 ? 3 : 0)} height={8} rx={4} fill={color} />
     </svg>
+  );
+}
+
+/** Shares of a whole as one thin stacked bar (2px gaps), always with the counts in words beside it. */
+export function StateBar({ parts, empty = "none yet" }: { parts: { key: string; label: string; color: string; n: number }[]; empty?: string }) {
+  const shown = parts.filter((p) => p.n > 0);
+  const total = shown.reduce((a, p) => a + p.n, 0) || 1;
+  let x = 0;
+  return (
+    <Stack gap={4}>
+      <svg width="100%" height={8} viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden>
+        {shown.map((p) => {
+          const w = (100 * p.n) / total;
+          const rect = <rect key={p.key} x={x} y={0} width={Math.max(w - 0.8, 0.6)} height={8} rx={1.5} fill={p.color} />;
+          x += w;
+          return rect;
+        })}
+      </svg>
+      <Text size="xs" c="dimmed">
+        {shown.map((p) => `${p.n} ${p.label.toLowerCase()}`).join(" · ") || empty}
+      </Text>
+    </Stack>
   );
 }

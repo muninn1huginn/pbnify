@@ -39,10 +39,11 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api, patch, post, type Provider, type ProviderKind, type ProvidersResponse } from "../api";
-import { Meter, VIZ_CSS } from "../components/charts";
-import { Loading, Pager, fmtDate, labelOf } from "../components/common";
+import { Meter, StateBar, VIZ_CSS } from "../components/charts";
+import { Loading, Pager, ago, fmtDate, labelOf } from "../components/common";
 import { notifyOk } from "../components/notify";
 
 const SECTIONS: { kind: ProviderKind; title: string; hint: string }[] = [
@@ -297,15 +298,6 @@ const ORDER: Health[] = ["failing", "warning", "incomplete", "unchecked", "ok", 
 const KIND_LABEL: Record<ProviderKind, string> = { registrar: "Registrar", dns: "DNS", hosting: "Hosting" };
 const KIND_ICON: Record<ProviderKind, typeof IconCheck> = { registrar: IconWorldWww, dns: IconRoute, hosting: IconServer };
 
-const ago = (iso?: string) => {
-  if (!iso) return "never";
-  const s = (Date.now() - Date.parse(iso)) / 1000;
-  if (s < 90) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
-};
-
 function HealthBadge({ p }: { p: Provider }) {
   const h = HEALTH[p.health];
   const Icon = h.icon;
@@ -324,26 +316,9 @@ function HealthBadge({ p }: { p: Provider }) {
   );
 }
 
-/** Health of a group as one thin stacked bar (2px gaps), always with counts in words beside it. */
+/** Health of a group as one stacked bar. */
 function HealthBar({ items }: { items: Provider[] }) {
-  const counts = ORDER.map((h) => [h, items.filter((p) => p.health === h).length] as const).filter(([, n]) => n);
-  const total = items.length || 1;
-  let x = 0;
-  return (
-    <Stack gap={4}>
-      <svg width="100%" height={8} viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden>
-        {counts.map(([h, n]) => {
-          const w = (100 * n) / total;
-          const rect = <rect key={h} x={x} y={0} width={Math.max(w - 0.8, 0.6)} height={8} rx={1.5} fill={HEALTH[h].color} />;
-          x += w;
-          return rect;
-        })}
-      </svg>
-      <Text size="xs" c="dimmed">
-        {counts.map(([h, n]) => `${n} ${HEALTH[h].label.toLowerCase()}`).join(" · ") || "none yet"}
-      </Text>
-    </Stack>
-  );
+  return <StateBar parts={ORDER.map((h) => ({ key: h, label: HEALTH[h].label, color: HEALTH[h].color, n: items.filter((p) => p.health === h).length }))} />;
 }
 
 function KindTile({ kind, items, active, onClick }: { kind: ProviderKind; items: Provider[]; active: boolean; onClick: () => void }) {
@@ -379,11 +354,12 @@ function KindTile({ kind, items, active, onClick }: { kind: ProviderKind; items:
           <b>{sum("active")}</b>/{sum("servers")} servers active · <b>${sum("cost").toFixed(2)}</b>/month
         </Text>
         {cap > 0 && <Meter value={sum("sites")} max={cap} />}
-        {cap > 0 && (
-          <Text size="xs" c="dimmed">
-            {sum("sites")} of {cap} site slots used
-          </Text>
-        )}
+        <Text size="xs" c="dimmed">
+          {cap > 0 ? `${sum("sites")} of ${cap} site slots used · ` : ""}
+          <Anchor component={Link} to="/servers" size="xs" onClick={(e) => e.stopPropagation()}>
+            Servers →
+          </Anchor>
+        </Text>
       </>
     );
   }
@@ -441,10 +417,14 @@ function Usage({ p }: { p: Provider }) {
         {p.max_zones ? <Meter value={Number(u.zones ?? 0)} max={p.max_zones} /> : null}
       </Stack>
     );
+  // The machines themselves live on the Servers page: here only the totals, linked there.
   return (
     <Stack gap={2}>
       <Text size="sm">
-        {u.active ?? 0}/{u.servers ?? 0} servers · {u.sites ?? 0}/{u.capacity ?? 0} sites · ${Number(u.cost ?? 0).toFixed(2)}/mo
+        <Anchor component={Link} to={`/servers?provider=${p.id}`} size="sm">
+          {u.active ?? 0}/{u.servers ?? 0} servers
+        </Anchor>{" "}
+        · {u.sites ?? 0}/{u.capacity ?? 0} sites · ${Number(u.cost ?? 0).toFixed(2)}/mo
       </Text>
       {Number(u.capacity) > 0 && <Meter value={Number(u.sites ?? 0)} max={Number(u.capacity)} />}
     </Stack>
@@ -459,7 +439,10 @@ export default function ProvidersPage() {
   const [editing, setEditing] = useState<Provider | null>(null);
   const [details, setDetails] = useState<Provider | null>(null);
   const [adding, setAdding] = useState(false);
-  const [kind, setKind] = useState<"all" | ProviderKind>("all");
+  // The kind is in the address (/providers?kind=dns), so each one can be linked to like a page of its own.
+  const [params, setParams] = useSearchParams();
+  const kind = (["registrar", "dns", "hosting"].includes(params.get("kind") ?? "") ? params.get("kind") : "all") as "all" | ProviderKind;
+  const setKind = (k: "all" | ProviderKind) => setParams(k === "all" ? {} : { kind: k }, { replace: true });
   const [health, setHealth] = useState<"all" | "attention" | "ok" | "inactive">("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<string>("problems");

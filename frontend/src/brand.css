@@ -124,3 +124,8 @@
     animation: none !important;
   }
 }
+
+/* A job in progress: its status icon turns (still for those who ask for less motion). */
+.pb-rotate { animation: pb-rotate 1.4s linear infinite; }
+@keyframes pb-rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pb-rotate { animation: none; } }

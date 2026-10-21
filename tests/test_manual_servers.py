@@ -251,3 +251,13 @@ def test_ssh_values_are_plain_names(api, own, field, value):
     if field != "name":
         check = {"host": "10.0.0.1", "user": "root", field.removeprefix("ssh_"): value}
         assert api.post("/api/servers/test_connection/", check, format="json").status_code == 400
+
+
+def test_servers_list_in_one_page_and_by_provider(api, own, fakes):
+    for i in range(60):
+        Server.objects.create(provider=own if i % 2 else fakes["hosting"], name=f"n{i:02d}", ipv4=f"203.0.113.{i}")
+    assert len(api.get("/api/servers/").json()["results"]) == 50, "the default page"
+    every = api.get("/api/servers/?page_size=500").json()
+    assert every["count"] == 60 and len(every["results"]) == 60
+    mine = api.get(f"/api/servers/?provider={own.pk}&page_size=500").json()["results"]
+    assert len(mine) == 30 and {s["provider"] for s in mine} == {own.pk}

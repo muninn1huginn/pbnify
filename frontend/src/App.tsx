@@ -1,4 +1,22 @@
-import { ActionIcon, AppShell, Burger, Button, Center, Group, NavLink, Paper, Text, Title, Tooltip, useMantineColorScheme } from "@mantine/core";
+import {
+  ActionIcon,
+  AppShell,
+  Avatar,
+  Box,
+  Burger,
+  Button,
+  Center,
+  Group,
+  Indicator,
+  Menu,
+  NavLink,
+  Paper,
+  Text,
+  Title,
+  Tooltip,
+  UnstyledButton,
+  useMantineColorScheme,
+} from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import {
   IconActivity,
@@ -14,7 +32,7 @@ import {
   IconWorldWww,
 } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { post } from "./api";
@@ -34,14 +52,43 @@ import SettingsPage from "./pages/Settings";
 import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 
-// admin: only admins see the item (the API refuses the rest anyway)
-const NAV = [
+// admin: only admins see the item (the API refuses the rest anyway); section: a heading over a group of items
+const NAV: {
+  to: string;
+  label: string;
+  icon: typeof IconGauge;
+  admin?: boolean;
+  section?: string;
+}[] = [
   { to: "/", label: "Dashboard", icon: IconGauge },
   { to: "/sites", label: "Sites", icon: IconWorldWww },
-  { to: "/jobs", label: "Jobs", icon: IconActivity },
-  { to: "/servers", label: "Servers", icon: IconServer, admin: true },
-  { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true },
-  { to: "/settings", label: "Settings", icon: IconAdjustments, admin: true },
+  {
+    to: "/servers",
+    label: "Servers",
+    icon: IconServer,
+    admin: true,
+    section: "Infrastructure",
+  },
+  {
+    to: "/providers",
+    label: "Providers",
+    icon: IconPlugConnected,
+    admin: true,
+    section: "Infrastructure",
+  },
+  {
+    to: "/jobs",
+    label: "Jobs & Logs",
+    icon: IconActivity,
+    section: "Activity",
+  },
+  {
+    to: "/settings",
+    label: "Settings",
+    icon: IconAdjustments,
+    admin: true,
+    section: "Platform",
+  },
 ];
 
 function Shell() {
@@ -52,6 +99,8 @@ function Shell() {
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const isAdmin = me.data?.role === "admin";
+  const role = isAdmin ? "admin" : "operator";
+  const otpOn = Boolean(me.data?.otp_enabled);
   const logout = useMutation({
     mutationFn: () => post("/auth/logout/"),
     onSuccess: () => {
@@ -63,21 +112,32 @@ function Shell() {
   return (
     <AppShell header={{ height: 52 }} navbar={{ width: 210, breakpoint: "sm", collapsed: { mobile: !opened } }} padding="md">
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between">
-          <Group gap="xs">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
-            <Link to="/" className="pb-header-brand" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: 8 }}>
+        <Group h="100%" px={{ base: "sm", sm: "md" }} justify="space-between" wrap="nowrap" gap="xs">
+          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
+            <Link
+              to="/"
+              className="pb-header-brand"
+              style={{
+                textDecoration: "none",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexShrink: 0,
+              }}
+            >
               <span className="pb-header-mark" style={{ display: "inline-flex" }}>
-                <BrandMark size={32} animated={false} />
+                <BrandMark size={30} animated={false} />
               </span>
               <Wordmark size={22} />
             </Link>
             <span className="pb-header-divider" />
             <ProjectSwitcher onPick={close} />
           </Group>
-          <Group gap="xs" wrap="nowrap">
+          {/* Desktop: every action in sight. Phone: the same ones behind one account button. */}
+          <Group gap="xs" wrap="nowrap" visibleFrom="sm">
             <Text size="sm" c="dimmed" visibleFrom="md">
-              {me.data?.username} · {isAdmin ? "admin" : "operator"}
+              {me.data?.username} · {role}
             </Text>
             {isAdmin && (
               <Tooltip label="Django admin">
@@ -86,32 +146,75 @@ function Shell() {
                 </ActionIcon>
               </Tooltip>
             )}
-            <Tooltip label={me.data?.otp_enabled ? "Two-factor authentication: on" : "Set up two-factor authentication"}>
-              <ActionIcon variant="subtle" color={me.data?.otp_enabled ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)} aria-label="Two-factor authentication">
+            <Tooltip label={otpOn ? "Two-factor authentication: on" : "Set up two-factor authentication"}>
+              <ActionIcon variant="subtle" color={otpOn ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)} aria-label="Two-factor authentication">
                 <IconShieldLock size={18} />
               </ActionIcon>
             </Tooltip>
-            <TwoFactorModal opened={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} enabled={Boolean(me.data?.otp_enabled)} />
-            <ActionIcon variant="subtle" onClick={toggleColorScheme} aria-label="Toggle colour scheme">
-              {colorScheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
-            </ActionIcon>
-            <ActionIcon variant="subtle" onClick={() => logout.mutate()} aria-label="Log out">
-              <IconLogout size={18} />
-            </ActionIcon>
+            <Tooltip label={colorScheme === "dark" ? "Light theme" : "Dark theme"}>
+              <ActionIcon variant="subtle" onClick={toggleColorScheme} aria-label="Toggle colour scheme">
+                {colorScheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
+              </ActionIcon>
+            </Tooltip>
+            <Tooltip label="Log out">
+              <ActionIcon variant="subtle" onClick={() => logout.mutate()} aria-label="Log out">
+                <IconLogout size={18} />
+              </ActionIcon>
+            </Tooltip>
           </Group>
+          <Box hiddenFrom="sm" style={{ flexShrink: 0 }}>
+            <Menu position="bottom-end" width={240} shadow="md">
+              <Menu.Target>
+                <UnstyledButton aria-label="Account" style={{ flexShrink: 0 }}>
+                  <Indicator color="orange" size={9} offset={3} disabled={otpOn} withBorder>
+                    <Avatar size={32} radius="xl" color="forest" variant="light">
+                      {(me.data?.username ?? "?").slice(0, 1).toUpperCase()}
+                    </Avatar>
+                  </Indicator>
+                </UnstyledButton>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Label>
+                  {me.data?.username} · {role}
+                </Menu.Label>
+                <Menu.Item leftSection={<IconShieldLock size={16} />} color={otpOn ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)}>
+                  {otpOn ? "Two-factor: on" : "Set up two-factor"}
+                </Menu.Item>
+                <Menu.Item leftSection={colorScheme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />} onClick={toggleColorScheme}>
+                  {colorScheme === "dark" ? "Light theme" : "Dark theme"}
+                </Menu.Item>
+                {isAdmin && (
+                  <Menu.Item leftSection={<IconSettings size={16} />} component="a" href="/admin/" target="_blank">
+                    Django admin
+                  </Menu.Item>
+                )}
+                <Menu.Divider />
+                <Menu.Item leftSection={<IconLogout size={16} />} color="red" onClick={() => logout.mutate()}>
+                  Log out
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          </Box>
+          <TwoFactorModal opened={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} enabled={otpOn} />
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="xs">
-        {NAV.filter((n) => isAdmin || !n.admin).map((n) => (
-          <NavLink
-            key={n.to}
-            component={Link}
-            to={n.to}
-            label={n.label}
-            leftSection={<n.icon size={18} />}
-            active={n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)}
-            onClick={close}
-          />
+        {NAV.filter((n) => isAdmin || !n.admin).map((n, i, shown) => (
+          <Fragment key={n.to}>
+            {n.section && n.section !== shown[i - 1]?.section && (
+              <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" pt="md" pb={4}>
+                {n.section}
+              </Text>
+            )}
+            <NavLink
+              component={Link}
+              to={n.to}
+              label={n.label}
+              leftSection={<n.icon size={18} />}
+              active={n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)}
+              onClick={close}
+            />
+          </Fragment>
         ))}
       </AppShell.Navbar>
       <AppShell.Main>

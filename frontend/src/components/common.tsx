@@ -85,6 +85,16 @@ export function fmtDate(value: string | null | undefined): string {
   return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** "just now", "5 min ago", "3 h ago", "2 d ago" (or "never") */
+export function ago(iso?: string | null): string {
+  if (!iso) return "never";
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
 /** Wayback timestamp YYYYMMDDhhmmss -> "2016-03-01 12:00" */
 export function fmtTs(ts: string | null | undefined): string {
   if (!ts) return "—";

@@ -417,3 +417,21 @@ def test_new_look_gives_the_site_a_new_seed(api, make_site):
     assert api.post(f"/api/sites/{site.pk}/new_look/").status_code == 200
     site.refresh_from_db()
     assert site.look_seed and site.look_seed != seed
+
+
+def test_jobs_summary_counts_states_and_types(api, make_site):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.core.models import Job
+
+    site = make_site("tally.test")
+    done = create_job("redeploy_site", site)
+    Job.objects.filter(pk=done.pk).update(status="succeeded", finished_at=timezone.now())
+    old = create_job("launch_site", site)
+    Job.objects.filter(pk=old.pk).update(status="failed", finished_at=timezone.now() - timedelta(days=2))
+    create_job("wayback_analyze", site)  # pending
+    r = api.get("/api/jobs/summary/").json()
+    assert (r["running"], r["waiting"], r["failed_24h"], r["succeeded_24h"], r["total"]) == (1, 0, 0, 1, 3)
+    assert {t["value"] for t in r["types"]} == {"redeploy_site", "launch_site", "wayback_analyze"}
