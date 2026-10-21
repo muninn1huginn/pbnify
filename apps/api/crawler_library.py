@@ -26,6 +26,42 @@ from apps.projects.access import sites_for
 from .crawlers import ADMIN, _bad
 from .export import csv_response
 
+MAX_IMPORT_BYTES = 1024 * 1024
+
+
+# --- request bodies of the action endpoints (validated like any serializer: a bad body is a 400) ---------
+class BulkInput(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(), allow_empty=False, max_length=5000)
+    enabled = serializers.BooleanField()
+
+
+class RollbackInput(serializers.Serializer):
+    version = serializers.IntegerField(min_value=1)
+
+
+class PreviewInput(serializers.Serializer):
+    template = serializers.PrimaryKeyRelatedField(queryset=ResponseTemplate.objects.all(), required=False)
+    version = serializers.IntegerField(min_value=1, required=False)
+    html = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    css = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    headers = serializers.DictField(child=serializers.CharField(allow_blank=True), required=False)
+    status = serializers.ChoiceField(choices=ResponseTemplate.Status.choices, default=403)
+
+
+class SimulateInput(serializers.Serializer):
+    site_id = serializers.IntegerField()
+    user_agents = serializers.ListField(child=serializers.CharField(max_length=1000, allow_blank=True),
+                                        required=False, default=list, max_length=50)  # fmt: skip
+    source_ids = serializers.ListField(child=serializers.IntegerField(), required=False, default=list)
+    ips = serializers.ListField(child=serializers.CharField(max_length=64), required=False, default=list,
+                                max_length=50)  # fmt: skip
+
+
+def _valid(serializer_class, data) -> dict:
+    s = serializer_class(data=data)
+    s.is_valid(raise_exception=True)
+    return s.validated_data
+
 
 def _in_running_experiment(source_or_template_filter: Q) -> bool:
     return Experiment.objects.filter(source_or_template_filter, status=Experiment.Status.RUNNING).exists()
@@ -85,10 +121,9 @@ class SourceViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"])
     def bulk(self, request):
         """{"ids": [...], "enabled": bool}: switch many sources at once."""
-        ids, enabled = request.data.get("ids") or [], request.data.get("enabled")
-        if not ids or not isinstance(enabled, bool):
-            return _bad("Give ids and enabled (true/false)")
-        sources = list(NetworkSource.objects.filter(pk__in=ids))
+        data = _valid(BulkInput, request.data)
+        sources = list(NetworkSource.objects.filter(pk__in=data["ids"]))
+        enabled = data["enabled"]
         with transaction.atomic():
             NetworkSource.objects.filter(pk__in=[s.pk for s in sources]).update(enabled=enabled)
             audit("sources_bulk", None, actor=request.user, sources=[s.cidr for s in sources], enabled=enabled)
@@ -107,6 +142,8 @@ class SourceViewSet(viewsets.ModelViewSet):
         """A CSV file (multipart "file") or {"csv": text}. All rows or none: every bad line is reported.
         "dry_run": validate only. Sources with a network already listed are updated."""
         upload = request.FILES.get("file")
+        if (upload.size if upload else len(str(request.data.get("csv") or ""))) > MAX_IMPORT_BYTES:
+            return _bad(f"The file is over {MAX_IMPORT_BYTES // 1024} KiB: split it")
         try:
             text = upload.read().decode("utf-8-sig") if upload else str(request.data.get("csv") or "")
         except UnicodeDecodeError:
@@ -241,12 +278,12 @@ class TemplateViewSet(viewsets.ModelViewSet):
     def rollback(self, request, pk=None):
         """{"version": n}: that version's content becomes current again, as a new version."""
         template = self.get_object()
+        number = _valid(RollbackInput, request.data)["version"]
         try:
-            version = tpl.rollback(template, int(request.data.get("version")), request.user)
-        except (TypeError, ValueError, ResponseTemplateVersion.DoesNotExist):
+            version = tpl.rollback(template, number, request.user)
+        except ResponseTemplateVersion.DoesNotExist:
             return _bad("No such version")
-        audit("template_rollback", template, actor=request.user, to=int(request.data["version"]),
-              version=version.number)  # fmt: skip
+        audit("template_rollback", template, actor=request.user, to=number, version=version.number)
         return Response(TemplateSerializer(self.get_queryset().get(pk=template.pk)).data)
 
     @action(detail=True, methods=["post"])
@@ -266,18 +303,17 @@ class TemplateViewSet(viewsets.ModelViewSet):
     def preview(self, request):
         """{"html", "css"?, "headers"?, "status"?}: the page and headers exactly as a client would get them,
         without saving anything; or {"template": id, "version": n?} for a saved one."""
-        if template_id := request.data.get("template"):
+        data = _valid(PreviewInput, request.data)
+        if t := data.get("template"):
             try:
-                t = ResponseTemplate.objects.get(pk=template_id)
-                v = t.versions.get(number=request.data["version"]) if request.data.get("version") else t.current
-            except (ResponseTemplate.DoesNotExist, ResponseTemplateVersion.DoesNotExist):
-                return _bad("No such template or version")
+                v = t.versions.get(number=data["version"]) if data.get("version") else t.current
+            except ResponseTemplateVersion.DoesNotExist:
+                return _bad("No such version")
             if v is None:
                 return _bad("The template has no content yet")
             html, css, headers, st = v.html, v.css, v.headers, t.status
         else:
-            html, css = str(request.data.get("html") or ""), str(request.data.get("css") or "")
-            headers, st = request.data.get("headers") or {}, request.data.get("status") or 403
+            html, css, headers, st = data.get("html", ""), data.get("css", ""), data.get("headers", {}), data["status"]
         try:
             headers = tpl.validate_content(html, css, headers)
         except tpl.InvalidTemplate as exc:
@@ -294,17 +330,17 @@ class TemplateViewSet(viewsets.ModelViewSet):
 def simulate(request):
     """{"site_id", "user_agents"?: [str], "source_ids"?: [id], "ips"?: [str]}: what the site's current policy
     (as the platform would generate it now, applied or not) answers each client. Nothing is sent anywhere."""
-    site = sites_for(request.user).filter(pk=request.data.get("site_id")).select_related("domain").first()
+    data = _valid(SimulateInput, request.data)
+    site = sites_for(request.user).filter(pk=data["site_id"]).select_related("domain").first()
     if site is None:
         return _bad("No such site")
     policy = effective_policy(site)
-    agents = [{"label": ua[:60], "ua": ua} for ua in request.data.get("user_agents") or [] if str(ua).strip()]
+    agents = [{"label": ua[:60], "ua": ua} for ua in data["user_agents"] if ua.strip()]
     agents = agents or sim.default_user_agents(policy)
-    source_ids = request.data.get("source_ids")
     sources = NetworkSource.objects.filter(enabled=True)
-    sources = list(sources.filter(pk__in=source_ids) if source_ids else sources)
+    sources = list(sources.filter(pk__in=data["source_ids"]) if data["source_ids"] else sources)
     addresses = sim.default_addresses(sources)
-    for ip in request.data.get("ips") or []:
+    for ip in data["ips"]:
         try:
             addresses.append({"label": ip, "ip": normalize(ip).split("/")[0], "source": None})
         except InvalidSource as exc:

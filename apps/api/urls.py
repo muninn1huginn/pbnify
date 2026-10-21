@@ -44,6 +44,7 @@ urlpatterns = [
     path("crawler/apply/", crawlers.apply),
     path("crawler/changes/", crawlers.changes),
     path("crawler/simulate/", crawler_library.simulate),
+    path("crawler/sites/", crawlers.sites),
     path("crawler/overrides/bulk/", crawlers.bulk_overrides),
     path("", include(router.urls)),
 ]

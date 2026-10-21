@@ -39,12 +39,24 @@ def deployed_sites():
     return Site.objects.exclude(server=None).exclude(current_release="").select_related("domain", "server__provider")
 
 
-def pending_sites(queryset=None) -> list[Site]:
-    """Deployed sites whose server does not have their current policy yet (a fixed number of queries)."""
-    sites = list(deployed_sites() if queryset is None else queryset)
+def pending_site_ids(queryset=None) -> list[int]:
+    """Ids of the deployed sites whose server does not have their current policy yet. A fixed number of queries,
+    the sites as subqueries (no list of ids sent back to the database) and no Site objects: the overview asks
+    this on every page load, for every site."""
+    sites = (deployed_sites() if queryset is None else queryset).order_by().values("pk")
     states = dict(SiteAccessState.objects.filter(site__in=sites).values_list("site_id", "applied_hash"))
     policies = policies_for(sites)
-    return [s for s in sites if states.get(s.pk, "") != policies[s.pk].access_hash()]
+    hashes: dict[int, str] = {}  # sites with the same settings share a policy object: hash each one once
+    for p in policies.values():
+        if id(p) not in hashes:
+            hashes[id(p)] = p.access_hash()
+    return [pk for pk, p in policies.items() if states.get(pk, "") != hashes[id(p)]]
+
+
+def pending_sites(queryset=None) -> list[Site]:
+    """The pending sites themselves (pending_site_ids), ordered by domain."""
+    ids = pending_site_ids(queryset)
+    return list(deployed_sites().filter(pk__in=ids).order_by("domain__name")) if ids else []
 
 
 def _health(site, deployer, policy) -> tuple[list[str], list[str], list[dict]]:
@@ -250,6 +262,8 @@ def check_experiment(exp: Experiment) -> None:
     if exp.environment == Experiment.Environment.ALL_TRAFFIC and sources:
         raise ExperimentError("All traffic means every client: clear the test sources, or choose Controlled")
     if exp.environment == Experiment.Environment.SANDBOX:
+        if sources:
+            raise ExperimentError("The sandbox has no real clients to scope: clear the test sources")
         real = [s.domain.name for s in sites if s.server_id and not s.server.provider.is_fake]
         if real:
             raise ExperimentError(f"The sandbox runs on test servers only; on real ones: {', '.join(real[:10])}")

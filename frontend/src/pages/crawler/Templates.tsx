@@ -30,7 +30,7 @@ import { Suspense, lazy, useState } from "react";
 import { api, patch, post, type CrawlerOverview, type ResponseTemplate, type TemplatePreview, type TemplateVersion } from "../../api";
 import { Loading, fmtDate } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
-import { ActionBadge, useInvalidate, useTemplates } from "./shared";
+import { ActionBadge, QueryState, useInvalidate, useTemplates } from "./shared";
 
 const CodeEditor = lazy(() => import("../../files/editors").then((m) => ({ default: m.CodeEditor })));
 const DiffView = lazy(() => import("../../files/editors").then((m) => ({ default: m.DiffView })));
@@ -264,7 +264,7 @@ function Versions({ template, onClose }: { template: ResponseTemplate; onClose: 
   return (
     <Modal opened onClose={onClose} title={`${template.name}: versions`} size="95%">
       {!versions.data ? (
-        <Loading />
+        <QueryState query={versions} what="the versions" />
       ) : (
         <SimpleGrid cols={{ base: 1, lg: 2 }}>
           <Table verticalSpacing="xs" highlightOnHover>
@@ -361,7 +361,7 @@ export default function TemplatesTab({ overview }: { overview: CrawlerOverview }
     mutationFn: (id: number) => api(`/crawler/templates/${id}/`, { method: "DELETE" }),
     onSuccess: () => (notifyOk("Template deleted"), invalidate()),
   });
-  if (!templates.data) return <Loading />;
+  if (!templates.data) return <QueryState query={templates} what="the templates" />;
   const edit = (t: ResponseTemplate, copy = false) =>
     setEditing({
       id: copy ? undefined : t.id,

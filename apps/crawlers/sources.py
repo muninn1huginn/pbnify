@@ -37,6 +37,8 @@ def normalize(value: str) -> str:
     """'10.0.0.5' → '10.0.0.5/32', '2001:db8::/48' as is, '10.0.0.5/24' → '10.0.0.0/24'. Refuses what is not an
     address or network, and networks too wide to be one's own test clients."""
     text = (value or "").strip()
+    if "%" in text:  # an IPv6 zone (fe80::1%eth0): Python matches it, Caddy's client_ip never does
+        raise InvalidSource(f"“{text}” has an interface zone: give the address without “%…”")
     try:
         net = ipaddress.ip_network(text, strict=False)
     except ValueError as exc:
@@ -91,6 +93,9 @@ def parse_csv(text: str) -> list[dict]:
     for line, raw in enumerate(reader, start=2):
         if line - 1 > MAX_IMPORT_ROWS:
             raise InvalidSource(f"At most {MAX_IMPORT_ROWS} rows in one import")
+        if None in raw:  # DictReader puts values beyond the header row under None
+            errors.append({"line": line, "error": "More values than the first row has columns"})
+            continue
         r = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
         if not any(r.values()):
             continue

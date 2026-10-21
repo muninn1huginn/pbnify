@@ -39,18 +39,71 @@ from .templates import TemplateRef
 RE2_SPECIAL = set(r"\.+*?()|[]{}^$")
 # Constructs Python accepts and Caddy's RE2 does not (lookarounds, backreferences, possessive/atomic groups).
 NOT_RE2 = re.compile(r"\(\?[=!<>]|\(\?<[=!]|\(\?P=|\\[1-9]|[*+?}]\+|\(\?>")
+# More of them, which Caddy refuses when it loads the config (so every apply would fail) or reads otherwise than
+# Python: escapes RE2 lacks, the a/u/x flags and (?#…) comments, POSIX classes ([[:alpha:]] is a plain set in
+# Python), and `{$` (the Caddyfile parser substitutes an environment variable there before RE2 sees it).
+NOT_RE2_SYNTAX = re.compile(r"(?<!\\)(?:\\\\)*\\[ZNuU]|\(\?[a-zA-Z-]*[aux]|\(\?#|\[:\^?[a-z]+:\]|\{\$")
+RE2_MAX_REPEAT = 1000  # RE2's limit on a counted repetition, nested ones multiplied: (a{100}){100} is refused
+
+
+def _repeat_too_large(pattern: str) -> bool:
+    """Whether nested counted repetitions multiply past what RE2 accepts (Go's regexp/syntax repeatIsValid)."""
+    from re import _constants as c
+    from re import _parser
+
+    def ok(items, budget):
+        for op, av in items:
+            if op in (c.MAX_REPEAT, c.MIN_REPEAT, getattr(c, "POSSESSIVE_REPEAT", None)):
+                lo, hi, sub = av
+                m = lo if hi == c.MAXREPEAT else hi
+                if m > 1:
+                    if m > budget:
+                        return False
+                    if not ok(sub, budget // m):
+                        return False
+                elif not ok(sub, budget):
+                    return False
+            elif op == c.SUBPATTERN and not ok(av[-1], budget):
+                return False
+            elif op == c.BRANCH and not all(ok(alt, budget) for alt in av[1]):
+                return False
+        return True
+
+    return not ok(_parser.parse(pattern), RE2_MAX_REPEAT)
 
 
 class InvalidRule(ValueError):
     pass
 
 
+# Site snippets are always imported (the node's Caddyfile: `import /etc/caddy/sites/*.caddy`), and Caddy's
+# import eats a backslash that stands right before a brace: `\{` would reach RE2 as `{`, a quantifier ("Bot{1}"
+# would match "Bot"). Literal braces are therefore written as hex escapes, which RE2 and Python read alike.
+LITERAL_BRACES = {"{": r"\x7b", "}": r"\x7d"}
+
+
 def escape(text: str) -> str:
-    return "".join(f"\\{c}" if c in RE2_SPECIAL else c for c in text)
+    return "".join(LITERAL_BRACES.get(c) or (f"\\{c}" if c in RE2_SPECIAL else c) for c in text)
+
+
+def brace_safe(regex: str) -> str:
+    r"""A regular expression with its escaped braces (`\{`, `\}`) as hex escapes: the same expression, which
+    survives Caddy's import unchanged. Quantifier braces stay as they are."""
+    out, i = [], 0
+    while i < len(regex):
+        pair = regex[i : i + 2]
+        if regex[i] == "\\" and len(pair) == 2:
+            out.append(LITERAL_BRACES.get(pair[1], pair))
+            i += 2
+        else:
+            out.append(regex[i])
+            i += 1
+    return "".join(out)
 
 
 def rule_regex(pattern: str, match: str) -> str:
-    return pattern if match == CrawlerRule.Match.REGEX else escape(pattern)
+    """The rule's expression, as both Caddy (rendered) and Python (classify, validation) use it."""
+    return brace_safe(pattern) if match == CrawlerRule.Match.REGEX else escape(pattern)
 
 
 def combined(regexes: list[str]) -> str:
@@ -69,10 +122,19 @@ def validate_pattern(pattern: str, match: str) -> None:
         return
     if NOT_RE2.search(pattern):
         raise InvalidRule("Lookarounds, backreferences and possessive groups are not supported by Caddy (RE2)")
+    if re.search(r"\\[{}]", brace_safe(pattern)):
+        # an escaped backslash right before a quantifier brace ("a\\{2}"): Caddy's import would eat that backslash
+        raise InvalidRule(r"A brace right after an escaped backslash: write the backslash as \x5c")
+    not_re2 = InvalidRule("Not supported by Caddy (RE2): \\Z \\N \\u \\U, the a/u/x flags, (?#…), [[:class:]], {$…} "
+                          f"or repetitions over {RE2_MAX_REPEAT}")
+    if NOT_RE2_SYNTAX.search(pattern):  # before compiling: Python warns on "[[:alpha:]]"
+        raise not_re2
     try:
         compiled = re.compile(f"(?i){pattern}")
     except re.error as exc:
         raise InvalidRule(f"Invalid regular expression: {exc}") from exc
+    if _repeat_too_large(pattern):
+        raise not_re2
     if compiled.search(""):
         raise InvalidRule("The expression matches an empty User-Agent, so it matches everything")
 
@@ -321,7 +383,8 @@ def policies_for(sites) -> dict[int, AccessPolicy]:
     a queryset (used as a subquery) or a list of sites."""
     from .models import ExperimentAssignment
 
-    site_filter = {"site__in": sites}
+    # a queryset goes in as a subquery of its ids, whatever it selects (no list of ids sent back to the database)
+    site_filter = {"site__in": sites if isinstance(sites, list | tuple) else sites.values("pk")}
     rules = list(CrawlerRule.objects.all())
     overrides: dict[int, dict[int, str]] = defaultdict(dict)
     for site_id, rule_id, action in SiteCrawlerOverride.objects.filter(**site_filter).values_list(
@@ -347,7 +410,16 @@ def policies_for(sites) -> dict[int, AccessPolicy]:
         scope = tuple(sorted(scopes[exp_id])) if environment == Experiment.Environment.CONTROLLED else None
         tested[site_id] = _Tested(exp_id, key, action, template_id, tuple(tested_rules[exp_id]), scope)
     ids = [s.pk for s in sites] if isinstance(sites, list | tuple) else list(sites.values_list("pk", flat=True))
-    return {site_id: _site_policy(rules, overrides[site_id], tested.get(site_id), defaults, pages) for site_id in ids}
+    # Most sites have the same settings (no override, no experiment): they share one policy object, built once,
+    # so its rendering and hash can be computed once too (see pending_sites). Policies are not changed afterwards.
+    shared: dict[tuple, AccessPolicy] = {}
+    out = {}
+    for site_id in ids:
+        key = (tuple(sorted(overrides[site_id].items())), tested.get(site_id))
+        if key not in shared:
+            shared[key] = _site_policy(rules, overrides[site_id], key[1], defaults, pages)
+        out[site_id] = shared[key]
+    return out
 
 
 def _site_policy(rules, overrides: dict, test: _Tested | None, defaults: dict, pages: dict) -> AccessPolicy:

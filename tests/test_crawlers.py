@@ -469,6 +469,42 @@ def test_node_script_installs_a_batch_or_puts_every_snippet_back(tmp_path, failu
         assert reloads == (0 if failure == "FAIL_VALIDATE" else 2), "a refused reload is followed by one of the old"
 
 
+def test_node_writes_wait_for_each_other(tmp_path):
+    """A write while another holds the node's lock waits for it, so their .prev/.had files never mix."""
+    import fcntl
+
+    from apps.deploy.deployers import LOCK, write_script
+
+    sites, bin_dir = tmp_path / "sites", tmp_path / "bin"
+    sites.mkdir()
+    bin_dir.mkdir()
+    (bin_dir / "sudo").write_text(SUDO_STUB)
+    (bin_dir / "sudo").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RELOADS": str(tmp_path / "reloads")}
+    with open(sites / LOCK, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        proc = subprocess.Popen(["sh", "-s"], stdin=subprocess.PIPE, env=env, text=True)
+        proc.stdin.write(write_script({"a.test": "new a\n"}, str(sites)))
+        proc.stdin.close()
+        time.sleep(0.5)
+        assert proc.poll() is None and not (sites / "a.test.caddy").exists(), "it waits while the lock is held"
+    assert proc.wait(10) == 0 and (sites / "a.test.caddy").read_text() == "new a\n"
+
+
+def test_local_writes_wait_for_each_other(make_site):
+    import threading
+
+    site = launch(make_site())
+    deployer, name = LocalDeployer(site.server), site.domain.name  # no database work in the thread
+    done = threading.Event()
+    with deployer._lock():
+        t = threading.Thread(target=lambda: (deployer.write_web({name: "x {\n}\n"}), done.set()))
+        t.start()
+        assert not done.wait(0.5), "a second write waits for the first"
+    t.join(10)
+    assert done.is_set() and snippet(site).read_text() == "x {\n}\n"
+
+
 def test_ssh_deployer_sends_one_script_per_batch(monkeypatch, make_site):
     from apps.deploy.deployers import SshDeployer
 
@@ -506,10 +542,10 @@ def test_api_rules_overrides_apply_and_change_log(make_site):
     assert {e["name"]: e["source"] for e in r.json()["entries"]}["SemrushBot"] == "site"
     r = c.put(f"/api/sites/{site.pk}/crawler_policy/", {"overrides": {str(google.pk): "forbid"}}, format="json")
     assert r.status_code == 400
-    assert c.get("/api/crawler/").json()["pending_sites"] == [{"id": site.pk, "domain": "glow.test"}]
+    assert c.get("/api/crawler/").json()["pending_sample"] == [{"id": site.pk, "domain": "glow.test"}]
     r = c.post("/api/crawler/apply/", {}, format="json")
     assert r.status_code == 201 and r.json()["status"] == "succeeded", r.json()
-    assert c.get("/api/crawler/").json()["pending_sites"] == []
+    assert c.get("/api/crawler/").json()["pending_count"] == 0
     conf = snippet(site).read_text()
     assert "EvilScraper" in conf and "semrushbot" in conf
     r = c.post("/api/crawler/rules/bulk/", {"ids": [semrush.pk, google.pk], "action": "forbid"}, format="json")

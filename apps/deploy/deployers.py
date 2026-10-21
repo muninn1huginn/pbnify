@@ -7,9 +7,11 @@ Access logs:       /var/log/caddy/<domain>.access.log, only on sites with a craw
 """
 
 import base64
+import fcntl
 import shlex
 import shutil
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 from django.conf import settings
@@ -26,16 +28,26 @@ class DeployError(Exception):
 
 VALIDATE = "/usr/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
 SNIPPETS = "/etc/caddy/sites"  # imported by the main Caddyfile (Ansible role); <domain>.caddy.prev is not
+# Every write and restore on a node holds this lock (flock, util-linux): two at once (a deploy, an apply, a
+# rollout wave, the deploy worker runs several) would otherwise mix up each other's .prev/.had files, and a
+# rollback could put back another batch's snippet. Exit 6: the lock was not free within LOCK_WAIT seconds.
+LOCK = ".pbnify.lock"
+LOCK_WAIT = 300
+
+
+def _locked(directory: str) -> list[str]:
+    return [f"cd {shlex.quote(directory)} || exit 5", f"exec 9>{LOCK} && flock -w {LOCK_WAIT} 9 || exit 6"]
 
 
 def write_script(configs: dict[str, str], directory: str = SNIPPETS) -> str:
     """A shell script that installs several site snippets as one change: each working snippet is kept as
     <domain>.caddy.prev, the new ones are written, the whole config is validated once (as the caddy user, who
     opens the log files Caddy writes; sudoers from the Ansible role) and reloaded once. If either refuses, every
-    snippet of the batch goes back. Exit 3: validate refused; 4: the reload did; 5: a write failed."""
+    snippet of the batch goes back. Exit 3: validate refused; 4: the reload did; 5: a write failed; 6: another
+    write held the node's lock (LOCK) for too long."""
     lines = [
         "set -u",
-        f"cd {shlex.quote(directory)} || exit 5",
+        *_locked(directory),
         f"N='{_names(configs)}'",
         'restore() { for n in $N; do if [ -f "$n.caddy.had" ]; then cp -p "$n.caddy.prev" "$n.caddy"; '
         'else rm -f "$n.caddy"; fi; rm -f "$n.caddy.had"; done; }',
@@ -60,7 +72,7 @@ def write_script(configs: dict[str, str], directory: str = SNIPPETS) -> str:
 
 def restore_script(domains: list[str], directory: str = SNIPPETS) -> str:
     """Each snippet back to its .prev (the one before the last write), or removed without one; one reload."""
-    return (f"set -u; cd {shlex.quote(directory)} || exit 5; "
+    return (f"set -u; {'; '.join(_locked(directory))}; "
             f"for n in {_names(domains)}; do "
             'if [ -f "$n.caddy.prev" ]; then cp -p "$n.caddy.prev" "$n.caddy"; echo "restored $n"; '
             'else rm -f "$n.caddy"; fi; done; sudo /usr/bin/systemctl reload caddy\n')  # fmt: skip
@@ -147,11 +159,23 @@ class LocalDeployer(WebConfig):
                                  legacy=legacy, scripts=scripts, look=look, access=access,
                                  access_log=str(self.access_log_path(domain)))  # fmt: skip
 
+    @contextmanager
+    def _lock(self):
+        """The node's lock (see LOCK), as a local file lock."""
+        caddy_dir = self.node_root / "caddy"
+        caddy_dir.mkdir(parents=True, exist_ok=True)
+        with open(caddy_dir / LOCK, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield caddy_dir
+
     def write_web(self, configs: dict[str, str]) -> bool:
         """The node's steps on a local directory: keep the old snippets, write the new ones, validate them together
         (with a local `caddy` binary, when there is one), put every old one back if that fails."""
+        with self._lock():
+            return self._write_web(configs)
+
+    def _write_web(self, configs: dict[str, str]) -> bool:
         caddy_dir = self.node_root / "caddy"
-        caddy_dir.mkdir(parents=True, exist_ok=True)
         had = []
         for domain, conf in configs.items():
             self.access_log_path(domain).parent.mkdir(parents=True, exist_ok=True)
@@ -179,7 +203,11 @@ class LocalDeployer(WebConfig):
 
     def restore_web(self, domains: list[str]) -> list[str]:
         """Each snippet back to the one before the last write; one without a previous snippet is removed."""
-        caddy_dir, restored = self.node_root / "caddy", []
+        with self._lock() as caddy_dir:
+            return self._restore_web(caddy_dir, domains)
+
+    def _restore_web(self, caddy_dir: Path, domains: list[str]) -> list[str]:
+        restored = []
         for domain in domains:
             path, prev = caddy_dir / f"{domain}.caddy", caddy_dir / f"{domain}.caddy.prev"
             if prev.exists():

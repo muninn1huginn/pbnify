@@ -27,11 +27,11 @@ import { useMutation } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { ApiError, api, patch, post, postForm, type CrawlerOverview, type NetworkSource, type SimulationRow } from "../../api";
-import { Loading } from "../../components/common";
 import { CsvButton, CsvLink } from "../../components/Export";
 import { notifyError, notifyOk } from "../../components/notify";
 import type { CsvColumn } from "../../lib/csv";
-import { ActionBadge, useInvalidate, useSources } from "./shared";
+import { ActionBadge, QueryState, useInvalidate, useSources } from "./shared";
+import { SiteSelect } from "./SiteSelect";
 
 type Draft = Pick<NetworkSource, "name" | "group" | "purpose" | "cidr" | "enabled" | "notes"> & { id?: number };
 const EMPTY: Draft = { name: "", group: "", purpose: "test_client", cidr: "", enabled: true, notes: "" };
@@ -140,8 +140,8 @@ const SOURCE_CSV: CsvColumn<NetworkSource>[] = [
   { label: "notes", value: (s) => s.notes },
 ];
 
-function Simulator({ overview, sources }: { overview: CrawlerOverview; sources: NetworkSource[] }) {
-  const [siteId, setSiteId] = useState<string | null>(overview.deployed_sites[0] ? String(overview.deployed_sites[0].id) : null);
+function Simulator({ sources }: { sources: NetworkSource[] }) {
+  const [siteId, setSiteId] = useState<string | null>(null);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [uas, setUas] = useState("");
   const [ips, setIps] = useState("");
@@ -166,7 +166,7 @@ function Simulator({ overview, sources }: { overview: CrawlerOverview; sources: 
           </Text>
         </div>
         <Group align="end" grow>
-          <Select label="Site" data={overview.deployed_sites.map((s) => ({ value: String(s.id), label: s.domain }))} value={siteId} onChange={setSiteId} searchable />
+          <SiteSelect label="Site" value={siteId} onChange={setSiteId} />
           <MultiSelect
             label="From sources"
             placeholder="All enabled"
@@ -301,7 +301,7 @@ export default function SourcesTab({ overview }: { overview: CrawlerOverview }) 
   });
   const all = sources.data ?? [];
   const groups = useMemo(() => [...new Set(all.map((s) => s.group).filter(Boolean))].sort(), [all]);
-  if (!sources.data) return <Loading />;
+  if (!sources.data) return <QueryState query={sources} what="the network sources" />;
   const purposeLabel = (v: string) => overview.purposes.find((p) => p.value === v)?.label ?? v;
   const shown = all.filter(
     (s) => (!group || s.group === group) && (!purpose || s.purpose === purpose) && (!q || `${s.name} ${s.cidr} ${s.group} ${s.notes}`.toLowerCase().includes(q.toLowerCase())),
@@ -412,7 +412,7 @@ export default function SourcesTab({ overview }: { overview: CrawlerOverview }) 
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
-      <Simulator overview={overview} sources={all} />
+      <Simulator sources={all} />
       {editing && <SourceModal draft={editing} groups={groups} overview={overview} onClose={() => setEditing(null)} />}
     </Stack>
   );

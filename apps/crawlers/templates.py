@@ -5,9 +5,11 @@ rolling it back makes the sites that use it pending, and servers get it through 
 change. The body is inlined into the site's own snippet (a Caddyfile heredoc inside the action's `handle`),
 so `caddy validate`, the batch write, the health check and the rollback all cover it with no extra files.
 
-Caddy would otherwise read parts of a body: `{name}` placeholders are escaped as `\\{name\\}` (Caddy turns them
-back into braces), and `{$VAR}` is refused because the Caddyfile parser substitutes environment variables
-before anything else.
+Caddy would otherwise read parts of a body: `{name}` placeholders ({env.*}, {http.request.*}: a page could leak
+the server's environment or reflect the request). Snippets are always imported (the node's Caddyfile:
+`import /etc/caddy/sites/*.caddy`); the import consumes one backslash before a brace and the response's
+placeholder replacer another, so every brace goes in as `\\\\{` and reaches the client as `{`. `{$VAR}` is
+refused: the Caddyfile parser substitutes environment variables before anything else.
 """
 
 import hashlib
@@ -120,8 +122,9 @@ def ref(version: ResponseTemplateVersion) -> TemplateRef:
 
 # --- Caddy ----------------------------------------------------------------------------------------------
 def heredoc(body: str, status: int, indent: str) -> str:
-    """`respond <<MARK … MARK status` with every line at `indent` (Caddy strips the marker's indentation)."""
-    escaped = body.replace("{", "\\{").replace("}", "\\}")
+    """`respond <<MARK … MARK status` with every line at `indent` (Caddy strips the marker's indentation), for a
+    snippet that is imported (see the module docstring)."""
+    escaped = body.replace("{", "\\\\{").replace("}", "\\\\}")
     mark = "PBNIFY_" + hashlib.sha256(body.encode()).hexdigest()[:10].upper()
     while mark in body:  # a body that quotes its own marker: take a longer one
         mark += "_"
@@ -160,6 +163,9 @@ def rollback(template: ResponseTemplate, number: int, actor=None) -> ResponseTem
 
 @transaction.atomic
 def make_default(template: ResponseTemplate, is_default: bool) -> None:
+    # two admins making two pages the default at once: the second waits, then replaces the first (no
+    # IntegrityError from the one-default-per-status constraint)
+    list(ResponseTemplate.objects.select_for_update().filter(status=template.status))
     if is_default:
         ResponseTemplate.objects.filter(status=template.status, is_default=True).exclude(pk=template.pk).update(
             is_default=False

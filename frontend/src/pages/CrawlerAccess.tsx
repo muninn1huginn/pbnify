@@ -49,9 +49,10 @@ import {
 import { Loading, StatusBadge, fmtDate, labelOf } from "../components/common";
 import { CsvButton } from "../components/Export";
 import { notifyOk } from "../components/notify";
+import { SitesMultiSelect } from "./crawler/SiteSelect";
 import SourcesTab from "./crawler/Sources";
 import TemplatesTab from "./crawler/Templates";
-import { ACTION_COLORS, ACTIONS, ActionBadge, actionLabel, actionsFor, templatesFor, useInvalidate, useOverview, useRules, useSources, useTemplates } from "./crawler/shared";
+import { ACTION_COLORS, ACTIONS, ActionBadge, QueryState, actionLabel, actionsFor, templatesFor, useInvalidate, useOverview, useRules, useSources, useTemplates } from "./crawler/shared";
 import type { CsvColumn } from "../lib/csv";
 
 // --- CSV --------------------------------------------------------------------------------------
@@ -215,29 +216,27 @@ function ApplyBar({ overview }: { overview: CrawlerOverview }) {
     mutationFn: () => post<Rollout>("/crawler/apply/", { batch_size: batch }),
     onSuccess: (r) => (notifyOk(`Rollout #${r.id}: ${r.status}`), invalidate()),
   });
-  const pending = overview.pending_sites;
-  if (!pending.length)
+  const count = overview.pending_count;
+  const shown = overview.pending_sample.slice(0, 8);
+  if (!count)
     return (
       <Alert color="teal" variant="light" icon={<IconShieldCheck size={18} />}>
-        Every deployed site ({overview.deployed_sites.length}) has the current policy.
+        Every deployed site ({overview.deployed_count}) has the current policy.
       </Alert>
     );
   return (
-    <Alert color="yellow" variant="light" title={`${pending.length} site${pending.length === 1 ? "" : "s"} not up to date`}>
+    <Alert color="yellow" variant="light" title={`${count} site${count === 1 ? "" : "s"} not up to date`}>
       <Stack gap="xs">
         <Text size="sm">
-          {pending
-            .slice(0, 8)
-            .map((s) => s.domain)
-            .join(", ")}
-          {pending.length > 8 ? ` and ${pending.length - 8} more` : ""}. An apply goes server by server: one canary server first, then waves of servers in parallel. Each server gets all its sites' snippets at once,
+          {shown.map((s) => s.domain).join(", ")}
+          {count > shown.length ? ` and ${count - shown.length} more` : ""}. An apply goes server by server: one canary server first, then waves of servers in parallel. Each server gets all its sites' snippets at once,
           one <Code>caddy validate</Code> and one reload; each site is then checked over HTTP as a visitor and as a search engine, and a site that fails gets its
           previous config back. The first failure stops the rollout.
         </Text>
         <Group align="end">
           <NumberInput label="Servers per wave" min={1} max={100} w={140} value={batch} onChange={(v) => setBatch(Number(v) || 1)} />
           <Button onClick={() => apply.mutate()} loading={apply.isPending}>
-            Apply to {pending.length} site{pending.length === 1 ? "" : "s"}
+            Apply to {count} site{count === 1 ? "" : "s"}
           </Button>
         </Group>
       </Stack>
@@ -512,7 +511,7 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
         name,
         hypothesis,
         environment,
-        sources: environment === "all_traffic" ? [] : sourceIds.map(Number),
+        sources: environment === "controlled" ? sourceIds.map(Number) : [],
         rules: ruleIds.map(Number),
         sites: siteIds.map(Number),
         variants,
@@ -549,7 +548,7 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
             {ENVIRONMENT_HELP[environment]}
           </Text>
         </div>
-        {environment !== "all_traffic" && (
+        {environment === "controlled" && (
           <MultiSelect
             label="Test sources"
             description={
@@ -561,7 +560,7 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
             value={sourceIds}
             onChange={setSourceIds}
             searchable
-            required={environment === "controlled"}
+            required
           />
         )}
         <MultiSelect
@@ -572,13 +571,11 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
           onChange={setRuleIds}
           searchable
         />
-        <MultiSelect
+        <SitesMultiSelect
           label="Sites"
           description="A controlled group of deployed sites, split between the variants by a recorded seed"
-          data={overview.deployed_sites.map((s) => ({ value: String(s.id), label: s.domain }))}
           value={siteIds}
           onChange={setSiteIds}
-          searchable
         />
         <Text fw={500} size="sm">
           Variants
@@ -822,7 +819,7 @@ function Experiments({ overview }: { overview: CrawlerOverview }) {
                 <Tooltip label={e.sources.length ? e.sources.map(sourceLabel).join(", ") : "every client matching the test rules"} multiline maw={360}>
                   <Badge variant="light" color={e.environment === "all_traffic" ? "orange" : "gray"} radius="sm">
                     {envLabel(e.environment)}
-                    {e.environment !== "all_traffic" && ` · ${e.sources.length} source${e.sources.length === 1 ? "" : "s"}`}
+                    {e.environment === "controlled" && ` · ${e.sources.length} source${e.sources.length === 1 ? "" : "s"}`}
                   </Badge>
                 </Tooltip>
                 <Text size="xs" c="dimmed">
@@ -926,7 +923,7 @@ export default function CrawlerAccessPage() {
   const overview = useOverview();
   const [params, setParams] = useSearchParams();
   const tab = TABS.find((t) => t === params.get("tab")) ?? "rules";
-  if (!overview.data) return <Loading />;
+  if (!overview.data) return <QueryState query={overview} what="Crawler Access" />;
   const o = overview.data;
   return (
     <Stack>

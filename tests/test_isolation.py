@@ -161,6 +161,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^crawler/experiments/(?P<pk>[^/.]+)/start/$": {"post": ADMIN},
     "api/^crawler/experiments/(?P<pk>[^/.]+)/stop/$": {"post": ADMIN},
     "api/crawler/simulate/": {"post": ADMIN},
+    "api/crawler/sites/": {"get": ADMIN},
     "api/^crawler/sources/$": {"get": ADMIN, "post": ADMIN},
     "api/^crawler/sources/bulk/$": {"post": ADMIN},
     "api/^crawler/sources/export/$": {"get": ADMIN},

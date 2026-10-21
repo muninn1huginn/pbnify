@@ -33,7 +33,7 @@ from apps.crawlers.services import (
     ExperimentError,
     audit,
     deployed_sites,
-    pending_sites,
+    pending_site_ids,
     start_experiment,
     start_rollout,
     stop_experiment,
@@ -136,6 +136,43 @@ def _rule_fields(rule) -> dict:
             "enabled": rule.enabled}  # fmt: skip
 
 
+PENDING_SAMPLE = 20
+
+
+def _pending_summary(deployed) -> dict:
+    """How many sites wait for an apply, and the first few by name: the page never carries every site."""
+    ids = pending_site_ids(deployed)
+    sample = deployed.filter(pk__in=ids).order_by("domain__name").values("pk", "domain__name")[:PENDING_SAMPLE]
+    return {"pending_count": len(ids), "pending_sample": [{"id": s["pk"], "domain": s["domain__name"]} for s in sample]}
+
+
+SITE_PAGE = 50
+
+
+@api_view(["GET"])
+@permission_classes(ADMIN)
+def sites(request):
+    """Deployed sites to pick from, searched on the server: ?q= (domain contains), ?ids=1,2 (these, e.g. the ones
+    already picked), ?pending=1 (waiting for an apply), ?limit= (at most SITE_PAGE). {"count", "results"}."""
+    qs = deployed_sites().order_by("domain__name")
+    if q := request.query_params.get("q", "").strip():
+        qs = qs.filter(domain__name__icontains=q)
+    if ids := request.query_params.get("ids"):
+        try:
+            qs = qs.filter(pk__in=[int(i) for i in ids.split(",") if i])
+        except ValueError:
+            return _bad("ids: numbers separated by commas")
+    if request.query_params.get("pending") in ("1", "true"):
+        qs = qs.filter(pk__in=pending_site_ids(qs))
+    try:
+        limit = max(1, min(int(request.query_params.get("limit", SITE_PAGE)), SITE_PAGE))
+    except ValueError:
+        return _bad("limit: a number")
+    rows = qs.values("pk", "domain__name", "server__name")[:limit]
+    return Response({"count": qs.count(), "results": [{"id": r["pk"], "domain": r["domain__name"],
+                                                       "server": r["server__name"]} for r in rows]})  # fmt: skip
+
+
 @api_view(["GET"])
 @permission_classes(ADMIN)
 def overview(request):
@@ -147,8 +184,8 @@ def overview(request):
         "search_engine_tokens": SEARCH_ENGINE_TOKENS,
         "rules": CrawlerRule.objects.count(),
         "enabled": CrawlerRule.objects.filter(enabled=True).count(),
-        "deployed_sites": [{"id": s.pk, "domain": s.domain.name} for s in deployed.order_by("domain__name")],
-        "pending_sites": [{"id": s.pk, "domain": s.domain.name} for s in pending_sites(deployed)],
+        "deployed_count": deployed.count(),
+        **_pending_summary(deployed),
         "running_experiments": Experiment.objects.filter(status=Experiment.Status.RUNNING).count(),
         "action_statuses": {a: code for a, code in ACTION_STATUS.items()},
         "environments": _choices(Experiment.Environment.choices),
@@ -282,7 +319,7 @@ def apply(request):
     if ids:
         site_ids = list(deployed_sites().filter(pk__in=ids).values_list("pk", flat=True))
     else:
-        site_ids = [s.pk for s in pending_sites()]
+        site_ids = pending_site_ids()
     if not site_ids:
         return _bad("Nothing to apply: no deployed site has changes")
     size = request.data.get("batch_size")
@@ -366,6 +403,12 @@ class ExperimentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins
     def perform_create(self, serializer):
         exp = serializer.save(created_by=self.request.user)
         audit("experiment_created", exp, actor=self.request.user)
+
+    def perform_update(self, serializer):
+        # a draft's edits (environment, sources, variants and their pages) belong in the Change Log like any other
+        exp = serializer.save()
+        audit("experiment_updated", exp, actor=self.request.user, environment=exp.environment,
+              fields=sorted(k for k in self.request.data if k in ExperimentSerializer.Meta.fields))  # fmt: skip
 
     def perform_destroy(self, instance):
         if instance.status == Experiment.Status.RUNNING:

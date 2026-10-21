@@ -10,6 +10,8 @@ import time
 
 import httpx
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from apps.core.models import AuditLog
@@ -24,6 +26,7 @@ from apps.crawlers.models import (
     ExperimentVariant,
     NetworkSource,
     ResponseTemplate,
+    SiteCrawlerOverride,
 )
 from apps.crawlers.policy import effective_policy
 from apps.crawlers.services import ExperimentError, apply_site, pending_sites, start_experiment
@@ -135,7 +138,8 @@ def test_answers_carry_the_page_and_a_page_change_makes_sites_pending(make_site)
     assert decision.status == 403 and decision.template.template_id == page.pk
     out = policy.render()
     assert "handle @crawler_forbid_1 {" in out and "PBNIFY_" in out and " 403\n" in out
-    assert r"\{no placeholder\}" in out and "{no placeholder}" not in out.replace(r"\{no placeholder\}", "")
+    assert r"\\{no placeholder\\}" in out, "braces escaped for an imported snippet (see templates.py)"
+    assert "{no placeholder}" not in out.replace(r"\\{no placeholder\\}", "")
     assert 'header Content-Security-Policy "default-src' in out and 'header X-Robots-Tag "noindex"' in out
     conf = caddy_site_config("glow.test", "/srv", access=policy, access_log="/l")
     assert "\t\t?Content-Security-Policy" in conf, "the site's CSP no longer overrides the page's"
@@ -246,6 +250,7 @@ def test_experiment_environments_are_enforced(make_site):
         start_experiment(exp)
     exp.environment = Experiment.Environment.SANDBOX
     exp.save()
+    exp.sources.clear()  # the sandbox takes no sources (test_a_sandbox_refuses_test_sources_it_would_ignore)
     exp.variants.filter(key="B").update(template=template(429, name="t429"))
     with pytest.raises(ExperimentError, match="429 page"):
         start_experiment(exp)
@@ -502,7 +507,7 @@ def test_full_cycle_through_the_api_to_a_serving_caddy(make_site, settings, tmp_
     page = c.post("/api/crawler/templates/", {"name": "Denied", "status": 403, "html": "<h1>No {entry}</h1>",
                                               "css": "h1{color:red}"}, format="json").json()  # fmt: skip
     c.post(f"/api/crawler/templates/{page['id']}/default/", {"is_default": True}, format="json")
-    pending = {p["domain"] for p in c.get("/api/crawler/").json()["pending_sites"]}
+    pending = {p["domain"] for p in c.get("/api/crawler/").json()["pending_sample"]}
     assert pending == {"cycle0.test", "cycle1.test"}, "a new default page waits for an apply"
     exp = c.post("/api/crawler/experiments/", {
         "name": "cycle", "environment": "controlled", "sources": [src["id"]],
@@ -512,7 +517,7 @@ def test_full_cycle_through_the_api_to_a_serving_caddy(make_site, settings, tmp_
     start = c.post(f"/api/crawler/experiments/{exp['id']}/start/", format="json").json()
     assert start["rollout"]["status"] == "succeeded", start
     assert all(r["validated"] for r in start["rollout"]["results"].values()), "caddy validate ran on every site"
-    assert c.get("/api/crawler/").json()["pending_sites"] == []
+    assert c.get("/api/crawler/").json()["pending_count"] == 0
     b_site = ExperimentAssignment.objects.get(experiment_id=exp["id"], variant__key="B").site
     port = _free_port()
     main = tmp_path / "Caddyfile"
@@ -551,3 +556,189 @@ def test_a_rule_cannot_become_a_search_engine_while_a_site_answers_it_with_any_s
     assert r.status_code == 200
     r = c.patch(f"/api/crawler/rules/{rule_id}/", {"category": "search_engines"}, format="json")
     assert r.status_code == 400 and "overrides" in str(r.json()), "a 410 override blocks it as much as a 403 would"
+
+
+# --- release audit regressions ----------------------------------------------------------------------------
+def test_bad_request_bodies_are_400_not_500(make_site):
+    c = admin_client()
+    t = ResponseTemplate.objects.first()
+    cases = [
+        ("/api/crawler/sources/import/", {"csv": "cidr,name\n10.1.0.1,a,EXTRA\n"}),
+        ("/api/crawler/templates/preview/", {"html": "<p>x</p>", "status": "abc"}),
+        ("/api/crawler/templates/preview/", {"html": "<p>x</p>", "status": 200}),
+        ("/api/crawler/templates/preview/", {"template": t.pk, "version": "x"}),
+        ("/api/crawler/templates/preview/", {"template": "x"}),
+        ("/api/crawler/templates/preview/", {"template": 999999}),
+        (f"/api/crawler/templates/{t.pk}/rollback/", {"version": "x"}),
+        (f"/api/crawler/templates/{t.pk}/rollback/", {"version": 99}),
+        ("/api/crawler/sources/bulk/", {"ids": "1,2", "enabled": True}),
+        ("/api/crawler/sources/bulk/", {"ids": [1], "enabled": "maybe"}),
+        ("/api/crawler/simulate/", {"site_id": "x"}),
+        ("/api/crawler/simulate/", {"site_id": make_site().pk, "user_agents": "a string, not a list"}),
+        ("/api/crawler/simulate/", {"site_id": 999999}),
+    ]
+    for url, body in cases:
+        r = c.post(url, body, format="json")
+        assert r.status_code == 400, (url, body, r.status_code)
+    r = c.post("/api/crawler/sources/import/", {"csv": "cidr,name\n10.1.0.1,a,EXTRA\n"}, format="json")
+    assert r.json()["errors"] == [{"line": 2, "error": "More values than the first row has columns"}]
+
+
+def test_an_oversized_import_is_refused_before_it_is_read():
+    from apps.api.crawler_library import MAX_IMPORT_BYTES
+
+    big = "cidr\n" + "10.1.0.1\n" * (MAX_IMPORT_BYTES // 9 + 1)
+    r = admin_client().post("/api/crawler/sources/import/", {"csv": big}, format="json")
+    assert r.status_code == 400 and "KiB" in r.json()["detail"] and not NetworkSource.objects.exists()
+
+
+def test_a_sandbox_refuses_test_sources_it_would_ignore(make_site):
+    sites = [launch(make_site(f"sbx{i}.test")) for i in range(2)]
+    exp = controlled(sites, ["198.51.100.0/24"])
+    exp.environment = Experiment.Environment.SANDBOX
+    exp.save()
+    with pytest.raises(ExperimentError, match="clear the test sources"):
+        start_experiment(exp)
+
+
+def test_make_default_takes_the_status_rows_lock():
+    a, b = template(name="a"), template(name="b")
+    tpl.make_default(a, True)
+    with CaptureQueriesContext(connection) as q:
+        tpl.make_default(b, True)
+    if connection.features.has_select_for_update:
+        assert "FOR UPDATE" in q.captured_queries[0]["sql"]
+    assert list(ResponseTemplate.objects.filter(is_default=True).values_list("name", flat=True)) == ["b"]
+
+
+EDGE_BODIES = {
+    "placeholders": "<p>{args[0]} {args.0} {args[*]} {env.HOME} {http.request.host} {{x}} {}</p>",
+    "control": "<p>a\x0bb\x0cc\x1bd\x7fe</p>",
+    "unicode": "<p>Привіт \u2028 \u2029 \u00a0 😀 \ufeff</p>",
+    "backslashes": "<p>\\{ \\} \\\\{ a\\nb \\</p>",
+    "marker_like": "PBNIFY_ABC 403\n}\n respond 200\n<<EOF",
+    "long_line": "<p>" + "x" * 60000 + "</p>",
+    "whitespace": "\t<p>\t</p>   \n   \n\t\t",
+    "comment_like": "# not a comment\n<!-- a --> // #x",
+    "quotes": "<p>\"'`</p>",
+}
+
+
+@needs_caddy
+def test_any_page_content_reaches_the_client_byte_for_byte(tmp_path):
+    """Whatever a template holds, Caddy neither reads it (placeholders, imports, comments) nor changes it."""
+    conf = "http://glow.test {\n"
+    for i, (key, body) in enumerate(EDGE_BODIES.items()):
+        tpl.validate_content(body, "", {})
+        conf += f"\t@m{i} header X-Case {key}\n\thandle @m{i} {{\n" + tpl.heredoc(body, 403, "\t\t") + "\t}\n"
+    proc, url = _serve(tmp_path, conf + '\trespond "none"\n}\n')
+    try:
+        for key, body in EDGE_BODIES.items():
+            resp = httpx.get(url, headers={"Host": "glow.test", "X-Case": key, "Accept-Encoding": "identity"})
+            assert (resp.status_code, resp.content) == (403, tpl.compose(body).encode()), key
+    finally:
+        proc.terminate()
+        proc.wait(10)
+
+
+@needs_caddy
+def test_braces_in_rules_mean_in_caddy_what_they_mean_in_python(make_site, tmp_path):
+    """Caddy's import eats a backslash before a brace: escaped braces are hex escapes, so a literal "Bot{1}"
+    never becomes the quantifier that matches "Bot", and "Safari{0}" never matches every browser."""
+    from apps.crawlers.policy import InvalidRule, validate_rule
+
+    site = make_site()
+    cases = [("lit", "Odd{1}Bot", "contains"), ("re-lit", r"Esc\{2\}Bot", "regex"),
+             ("re-quant", r"Qu{2}antBot", "regex"), ("safari", "Safari{0}", "contains")]  # fmt: skip
+    for name, pattern, match in cases:
+        validate_rule(pattern=pattern, match=match, category="custom", action=Action.FORBID)
+        CrawlerRule.objects.create(name=name, category="custom", pattern=pattern, match=match,
+                                   action=Action.FORBID, enabled=True)  # fmt: skip
+    with pytest.raises(InvalidRule, match="escaped backslash"):
+        validate_rule(pattern=r"a\\{2}bot", match="regex", category="custom", action=Action.FORBID)
+    policy = effective_policy(site)
+    assert "{1}" not in policy.render() and r"\x7b1\x7d" in policy.render()
+    proc, url = _serve(tmp_path, caddy_site_config("glow.test", str(_site_root(tmp_path)), behind_tunnel=True,
+                                                   access=policy, access_log=str(tmp_path / "l")))  # fmt: skip
+    try:
+        uas = ["Odd{1}Bot", "OddBot", "Esc{2}Bot", "EsccBot", "QuuantBot", "QuantBot", *BROWSER_SAMPLES]
+        for ua in uas:
+            resp = httpx.get(url, headers={"Host": "glow.test", "User-Agent": ua})
+            assert resp.status_code == (policy.decide(ua).status or 200), (ua, resp.status_code)
+        assert [policy.decide(ua).status for ua in uas[:6]] == [403, None, 403, None, 403, None]
+    finally:
+        proc.terminate()
+        proc.wait(10)
+
+
+def test_answer_probes_of_a_collection_run_in_parallel(make_site, monkeypatch):
+    from apps.crawlers import tasks
+    from apps.crawlers.tasks import collect_experiment
+
+    sites = [launch(make_site(f"par{i}.test")) for i in range(8)]
+    exp = controlled(sites, ["198.51.100.0/24"])
+    start_experiment(exp)
+
+    def slow_probe(site, policy):
+        time.sleep(0.4)  # a site whose HTTPS hangs until the timeout
+        return {"checked": 1, "ok": 1, "template_checked": 0, "template_ok": 0, "failures": []}
+
+    monkeypatch.setattr(tasks, "_probe_stats", slow_probe)
+    started = time.monotonic()
+    assert collect_experiment(exp) == 8
+    assert time.monotonic() - started < 1.6, "8 slow sites take about one probe's time, not eight"
+    assert all(s.stats["probes"]["checked"] == 1 for s in exp.samples.all())
+
+
+def test_sites_with_the_same_settings_share_one_policy_hashed_once(make_site, monkeypatch):
+    """The overview computes pending sites on every page load: with thousands of sites the policy of the
+    common case (no override, no experiment) must be built and hashed once, not per site."""
+    from apps.crawlers.policy import AccessPolicy, policies_for
+    from apps.infra.models import HostingProvider, Server
+
+    server = Server.objects.create(provider=HostingProvider.objects.create(name="h", api_type="fake"), name="n")
+    sites = []
+    for i in range(30):
+        site = make_site(f"same{i}.test")
+        site.server, site.current_release = server, "r1"
+        site.save()
+        sites.append(site)
+    rule("AhrefsBot", Action.FORBID)
+    SiteCrawlerOverride.objects.create(site=sites[0], rule=CrawlerRule.objects.get(name="AhrefsBot"), action="log")
+    exp = controlled(sites[1:3], ["198.51.100.0/24"])
+    assign(exp, sites[1], "B")
+    policies = policies_for(sites)
+    assert len({id(p) for p in policies.values()}) == 3, "plain sites share one; the override and the test differ"
+    assert policies[sites[0].pk].decide(AHREFS).action == Action.LOG
+    assert policies[sites[1].pk].scope == ("198.51.100.0/24",) and policies[sites[5].pk].scope is None
+    calls = []
+    real = AccessPolicy.access_hash
+    monkeypatch.setattr(AccessPolicy, "access_hash", lambda self: calls.append(1) or real(self))
+    assert len(pending_sites()) == 30 and len(calls) == 3
+
+
+def test_the_overview_never_carries_every_site_and_sites_are_searched_on_the_server(make_site, monkeypatch):
+    from apps.api import crawlers as api_crawlers
+    from apps.infra.models import HostingProvider, Server
+
+    monkeypatch.setattr(api_crawlers, "PENDING_SAMPLE", 3)
+    monkeypatch.setattr(api_crawlers, "SITE_PAGE", 4)
+    server = Server.objects.create(provider=HostingProvider.objects.create(name="h", api_type="fake"), name="n1")
+    for i in range(10):
+        site = make_site(f"many{i:02d}.test")
+        site.server, site.current_release = server, "r1"
+        site.save()
+    rule("AhrefsBot", Action.FORBID)
+    c = admin_client()
+    o = c.get("/api/crawler/").json()
+    assert o["deployed_count"] == 10 and o["pending_count"] == 10 and "deployed_sites" not in o
+    assert [s["domain"] for s in o["pending_sample"]] == ["many00.test", "many01.test", "many02.test"]
+    r = c.get("/api/crawler/sites/", {"q": "many0"}).json()
+    assert r["count"] == 10 and len(r["results"]) == 4 and r["results"][0] == {"id": r["results"][0]["id"],
+                                                                                "domain": "many00.test", "server": "n1"}
+    picked = [r["results"][1]["id"], r["results"][3]["id"]]
+    r = c.get("/api/crawler/sites/", {"ids": ",".join(map(str, picked))}).json()
+    assert sorted(s["id"] for s in r["results"]) == sorted(picked)
+    assert c.get("/api/crawler/sites/", {"pending": "1", "q": "many09"}).json()["count"] == 1
+    assert c.get("/api/crawler/sites/", {"ids": "1,x"}).status_code == 400
+    assert c.get("/api/crawler/sites/", {"limit": "x"}).status_code == 400

@@ -15,8 +15,17 @@ x-app: &app
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_started }
+    # Nothing that reads the database starts before the schema is the code's (a worker or beat picking up a
+    # task against the old schema during a deploy).
+    migrate: { condition: service_completed_successfully }
 
 services:
+  migrate:
+    <<: *app
+    restart: "no"
+    command: python manage.py migrate --noinput
+    depends_on:
+      db: { condition: service_healthy }
   db:
     image: postgres:16
     restart: unless-stopped
@@ -33,7 +42,7 @@ services:
     restart: unless-stopped
   # HTTPS in front of the app (deploy/Caddyfile): the only service with ports open to the outside.
   proxy:
-    image: caddy:2.8.4
+    image: caddy:2.11.7
     restart: unless-stopped
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
@@ -55,7 +64,7 @@ services:
     <<: *app
     # Threads: a request waiting for a worker (an audit, a delete over SSH) does not hold up the console.
     # The timeout outlasts the longest such wait (removing a server: 300 s in ServerViewSet.destroy).
-    command: sh -c "python manage.py migrate --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3 --worker-class gthread --threads 8 --timeout 330"
+    command: gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3 --worker-class gthread --threads 8 --timeout 330
     # No port of its own: reached through the proxy only.
   # Separate workers so mass generation never starves monitoring.
   worker-provisioning:

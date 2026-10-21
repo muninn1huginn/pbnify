@@ -2,6 +2,7 @@
 
 import logging
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 from celery import shared_task
 from django.contrib.auth import get_user_model
@@ -10,7 +11,7 @@ from apps.core.remote import remote_task
 
 from . import metrics, verify
 from .models import Experiment, ExperimentSample, SiteAccessState
-from .policy import effective_policy, rule_regex
+from .policy import policies_for, rule_regex
 
 log = logging.getLogger(__name__)
 
@@ -55,17 +56,25 @@ def _probe_stats(site, policy) -> dict:
     return out
 
 
+PROBE_PARALLEL = 8
+
+
 def collect_experiment(exp: Experiment) -> int:
-    """One sample per site of the experiment, all read in the same pass. Returns the number of samples."""
+    """One sample per site of the experiment, all read in the same pass. Returns the number of samples.
+
+    Logs and loads are read site by site over SSH (each read moves the site's log offset); the answer probes
+    (HTTPS, a timeout each) then run for all sites at once, so slow or unreachable sites add one timeout to a
+    collection, not one per site."""
     from apps.deploy.deployers import get_deployer
 
     test_regexes = [rule_regex(r.pattern, r.match) for r in exp.rules.all()]
+    assignments = list(exp.assignments.select_related("site__domain", "site__server__provider", "variant")
+                       .exclude(site__server=None))  # fmt: skip
+    policies = policies_for([a.site for a in assignments])
     loads: dict[int, dict] = {}
-    samples = 0
-    for a in exp.assignments.select_related("site__domain", "site__server__provider", "variant"):
+    read = []
+    for a in assignments:
         site = a.site
-        if site.server_id is None:
-            continue
         deployer = get_deployer(site.server)
         state, _ = SiteAccessState.objects.get_or_create(site=site)
         try:
@@ -76,14 +85,15 @@ def collect_experiment(exp: Experiment) -> int:
             log.warning("crawler metrics: %s: %s", site, exc)
             continue
         state.save(update_fields=["log_offset", "updated_at"])
-        records = metrics.parse(text, since=exp.started_at)
-        policy = effective_policy(site)
-        stats = metrics.summarize(records, policy, test_regexes)
-        stats["probes"] = _probe_stats(site, policy)
-        ExperimentSample.objects.create(experiment=exp, variant=a.variant, site=site, stats=stats,
-                                        server_load=loads[site.server_id])  # fmt: skip
-        samples += 1
-    return samples
+        stats = metrics.summarize(metrics.parse(text, since=exp.started_at), policies[site.pk], test_regexes)
+        read.append((a, stats))
+    with ThreadPoolExecutor(max_workers=PROBE_PARALLEL) as pool:
+        probes = list(pool.map(lambda item: _probe_stats(item[0].site, policies[item[0].site_id]), read))
+    for (a, stats), probe in zip(read, probes, strict=True):
+        ExperimentSample.objects.create(experiment=exp, variant=a.variant, site=a.site,
+                                        stats={**stats, "probes": probe},
+                                        server_load=loads[a.site.server_id])  # fmt: skip
+    return len(read)
 
 
 @shared_task

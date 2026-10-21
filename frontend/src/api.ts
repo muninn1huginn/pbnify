@@ -637,8 +637,10 @@ export interface CrawlerOverview {
   search_engine_tokens: string[];
   rules: number;
   enabled: number;
-  deployed_sites: { id: number; domain: string }[];
-  pending_sites: { id: number; domain: string }[];
+  deployed_count: number;
+  /** sites waiting for an apply: how many, and the first few by name (the page never carries every site) */
+  pending_count: number;
+  pending_sample: { id: number; domain: string }[];
   running_experiments: number;
   /** answering action → the HTTP status it responds with (in precedence order) */
   action_statuses: Partial<Record<CrawlerAction, number>>;
@@ -649,6 +651,13 @@ export interface CrawlerOverview {
   sources_enabled: number;
   templates: number;
   default_templates: Record<string, { id: number; name: string }>;
+}
+
+/** A deployed site, as /crawler/sites/ finds it (searched on the server). */
+export interface CrawlerSite {
+  id: number;
+  domain: string;
+  server: string;
 }
 
 export interface NetworkSource {
