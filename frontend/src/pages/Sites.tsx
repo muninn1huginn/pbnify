@@ -152,6 +152,23 @@ export default function SitesPage() {
   });
 
   const rows = data?.results ?? [];
+  const [deleting, setDeleting] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [everything, setEverything] = useState(true);
+  const phrase = `delete ${selected.length} sites`;
+  const bulkDelete = useMutation({
+    mutationFn: () => post<{ deleted: string[]; failed: Record<string, string> }>("/sites/bulk_delete/", { ids: selected, everything, confirm: typed }),
+    onSuccess: (r) => {
+      const failed = Object.entries(r.failed);
+      notifyOk(`Deleted ${r.deleted.length}${failed.length ? `; not deleted: ${failed.map(([d, e]) => `${d} (${e})`).join("; ")}` : ""}`);
+      setSelected(failed.length ? rows.filter((s) => s.domain_name in r.failed).map((s) => s.id) : []);
+      setDeleting(false);
+      setTyped("");
+      qc.invalidateQueries({ queryKey: ["sites"] });
+      qc.invalidateQueries({ queryKey: ["domains"] });
+    },
+  });
+
   const allSelected = rows.length > 0 && rows.every((s) => selected.includes(s.id));
 
   return (
@@ -178,6 +195,9 @@ export default function SitesPage() {
             <Button size="xs" variant="light" onClick={() => bulk.mutate("redeploy")} loading={bulk.isPending && bulk.variables === "redeploy"}>
               Rebuild & redeploy
             </Button>
+            <Button size="xs" variant="light" color="red" onClick={() => setDeleting(true)}>
+              Delete
+            </Button>
             <Button size="xs" variant="subtle" onClick={() => setSelected([])}>
               Clear
             </Button>
@@ -187,6 +207,32 @@ export default function SitesPage() {
           </Text>
         </Card>
       )}
+      <Modal opened={deleting} onClose={() => setDeleting(false)} title={`Delete ${selected.length} sites?`}>
+        <Stack>
+          <Text size="sm">
+            {rows
+              .filter((s) => selected.includes(s.id))
+              .map((s) => s.domain_name)
+              .join(", ")}
+          </Text>
+          <Text size="sm">This cannot be undone. Live sites stop being served right away.</Text>
+          <Checkbox
+            checked={everything}
+            onChange={(e) => setEverything(e.currentTarget.checked)}
+            label="Remove everything"
+            description="Also delete their DNS zones, point the name servers back to the registrars and remove the domains from the platform. The domains stay registered to you."
+          />
+          <TextInput label={`Type "${phrase}" to confirm`} value={typed} onChange={(e) => setTyped(e.currentTarget.value)} data-autofocus />
+          <Group justify="end">
+            <Button variant="default" onClick={() => setDeleting(false)}>
+              Cancel
+            </Button>
+            <Button color="red" onClick={() => bulkDelete.mutate()} loading={bulkDelete.isPending} disabled={typed.trim().toLowerCase() !== phrase}>
+              Delete {selected.length} sites
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       {isLoading ? (
         <Loading />
       ) : (

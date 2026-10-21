@@ -331,3 +331,30 @@ def test_delete_everything_gives_the_domain_back(api, make_site, monkeypatch):
     assert r.status_code == 200 and r.json()["domain_removed"], r.json()
     assert not Domain.objects.filter(name="gone.test").exists() and "gone.test" not in FakeDns.zones
     assert FakeRegistrar._owned["gone.test"].nameservers == FakeRegistrar.default_nameservers
+
+
+def test_bulk_delete_goes_on_past_a_failure(api, make_site, monkeypatch):
+    from apps.deploy import deployers
+    from apps.sites.models import Site
+
+    sites = [make_site(f"bulk{i}.test") for i in range(3)]
+    for site in sites:
+        assert run_job(create_job("launch_site", site).pk).status == "succeeded"
+    ids = [s.pk for s in sites]
+    assert (
+        api.post("/api/sites/bulk_delete/", {"ids": ids, "confirm": "delete 2 sites"}, format="json").status_code == 400
+    )
+
+    original = deployers.LocalDeployer.remove
+
+    def flaky(self, domain):
+        if domain == "bulk1.test":
+            raise OSError("ssh: Connection refused")
+        return original(self, domain)
+
+    monkeypatch.setattr(deployers.LocalDeployer, "remove", flaky)
+    r = api.post("/api/sites/bulk_delete/", {"ids": ids, "confirm": "Delete 3 sites", "everything": True},
+                 format="json").json()  # fmt: skip
+    assert sorted(r["deleted"]) == ["bulk0.test", "bulk2.test"] and list(r["failed"]) == ["bulk1.test"]
+    assert list(Site.objects.values_list("domain__name", flat=True)) == ["bulk1.test"]
+    assert not Domain.objects.filter(name__in=["bulk0.test", "bulk2.test"]).exists()

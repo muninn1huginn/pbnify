@@ -282,6 +282,26 @@ class SiteViewSet(viewsets.ModelViewSet):
         return Response(s.JobListSerializer(jobs, many=True).data)
 
     @action(detail=False, methods=["post"])
+    def bulk_delete(self, request):
+        """Delete several sites one by one; one that cannot be cleaned up does not stop the others.
+
+        Guarded like a single delete: the body must carry confirm="delete <N> sites".
+        """
+        sites = list(Site.objects.filter(pk__in=_ids(request)).select_related("domain", "server"))
+        if request.data.get("confirm", "").strip().lower() != f"delete {len(sites)} sites":
+            return Response({"detail": f'Type "delete {len(sites)} sites" to confirm'}, status=400)
+        everything = bool(request.data.get("everything"))
+        deleted, failed = [], {}
+        for site in sites:
+            name = site.domain.name
+            try:
+                delete_site(site, request.user, everything=everything)
+                deleted.append(name)
+            except (SiteBusy, UndeployFailed) as exc:
+                failed[name] = str(exc)[:300]
+        return Response({"deleted": deleted, "failed": failed})
+
+    @action(detail=False, methods=["post"])
     def redeploy(self, request):
         jobs = [_enqueue("redeploy_site", site, request.user, "deploy")
                 for site in Site.objects.filter(pk__in=_ids(request)).exclude(server=None)]  # fmt: skip
