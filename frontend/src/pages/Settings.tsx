@@ -23,7 +23,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, patch, post, put, type ClaudeSettings, type Invite, type Page, type UserRow } from "../api";
-import { Loading, fmtTs, useProjects } from "../components/common";
+import { Loading, fmtDate, useProjects } from "../components/common";
 import { notifyOk } from "../components/notify";
 
 function InviteModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
@@ -192,7 +192,7 @@ function People() {
                 <Table.Td>
                   {u.otp_enabled ? <IconCheck size={16} color="var(--mantine-color-teal-6)" /> : <IconX size={16} color="var(--mantine-color-orange-6)" />}
                 </Table.Td>
-                <Table.Td>{u.last_login ? fmtTs(u.last_login) : "never"}</Table.Td>
+                <Table.Td>{u.last_login ? fmtDate(u.last_login) : "never"}</Table.Td>
                 <Table.Td>
                   <Switch
                     checked={u.is_active}
@@ -219,7 +219,7 @@ function People() {
             {open.map((i) => (
               <Group key={i.id} justify="space-between">
                 <Text size="sm">
-                  {i.role} {i.email && `· ${i.email}`} · by {i.created_by} · expires {fmtTs(i.expires_at)}
+                  {i.role} {i.email && `· ${i.email}`} · by {i.created_by} · expires {fmtDate(i.expires_at)}
                 </Text>
                 <Button size="compact-xs" variant="subtle" color="red" onClick={() => revoke.mutate(i.id)} loading={revoke.isPending && revoke.variables === i.id}>
                   Revoke
@@ -300,7 +300,7 @@ function Claude() {
           </Group>
           {last.checked_at && (
             <Alert color={last.ok ? "teal" : "red"} variant="light" icon={last.ok ? <IconCheck size={18} /> : <IconX size={18} />}>
-              {last.ok ? `Works: ${last.display_name ?? last.model} is available to this key` : last.error} · {fmtTs(last.checked_at)}
+              {last.ok ? `Works: ${last.display_name ?? last.model} is available to this key` : last.error} · {fmtDate(last.checked_at)}
             </Alert>
           )}
         </Stack>
