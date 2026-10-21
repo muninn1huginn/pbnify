@@ -411,19 +411,47 @@ class SiteViewSet(viewsets.ModelViewSet):
         ensure_plan(site)
         return Response(s.JobListSerializer(_enqueue("wayback_restore", site, request.user, "wayback")).data)
 
-    @action(detail=True, methods=["post"], url_path="wayback/reset")
-    def wayback_reset(self, request, pk=None):
-        site = self.get_object()
+    def _start_over(self, site, request) -> Job | None:
+        """Delete the site's archive copy and reports; {"settings": true} also resets date and scope,
+        {"analyze": true} starts a fresh analysis right away. Raises SiteBusy while a wayback job runs."""
         busy = Job.objects.filter(
             content_type__model="site", object_id=str(site.pk), job_type__startswith="wayback",
             status__in=[Job.Status.PENDING, Job.Status.RUNNING, Job.Status.WAITING],
         ).exists()  # fmt: skip
         if busy:
-            return Response({"detail": "A wayback job is still running"}, status=status.HTTP_409_CONFLICT)
+            raise SiteBusy("a wayback job is still running")
         plan = ensure_plan(site)
-        reset_plan(plan)
-        AuditLog.record(AuditLog.Kind.CONFIG, plan, actor=request.user, action="wayback_reset")
-        return Response(s.WaybackPlanSerializer(plan).data)
+        settings_too = bool(request.data.get("settings"))
+        reset_plan(plan, settings_too=settings_too)
+        AuditLog.record(AuditLog.Kind.CONFIG, plan, actor=request.user, action="wayback_reset", settings=settings_too)
+        if request.data.get("analyze"):
+            return _enqueue("wayback_analyze", site, request.user, "wayback")
+        return None
+
+    @action(detail=True, methods=["post"], url_path="wayback/reset")
+    def wayback_reset(self, request, pk=None):
+        site = self.get_object()
+        try:
+            job = self._start_over(site, request)
+        except SiteBusy as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+        site.refresh_from_db()
+        return Response({"plan": s.WaybackPlanSerializer(site.wayback_plan).data, "job": job and job.pk})
+
+    @action(detail=False, methods=["post"], url_path="wayback_start_over")
+    def wayback_start_over(self, request):
+        """Start over for several archive sites; busy ones and non-archive sites are reported and skipped."""
+        done, skipped = [], {}
+        for site in Site.objects.filter(pk__in=_ids(request)).select_related("domain"):
+            if site.kind != Site.Kind.WAYBACK:
+                skipped[site.domain.name] = "not an archive site"
+                continue
+            try:
+                self._start_over(site, request)
+                done.append(site.domain.name)
+            except SiteBusy as exc:
+                skipped[site.domain.name] = str(exc)
+        return Response({"done": done, "skipped": skipped})
 
     @action(detail=True, methods=["post"], url_path="wayback/approve_quality")
     def wayback_approve_quality(self, request, pk=None):

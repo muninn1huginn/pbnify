@@ -226,6 +226,24 @@ export default function SitesPage() {
     },
   });
 
+  const archiveSiteIds = selected.flatMap((d) => (d.site && d.site.kind === "wayback" ? [d.site.id] : []));
+  const [startingOver, setStartingOver] = useState(false);
+  const [resetSettings, setResetSettings] = useState(false);
+  const [reanalyze, setReanalyze] = useState(true);
+  const startOver = useMutation({
+    mutationFn: () =>
+      post<{ done: string[]; skipped: Record<string, string> }>("/sites/wayback_start_over/", {
+        ids: archiveSiteIds,
+        settings: resetSettings,
+        analyze: reanalyze,
+      }),
+    onSuccess: (r) => {
+      const skipped = Object.entries(r.skipped);
+      notifyOk(`Started over: ${r.done.length}${skipped.length ? `; skipped ${skipped.map(([d, e]) => `${d} (${e})`).join("; ")}` : ""}`);
+      setStartingOver(false);
+      refresh();
+    },
+  });
   const [deleting, setDeleting] = useState(false);
   const [typed, setTyped] = useState("");
   const [everything, setEverything] = useState(true);
@@ -314,6 +332,11 @@ export default function SitesPage() {
                 </Button>
               </>
             )}
+            {archiveSiteIds.length > 0 && (
+              <Button size="xs" variant="light" color="orange" onClick={() => setStartingOver(true)}>
+                Start over archive ({archiveSiteIds.length})
+              </Button>
+            )}
             <Button size="xs" variant="light" color="red" onClick={() => setDeleting(true)}>
               Delete
             </Button>
@@ -326,6 +349,34 @@ export default function SitesPage() {
           </Text>
         </Card>
       )}
+      <Modal opened={startingOver} onClose={() => setStartingOver(false)} title={`Start over the archive copy of ${archiveSiteIds.length} sites?`}>
+        <Stack>
+          <Text size="sm">
+            {selected
+              .filter((d) => d.site?.kind === "wayback")
+              .map((d) => d.name)
+              .join(", ")}
+          </Text>
+          <Text size="sm">
+            Deletes their archive listings, downloads, processed copies and reports. Live sites keep serving their current release
+            until the next launch. Sites with a wayback job still running are skipped.
+          </Text>
+          <Checkbox
+            checked={resetSettings}
+            onChange={(e) => setResetSettings(e.currentTarget.checked)}
+            label="Also reset snapshot dates and scopes to automatic"
+          />
+          <Checkbox checked={reanalyze} onChange={(e) => setReanalyze(e.currentTarget.checked)} label="Analyze the archives again right away" />
+          <Group justify="end">
+            <Button variant="default" onClick={() => setStartingOver(false)}>
+              Cancel
+            </Button>
+            <Button color="orange" onClick={() => startOver.mutate()} loading={startOver.isPending}>
+              Start over {archiveSiteIds.length}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Modal opened={deleting} onClose={() => setDeleting(false)} title={`Delete ${selected.length}?`}>
         <Stack>
           <Text size="sm">{selected.map((d) => d.name).join(", ")}</Text>

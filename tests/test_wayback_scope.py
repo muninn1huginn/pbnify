@@ -158,3 +158,32 @@ def test_api_validates_scope_fields(archive, plan, admin_user):
     r = api.patch(url, {"subdomains": ["Blog.Glow.test", "www.blog.glow.test"], "from_timestamp": "2014"},
                   format="json")  # fmt: skip
     assert r.status_code == 200 and r.json()["subdomains"] == ["blog.glow.test"]
+
+
+def test_start_over_with_settings_analysis_and_in_bulk(archive, plan, admin_user, settings):
+    from apps.core.jobs import create_job
+    from apps.core.models import Job
+    from apps.sites.models import Site
+
+    plan.exclude_patterns, plan.from_timestamp, plan.strip_scripts = "spf.html", "2015", True
+    plan.timestamp_set_manually, plan.target_timestamp = True, "20160301"
+    plan.save()
+    restore(plan)
+    Site.objects.filter(pk=plan.site_id).update(status=Site.Status.CONTENT_READY)
+    api = APIClient()
+    api.force_authenticate(admin_user)
+    r = api.post(f"/api/sites/{plan.site_id}/wayback/reset/", {"settings": True, "analyze": True}, format="json")
+    assert r.status_code == 200 and r.json()["job"], r.content
+    plan.refresh_from_db()
+    assert (plan.exclude_patterns, plan.from_timestamp, plan.strip_scripts, plan.timestamp_set_manually) == (
+        "", "", False, False)  # fmt: skip
+    assert plan.target_timestamp  # chosen again by the analysis that just ran
+    assert Site.objects.get(pk=plan.site_id).status == Site.Status.DRAFT
+    assert Job.objects.get(pk=r.json()["job"]).job_type == "wayback_analyze"
+
+    busy = create_job("wayback_restore", plan.site)
+    r = api.post("/api/sites/wayback_start_over/", {"ids": [plan.site_id]}, format="json").json()
+    assert r["done"] == [] and "still running" in r["skipped"][plan.site.domain.name]
+    Job.objects.filter(pk=busy.pk).update(status="cancelled")
+    r = api.post("/api/sites/wayback_start_over/", {"ids": [plan.site_id]}, format="json").json()
+    assert r["done"] == [plan.site.domain.name] and not plan.files.exists()

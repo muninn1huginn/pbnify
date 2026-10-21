@@ -24,7 +24,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconRefresh, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -1249,11 +1249,13 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
     onSuccess: (j) => (notifyOk(`Restore job #${j.id}: ${j.status}`), invalidate()),
   });
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetSettings, setResetSettings] = useState(false);
+  const [reanalyze, setReanalyze] = useState(true);
   const reset = useMutation({
-    mutationFn: () => post<WaybackPlan>(`/sites/${site.id}/wayback/reset/`),
-    onSuccess: () => {
+    mutationFn: () => post<{ job: number | null }>(`/sites/${site.id}/wayback/reset/`, { settings: resetSettings, analyze: reanalyze }),
+    onSuccess: (r) => {
       setConfirmReset(false);
-      notifyOk("Restore reset — listings, downloads and reports were removed");
+      notifyOk(`Archive copy deleted${resetSettings ? ", date and scope back to automatic" : ""}${r.job ? ` — analysis job #${r.job} started` : ""}`);
       invalidate();
     },
   });
@@ -1281,16 +1283,30 @@ function RestoreCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
             files: {Object.entries(files).map(([k, v]) => `${v} ${k}`).join(", ")}
           </Text>
         )}
-        <Button variant="subtle" color="red" size="xs" ml="auto" onClick={() => setConfirmReset(true)}>
-          Start over
+        <Button variant="light" color="red" size="xs" ml="auto" leftSection={<IconRefresh size={14} />} onClick={() => setConfirmReset(true)}>
+          Start over archive
         </Button>
       </Group>
-      <Modal opened={confirmReset} onClose={() => setConfirmReset(false)} title="Start over?">
-        <Text size="sm">
-          Removes the cached archive listing, all downloaded files, the processed site and the reports for this
-          domain. Your snapshot date and scope are kept. The next Restore fetches everything from
-          archive.org again.
-        </Text>
+      <Modal opened={confirmReset} onClose={() => setConfirmReset(false)} title="Delete this archive copy and start over?">
+        <Stack gap="sm">
+          <Text size="sm">
+            Removes the cached archive listing, all downloaded files, the processed site and the reports for this domain.
+            The next Restore fetches everything from archive.org again. A live site keeps serving its current release
+            until you launch again.
+          </Text>
+          <Checkbox
+            checked={resetSettings}
+            onChange={(e) => setResetSettings(e.currentTarget.checked)}
+            label="Also reset snapshot date and scope"
+            description="Back to automatic: date picked by the analysis, no URL filters, no 'ignore before', subdomains, documents and JavaScript at their defaults."
+          />
+          <Checkbox
+            checked={reanalyze}
+            onChange={(e) => setReanalyze(e.currentTarget.checked)}
+            label="Analyze the archive again right away"
+            description="Lists the archive and picks the snapshot (no downloads), so you can check the date before Restore."
+          />
+        </Stack>
         <Group justify="end" mt="md">
           <Button variant="default" onClick={() => setConfirmReset(false)}>
             Cancel

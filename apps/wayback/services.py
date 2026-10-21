@@ -147,12 +147,16 @@ def plan_files(plan: WaybackSnapshotPlan) -> dict:
             "subdomains": plan.subdomain_prefixes}  # fmt: skip
 
 
-def reset(plan: WaybackSnapshotPlan) -> None:
+def reset(plan: WaybackSnapshotPlan, *, settings_too: bool = False) -> None:
     """Start over (wmd-straw --reset): drop cached listings, downloads, output and reports.
 
-    Keeps the operator's settings.
+    Keeps the operator's settings unless settings_too: then the snapshot date and the scope go back to the
+    automatic defaults as well. A site whose content was ready is a draft again; a live site keeps serving
+    its last release until the next launch.
     """
     import shutil
+
+    from apps.sites.models import Site
 
     plan.files.all().delete()
     shutil.rmtree(settings.WAYBACK_ROOT / str(plan.pk), ignore_errors=True)
@@ -161,10 +165,20 @@ def reset(plan: WaybackSnapshotPlan) -> None:
     plan.url_count = 0
     plan.output_dir = ""
     plan.cutoff_timestamp = ""
+    plan.progress = {}
+    if settings_too:
+        defaults = WaybackSnapshotPlan(site=plan.site)
+        for name in ("timestamp_set_manually", "from_timestamp", "include_patterns", "exclude_patterns", "subdomains",
+                     "include_documents", "strip_scripts", "outbound_links"):  # fmt: skip
+            setattr(plan, name, getattr(defaults, name))
+        plan.source_host = plan.site.domain.name
     if not plan.timestamp_set_manually:
         plan.target_timestamp = ""
     plan.review_status = WaybackSnapshotPlan.Review.PENDING
     plan.save()
+    if plan.site.status == Site.Status.CONTENT_READY:
+        plan.site.status = Site.Status.DRAFT
+        plan.site.save(update_fields=["status", "updated_at"])
 
 
 def download(plan: WaybackSnapshotPlan, on_progress=None) -> dict:
