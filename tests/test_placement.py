@@ -35,7 +35,7 @@ def test_recommendation_explains_itself_and_warns(api, make_site, own):
     warnings = {o["name"]: o["warnings"] for o in p["server"]["options"]}
     assert any("full" in w for w in warnings["busy"])
     assert any("same /24" in w for w in warnings["calm"])  # 203.0.113.0/24 is shared with the neighbour
-    assert p["dns"]["id"] and "fewest zones" in p["dns"]["reason"] and not p["dns"]["locked"]
+    assert p["dns"]["id"] and "DNS account" in p["dns"]["reason"] and not p["dns"]["locked"]
 
 
 def test_hand_picked_server_and_dns_are_kept_and_conflicts_refused(api, make_site, own, fakes):
@@ -77,17 +77,36 @@ def test_launch_follows_the_choice_and_locks_it_after_deploy(api, make_site, fak
 def test_spreads_by_footprint_before_load(make_site, own):
     from apps.infra.placement import choose
 
-    empty_but_crowded = Server.objects.create(provider=own, name="a", ipv4="203.0.113.10", status="active")
+    empty = Server.objects.create(provider=own, name="a", ipv4="203.0.113.10", status="active")
     twin = Server.objects.create(provider=own, name="twin", ipv4="203.0.113.11", capacity=1, status="active")
-    loaded_but_alone = Server.objects.create(provider=own, name="b", ipv4="198.51.100.10", status="active")
-    for name, server in (("n1.test", twin), ("n2.test", twin), ("n3.test", loaded_but_alone)):
+    used = Server.objects.create(provider=own, name="b", ipv4="198.51.100.10", status="active")
+    for name, server in (("n1.test", twin), ("n2.test", used)):
         neighbour = make_site(name)
         neighbour.server = server
         neighbour.save()
     c = choose(make_site("new.test"))
-    # 'a' is empty but its /24 already holds 2 sites; 'b' holds 1 site and nothing else shares its /24
-    assert c.server == loaded_but_alone and "/24 with 1" in c.why
-    assert c.server != empty_but_crowded
+    # 'a' is empty, its /24 holds 1 site; 'b' already hosts a site: sharing the server itself costs most
+    assert c.server == empty and "0 network sites on it" in c.why and c.server != used
+
+
+def test_five_sites_spread_over_servers_and_dns_accounts(make_site, own):
+    from apps.infra.placement import recommend_dns
+    from apps.infra.services import place_site
+
+    servers = [
+        Server.objects.create(provider=own, name=f"lxc{i}", ssh_host=f"10.0.60.{20 + i}", status="active")
+        for i in range(5)
+    ]  # fmt: skip  (tunnel-style: no public IP, nothing but the server tells them apart)
+    for i in range(3):
+        DnsProvider.objects.create(name=f"cf{i}", api_type="cloudflare")
+    sites = [make_site(f"batch{i}.test") for i in range(5)]
+    placed = {place_site(site).pk for site in sites}
+    assert placed == {s.pk for s in servers}  # one each
+
+    picks = {recommend_dns(make_site(f"spread{i}.test"))[0].name for i in range(12)}
+    assert len(picks) > 1 and all(p.startswith("cf") for p in picks)  # random among real accounts, never fake
+    again = make_site("stable.test")
+    assert recommend_dns(again)[0] == recommend_dns(again)[0]  # the card and the launch agree
 
 
 def test_rules_send_the_site_to_a_new_vps(make_site, own, fakes):

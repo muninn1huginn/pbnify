@@ -214,26 +214,23 @@ def run_ansible(
 
 def place_site(site, *, user=None) -> Server:
     """Assign a server to the site (idempotent: keeps an existing assignment)."""
+    from .models import PlacementPolicy
     from .placement import choose
 
     if site.server_id:
         return site.server
-    choice = choose(site)  # the same rules the operator sees on the Placement card
-    server = None
-    if choice.server is not None:
-        with transaction.atomic():  # a parallel launch may have filled it meanwhile
-            locked = Server.objects.select_for_update().get(pk=choice.server.pk)
-            if locked.sites.exclude(status="archived").count() < locked.capacity:
-                server = locked
+    with transaction.atomic():
+        # One placement at a time: five sites launched together see each other's choice and spread out,
+        # instead of all reading the same state and landing on the same server.
+        PlacementPolicy.objects.select_for_update().get(pk=PlacementPolicy.current().pk)
+        choice = choose(site)  # the same rules the operator sees on the Placement card
+        server = choice.server
         if server is None:
-            choice = choose(site)
-            server = choice.server
-    if server is None:
-        if choice.provider is None:
-            raise PlacementError(choice.why)
-        server = create_server(choice.provider, user=user)  # prepared by the next pipeline step
-    site.server = server
-    site.save(update_fields=["server", "updated_at"])
+            if choice.provider is None:
+                raise PlacementError(choice.why)
+            server = create_server(choice.provider, user=user)  # prepared by the next pipeline step
+        site.server = server
+        site.save(update_fields=["server", "updated_at"])
     return server
 
 

@@ -32,9 +32,9 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<ProvidersResponse>("/providers/"), enabled: opened });
   const dnsOptions = (providers.data?.providers ?? [])
     .filter((p) => p.kind === "dns" && p.is_active)
-    .map((p) => ({ value: String(p.id), label: `${p.name} (${p.api_type})`, fake: p.api_type === "fake" }));
-  // Default to a real DNS provider: "automatic" picks the least loaded one, which may be a test fake.
-  const dnsValue = dns ?? dnsOptions.find((o) => !o.fake)?.value ?? null;
+    .map((p) => ({ value: String(p.id), label: `${p.name} (${p.api_type})` }));
+  // Empty = automatic: a random real DNS account per domain (or the tunnel's account for a tunnel server).
+  const dnsValue = dns;
   const create = useMutation({
     mutationFn: () =>
       post<SiteDetail>("/sites/", {
@@ -111,7 +111,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
           value={dnsValue}
           onChange={setDns}
           clearable
-          placeholder="Automatic"
+          placeholder="Automatic (random account, spreads the network)"
         />
         <Group grow>
           <Select label="Type" data={meta.data?.site_kinds ?? []} value={kind} onChange={setKind} allowDeselect={false} />

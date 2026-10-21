@@ -13,13 +13,16 @@ from apps.dns.models import DnsProvider
 from .models import HostingProvider, PlacementPolicy, Server
 
 # How much sharing each footprint costs when servers are compared (a shared /24 is the strongest signal).
-WEIGHTS = {"subnet24": 3, "asn": 2, "provider": 1}
+# Sharing the server itself is the strongest (it also tells servers apart that have no public IP of their own,
+# like tunnel servers), then the /24, the ASN and the provider.
+WEIGHTS = {"server": 4, "subnet24": 3, "asn": 2, "provider": 1}
 
 
 @dataclass
 class Footprint:
     """Other network sites that would share this server's /24, ASN and provider."""
 
+    server: int = 0
     subnet24: int = 0
     asn: int = 0
     provider: int = 0
@@ -29,7 +32,8 @@ class Footprint:
         return sum(WEIGHTS[k] * getattr(self, k) for k in WEIGHTS)
 
     def text(self) -> str:
-        return f"shares its /24 with {self.subnet24}, ASN with {self.asn}, provider with {self.provider} network sites"
+        return (f"{self.server} network sites on it; shares its /24 with {self.subnet24}, ASN with {self.asn}, "
+                f"provider with {self.provider}")  # fmt: skip
 
 
 def _others(exclude_site_id=None):
@@ -42,6 +46,7 @@ def _others(exclude_site_id=None):
 def footprint(server: Server, exclude_site_id=None) -> Footprint:
     others = _others(exclude_site_id)
     return Footprint(
+        server=others.filter(server=server).count(),
         subnet24=others.filter(server__subnet24=server.subnet24).count() if server.subnet24 else 0,
         asn=others.filter(server__asn=server.asn).count() if server.asn else 0,
         provider=others.filter(server__provider=server.provider_id).count(),
@@ -147,9 +152,21 @@ def recommend_server(site) -> tuple[Server | None, str]:
     return c.server, c.why
 
 
-def _least_used_dns() -> DnsProvider | None:
-    providers = DnsProvider.objects.filter(is_active=True).annotate(n=Count("domain")).order_by("n")
-    return next((p for p in providers if p.max_zones is None or p.n < p.max_zones), None)
+def _dns_pool() -> list[DnsProvider]:
+    """Active DNS accounts with room for another zone; the fake one only when there is nothing real."""
+    providers = DnsProvider.objects.filter(is_active=True).annotate(n=Count("domain")).order_by("pk")
+    pool = [p for p in providers if p.max_zones is None or p.n < p.max_zones]
+    real = [p for p in pool if p.api_type != "fake"]
+    return real or pool
+
+
+def _random_dns(domain_name: str) -> tuple[DnsProvider | None, int]:
+    """A random account from the pool, the same one every time for this domain (so the Placement card and
+    the launch agree), different across domains: the network does not pile up in one account."""
+    import random
+
+    pool = _dns_pool()
+    return (random.Random(domain_name).choice(pool) if pool else None), len(pool)
 
 
 def recommend_dns(site, server: Server | None = None) -> tuple[DnsProvider | None, str, bool]:
@@ -162,10 +179,12 @@ def recommend_dns(site, server: Server | None = None) -> tuple[DnsProvider | Non
     server = server if server is not None else recommend_server(site)[0]
     if server is not None and server.uses_tunnel and server.tunnel_provider_id:
         return server.tunnel_provider, f"{server.name} serves through a tunnel in this Cloudflare account", False
-    provider = _least_used_dns()
+    provider, pool = _random_dns(domain.name)
     if provider is None:
         return None, "no active DNS provider with free zones", False
-    return provider, "active DNS provider with the fewest zones", False
+    if pool == 1:
+        return provider, "the only DNS account with room", False
+    return provider, f"picked at random among {pool} DNS accounts, to spread the network", False
 
 
 def tunnel_conflict(server: Server | None, dns: DnsProvider | None) -> str:
