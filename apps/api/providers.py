@@ -57,7 +57,7 @@ CREDENTIAL_FIELDS = {
 }  # fmt: skip
 
 
-def _serialize(kind: str, obj) -> dict:
+def _serialize(kind: str, obj, usage: dict | None = None) -> dict:
     creds = obj.credentials or {}
     fields = CREDENTIAL_FIELDS.get(obj.api_type, [])
     data = {
@@ -76,7 +76,76 @@ def _serialize(kind: str, obj) -> dict:
                     default_capacity=obj.default_capacity, monthly_cost=str(obj.monthly_cost))  # fmt: skip
     if kind == "dns":
         data["max_zones"] = obj.max_zones
+    if kind == "registrar":
+        data.update(balance=None if obj.balance is None else str(obj.balance),
+                    low_balance_threshold=str(obj.low_balance_threshold))  # fmt: skip
+    data["usage"] = (usage or _usage())[kind].get(obj.pk, {})
+    data["health"], data["health_reason"] = _health(kind, obj, data)
     return data
+
+
+def _usage() -> dict[str, dict[int, dict]]:
+    """What each provider carries, counted in a handful of queries for the whole list (not per row)."""
+    from django.db.models import Count, Q, Sum
+
+    from apps.domains.models import Domain
+    from apps.infra.models import Server
+
+    usage: dict[str, dict[int, dict]] = {"registrar": {}, "dns": {}, "hosting": {}}
+    for row in (
+        Domain.objects.exclude(registrar=None).values("registrar").annotate(domains=Count("id"), sites=Count("site"))
+    ):
+        usage["registrar"][row["registrar"]] = {"domains": row["domains"], "sites": row["sites"]}
+    for row in (
+        Domain.objects.exclude(dns_provider=None)
+        .exclude(dns_zone_id="")
+        .values("dns_provider")
+        .annotate(zones=Count("id"), sites=Count("site"))
+    ):
+        usage["dns"][row["dns_provider"]] = {"zones": row["zones"], "sites": row["sites"]}
+    for row in Server.objects.exclude(tunnel_provider=None).values("tunnel_provider").annotate(n=Count("id")):
+        usage["dns"].setdefault(row["tunnel_provider"], {})["tunnels"] = row["n"]
+    live = ~Q(status=Server.Status.DELETED)
+    for row in (
+        Server.objects.filter(live)
+        .values("provider")
+        .annotate(
+            servers=Count("id", distinct=True),
+            active=Count("id", filter=Q(status=Server.Status.ACTIVE), distinct=True),
+            sites=Count("sites", filter=~Q(sites__status="archived")),
+        )
+    ):
+        usage["hosting"][row["provider"]] = {k: row[k] for k in ("servers", "active", "sites")}
+    for row in (
+        Server.objects.filter(live).values("provider").annotate(capacity=Sum("capacity"), cost=Sum("monthly_cost"))
+    ):
+        usage["hosting"].setdefault(row["provider"], {}).update(
+            capacity=row["capacity"] or 0, cost=str(row["cost"] or 0)
+        )
+    return usage
+
+
+def _health(kind: str, obj, data: dict) -> tuple[str, str]:
+    """One state per provider for the list: inactive, incomplete, unchecked, failing, warning or ok (+ why)."""
+    check = obj.last_check or {}
+    use = data.get("usage", {})
+    if not obj.is_active:
+        return "inactive", "switched off"
+    if not data["complete"]:
+        return "incomplete", "credentials missing"
+    if not check.get("checked_at"):
+        return "unchecked", "never checked"
+    if not check.get("ok"):
+        return "failing", (check.get("error") or "check failed")[:200]
+    if check.get("missing_permissions"):
+        return "warning", f"token cannot use: {check['missing_permissions']}"
+    if kind == "registrar" and obj.balance is not None and obj.balance < obj.low_balance_threshold:
+        return "warning", f"balance {obj.balance} below {obj.low_balance_threshold}"
+    if kind == "dns" and obj.max_zones and use.get("zones", 0) >= 0.9 * obj.max_zones:
+        return "warning", f"{use.get('zones', 0)} of {obj.max_zones} zones used"
+    if kind == "hosting" and use.get("capacity") and use.get("sites", 0) >= 0.9 * use["capacity"]:
+        return "warning", f"{use['sites']} of {use['capacity']} site slots used"
+    return "ok", ""
 
 
 def _types(model) -> list[dict]:
@@ -86,12 +155,13 @@ def _types(model) -> list[dict]:
 @api_view(["GET", "POST"])
 def providers(request):
     if request.method == "GET":
+        usage = _usage()
         return Response({
             "paid_operations_enabled": settings.PAID_OPERATIONS_ENABLED,
             "public_ip": settings.PLATFORM_PUBLIC_IP,
             "types": {kind: _types(model) for kind, model in KINDS.items()},
             "providers": [
-                _serialize(kind, obj) for kind, model in KINDS.items() for obj in model.objects.order_by("name")
+                _serialize(kind, obj, usage) for kind, model in KINDS.items() for obj in model.objects.order_by("name")
             ],
             "can_edit": request.user.is_superuser,
         })  # fmt: skip

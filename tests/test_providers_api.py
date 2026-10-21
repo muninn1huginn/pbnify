@@ -94,3 +94,42 @@ def test_swapped_cloudflare_fields_are_caught(admin_api):
     swapped = {"api_token": "0123456789abcdef0123456789abcdef", "account_id": "cfat_abcdefghijklmnopqrstuvwxyz"}
     r = admin_api.patch(f"/api/providers/dns/{pk}/", {"credentials": swapped}, format="json")
     assert r.status_code == 400 and "swapped" in r.json()["detail"]
+
+
+def test_list_carries_usage_and_one_health_state(admin_api, make_site):
+    from decimal import Decimal
+
+    from django.utils import timezone
+
+    from apps.dns.models import DnsProvider
+    from apps.domains.models import Domain
+    from apps.infra.models import HostingProvider, Server
+
+    site = make_site("glow.test")
+    reg = Domain.objects.get(name="glow.test").registrar
+    Registrar.objects.filter(pk=reg.pk).update(
+        balance=Decimal("10"), low_balance_threshold=Decimal("50"), credentials={"x": 1},
+        last_check={"ok": True, "checked_at": timezone.now().isoformat()},
+    )  # fmt: skip
+    capped = DnsProvider.objects.create(name="cf-capped", api_type="cloudflare", max_zones=1,
+                                        credentials={"api_token": "t", "account_id": "a"},
+                                        last_check={"ok": True, "checked_at": timezone.now().isoformat()})  # fmt: skip
+    Domain.objects.filter(pk=site.domain_id).update(dns_provider=capped, dns_zone_id="z1")
+    DnsProvider.objects.create(name="cf-broken", api_type="cloudflare",
+                                        credentials={"api_token": "t", "account_id": "a"},
+                                        last_check={"ok": False, "error": "Invalid API Token",
+                                                    "checked_at": timezone.now().isoformat()})  # fmt: skip
+    HostingProvider.objects.create(name="old vps", api_type="vultr", is_active=False)
+    own = HostingProvider.objects.create(name="lxc", api_type="manual")
+    srv = Server.objects.create(provider=own, name="n1", ipv4="203.0.113.5", capacity=4, status="active")
+    site.server = srv
+    site.save()
+
+    rows = {p["name"]: p for p in admin_api.get("/api/providers/").json()["providers"]}
+    assert rows[reg.name]["health"] == "warning" and "balance" in rows[reg.name]["health_reason"]
+    assert rows[reg.name]["usage"] == {"domains": 1, "sites": 1}
+    assert rows["cf-capped"]["health"] == "warning" and rows["cf-capped"]["usage"]["zones"] == 1  # 1 of 1 zones
+    assert rows["cf-broken"]["health"] == "failing" and "Invalid" in rows["cf-broken"]["health_reason"]
+    assert rows["old vps"]["health"] == "inactive"
+    assert rows["lxc"]["health"] == "unchecked"
+    assert rows["lxc"]["usage"] == {"servers": 1, "active": 1, "sites": 1, "capacity": 4, "cost": "0"}

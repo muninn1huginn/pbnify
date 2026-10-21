@@ -460,6 +460,11 @@ export interface Provider {
   default_capacity?: number;
   monthly_cost?: string;
   max_zones?: number | null;
+  balance?: string | null;
+  low_balance_threshold?: string;
+  usage: Record<string, number | string>;
+  health: "failing" | "warning" | "incomplete" | "unchecked" | "ok" | "inactive";
+  health_reason: string;
 }
 
 export interface ProvidersResponse {
