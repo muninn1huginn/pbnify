@@ -676,6 +676,23 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
             return Response({"detail": f"Audit failed: {exc}"[:500]}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(self.get_serializer(Server.objects.with_load().get(pk=server.pk)).data)
 
+    @action(detail=True, methods=["post"])
+    def cost(self, request, pk=None):
+        """What the server costs a month: {"monthly_cost": "12.50"}. For own servers, which have no billing API;
+        a provider's daily sync overwrites it with the plan price where there is one."""
+        server = self.get_object()
+        try:
+            value = Decimal(str(request.data.get("monthly_cost"))).quantize(Decimal("0.01"))
+        except ArithmeticError:
+            return Response({"detail": "monthly_cost must be a sum of money"}, status=400)
+        if not Decimal("0") <= value < Decimal("100000"):
+            return Response({"detail": "monthly_cost must be between 0 and 99999.99"}, status=400)
+        AuditLog.record(AuditLog.Kind.CONFIG, server, actor=request.user, action="server_cost",
+                        old=str(server.monthly_cost), new=str(value))  # fmt: skip
+        server.monthly_cost = value
+        server.save(update_fields=["monthly_cost", "updated_at"])
+        return Response(self.get_serializer(Server.objects.with_load().get(pk=server.pk)).data)
+
     @action(detail=False, methods=["post"])
     def collect_stats(self, request):
         """Resource snapshot (disk, memory, load, uptime, services) of {"ids": [...]} or, without ids, of every

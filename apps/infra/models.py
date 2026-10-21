@@ -47,6 +47,7 @@ class HostingProvider(TimeStamped):
     monthly_cost = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     is_active = models.BooleanField(default=True)
     last_check = models.JSONField(default=dict, blank=True, help_text="Result of the last credential check")
+    billing = models.JSONField(default=dict, blank=True, help_text="Last read of the account's charges (.billing)")
     auto_provision = models.BooleanField(default=False, help_text="Allow automatic server creation during placement")
     paid_operations_enabled = models.BooleanField(default=False)
 

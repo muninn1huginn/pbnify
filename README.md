@@ -30,7 +30,7 @@ Domains · DNS · servers · Wayback restoration · brand sites · deploys · HT
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![pytest](https://img.shields.io/badge/pytest-266%20tests-0A9EDC?logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-279%20tests-0A9EDC?logo=pytest&logoColor=white)
 
 </div>
 
@@ -120,9 +120,9 @@ Launch продовжує з місця зупинки. Тимчасові зб�
 |---|---|
 | `apps/api` | REST API для SPA, дашборд, прев'ю в пісочниці, огляд сайту, перевірка провайдерів |
 | `apps/core` | Задачі й кроки (jobs), віддалені виклики у воркер із потрібним ключем (`remote.py`), журнал аудиту, бюджети й захист платних операцій, шифрування секретів, ліміти зовнішніх API, 2FA й блокування входу, IP-allowlist |
-| `apps/domains` | Домени, реєстратори (адаптери), перевірка власності, повернення NS |
+| `apps/domains` | Домени, реєстратори (адаптери), перевірка власності, повернення NS, щоденна синхронізація з API реєстраторів: дата закінчення, автопродовження, ціна продовження (Hostinger, Namecheap) |
 | `apps/dns` | DNS-провайдери: зони, записи, Always Use HTTPS, Cloudflare Tunnel, live-перевірка через DoH |
-| `apps/infra` | Сервери, хостинг-адаптери, розміщення за ємністю, Ansible, аудит безпеки, перевірка з'єднання, видалення серверів |
+| `apps/infra` | Сервери, хостинг-адаптери, розміщення за ємністю, Ansible, аудит безпеки, перевірка з'єднання, видалення серверів, знімок ресурсів (Collect stats), нараховане за місяць і ціни тарифів із Vultr / DigitalOcean, ручна вартість власних серверів |
 | `apps/deploy` | Збірка й rsync-деплой, релізи й відкат, конфіг Caddy з CSP, health-check, видалення сайтів |
 | `apps/pipeline` | Пайплайни Launch, переїзд на інший сервер чи DNS, підготовка сервера, масовий запуск, масове видалення у фоні |
 | `apps/wayback` | CDX-індекс, вибір знімка й епох, планування файлів, завантажувач, постобробка, санітизація, сканер шкідливого коду, оцінка якості |

@@ -32,6 +32,10 @@ class Plan:
     description: str = ""
 
 
+def _str(value) -> str | None:
+    return None if value is None else str(Decimal(str(value)).quantize(Decimal("0.01")))
+
+
 class HostingAdapter:
     def __init__(self, provider):
         self.provider = provider
@@ -60,6 +64,14 @@ class HostingAdapter:
 
     def delete_server(self, provider_server_id: str) -> None:
         raise NotImplementedError
+
+    def billing(self) -> dict:
+        """Read-only account money: {"month_to_date", "credit" (prepaid, left), "currency"}; None where unknown."""
+        raise NotImplementedError(f"{type(self).__name__} has no billing API")
+
+    def server_monthly_cost(self, provider_server_id: str) -> Decimal | None:
+        """What this machine costs a month now (its current plan), or None if the provider does not say."""
+        return None
 
 
 class FakeHosting(HostingAdapter):
@@ -94,6 +106,9 @@ class FakeHosting(HostingAdapter):
         for k, v in list(self.servers.items()):
             if v.provider_server_id == provider_server_id:
                 del self.servers[k]
+
+    def billing(self):
+        return {"month_to_date": "1.23", "credit": "100.00", "currency": "USD"}
 
 
 class _BearerApi(HostingAdapter):
@@ -186,6 +201,24 @@ class VultrHosting(_BearerApi):
     def delete_server(self, provider_server_id):
         self._req("DELETE", f"/instances/{provider_server_id}")
 
+    def billing(self):
+        acc = self._req("GET", "/account")["account"]
+        # Vultr's balance is negative while there is prepaid credit
+        balance = acc.get("balance")
+        credit = _str(-Decimal(str(balance))) if balance is not None else None
+        return {"month_to_date": _str(acc.get("pending_charges")), "credit": credit, "currency": "USD"}
+
+    def server_monthly_cost(self, provider_server_id):
+        try:
+            plan = self._req("GET", f"/instances/{provider_server_id}")["instance"].get("plan")
+        except HostingError:
+            return None
+        if not plan:
+            return None
+        plans = self._req("GET", "/plans", params={"per_page": 500}).get("plans", [])
+        hit = next((p for p in plans if p["id"] == plan), None)
+        return Decimal(str(hit["monthly_cost"])) if hit else None
+
 
 class DigitalOceanHosting(_BearerApi):
     """DigitalOcean API v2. credentials: {"api_token": "..."}"""
@@ -244,6 +277,20 @@ class DigitalOceanHosting(_BearerApi):
 
     def delete_server(self, provider_server_id):
         self._req("DELETE", f"/droplets/{provider_server_id}")
+
+    def billing(self):
+        b = self._req("GET", "/customers/my/balance")
+        # account_balance is what is owed; credit shows as a negative number
+        owed = b.get("account_balance")
+        credit = _str(-Decimal(str(owed))) if owed is not None else None
+        return {"month_to_date": _str(b.get("month_to_date_usage")), "credit": credit, "currency": "USD"}
+
+    def server_monthly_cost(self, provider_server_id):
+        try:
+            size = self._req("GET", f"/droplets/{provider_server_id}")["droplet"].get("size") or {}
+        except HostingError:
+            return None
+        return Decimal(str(size["price_monthly"])) if size.get("price_monthly") is not None else None
 
 
 class ManualHosting(HostingAdapter):

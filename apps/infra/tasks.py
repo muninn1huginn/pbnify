@@ -1,5 +1,6 @@
 """Work the web app hands to the provisioning worker, which holds the admin key (see apps.core.remote)."""
 
+from celery import shared_task
 from django.contrib.auth import get_user_model
 
 from apps.core.remote import remote_task
@@ -38,3 +39,11 @@ def remove_server(server_id: int, user_id: int) -> dict:
 
     user = get_user_model().objects.filter(pk=user_id).first()
     return remove_server(Server.objects.select_related("provider", "tunnel_provider").get(pk=server_id), user)
+
+
+@shared_task
+def sync_hosting_billing() -> dict:
+    """Daily: month-to-date charges and plan prices from the hosting accounts that have an API."""
+    from .billing import sync_all
+
+    return {name: r.get("ok") for name, r in sync_all().items()}

@@ -315,6 +315,49 @@ function CapacityModal({ server, onClose }: { server: Server; onClose: () => voi
   );
 }
 
+function CostModal({ server, onClose }: { server: Server; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [value, setValue] = useState<number | string>(Number(server.monthly_cost || 0));
+  const save = useMutation({
+    mutationFn: () => post<Server>(`/servers/${server.id}/cost/`, { monthly_cost: value }),
+    onSuccess: (s) => {
+      notifyOk(`${server.name}: $${s.monthly_cost} a month`);
+      qc.invalidateQueries({ queryKey: ["servers"] });
+      qc.invalidateQueries({ queryKey: ["costs"] });
+      onClose();
+    },
+  });
+  const fromApi = server.provider_type !== "manual" && server.provider_type !== "fake";
+  return (
+    <Modal opened onClose={onClose} title={`Monthly cost of ${server.name}`}>
+      <Stack>
+        <NumberInput
+          label="USD per month"
+          description={
+            fromApi
+              ? "The provider's daily sync replaces this with the plan price from its API."
+              : "Own servers have no billing API: what the machine costs you (hosting, power, a share of the host)."
+          }
+          min={0}
+          decimalScale={2}
+          prefix="$"
+          value={value}
+          onChange={setValue}
+          data-autofocus
+        />
+        <Group justify="end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => save.mutate()} loading={save.isPending} disabled={value === ""}>
+            Save
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 function DeleteServer({ server, onClose }: { server: Server; onClose: () => void }) {
   const qc = useQueryClient();
   const [typed, setTyped] = useState("");
@@ -572,6 +615,7 @@ export default function ServersPage() {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Server | null>(null);
   const [resizing, setResizing] = useState<Server | null>(null);
+  const [pricing, setPricing] = useState<Server | null>(null);
   const [auditing, setAuditing] = useState<number[]>([]);
   const [collecting, setCollecting] = useState<number[]>([]);
   const { data, isLoading } = useQuery({ queryKey: ["servers", "all"], queryFn: () => api<Page<Server>>(`/servers/${qs({ page_size: 500 })}`) });
@@ -866,7 +910,14 @@ export default function ServersPage() {
                     <UsageCell r={s.resources} kind="memory" />
                   </Table.Td>
                   <Table.Td>
-                    <Text size="sm">${Number(s.monthly_cost || 0).toFixed(2)}</Text>
+                    <Group gap={4} wrap="nowrap">
+                      <Text size="sm">${Number(s.monthly_cost || 0).toFixed(2)}</Text>
+                      <Tooltip label="Set the monthly cost">
+                        <ActionIcon size="xs" variant="subtle" onClick={() => setPricing(s)} aria-label={`Monthly cost of ${s.name}`}>
+                          <IconPencil size={12} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Group>
                   </Table.Td>
                   <Table.Td>
                     <Tooltip label={s.security?.checked_at ? fmtDate(s.security.checked_at) : "never"}>
@@ -924,6 +975,7 @@ export default function ServersPage() {
       {adding && <AddServer providers={own} cloudflare={cloudflare} onClose={() => setAdding(false)} />}
       {deleting && <DeleteServer server={deleting} onClose={() => setDeleting(null)} />}
       {resizing && <CapacityModal server={resizing} onClose={() => setResizing(null)} />}
+      {pricing && <CostModal server={pricing} onClose={() => setPricing(null)} />}
     </Stack>
   );
 }

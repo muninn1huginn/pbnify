@@ -30,6 +30,7 @@ urlpatterns = [
     path("monitoring/", monitoring.monitoring),
     path("costs/", costs.costs),
     path("costs/budgets/<str:bucket>/", costs.budget),
+    path("costs/sync/", costs.sync),
     path("monitoring/alerts/<int:pk>/resolve/", monitoring.resolve_alert),
     path("providers/", providers.providers),
     path("providers/<str:kind>/<int:pk>/", providers.provider_detail),

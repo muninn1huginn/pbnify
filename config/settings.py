@@ -208,6 +208,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.crawlers.tasks.collect_metrics",
         "schedule": 3600.0,
     },
+    "registrar-sync-daily": {
+        "task": "apps.domains.tasks.sync_registrars",
+        "schedule": 86400.0,
+    },
+    "hosting-billing-daily": {
+        "task": "apps.infra.tasks.sync_hosting_billing",
+        "schedule": 86400.0,
+    },
     "domain-expiry-daily": {
         "task": "apps.monitoring.tasks.check_domain_expiry",
         "schedule": 86400.0,

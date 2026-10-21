@@ -21,6 +21,18 @@ class Availability:
 
 
 @dataclass
+class PortfolioDomain:
+    """A domain in the registrar account, with what renewing it costs (None: the registrar does not say)."""
+
+    name: str
+    expires_at: date | None = None
+    auto_renew: bool | None = None
+    renewal_price: Decimal | None = None  # for one renewal of renewal_years
+    renewal_years: int | None = None
+    currency: str = "USD"
+
+
+@dataclass
 class DomainInfo:
     owned: bool
     expires_at: date | None = None
@@ -89,6 +101,10 @@ class RegistrarAdapter:
     def get_balance(self) -> Decimal | None:
         return None
 
+    def portfolio(self) -> list[PortfolioDomain]:
+        """Every domain in the account with expiry, auto-renew and renewal price (read-only, for Costs)."""
+        raise NotImplementedError(f"{type(self).__name__} cannot list its domains yet")
+
 
 class FakeRegistrar(RegistrarAdapter):
     """In-memory registrar for dev/CI. Domains ending in '.taken' are unavailable."""
@@ -124,6 +140,10 @@ class FakeRegistrar(RegistrarAdapter):
 
     def get_balance(self):
         return Decimal("1000.00")
+
+    def portfolio(self):
+        return [PortfolioDomain(name, info.expires_at, info.auto_renew, Decimal("12.99"), 1)
+                for name, info in self._owned.items()]  # fmt: skip
 
 
 class NamecheapRegistrar(RegistrarAdapter):
@@ -256,6 +276,42 @@ class NamecheapRegistrar(RegistrarAdapter):
         self._find(self._call("namecheap.domains.renew", DomainName=domain, Years=str(years)), "nc:DomainRenewResult")
         return self.get_info(domain)
 
+    def _renew_prices(self) -> dict[str, Decimal]:
+        """{tld: 1-year renewal price} from users.getPricing (YourPrice: the account's own price)."""
+        res = self._call("namecheap.users.getPricing", ProductType="DOMAIN", ActionName="RENEW")
+        prices = {}
+        for product in res.iterfind(".//nc:ProductCategory/nc:Product", self.NS):
+            for price in product.iterfind("nc:Price", self.NS):
+                if price.get("Duration") == "1" and price.get("DurationType", "YEAR").upper() == "YEAR":
+                    value = _decimal(price.get("YourPrice") or price.get("Price"))
+                    if value is not None:
+                        prices[product.get("Name", "").lower()] = value
+        return prices
+
+    def portfolio(self):
+        domains, page = [], 1
+        while True:
+            res = self._call("namecheap.domains.getList", Page=str(page), PageSize="100")
+            rows = list(res.iterfind("nc:DomainGetListResult/nc:Domain", self.NS))
+            domains += rows
+            total = int(res.findtext("nc:Paging/nc:TotalItems", "0", self.NS) or 0)
+            if not rows or len(domains) >= total:
+                break
+            page += 1
+        prices = self._renew_prices() if domains else {}
+        out = []
+        for d in domains:
+            name = d.get("Name", "").lower()
+            expires = d.get("Expires")
+            out.append(PortfolioDomain(
+                name,
+                datetime.strptime(expires, "%m/%d/%Y").date() if expires else None,
+                d.get("AutoRenew", "").lower() == "true",
+                prices.get(split_domain(name)[1]),
+                1 if split_domain(name)[1] in prices else None,
+            ))  # fmt: skip
+        return out
+
 
 class DynadotRegistrar(RegistrarAdapter):
     """Dynadot API3 (JSON). credentials: {"api_key": "...", "sandbox": false}
@@ -359,10 +415,12 @@ class HostingerRegistrar(RegistrarAdapter):
     """
 
     BASE = "https://developers.hostinger.com/api/domains/v1"
+    BILLING = "https://developers.hostinger.com/api/billing/v1"  # same token
     default_nameservers = ["ns1.dns-parking.com", "ns2.dns-parking.com"]
 
     def _call(self, method: str, path: str, **kwargs):
-        resp = http.request("registrar", method, f"{self.BASE}{path}", timeout=60,
+        url = path if path.startswith("https://") else f"{self.BASE}{path}"
+        resp = http.request("registrar", method, url, timeout=60,
                             headers={"Authorization": f"Bearer {self.credentials['api_token']}"}, **kwargs)  # fmt: skip
         if resp.status_code == 404:
             return None
@@ -391,6 +449,45 @@ class HostingerRegistrar(RegistrarAdapter):
 
     def list_domains(self) -> list[dict]:
         return self._call("GET", "/portfolio") or []
+
+    def portfolio(self):
+        """Domains from /portfolio; renewal price and auto-renew from the billing subscriptions.
+
+        A subscription does not name its domain (".COM Domain"): it is the one with the same TLD and the same
+        expiry. When that is not unique the domain keeps its expiry and gets no price, never a wrong one."""
+        domains = self.list_domains()
+        subs = self._call("GET", self.BILLING + "/subscriptions") or []
+        by_key: dict[tuple, list[dict]] = {}
+        for sub in subs:
+            name = (sub.get("name") or "").strip().lower()
+            if not (name.startswith(".") and name.endswith(" domain")):
+                continue
+            expires = self._datetime(sub.get("expires_at"))
+            by_key.setdefault((name[1:-7], expires), []).append(sub)
+        out = []
+        for d in domains:
+            if d.get("type", "domain") != "domain" or d.get("status") in ("deleted", "failed"):
+                continue
+            name = d["domain"].lower()
+            match = by_key.get((split_domain(name)[1], self._datetime(d.get("expires_at"))), [])
+            entry = PortfolioDomain(name, self._date(d.get("expires_at")))
+            if len(match) == 1:
+                sub = match[0]
+                years = sub.get("billing_period") if sub.get("billing_period_unit") == "year" else None
+                entry.auto_renew = bool(sub.get("is_auto_renewed"))
+                if years and sub.get("renewal_price") is not None:
+                    entry.renewal_price = Decimal(sub["renewal_price"]) / 100  # cents
+                    entry.renewal_years = int(years)
+                entry.currency = sub.get("currency_code") or "USD"
+            out.append(entry)
+        return out
+
+    @staticmethod
+    def _datetime(value) -> datetime | None:
+        try:
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else None
+        except ValueError:
+            return None
 
     def check_available(self, domain):
         sld, tld = split_domain(domain)
