@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-const backend = process.env.PBONICA_BACKEND ?? "http://127.0.0.1:8000";
+const backend = process.env.PBNIFY_BACKEND ?? process.env.PBONICA_BACKEND ?? "http://127.0.0.1:8000";
 
 export default defineConfig(({ command }) => ({
   plugins: [react()],

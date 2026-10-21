@@ -48,7 +48,7 @@ def caddy_site_config(
         return f"{indent}header {{\n{lines}{indent}}}\n"
 
     return (
-        "# managed by pbonica — do not edit by hand\n"
+        "# managed by PBNify — do not edit by hand\n"
         f"{scheme}{domain} {{\n"
         f"\troot * {root}/current\n"
         "\tencode zstd gzip\n"

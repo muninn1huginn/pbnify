@@ -9,7 +9,7 @@ import httpx
 from . import ratelimit
 
 TRANSPORT_OVERRIDE: httpx.BaseTransport | None = None
-USER_AGENT = "pbonica/0.1 (+internal operations platform)"
+USER_AGENT = "pbnify/0.1 (+internal operations platform)"
 
 
 class ProviderError(Exception):

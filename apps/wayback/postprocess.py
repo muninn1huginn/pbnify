@@ -505,12 +505,12 @@ def process_site(
                 report.outdated_libraries.append(f"{rel}: {old}")
             threat = None if TRACKERS.search(code) else script_threat(code, page_url, rw.site_hosts)
             if threat:
-                code = f"/* removed by pbonica: malicious code ({threat}) */\n"
+                code = f"/* removed by PBNify: malicious code ({threat}) */\n"
                 report.malware_removed.append(f"{rel}: {threat}")
             elif not rel.startswith("_ext/") and (
                 TRACKERS.search(code) or injects_external(code, page_url, rw.site_hosts)
             ):
-                code = "/* removed by pbonica: this file loaded analytics or third-party code */\n"
+                code = "/* removed by PBNify: this file loaded analytics or third-party code */\n"
                 report.tracking_js_files_neutralized += 1
             path.write_text(code, encoding="utf-8")
 

@@ -47,7 +47,7 @@ def test_authenticator_app_flow(staff):
     c = APIClient()
     assert sign_in(c).json()["otp_enabled"] is False
     setup = c.get("/api/auth/2fa/setup/").json()
-    assert setup["uri"].startswith("otpauth://totp/Pbonica:op") and "<svg" in setup["qr_svg"]
+    assert setup["uri"].startswith("otpauth://totp/PBNify:op") and "<svg" in setup["qr_svg"]
     assert c.post("/api/auth/2fa/confirm/", {"code": "000000"}, format="json").status_code == 400
     assert c.post("/api/auth/2fa/confirm/", {"code": code_at(setup["secret"])}, format="json").json()["otp_enabled"]
     assert c.get("/api/auth/2fa/setup/").status_code == 409  # a working setup is not replaced silently

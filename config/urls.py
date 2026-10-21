@@ -7,8 +7,8 @@ from django.views.generic import RedirectView
 
 from apps.api import preview
 
-admin.site.site_header = "Pbonica"
-admin.site.site_title = "Pbonica"
+admin.site.site_header = "PBNify"
+admin.site.site_title = "PBNify"
 
 
 @ensure_csrf_cookie

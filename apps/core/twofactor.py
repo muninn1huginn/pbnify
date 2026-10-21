@@ -8,7 +8,7 @@ from django.core.cache import cache
 
 from .models import OperatorOTP
 
-ISSUER = "Pbonica"
+ISSUER = "PBNify"
 
 
 def enabled(user) -> bool:

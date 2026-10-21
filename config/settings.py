@@ -1,4 +1,4 @@
-"""Django settings for the pbonica platform.
+"""Django settings for the PBNify platform (internal identifiers keep the original name "pbonica").
 
 All environment-specific values come from environment variables; see .env.example.
 """
@@ -87,7 +87,7 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 # Dev default: SQLite inside the data dir (var/), production uses DATABASE_URL (PostgreSQL).
-DATA_DIR = Path(os.environ.get("PBONICA_DATA_DIR", BASE_DIR / "var"))
+DATA_DIR = Path(os.environ.get("PBNIFY_DATA_DIR") or os.environ.get("PBONICA_DATA_DIR") or BASE_DIR / "var")
 DATABASES = {
     "default": dj_database_url.config(
         default=os.environ.get("DATABASE_URL", f"sqlite:///{DATA_DIR / 'db.sqlite3'}"),
@@ -224,7 +224,7 @@ WAYBACK_MAX_FILE_BYTES = int(os.environ.get("WAYBACK_MAX_FILE_BYTES", str(5 * 10
 # Overall per-request deadlines (seconds): bound slow trickling responses, not just idle sockets.
 WAYBACK_FILE_DEADLINE = float(os.environ.get("WAYBACK_FILE_DEADLINE", "120"))
 WAYBACK_CDX_DEADLINE = float(os.environ.get("WAYBACK_CDX_DEADLINE", "300"))
-WAYBACK_USER_AGENT = os.environ.get("WAYBACK_USER_AGENT", "pbonica-wayback/0.1 (+internal migration tool)")
+WAYBACK_USER_AGENT = os.environ.get("WAYBACK_USER_AGENT", "pbnify-wayback/0.1 (+internal migration tool)")
 
 # --- API / frontend ----------------------------------------------------------------
 REST_FRAMEWORK = {

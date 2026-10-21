@@ -168,7 +168,7 @@ class VultrHosting(_BearerApi):
             return existing  # idempotent: a retried step must not create a second machine
         body = {
             "region": region, "plan": plan, "os_id": self._os_id(image), "label": name, "hostname": name,
-            "sshkey_id": [self.ensure_ssh_key(ssh_public_key)], "enable_ipv6": True, "tags": ["pbonica"],
+            "sshkey_id": [self.ensure_ssh_key(ssh_public_key)], "enable_ipv6": True, "tags": ["pbnify"],
         }  # fmt: skip
         return self._info(self._req("POST", "/instances", json=body)["instance"])
 
@@ -227,7 +227,7 @@ class DigitalOceanHosting(_BearerApi):
             return existing
         body = {
             "name": name, "region": region, "size": plan, "image": image or "debian-12-x64",
-            "ssh_keys": [self.ensure_ssh_key(ssh_public_key)], "ipv6": True, "tags": ["pbonica"],
+            "ssh_keys": [self.ensure_ssh_key(ssh_public_key)], "ipv6": True, "tags": ["pbnify"],
         }  # fmt: skip
         return self._info(self._req("POST", "/droplets", json=body)["droplet"])
 

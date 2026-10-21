@@ -7,7 +7,7 @@ export function BrandMark({ size = 120, animated = true }: { size?: number; anim
   const id = useId().replace(/:/g, "");
   const meridians = [0, -2, -4, -6];
   return (
-    <svg className="pb-mark" width={size} height={size} viewBox="0 0 200 200" role="img" aria-label="Pbonica">
+    <svg className="pb-mark" width={size} height={size} viewBox="0 0 200 200" role="img" aria-label="PBNify">
       <defs>
         <radialGradient id={`sphere${id}`} cx="38%" cy="32%" r="75%">
           <stop offset="0%" stopColor="#6fe7aa" />
@@ -73,8 +73,8 @@ export function BrandMark({ size = 120, animated = true }: { size?: number; anim
 export function Wordmark({ size = 22 }: { size?: number }) {
   return (
     <span className="pb-word" style={{ fontSize: size }}>
-      <span className="pb-word-a">pbo</span>
-      <span className="pb-word-b">nica</span>
+      <span className="pb-word-a">PBN</span>
+      <span className="pb-word-b">ify</span>
     </span>
   );
 }

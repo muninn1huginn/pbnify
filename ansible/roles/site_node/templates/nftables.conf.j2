@@ -1,5 +1,5 @@
 #!/usr/sbin/nft -f
-# Managed by pbonica: everything inbound is dropped except SSH and the web.
+# Managed by PBNify: everything inbound is dropped except SSH and the web.
 # Replace only our table: "flush ruleset" would also wipe fail2ban's own table and its active bans.
 table inet filter
 delete table inet filter
