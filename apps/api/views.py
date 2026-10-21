@@ -244,12 +244,12 @@ class SiteViewSet(viewsets.ModelViewSet):
         if request.query_params.get("confirm", "").strip().lower() != site.domain.name:
             return Response({"detail": "Type the domain name to confirm"}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            summary = delete_site(site, request.user)
+            summary = delete_site(site, request.user, everything=request.query_params.get("everything") == "1")
         except SiteBusy as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         except UndeployFailed as exc:  # server unreachable etc.: nothing was deleted, say why
             return Response(
-                {"detail": f"Could not remove the site from its server, nothing was deleted: {exc}"[:500]},
+                {"detail": f"Cleanup failed, nothing was deleted on the platform (try again): {exc}"[:500]},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         return Response(summary)

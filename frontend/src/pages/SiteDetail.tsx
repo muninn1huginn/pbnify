@@ -625,12 +625,17 @@ function DeleteSite({ site }: { site: SiteDetail }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
+  const [everything, setEverything] = useState(true);
+  const registrar = site.overview.domain.registrar?.name;
+  const dns = site.overview.dns.provider?.name;
   const remove = useMutation({
-    mutationFn: () => api(`/sites/${site.id}/?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" }),
+    mutationFn: () =>
+      api(`/sites/${site.id}/?confirm=${encodeURIComponent(typed.trim())}${everything ? "&everything=1" : ""}`, { method: "DELETE" }),
     onSuccess: () => {
-      notifyOk(`${site.domain_name} deleted`);
+      notifyOk(everything ? `${site.domain_name}: site, DNS zone and domain removed` : `${site.domain_name} deleted`);
       qc.removeQueries({ queryKey: ["site", String(site.id)] });
       qc.invalidateQueries({ queryKey: ["sites"] });
+      qc.invalidateQueries({ queryKey: ["domains"] });
       navigate("/sites");
     },
   });
@@ -641,7 +646,8 @@ function DeleteSite({ site }: { site: SiteDetail }) {
       </Text>
       <Text size="sm" c="dimmed" mb="sm">
         Removes the site from its server ({site.server_name ?? "not deployed"}), its releases, restored archive,
-        uptime history and settings. The domain, its DNS zone and registrar stay, so a new site can be created on it.
+        uptime history and settings — and, unless you choose to keep them, its DNS zone and the domain on the platform
+        (name servers go back to the registrar; the domain stays registered to you).
       </Text>
       <Button color="red" variant="light" onClick={() => setOpen(true)}>
         Delete {site.domain_name}
@@ -651,6 +657,15 @@ function DeleteSite({ site }: { site: SiteDetail }) {
           <Text size="sm">
             This cannot be undone. {site.server_name ? "The site stops being served right away." : ""}
           </Text>
+          <Checkbox
+            checked={everything}
+            onChange={(e) => setEverything(e.currentTarget.checked)}
+            label="Remove everything"
+            description={
+              `Also delete the DNS zone${dns ? ` at ${dns}` : ""}, point the name servers back to ${registrar ?? "the registrar"}'s ` +
+              "and remove the domain from the platform. The domain stays registered to you. Untick to keep the domain and DNS for a new site."
+            }
+          />
           <TextInput
             label={`Type ${site.domain_name} to confirm`}
             value={typed}

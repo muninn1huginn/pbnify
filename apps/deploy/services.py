@@ -94,11 +94,33 @@ class UndeployFailed(Exception):
     pass
 
 
-def delete_site(site, user) -> dict:
+def release_domain(domain) -> dict:
+    """Undo what the platform did outside: name servers back to the registrar's, the DNS zone deleted.
+
+    Name servers go first, so the domain never points at a zone that no longer exists. Raises on failure.
+    """
+    done = {}
+    if domain.dns_zone_id and domain.registrar is not None:
+        registrar = domain.registrar.adapter()
+        target = domain.original_nameservers or registrar.default_nameservers
+        if target:
+            registrar.set_nameservers(domain.name, target)
+            done["nameservers"] = target
+        else:
+            done["nameservers"] = f"left as they are: set them in {domain.registrar}"
+    if domain.dns_zone_id and domain.dns_provider is not None:
+        domain.dns_provider.adapter().delete_zone(domain.dns_zone_id)
+        done["dns_zone_deleted"] = f"{domain.dns_provider} {domain.dns_zone_id}"
+    return done
+
+
+def delete_site(site, user, *, everything: bool = False) -> dict:
     """Remove a site everywhere: from its server first (so nothing keeps serving it), then the platform.
 
-    The domain, its DNS zone and its registrar stay: a new site can be created on the domain later.
-    If the server cannot be cleaned up, nothing is deleted.
+    By default the domain, its DNS zone and its registrar settings stay, so a new site can be created on
+    the domain later. everything=True also gives the domain back (name servers to the registrar's, DNS
+    zone deleted) and removes it from the platform; it stays registered to its owner.
+    If the server, registrar or DNS cannot be cleaned up, nothing is deleted on the platform: retry.
     """
     from apps.core.models import AuditLog, Job
     from apps.domains.models import Domain
@@ -119,6 +141,12 @@ def delete_site(site, user) -> dict:
         except Exception as exc:  # noqa: BLE001 - SSH/IO errors of any kind: stop before touching the platform
             raise UndeployFailed(str(exc)) from exc
         undeployed = True
+    released = {}
+    if everything:
+        try:
+            released = release_domain(domain)
+        except Exception as exc:  # noqa: BLE001 - registrar/DNS errors of any kind: keep the records for a retry
+            raise UndeployFailed(f"giving the domain back failed: {exc}") from exc
     plan = getattr(site, "wayback_plan", None)
     local_dirs = [settings.BUILD_ROOT / domain.name]
     if plan is not None:
@@ -128,6 +156,7 @@ def delete_site(site, user) -> dict:
         "site_kind": site.kind,
         "server": str(site.server or ""),
         "undeployed": undeployed,
+        **released,
     }
     with transaction.atomic():
         Alert.objects.filter(key__startswith=f"site:{site.pk}:", resolved_at__isnull=True).update(
@@ -135,7 +164,11 @@ def delete_site(site, user) -> dict:
         )
         AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="site_deleted", **summary)
         site.delete()
-        if domain.status == Domain.Status.LIVE:
+        if everything:
+            AuditLog.record(AuditLog.Kind.CONFIG, domain, actor=user, action="domain_removed", **released)
+            domain.delete()
+            summary["domain_removed"] = True
+        elif domain.status == Domain.Status.LIVE:
             domain.status = Domain.Status.CONFIGURED
             domain.save(update_fields=["status", "updated_at"])
     for path in local_dirs:  # after the commit: a failed delete must not lose the files

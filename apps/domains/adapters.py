@@ -59,6 +59,10 @@ def _norm_ns(nameservers) -> list[str]:
 
 
 class RegistrarAdapter:
+    # Where the registrar points a domain by default; used when a deleted domain's original name servers
+    # are unknown (it was set up before they were recorded).
+    default_nameservers: list[str] = []
+
     def __init__(self, registrar):
         self.registrar = registrar
         self.credentials = registrar.credentials or {}
@@ -90,6 +94,7 @@ class FakeRegistrar(RegistrarAdapter):
     """In-memory registrar for dev/CI. Domains ending in '.taken' are unavailable."""
 
     _owned: dict[str, DomainInfo] = {}
+    default_nameservers = ["ns1.fake-registrar.test", "ns2.fake-registrar.test"]
 
     def verify(self):
         return {"account": "fake", "domains": len(self._owned)}
@@ -102,7 +107,7 @@ class FakeRegistrar(RegistrarAdapter):
     def register(self, domain, *, years=1, privacy=True, max_price):
         info = self._owned.get(domain)
         if info is None:
-            info = DomainInfo(True, date.today() + timedelta(days=365 * years), [], True)
+            info = DomainInfo(True, date.today() + timedelta(days=365 * years), list(self.default_nameservers), True)
             self._owned[domain] = info
         return info
 
@@ -354,6 +359,7 @@ class HostingerRegistrar(RegistrarAdapter):
     """
 
     BASE = "https://developers.hostinger.com/api/domains/v1"
+    default_nameservers = ["ns1.dns-parking.com", "ns2.dns-parking.com"]
 
     def _call(self, method: str, path: str, **kwargs):
         resp = http.request("registrar", method, f"{self.BASE}{path}", timeout=60,

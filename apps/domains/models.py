@@ -61,6 +61,9 @@ class Domain(TimeStamped):
     auto_renew = models.BooleanField(default=True)
     whois_privacy = models.BooleanField(default=True)
     nameservers = models.JSONField(default=list, blank=True)
+    original_nameservers = models.JSONField(
+        default=list, blank=True, help_text="Name servers before the platform pointed the domain at its DNS zone"
+    )
     dns_provider = models.ForeignKey("dns.DnsProvider", null=True, blank=True, on_delete=models.PROTECT)
     dns_zone_id = models.CharField(max_length=128, blank=True)
     # Candidate metrics (stage 4); kept as plain fields for filtering in the admin.

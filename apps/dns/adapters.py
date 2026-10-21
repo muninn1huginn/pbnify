@@ -27,6 +27,10 @@ class DnsAdapter:
     def ensure_zone(self, domain: str) -> Zone:
         raise NotImplementedError
 
+    def delete_zone(self, zone_id: str) -> None:
+        """Remove the zone and its records; an already missing zone is fine."""
+        raise NotImplementedError
+
     def harden_zone(self, zone_id: str) -> dict:
         """Zone-wide visitor settings (e.g. HTTP -> HTTPS); providers without such settings do nothing."""
         return {}
@@ -67,6 +71,9 @@ class FakeDns(DnsAdapter):
         return Zone(zone_id=f"fake-{domain}", nameservers=["ns1.fake-dns.test", "ns2.fake-dns.test"])
 
     tunnels: dict[str, dict] = {}
+
+    def delete_zone(self, zone_id):
+        self.zones.pop(zone_id.removeprefix("fake-"), None)
 
     def upsert_record(self, zone_id, rtype, name, content, ttl=300, proxied=False):
         domain = zone_id.removeprefix("fake-")
@@ -153,6 +160,13 @@ class CloudflareDns(DnsAdapter):
             )
         )
         return Zone(zone_id=zone["id"], nameservers=zone.get("name_servers", []), status=zone.get("status", ""))
+
+    def delete_zone(self, zone_id):
+        try:
+            self._req("DELETE", f"/zones/{zone_id}")
+        except DnsError as exc:
+            if "1001" not in str(exc) and "not found" not in str(exc).lower() and "7003" not in str(exc):
+                raise
 
     def harden_zone(self, zone_id):
         current = self._req("GET", f"/zones/{zone_id}/settings/always_use_https")

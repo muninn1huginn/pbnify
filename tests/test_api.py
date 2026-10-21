@@ -304,3 +304,30 @@ def test_site_on_an_existing_domain_keeps_its_zone(api, fakes):
     assert r.status_code == 201
     free.refresh_from_db()
     assert free.dns_provider == cf
+
+
+def test_delete_everything_gives_the_domain_back(api, make_site, monkeypatch):
+    from apps.dns.adapters import FakeDns
+    from apps.domains.adapters import FakeRegistrar
+    from apps.sites.models import Site
+
+    site = make_site("gone.test")
+    assert run_job(create_job("launch_site", site).pk).status == "succeeded"
+    domain = Domain.objects.get(name="gone.test")
+    assert domain.original_nameservers == FakeRegistrar.default_nameservers  # recorded before switching to DNS
+    assert FakeRegistrar._owned["gone.test"].nameservers != FakeRegistrar.default_nameservers
+    assert "gone.test" in FakeDns.zones
+
+    def broken(self, zone_id):
+        raise OSError("Cloudflare is down")
+
+    monkeypatch.setattr(FakeDns, "delete_zone", broken)
+    r = api.delete(f"/api/sites/{site.pk}/?confirm=gone.test&everything=1")
+    assert r.status_code == 502 and "nothing was deleted" in r.json()["detail"]
+    assert Site.objects.filter(pk=site.pk).exists() and Domain.objects.filter(name="gone.test").exists()  # retry
+
+    monkeypatch.undo()
+    r = api.delete(f"/api/sites/{site.pk}/?confirm=gone.test&everything=1")
+    assert r.status_code == 200 and r.json()["domain_removed"], r.json()
+    assert not Domain.objects.filter(name="gone.test").exists() and "gone.test" not in FakeDns.zones
+    assert FakeRegistrar._owned["gone.test"].nameservers == FakeRegistrar.default_nameservers

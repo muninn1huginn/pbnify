@@ -123,7 +123,11 @@ def setup_dns_zone(ctx):
     domain.dns_provider = provider
     domain.dns_zone_id = zone.zone_id
     if zone.nameservers and sorted(domain.nameservers) != sorted(zone.nameservers):
-        domain.registrar.adapter().set_nameservers(domain.name, zone.nameservers)
+        registrar = domain.registrar.adapter()
+        if not domain.original_nameservers:  # so deleting everything can give the domain back as it was
+            before = registrar.get_info(domain.name).nameservers or domain.nameservers
+            domain.original_nameservers = [ns for ns in before if ns not in zone.nameservers]
+        registrar.set_nameservers(domain.name, zone.nameservers)
         domain.nameservers = zone.nameservers
     domain.save()
     return {"provider": provider.name, "zone_id": zone.zone_id, "nameservers": zone.nameservers,
