@@ -508,6 +508,20 @@ def test_unsafe_css_from_claude_is_left_out():
         assert "custom_css" not in design and problems, css
 
 
+def test_a_page_is_as_long_as_the_competitors_pages(spec_for, admin):
+    from apps.seo.models import SiteResearch
+
+    spec = spec_for()
+    SiteResearch.objects.create(spec=spec, terms={"median_words": 1234})
+    run = run_for(spec, admin)
+    prompts_by_page = {c.context.get("id"): c.prompt for c in FakeProvider.calls if c.kind == "content"}
+    article = next(p for p in run.pages.all() if p.page_type == "article")
+    legal = next(p for p in run.pages.all() if p.page_type == "legal")
+    assert "Length: about 1234 words of body text" in prompts_by_page[article.logical_id], "the competitors' median"
+    assert "Length: as short as this kind of page needs" in prompts_by_page[legal.logical_id]
+    assert "Length: medium" not in "".join(prompts_by_page.values()), "no fixed size any more"
+
+
 # --- 5. languages ---------------------------------------------------------------------------------------
 
 

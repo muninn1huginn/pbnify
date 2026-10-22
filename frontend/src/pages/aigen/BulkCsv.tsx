@@ -70,7 +70,7 @@ function Bulk() {
       <Card withBorder>
         <Title order={5}>Specs from a CSV</Title>
         <Text size="xs" c="dimmed" mb="xs">
-          Columns: domain, brand_name, topic (required), primary_locale, extra_locales (separated by ;), page_target, budget_cap_usd, audience, length. Only your
+          Columns: domain, brand_name, topic (required), primary_locale, extra_locales (separated by ;), page_target, budget_cap_usd, audience. Only your
           generated sites; a file with any error changes nothing.
         </Text>
         <Textarea autosize minRows={4} maxRows={14} ff="monospace" value={csv} onChange={(e) => setCsv(e.currentTarget.value)} />

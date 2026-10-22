@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.core.jobs import StepRetry, register_pipeline
 from apps.seo.keywords import normalize
 from apps.seo.models import PageSeo
-from apps.seo.services import prepare_run
+from apps.seo.services import prepare_run, site_words
 
 from ..models import (
     GeneratedPage,
@@ -28,9 +28,9 @@ from ..validation import (
     unique_slugs,
 )
 from .design import adapt_design
-from .prompting import blueprint_request, page_key, page_request
+from .prompting import blueprint_request, output_tokens, page_key, page_request
 from .revisions import new_revision, qa_run
-from .runs import OUTPUT_TOKENS, batch_mode
+from .runs import batch_mode
 
 
 @step(None)
@@ -187,7 +187,7 @@ def write_pages(ctx, run: GenerationRun) -> int:
         if not todo:
             break
         for page in todo:
-            guard(run, next_cost=cost(run.snapshot["model"], 4000, OUTPUT_TOKENS[run.snapshot["spec"]["length"]]))
+            guard(run, next_cost=cost(run.snapshot["model"], 4000, output_tokens(site_words(run.site))))
             req = page_request(run, page)
             if req is None:  # its source failed: nothing to translate
                 GeneratedPage.objects.filter(pk=page.pk).update(
@@ -246,7 +246,7 @@ def content_batch(ctx, run: GenerationRun):
     todo = pending_pages(run)
     if not todo:
         return {"batch": "done"}
-    per_page = cost(run.snapshot["model"], 4000, OUTPUT_TOKENS[run.snapshot["spec"]["length"]], batch=True)
+    per_page = cost(run.snapshot["model"], 4000, output_tokens(site_words(run.site)), batch=True)
     guard(run, next_cost=per_page * len(todo))
     requests = []
     for page in todo:

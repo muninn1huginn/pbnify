@@ -1,4 +1,4 @@
-import { Accordion, Button, Card, Group, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, TagsInput, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Accordion, Button, Card, Group, NumberInput, Select, SimpleGrid, Stack, Switch, TagsInput, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -146,15 +146,10 @@ export function SettingsSection({ siteId, spec, defaultMix, meta, onSaved }: { s
         </Text>
         <Stack>
           <Textarea label="Audience" placeholder="Adults in Spain who are new to Plinko" autosize minRows={2} value={form.audience} onChange={(e) => set("audience", e.currentTarget.value)} />
-          <SimpleGrid cols={{ base: 1, sm: 2 }}>
-            <TextInput label="Tone" placeholder="friendly, expert, plain language" value={form.tone} onChange={(e) => set("tone", e.currentTarget.value)} />
-            <Stack gap={4}>
-              <Text size="sm" fw={500}>
-                Page length
-              </Text>
-              <SegmentedControl value={form.length} onChange={(v) => set("length", v)} data={meta.lengths} />
-            </Stack>
-          </SimpleGrid>
+          <TextInput label="Tone" placeholder="friendly, expert, plain language" value={form.tone} onChange={(e) => set("tone", e.currentTarget.value)} />
+          <Text size="xs" c="dimmed">
+            Each page is as long as the pages that rank for its keywords (their median); without competitors yet, about 800 words.
+          </Text>
         </Stack>
       </Card>
 

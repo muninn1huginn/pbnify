@@ -4,7 +4,8 @@ import json
 
 from django.conf import settings
 
-from apps.seo.services import brief, fake_context
+from apps.seo.models import PageSeo
+from apps.seo.services import brief, fake_context, site_words, target_words
 
 from .. import prompts
 from ..models import (
@@ -13,6 +14,7 @@ from ..models import (
     PromptVersion,
 )
 from ..providers import Request
+from ..qa import SHORT_PAGES
 from ..runtime import common_values, run_prompt
 from ..validation import (
     BLUEPRINT_SCHEMA,
@@ -64,6 +66,28 @@ def blueprint_request(snap: dict, version: PromptVersion, problems: list[str] | 
     )
 
 
+def page_words(page: GeneratedPage) -> int | None:
+    """How long the page should be, from the competitors: its own research, else the site's. None for a page that
+    is short by nature (about, contact, legal…) and has no keywords of its own."""
+    seo = PageSeo.objects.filter(page=page).first()
+    if seo is not None and seo.keywords:
+        return target_words(seo)
+    if page.page_type in SHORT_PAGES:
+        return None
+    return site_words(page.site)
+
+
+def length_text(words: int | None) -> str:
+    if words is None:
+        return "as short as this kind of page needs"
+    return f"about {words} words of body text (as long as the pages that rank for this topic)"
+
+
+def output_tokens(words: int) -> int:
+    """A page of this many words as JSON blocks: what an estimate or a budget check counts."""
+    return max(1500, round(words * 3.3))
+
+
 def page_values(snap: dict, plan: dict, locale: str, links: str = "", notes: str = "") -> dict:
     return {
         **common_values(snap),
@@ -86,7 +110,11 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
     if page.locale == primary:
         version = run_prompt(run, "content")
         links = ", ".join(f"{q.title} ({q.path})" for q in run.pages.filter(locale=primary).exclude(pk=page.pk))
-        values = {**page_values(snap, plan, page.locale, links, notes), "seo": brief(page)}
+        values = {
+            **page_values(snap, plan, page.locale, links, notes),
+            "seo": brief(page),
+            "length": length_text(page_words(page)),
+        }
         ctx = {
             **plan,
             "locale": page.locale,

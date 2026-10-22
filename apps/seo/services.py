@@ -605,12 +605,18 @@ def competitors_text(seo: PageSeo) -> str:
     return "\n".join(out) or "none could be read"
 
 
-LENGTH_WORDS = {"short": 400, "medium": 800, "long": 1500}  # the spec's length choices
+DEFAULT_WORDS = 800  # a page's length before any competitor's page was read
+
+
+def site_words(site) -> int:
+    """How long the pages that rank for the site's keywords are (their median), else DEFAULT_WORDS."""
+    research = SiteResearch.objects.filter(spec__site=site).first()
+    return ((research.terms or {}).get("median_words") if research else None) or DEFAULT_WORDS
 
 
 def target_words(seo: PageSeo) -> int:
-    """The operator's number, else the competitors' median, else the spec's length."""
-    return seo.words_target(LENGTH_WORDS[seo.page.run.snapshot["spec"]["length"]])
+    """The operator's number, else this page's competitors' median, else the site's."""
+    return seo.words_target(site_words(seo.page.site))
 
 
 def structure_version(run):

@@ -16,6 +16,7 @@ from apps.core.ratelimit import RateLimited
 from apps.core.tasks import enqueue_job
 from apps.projects.access import is_admin
 from apps.seo.models import DataForSeoAccount
+from apps.seo.services import site_words
 
 from .. import prompts
 from ..models import (
@@ -31,9 +32,7 @@ from ..validation import (
     default_mix,
     validate_spec,
 )
-from .prompting import blueprint_request, page_values
-
-OUTPUT_TOKENS = {"short": 1500, "medium": 2600, "long": 4500}  # a page as JSON blocks, for estimates
+from .prompting import blueprint_request, output_tokens, page_values
 
 
 def can_approve(user) -> bool:
@@ -109,7 +108,7 @@ def estimate(spec: GenerationSpec) -> dict:
         plan_in, page_in, counted = provider.count_tokens(plan_req), provider.count_tokens(page_req) + 400, True
     except (ProviderError, RateLimited, ValueError):
         plan_in, page_in, counted = len(plan_req.system + plan_req.prompt) // 4, len(page_req.system) // 4 + 600, False
-    page_out = OUTPUT_TOKENS[s["length"]]
+    page_out = output_tokens(site_words(spec.site))
     batch = batch_mode(snap, pages * len(locales))
 
     seo_account = DataForSeoAccount.current()

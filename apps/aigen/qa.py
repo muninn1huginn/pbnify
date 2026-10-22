@@ -21,7 +21,6 @@ MEDICAL = re.compile(
 CYRILLIC = re.compile(r"[а-яіїєґё]", re.I)
 LATIN = re.compile(r"[a-z]", re.I)
 CYRILLIC_LANGS = {"uk", "ru", "bg", "sr", "mk", "be", "kk"}
-MIN_WORDS = {"short": 200, "medium": 450, "long": 900}
 SHORT_PAGES = {"home", "category", "about", "contact", "legal"}
 DUPLICATE = 0.6
 
@@ -54,13 +53,15 @@ def similarity(a: set, b: set) -> float:
 
 
 def check_page(page, content: dict, ctx: dict) -> list[Issue]:
-    """ctx: spec (snapshot), contacts, facts, paths (internal paths that exist), others: {page_id: shingles}."""
+    """ctx: spec (snapshot), contacts, facts, paths (internal paths that exist), others: {page_id: shingles},
+    words: how long the page should be (from the competitors), None for a page short by nature."""
     issues = [Issue("blocker", "schema", p) for p in check_content(content)]
     spec = ctx["spec"]
     text = text_of(content)
     words = len(re.findall(r"\w+", text))
-    if page.page_type not in SHORT_PAGES and words < MIN_WORDS[spec["length"]] // 2:
-        issues.append(Issue("warning", "too_short", f"{words} words for a {spec['length']} page"))
+    target = ctx.get("words")
+    if page.page_type not in SHORT_PAGES and target and words < target // 2:
+        issues.append(Issue("warning", "too_short", f"{words} words; the pages that rank for it have about {target}"))
     if words < 30:
         issues.append(Issue("blocker", "empty", "The page has almost no text"))
 

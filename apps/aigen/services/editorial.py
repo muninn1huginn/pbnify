@@ -11,7 +11,7 @@ from django.db import transaction
 from apps.core.jobs import StepContext, StepRetry, create_job, register_pipeline
 from apps.core.models import AuditLog
 from apps.core.tasks import enqueue_job
-from apps.seo.services import approve_structures
+from apps.seo.services import approve_structures, site_words
 
 from ..models import (
     EditorialApproval,
@@ -28,9 +28,9 @@ from ..validation import (
     check_content,
 )
 from .pipeline import accept, materialize_pages, next_blueprint_version, reserve_locales
-from .prompting import page_key, page_request
+from .prompting import output_tokens, page_key, page_request
 from .revisions import new_revision, qa_context, qa_page
-from .runs import OUTPUT_TOKENS, can_approve, launch
+from .runs import can_approve, launch
 
 
 def edit_page(page: GeneratedPage, data: dict, user, *, base_revision: int | None) -> PageRevision:
@@ -71,7 +71,7 @@ def regenerate_step(ctx: StepContext):
     page = GeneratedPage.objects.select_related("run__site__domain").get(pk=ctx.job.object_id)
     run = page.run
     try:
-        guard(run, next_cost=cost(run.snapshot["model"], 4000, OUTPUT_TOKENS[run.snapshot["spec"]["length"]]))
+        guard(run, next_cost=cost(run.snapshot["model"], 4000, output_tokens(site_words(run.site))))
     except (StepRetry, Halt) as exc:
         GeneratedPage.objects.filter(pk=page.pk).update(status=P.DRAFT if page.current_revision_id else P.PLANNED)
         raise ValueError(f"Not regenerated: {exc}") from exc

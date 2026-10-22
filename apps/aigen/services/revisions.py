@@ -21,6 +21,7 @@ from ..validation import (
     RESERVED_SLUGS,
     unique_slugs,
 )
+from .prompting import page_words
 from .release import page_row
 
 
@@ -78,7 +79,7 @@ def qa_context(run: GenerationRun) -> dict:
 def qa_page(page: GeneratedPage, ctx: dict) -> dict:
 
     others = {k: v for k, v in ctx["others"].items() if ctx["by_locale"].get(k) == page.locale}
-    issues = qa.check_page(page, page.current_revision.content, {**ctx, "others": others})
+    issues = qa.check_page(page, page.current_revision.content, {**ctx, "others": others, "words": page_words(page)})
     result = {"score": qa.score(issues), "issues": [i.as_dict() for i in issues], "revision": page.current_revision_id}
     seo = PageSeo.objects.filter(page=page).first()
     if seo is not None and seo.keywords:
