@@ -65,7 +65,10 @@ def check_all_sites():
     failed_by_server = defaultdict(list)
     totals = defaultdict(int)
     for site, result in zip(sites, results, strict=True):
-        _record(site, result)
+        try:
+            _record(site, result)
+        except Exception:  # noqa: BLE001 - one site's bad write must not stop the others' results and alerts
+            log.exception("recording the check of %s failed", site)
         totals[site.server_id] += 1
         if result["ok"]:
             resolve_alert(f"site:{site.pk}:down")

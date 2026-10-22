@@ -50,7 +50,7 @@ class DailySiteStat(models.Model):
         ms = check.response_ms
         delta = {"checks": F("checks") + 1, "ok": F("ok") + int(check.ok),
                  "response_ms_sum": F("response_ms_sum") + (ms or 0),
-                 "response_ms_count": F("response_ms_count") + (ms is not None)}  # fmt: skip
+                 "response_ms_count": F("response_ms_count") + int(ms is not None)}  # fmt: skip
         row = cls.objects.filter(site_id=check.site_id, day=day)
         if row.update(**delta):
             return
