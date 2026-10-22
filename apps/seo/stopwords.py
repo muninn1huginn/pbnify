@@ -32,7 +32,10 @@ _WORDS = {
         uns unter vom von vor war was weil wenn werden wie wir wird wo zu zum zur""",
     "es": """a al algo algunos ante como con contra cual cuando de del desde donde dos el ella ellos en entre era es
         esa ese eso esta este esto están ha hay la las le les lo los más me mi muy no nos o otra otro para pero por
-        porque que quien se sea ser si sin sobre son su sus también te tiene todo tu un una uno unos y ya""",
+        porque que quien se sea ser si sin sobre son su sus también te tiene todo tu un una uno unos y ya
+        puedes puede pueden poder hay cada cuál cuáles qué cómo dónde muy mucho muchos mucha muchas hace hacer
+        tienen tener tus nuestro nuestra nuestros vez veces así aquí allí bien solo sólo tanto tan todos
+        todas otros otras mismo misma estos estas esos esas aunque luego entonces donde siempre nunca""",
     "fr": """à au aux avec ce ces cette comme dans de des du elle en est et être il ils je la le les leur lui mais
         me même mes moi mon ne nos notre nous on ou où par pas plus pour qu que qui sa se ses si son sont sur ta te
         tes toi ton tu un une vos votre vous y été très aussi""",

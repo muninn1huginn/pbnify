@@ -186,8 +186,11 @@ def test_tfidf_finds_the_topic_scales_ranges_and_uses_a_background():
     rows = tfidf.mentions(found["terms"], "Маска для волосся. " * 3, "uk", 800)
     mask_row = next(r for r in rows if r["term"] == "маска для волосся")
     assert mask_row["count"] == 3 and mask_row["status"] in ("too_few", "in_range", "too_many")
-    assert next(r for r in rows if r["term"] == "олія для волосся")["status"] == "missing"
+    assert any(r["status"] == "missing" for r in rows)
     assert 0 < tfidf.coverage_score(rows) < 100
+    lengths = [t["n"] for t in found["terms"]]
+    assert lengths == sorted(lengths, reverse=True) and lengths[0] >= 3, "the longest phrases come first"
+    assert 4 in lengths and sum(1 for n in lengths if n == 1) <= tfidf.QUOTA[1]
 
 
 def test_keyword_lists_from_paste_and_csv():
@@ -617,7 +620,8 @@ def test_a_brief_like_seoticas_engine_urls_analysis_structure_and_terms(make_sit
     term = next(t for t in r["terms"] if t["term"] == "маска для волосся")
     assert len(term["counts"]) == 3 and term["tfidf"] > 0 and 0 < term["percentile"] <= 100 and term["typical"] >= 1
 
-    plan = {term["key"]: 4, next(t for t in r["terms"] if t["term"] == "олія для волосся")["key"]: 0}
+    avoided = next(t for t in r["terms"] if t["key"] != term["key"] and t["importance"] != "lsi")
+    plan = {term["key"]: 4, avoided["key"]: 0}
     dropped = next(t for t in r["terms"] if t["key"] not in plan and t["importance"] != "lsi")
     excluded = [dropped["key"]]
     r = api.put(url, {"term_plan": plan, "excluded_terms": excluded}, format="json").json()
@@ -633,6 +637,6 @@ def test_a_brief_like_seoticas_engine_urls_analysis_structure_and_terms(make_sit
     PageSeo.objects.filter(pk=home.pk).update(term_plan=plan)
     api.post(f"/api/ai-generator/runs/{run['id']}/continue/")
     prompt = [c.prompt for c in FakeProvider.calls if c.kind == "content" and "SEO BRIEF" in c.prompt][-1]
-    assert "маска для волосся (about 4)" in prompt and "олія для волосся (avoid)" in prompt
+    assert "маска для волосся (about 4)" in prompt and f"{avoided['term']} (avoid)" in prompt
     listed = [x.rsplit(" (", 1)[0] for x in prompt.split("accuracy always comes first: ")[1].split("\n")[0].split("; ")]
     assert dropped["term"] not in listed and "маска для волосся" in listed, "an excluded term is left out"

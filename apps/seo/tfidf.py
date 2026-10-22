@@ -1,6 +1,6 @@
 """What the competitors' texts have in common: the terms a page on the topic is expected to use, and how often.
 
-For each 1–3-word term (counted by stems, so word forms are one term):
+For each 1–4-word term (counted by stems, so word forms are one term):
 
 - WDF (within-document frequency, Harman 1992; the SEO "WDF*IDF"): log2(count + 1) / log2(words + 1), so one
   long competitor cannot dominate and a term's weight grows slower than its count;
@@ -12,7 +12,8 @@ For each 1–3-word term (counted by stems, so word forms are one term):
   the page's target length, so a 1500-word page and a 600-word page get different numbers for the same term.
 
 A shorter term that almost only occurs inside a longer one ("online" inside "online casino") is folded into it,
-and the page's own keywords are left out (they have their own checks).
+and the page's own keywords are left out (they have their own checks). Terms of 1–4 words are kept with a quota
+per length and listed longest first: the phrases lead, the single words follow.
 """
 
 import math
@@ -21,9 +22,12 @@ from statistics import median
 from .text import Tokens, counts, phrase_key
 
 MIN_WORDS = 120  # a page shorter than this (a consent wall, a listing) is not a text to learn from
-MAX_TERMS = 80
+MAX_N = 4
+# How many terms of each length are kept, longest first: phrases are what a text is built of, and single words
+# (always more frequent) would otherwise crowd them out.
+QUOTA = {4: 15, 3: 25, 2: 25, 1: 15}
 MUST, SHOULD = 0.6, 0.35
-NGRAM_BONUS = {1: 1.0, 2: 1.2, 3: 1.3}
+NGRAM_BONUS = {1: 1.0, 2: 1.2, 3: 1.3, 4: 1.4}
 MIN_BACKGROUND = 25
 
 
@@ -55,7 +59,7 @@ def analyze(docs: list[dict], lang: str, *, keywords=(), background: list[str] |
     for d in docs:
         tokens = Tokens(d.get("text") or "", lang)
         if len(tokens) >= MIN_WORDS:
-            found, forms = counts(tokens)
+            found, forms = counts(tokens, MAX_N)
             parsed.append((len(tokens), found, forms))
             urls.append(d.get("url", ""))
     n_docs = len(parsed)
@@ -105,7 +109,10 @@ def analyze(docs: list[dict], lang: str, *, keywords=(), background: list[str] |
         )
     terms = fold(terms, total)
     terms.sort(key=lambda t: (-t["weight"], t["key"]))
-    terms = terms[:MAX_TERMS]
+    kept = []
+    for n in sorted(QUOTA, reverse=True):
+        kept += [t for t in terms if t["n"] == n][: QUOTA[n]]
+    terms = kept
     for i, t in enumerate(terms):
         t["percentile"] = round(100 * (1 - i / len(terms)))
     for t in terms:
