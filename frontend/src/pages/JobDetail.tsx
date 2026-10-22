@@ -1,4 +1,4 @@
-import { Accordion, Anchor, Button, Card, Code, Group, ScrollArea, Stack, Text, Title } from "@mantine/core";
+import { Accordion, Alert, Anchor, Button, Card, Code, Group, ScrollArea, Stack, Text, Title } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 
@@ -55,11 +55,11 @@ export default function JobDetailPage() {
         )}
       </Group>
       {job.error && (
-        <Card withBorder bg="var(--mantine-color-red-light)">
-          <Text size="sm" c="red" style={{ whiteSpace: "pre-wrap" }}>
+        <Alert color="red" variant="light" title="The job failed">
+          <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
             {job.error}
           </Text>
-        </Card>
+        </Alert>
       )}
       <Accordion variant="separated" multiple defaultValue={failed ? [failed.name] : []}>
         {job.steps.map((s) => (
@@ -84,7 +84,7 @@ export default function JobDetailPage() {
             </Accordion.Control>
             <Accordion.Panel>
               {s.error && (
-                <Code block color="red.1" mb="sm">
+                <Code block mb="sm" bg="var(--mantine-color-red-light)" c="var(--mantine-color-red-light-color)">
                   {s.error.slice(0, 4000)}
                 </Code>
               )}
