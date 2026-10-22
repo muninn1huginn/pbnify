@@ -60,7 +60,7 @@ def test_network_sources_crud_and_csv(page: Page, tmp_path):
     dialog.get_by_label("Name").fill(f"wide {STAMP}")
     dialog.get_by_label("Addresses").fill("10.0.0.0/8\nnot-an-ip")
     expect(dialog.get_by_text(re.compile("wider than /16"))).to_be_visible()  # the server's refusal, under the pool
-    expect(dialog.get_by_text(re.compile("not-an-ip"))).to_be_visible()
+    expect(dialog.get_by_text(re.compile("“not-an-ip” is not"))).to_be_visible()  # the error, not the textarea
     expect(dialog.get_by_role("button", name="Save")).to_be_disabled()
     octet = int(STAMP) % 250 + 1
     dialog.get_by_label("Addresses").fill(f"198.51.{octet}.7\n198.51.{octet}.20-198.51.{octet}.23")
@@ -283,8 +283,8 @@ def test_sandbox_and_all_traffic_experiments_and_their_change_log(page: Page, en
 def test_apply_bar_counts_pending_sites_and_applies(page: Page):
     """The overview's pending_count / pending_sample drive the bar; Apply brings every site up to date."""
     rules = api(page, "GET", "/crawler/rules/")
-    rule = next(r for r in rules if r["category"] != "search_engines" and r["action"] == "forbid")
-    api(page, "PATCH", f"/crawler/rules/{rule['id']}/", {"enabled": not rule["enabled"]})
+    rule = next(r for r in rules if r["category"] != "search_engines")  # a fresh server has no 403 rule yet
+    api(page, "PATCH", f"/crawler/rules/{rule['id']}/", {"enabled": not rule["enabled"], "action": "forbid"})
     try:
         page.goto("/crawler-access")
         bar = page.get_by_role("alert").filter(has_text="not up to date")
@@ -295,7 +295,64 @@ def test_apply_bar_counts_pending_sites_and_applies(page: Page):
         expect(page.get_by_text(re.compile(r"Rollout #\d+: succeeded"))).to_be_visible()
         expect(page.get_by_text(re.compile(r"Every deployed site \(\d+\) has the current policy"))).to_be_visible()
     finally:
-        api(page, "PATCH", f"/crawler/rules/{rule['id']}/", {"enabled": rule["enabled"]})
+        api(page, "PATCH", f"/crawler/rules/{rule['id']}/", {"enabled": rule["enabled"], "action": rule["action"]})
+        api(page, "POST", "/crawler/apply/", {"batch_size": 10})
+
+
+def test_network_rule_for_a_group_set_for_sites_and_applied(page: Page):
+    """A pool of a crawler's addresses as one group, a rule for that group, set for every site and applied: the
+    sites' configs answer those addresses; the experiment form takes the whole group too."""
+    group, name = f"crawler-{STAMP}", f"E2E net {STAMP}"
+    octet = (int(STAMP) + 7) % 250 + 1
+    page.goto("/crawler-access?tab=sources")
+    page.get_by_role("button", name="Add source").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Name").fill(name)
+    dialog.get_by_label("Addresses").fill(f"203.0.{octet}.0/24\n2001:db8:{octet:x}::/48")
+    dialog.get_by_label("Group").fill(group)
+    expect(dialog.get_by_text("2 new networks")).to_be_visible()
+    dialog.get_by_role("button", name="Add 2").click()
+    expect(page.get_by_role("row").filter(has_text=f"203.0.{octet}.0/24")).to_be_visible()
+
+    page.goto("/crawler-access")
+    page.get_by_role("button", name="Add network rule").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Name").fill(name)
+    pick(page, "Addresses", f"{group} · 2 of 2 enabled")
+    dialog.get_by_role("button", name="Save").click()
+    row = page.get_by_role("row").filter(has_text=name)
+    expect(row.get_by_text("2 networks")).to_be_visible()
+    rule = next(r for r in api(page, "GET", "/crawler/network-rules/") if r["name"] == name)
+    assert (rule["action"], rule["enabled"]) == ("forbid", False), "nothing answers until it is on or set for sites"
+    try:
+        row.get_by_role("checkbox").check()
+        page.get_by_role("button", name="Set for sites…").click()
+        dialog = page.get_by_role("dialog", name="Set for sites")
+        pick(page, "What these sites do with them", "410 Gone")
+        dialog.get_by_text("All deployed sites").click()
+        set_button = dialog.get_by_role("button", name=re.compile(r"^Set for \d+ sites?"))
+        count = int(re.search(r"(\d+)", set_button.inner_text()).group(1))
+        set_button.click()
+        expect(row.get_by_role("cell").nth(5)).to_have_text(str(count))
+        bar = page.get_by_role("alert").filter(has_text="not up to date")
+        bar.get_by_role("button", name=re.compile(r"Apply to \d+ sites?")).click()
+        expect(page.get_by_text(re.compile(r"Rollout #\d+: succeeded"))).to_be_visible()
+
+        site = api(page, "GET", "/crawler/sites/?limit=1")["results"][0]
+        policy = api(page, "GET", f"/sites/{site['id']}/crawler_policy/")
+        assert policy["networks"][0]["name"] == name and policy["networks"][0]["action"] == "gone"
+        assert f"client_ip 2001:db8:{octet:x}::/48 203.0.{octet}.0/24" in policy["caddy"] and not policy["pending"]
+        page.goto(f"/sites/{site['id']}")
+        expect(page.get_by_role("cell", name=re.compile(rf"^{name} · 2 networks, any User-Agent"))).to_be_visible()
+
+        page.goto("/crawler-access?tab=experiments")
+        page.get_by_role("button", name="New experiment").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name=f"{group} (2)").click()
+        expect(dialog.get_by_text(re.compile(rf"^{name} · "))).to_have_count(2)  # both networks as test sources
+        dialog.press("Escape")
+    finally:
+        api(page, "DELETE", f"/crawler/network-rules/{rule['id']}/")
         api(page, "POST", "/crawler/apply/", {"batch_size": 10})
 
 

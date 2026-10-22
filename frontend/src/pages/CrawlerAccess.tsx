@@ -49,11 +49,26 @@ import {
 import { Loading, StatusBadge, fmtDate, labelOf } from "../components/common";
 import { CsvButton } from "../components/Export";
 import { notifyOk } from "../components/notify";
+import { NetworkRules } from "./crawler/NetworkRules";
 import { SetForSites } from "./crawler/SetForSites";
 import { SitesMultiSelect } from "./crawler/SiteSelect";
 import SourcesTab from "./crawler/Sources";
 import TemplatesTab from "./crawler/Templates";
-import { ACTION_COLORS, ACTIONS, ActionBadge, QueryState, actionLabel, actionsFor, templatesFor, useInvalidate, useOverview, useRules, useSources, useTemplates } from "./crawler/shared";
+import {
+  ACTION_COLORS,
+  ACTIONS,
+  ActionBadge,
+  QueryState,
+  actionLabel,
+  actionsFor,
+  sourceGroups,
+  templatesFor,
+  useInvalidate,
+  useOverview,
+  useRules,
+  useSources,
+  useTemplates,
+} from "./crawler/shared";
 import type { CsvColumn } from "../lib/csv";
 
 // --- CSV --------------------------------------------------------------------------------------
@@ -269,6 +284,8 @@ function Rules({ overview }: { overview: CrawlerOverview }) {
   const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   return (
     <Stack>
+      <NetworkRules />
+      <Text fw={600}>By User-Agent</Text>
       <Group justify="space-between">
         <SegmentedControl
           value={category}
@@ -537,6 +554,8 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
       }),
     );
   const enabledSources = (sources.data ?? []).filter((s) => s.enabled);
+  const groups = sourceGroups(enabledSources);
+  const addGroup = (g: string) => setSourceIds((ids) => [...new Set([...ids, ...enabledSources.filter((s) => s.group === g).map((s) => String(s.id))])]);
   const needsSources = environment === "controlled" && sourceIds.length === 0;
   return (
     <Modal opened onClose={onClose} title="New experiment" size="xl">
@@ -556,6 +575,16 @@ function ExperimentModal({ onClose, overview }: { onClose: () => void; overview:
             {ENVIRONMENT_HELP[environment]}
           </Text>
         </div>
+        {environment === "controlled" && groups.length > 0 && (
+          <Group gap="xs" align="center">
+            <Text size="sm">Add a whole group:</Text>
+            {groups.map(([g, n]) => (
+              <Button key={g} size="compact-xs" variant="light" onClick={() => addGroup(g)}>
+                {g} ({n.enabled})
+              </Button>
+            ))}
+          </Group>
+        )}
         {environment === "controlled" && (
           <MultiSelect
             label="Test sources"

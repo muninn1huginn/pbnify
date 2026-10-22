@@ -50,6 +50,10 @@ ACTION_STATUS = {
 }
 BLOCKING = tuple(ACTION_STATUS)
 WITH_RETRY_AFTER = (Action.THROTTLE, Action.UNAVAILABLE)
+# What a network rule may do: answer every request from its addresses, or log them first. Not 429: for a
+# User-Agent rule it is a rate limit (with the plugin), and an address rule answering it flat would read the same.
+NETWORK_ACTIONS = (Action.ALLOW, Action.LOG, Action.FORBID, Action.NOT_FOUND, Action.GONE, Action.ERROR,
+                   Action.UNAVAILABLE)  # fmt: skip
 
 
 class CrawlerRule(TimeStamped):
@@ -91,6 +95,43 @@ class SiteCrawlerOverride(TimeStamped):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["site", "rule"], name="uniq_site_crawler_override")]
+
+    def __str__(self):
+        return f"{self.site}: {self.rule} → {self.action}"
+
+
+class NetworkRule(TimeStamped):
+    """What the platform does with every request from a group of Network Sources, whatever its User-Agent.
+
+    The group is read when a config is generated: its enabled sources' networks at that moment, so adding an
+    address to the group makes the sites pending like any other change. Search engines' User-Agents are exempt,
+    as everywhere (see apps.crawlers.policy)."""
+
+    name = models.CharField(max_length=80, unique=True)
+    group = models.CharField(max_length=80, db_index=True, help_text="A Network Sources group: its enabled networks")
+    action = models.CharField(max_length=16, choices=Action.choices, default=Action.FORBID)
+    enabled = models.BooleanField(default=False, help_text="Off: the rule applies only where a site sets it")
+    retry_after = models.PositiveIntegerField(default=3600, help_text="503: seconds in Retry-After")
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class SiteNetworkOverride(TimeStamped):
+    """This site answers this network rule's addresses differently from the platform default."""
+
+    site = models.ForeignKey("sites.Site", related_name="network_overrides", on_delete=models.CASCADE)
+    rule = models.ForeignKey(NetworkRule, related_name="overrides", on_delete=models.CASCADE)
+    action = models.CharField(max_length=16, choices=Action.choices)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "rule"], name="uniq_site_network_override")]
 
     def __str__(self):
         return f"{self.site}: {self.rule} → {self.action}"
@@ -231,10 +272,12 @@ class Rollout(TimeStamped):
 
 
 class NetworkSource(TimeStamped):
-    """An address or network the operators control (their test clients, office, monitoring, lab).
+    """An address or network, in a named group: the operators' own (test clients, office, monitoring, lab) or
+    someone else's (a crawler's published addresses).
 
-    Sources never block anything by themselves: a controlled experiment answers its variants only to requests
-    from its sources, and the simulator uses them to show what a client there would get."""
+    A source does nothing by itself: a controlled experiment answers its variants only to requests from its
+    sources, a network rule answers every request from its group, and the simulator uses them to show what a
+    client there would get."""
 
     class Purpose(models.TextChoices):
         TEST_CLIENT = "test_client", "Test client"

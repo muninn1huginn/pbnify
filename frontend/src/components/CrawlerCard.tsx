@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api, post, put, type CrawlerAction, type CrawlerRule, type SiteCrawlerPolicy } from "../api";
-import { ActionBadge, actionsFor } from "../pages/crawler/shared";
+import { api, post, put, type CrawlerAction, type CrawlerRule, type NetworkRule, type SiteCrawlerPolicy } from "../api";
+import { ActionBadge, NETWORK_ACTIONS, actionsFor } from "../pages/crawler/shared";
 import { fmtDate } from "./common";
 import { notifyOk } from "./notify";
 
@@ -16,12 +16,16 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
   const key = ["site-crawler", siteId];
   const policy = useQuery({ queryKey: key, queryFn: () => api<SiteCrawlerPolicy>(`/sites/${siteId}/crawler_policy/`) });
   const rules = useQuery({ queryKey: ["crawler-rules"], queryFn: () => api<CrawlerRule[]>("/crawler/rules/"), enabled: isAdmin });
+  const netRules = useQuery({ queryKey: ["crawler-network-rules"], queryFn: () => api<NetworkRule[]>("/crawler/network-rules/"), enabled: isAdmin });
   const [showConfig, setShowConfig] = useState(false);
+  // "ua:<id>" a User-Agent rule, "net:<id>" a network rule
   const [ruleId, setRuleId] = useState<string | null>(null);
   const [action, setAction] = useState<string | null>(null);
-  const picked = rules.data?.find((r) => String(r.id) === ruleId);
+  const [kind, id] = ruleId?.split(":") ?? [];
+  const picked = kind === "ua" ? rules.data?.find((r) => String(r.id) === id) : undefined;
   const set = useMutation({
-    mutationFn: (overrides: Record<string, CrawlerAction | null>) => put<SiteCrawlerPolicy>(`/sites/${siteId}/crawler_policy/`, { overrides }),
+    mutationFn: (value: CrawlerAction | null) =>
+      put<SiteCrawlerPolicy>(`/sites/${siteId}/crawler_policy/`, { [kind === "net" ? "network_overrides" : "overrides"]: { [id]: value } }),
     onSuccess: (p) => (notifyOk("Saved: apply to send it to the server"), qc.setQueryData(key, p), setRuleId(null), setAction(null)),
   });
   const apply = useMutation({
@@ -68,10 +72,38 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
             Last apply {last.rolled_back ? "rolled back" : "failed"}: {last.error}
           </Alert>
         )}
+        {p.networks.length > 0 && (
+          <Table verticalSpacing={4}>
+            <Table.Tbody>
+              {p.networks.map((e) => (
+                <Table.Tr key={e.rule}>
+                  <Table.Td>
+                    {e.name}
+                    <Text span size="xs" c="dimmed">
+                      {" "}
+                      · {e.networks} network{e.networks === 1 ? "" : "s"}, any User-Agent
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <ActionBadge action={e.action} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {SOURCE[e.source] ?? e.source}
+                      {e.template ? ` · page ${e.template}` : ""}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
         {p.entries.filter((e) => e.action !== "allow").length === 0 ? (
-          <Text size="sm" c="dimmed">
-            No rule acts on this site: every client gets the site.
-          </Text>
+          p.networks.length === 0 && (
+            <Text size="sm" c="dimmed">
+              No rule acts on this site: every client gets the site.
+            </Text>
+          )
         ) : (
           <Table verticalSpacing={4}>
             <Table.Tbody>
@@ -114,17 +146,24 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
               ))}
           </Alert>
         )}
-        {isAdmin && rules.data && (
+        {isAdmin && rules.data && netRules.data && (
           <Group align="end" gap="xs">
             <Select
               size="xs"
               label="Override for this site"
-              placeholder="Client…"
+              placeholder="Rule…"
               searchable
               w={200}
-              data={rules.data.map((r) => ({ value: String(r.id), label: r.name }))}
+              data={[
+                ...(netRules.data.length ? [{ group: "By address", items: netRules.data.map((r) => ({ value: `net:${r.id}`, label: r.name })) }] : []),
+                { group: "By User-Agent", items: rules.data.map((r) => ({ value: `ua:${r.id}`, label: r.name })) },
+              ]}
               value={ruleId}
-              onChange={(id) => (setRuleId(id), setAction(id ? (p.overrides[id] ?? null) : null))}
+              onChange={(v) => {
+                setRuleId(v);
+                const [k, i] = v?.split(":") ?? [];
+                setAction(i ? ((k === "net" ? p.network_overrides : p.overrides)[i] ?? null) : null);
+              }}
             />
             <Select
               size="xs"
@@ -132,7 +171,7 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
               placeholder="Action…"
               data={[
                 { value: "clear", label: "Follow the platform rule" },
-                ...actionsFor(picked?.category).filter((a) => !a.disabled),
+                ...(kind === "net" ? NETWORK_ACTIONS : actionsFor(picked?.category).filter((a) => !a.disabled)),
               ]}
               value={action}
               onChange={setAction}
@@ -143,7 +182,7 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
               variant="light"
               disabled={!ruleId || !action}
               loading={set.isPending}
-              onClick={() => ruleId && action && set.mutate({ [ruleId]: action === "clear" ? null : (action as CrawlerAction) })}
+              onClick={() => ruleId && action && set.mutate(action === "clear" ? null : (action as CrawlerAction))}
             >
               Set
             </Button>

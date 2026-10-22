@@ -593,7 +593,7 @@ def test_policies_of_many_sites_take_a_fixed_number_of_queries(make_site, django
     exp.rules.add(ahrefs)
     v = ExperimentVariant.objects.create(experiment=exp, key="B", action=Action.THROTTLE)
     ExperimentAssignment.objects.create(experiment=exp, site=sites[1], variant=v, bucket=1)
-    with django_assert_max_num_queries(6):
+    with django_assert_max_num_queries(7):  # 6, and the network rules (none: their overrides and groups not asked)
         policies = policies_for(sites)
     assert policies[sites[0].pk].classify(AHREFS)[0] == Action.LOG
     assert policies[sites[1].pk].classify(AHREFS)[0] == Action.THROTTLE and policies[sites[1].pk].in_experiment

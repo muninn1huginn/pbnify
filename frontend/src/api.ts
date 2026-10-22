@@ -639,6 +639,21 @@ export interface CrawlerRule {
   updated_at: string;
 }
 
+/** Every request from a Network Sources group answered alike, whatever its User-Agent (search engines exempt). */
+export interface NetworkRule {
+  id: number;
+  name: string;
+  group: string;
+  action: CrawlerAction;
+  enabled: boolean;
+  retry_after: number;
+  notes: string;
+  /** the group's enabled networks now: 0 answers nobody */
+  networks: number;
+  sites_overridden: number;
+  updated_at: string;
+}
+
 export interface CrawlerOverview {
   categories: Choice[];
   actions: Choice[];
@@ -651,6 +666,10 @@ export interface CrawlerOverview {
   pending_count: number;
   pending_sample: { id: number; domain: string }[];
   running_experiments: number;
+  network_rules: number;
+  network_rules_enabled: number;
+  /** what a network rule may do (no 429: that is a User-Agent rule's rate limit) */
+  network_actions: Choice[];
   /** answering action → the HTTP status it responds with (in precedence order) */
   action_statuses: Partial<Record<CrawlerAction, number>>;
   environments: Choice[];
@@ -849,6 +868,9 @@ export interface SiteCrawlerPolicy {
   /** a controlled experiment: what its test sources get instead */
   scoped: { scope: string[]; entries: CrawlerPolicyEntry[] } | null;
   overrides: Record<string, CrawlerAction>;
+  /** network rules in force on the site, decided by client address before everything else */
+  networks: { rule: number; name: string; action: CrawlerAction; source: string; networks: number; template: string | null }[];
+  network_overrides: Record<string, CrawlerAction>;
   caddy: string;
   pending: boolean;
   applied_at: string | null;

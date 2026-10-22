@@ -1,21 +1,36 @@
-/** One setting for many sites: these rules answer so on the chosen sites, a project's or all of them, or a
- * seeded share of those (a half that can be shown, repeated and reshuffled). Saved as per-site settings; the
- * sites then wait for an apply like any other change. */
+/** One setting for many sites: these rules (User-Agent or network ones) answer so on the chosen sites, a
+ * project's or all of them, or a seeded share of those (a half that can be shown, repeated and reshuffled). Saved
+ * as per-site settings; the sites then wait for an apply like any other change. */
 import { Alert, Badge, Button, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Text } from "@mantine/core";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { post, type CrawlerRule } from "../../api";
+import { post } from "../../api";
 import { ProjectSelect } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { SitesMultiSelect } from "./SiteSelect";
-import { actionsFor, useInvalidate } from "./shared";
+import { NETWORK_ACTIONS, actionsFor, useInvalidate } from "./shared";
 
 type Preview = { sites: number; of: number; sample: string[]; seed: string };
 const DEFAULT = "default";
 const newSeed = () => Math.random().toString(36).slice(2, 10);
 
-export function SetForSites({ rules, opened, onClose, onDone }: { rules: CrawlerRule[]; opened: boolean; onClose: () => void; onDone: () => void }) {
+type Picked = { id: number; name: string; category?: string };
+
+export function SetForSites({
+  rules,
+  network = false,
+  opened,
+  onClose,
+  onDone,
+}: {
+  rules: Picked[];
+  /** network rules: saved as the sites' network_overrides, with the actions a network rule may take */
+  network?: boolean;
+  opened: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const invalidate = useInvalidate();
   const [action, setAction] = useState<string | null>(null);
   const [target, setTarget] = useState("chosen");
@@ -34,7 +49,10 @@ export function SetForSites({ rules, opened, onClose, onDone }: { rules: Crawler
   });
   const save = useMutation({
     mutationFn: () =>
-      post<Preview>("/crawler/overrides/bulk/", { ...body, overrides: Object.fromEntries(rules.map((r) => [r.id, action === DEFAULT ? null : action])) }),
+      post<Preview>("/crawler/overrides/bulk/", {
+        ...body,
+        [network ? "network_overrides" : "overrides"]: Object.fromEntries(rules.map((r) => [r.id, action === DEFAULT ? null : action])),
+      }),
     onSuccess: (r) => {
       notifyOk(`Set for ${r.sites} site${r.sites === 1 ? "" : "s"}. Apply to send it to the servers.`);
       invalidate();
@@ -59,7 +77,10 @@ export function SetForSites({ rules, opened, onClose, onDone }: { rules: Crawler
         <Select
           label="What these sites do with them"
           placeholder="Pick an answer"
-          data={[{ value: DEFAULT, label: "Platform default (remove the site's own setting)" }, ...actionsFor(searchEngine ? "search_engines" : undefined)]}
+          data={[
+            { value: DEFAULT, label: "Platform default (remove the site's own setting)" },
+            ...(network ? NETWORK_ACTIONS : actionsFor(searchEngine ? "search_engines" : undefined)),
+          ]}
           value={action}
           onChange={setAction}
         />

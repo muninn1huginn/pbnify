@@ -1,8 +1,9 @@
-"""Network test sources: the addresses operators control, and what a controlled experiment is scoped to.
+"""Network sources: named groups of addresses, the operators' own or a crawler's published ones.
 
-A source never blocks anything on its own. Its only effects: a controlled experiment answers its variants
-to requests from its enabled sources (everyone else gets the site's ordinary policy), and the simulator shows
-what a client there would be answered. Networks are kept narrow, so a scope cannot sweep in strangers.
+A source never answers anything on its own. Its effects: a controlled experiment answers its variants to
+requests from its enabled sources (everyone else gets the site's ordinary policy), a network rule answers every
+request from its group's enabled sources, and the simulator shows what a client there would be answered.
+Networks are kept narrow, so neither can sweep in strangers.
 """
 
 import csv
@@ -15,7 +16,7 @@ from django.db import transaction
 
 from .models import NetworkSource
 
-MIN_PREFIX = {4: 16, 6: 32}  # a /8 or a whole provider would no longer be "our test clients"
+MIN_PREFIX = {4: 16, 6: 32}  # a /8 or a whole provider would sweep in everyone else there
 CSV_FIELDS = ["name", "group", "purpose", "cidr", "enabled", "notes"]
 MAX_IMPORT_ROWS = 5000
 
@@ -45,8 +46,8 @@ def normalize(value: str) -> str:
     except ValueError as exc:
         raise InvalidSource(f"“{text}” is not an IPv4/IPv6 address or CIDR network") from exc
     if net.prefixlen < MIN_PREFIX[net.version]:
-        raise InvalidSource(f"{net} is wider than /{MIN_PREFIX[net.version]}: list your own test clients, "
-                            "not whole networks")  # fmt: skip
+        raise InvalidSource(f"{net} is wider than /{MIN_PREFIX[net.version]}: list narrower networks, "
+                            "not a whole provider")  # fmt: skip
     if net.is_unspecified or net.is_multicast:
         raise InvalidSource(f"{net} is not a client address")
     return str(net)

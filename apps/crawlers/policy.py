@@ -10,6 +10,11 @@ the bare status, as before templates existed. A controlled experiment scopes its
 sources: the site has two policies, the ordinary one for everyone and the experiment's for those addresses,
 rendered as matchers that exclude each other by client IP. A site with neither renders exactly as it always did.
 
+Network rules come before all of that: a request from a network rule's addresses gets its answer whatever its
+User-Agent, whichever policy would answer it otherwise (precedence per rule as above: the site's override, then
+the rule if enabled). Only search engines' User-Agents are exempt, as from every answer. No network rule's group
+may hold the platform's own address: its health checks after each apply would be answered too.
+
 `classify` / `decide` make the decision Caddy makes from the rendered config, so metrics read from access logs,
 the simulator and the tests can check one against the other.
 """
@@ -25,12 +30,16 @@ from . import templates as tpl
 from .models import (
     ACTION_STATUS,
     BLOCKING,
+    NETWORK_ACTIONS,
     WITH_RETRY_AFTER,
     Action,
     Category,
     CrawlerRule,
     Experiment,
+    NetworkRule,
+    NetworkSource,
     SiteCrawlerOverride,
+    SiteNetworkOverride,
 )
 from .signatures import BROWSER_SAMPLES, SEARCH_ENGINE_SAMPLES, SEARCH_ENGINE_TOKENS
 from .sources import contains
@@ -152,6 +161,34 @@ def validate_rule(*, pattern: str, match: str, category: str, action: str) -> No
             raise InvalidRule("The pattern matches a search engine's User-Agent: file it under Search Engines")
 
 
+NETWORK = "network"  # an Entry's category when it comes from a network rule
+
+
+def validate_network_action(action: str) -> None:
+    if action not in NETWORK_ACTIONS:
+        raise InvalidRule("A network rule answers 403, 404, 410, 500 or 503, logs, or allows")
+
+
+def check_network_group(group: str, extra: list[str] | tuple[str, ...] = ()) -> None:
+    """Refuse a network rule's group that holds the platform's own address (with `extra` networks about to join
+    it): the health checks after every apply come from there, would be answered too, and roll every site back."""
+    platform = settings.PLATFORM_PUBLIC_IP
+    if not platform:
+        return
+    nets = [*NetworkSource.objects.filter(group=group, enabled=True).values_list("cidr", flat=True), *extra]
+    if hit := next((n for n in nets if contains([n], platform)), None):
+        raise InvalidRule(f"{hit} in “{group}” holds the platform's own address ({platform}): its checks after "
+                          "each apply would be answered too")  # fmt: skip
+
+
+def check_sources_join(pairs: list[tuple[str, str]]) -> None:
+    """(cidr, group) pairs about to be enabled: refused when one joins a network rule's group with the platform's
+    address in it (check_network_group)."""
+    ruled = set(NetworkRule.objects.filter(group__in={g for _, g in pairs}).values_list("group", flat=True))
+    for group in sorted(ruled):
+        check_network_group(group, [c for c, g in pairs if g == group])
+
+
 @dataclass(frozen=True)
 class Entry:
     rule_id: int
@@ -165,6 +202,7 @@ class Entry:
     rate_window: int = 60
     sample_user_agent: str = ""
     template: TemplateRef | None = None  # the variant's own; else the status's default (AccessPolicy.template_for)
+    networks: tuple[str, ...] = ()  # a network rule's: the CIDRs it answers (category NETWORK, no regex)
 
 
 @dataclass(frozen=True)
@@ -186,6 +224,8 @@ class AccessPolicy:
     # A controlled experiment: `scoped` answers clients in `scope` (CIDRs; empty = nobody), this policy the rest.
     scope: tuple[str, ...] | None = None
     scoped: "AccessPolicy | None" = None
+    # Network rules in force on the site (never Allow): decided by client address before everything else.
+    networks: list[Entry] = field(default_factory=list)
 
     def of(self, action: str) -> list[Entry]:
         return [e for e in self.entries if e.action == action]
@@ -198,7 +238,11 @@ class AccessPolicy:
     @property
     def logging(self) -> bool:
         """The access log is on wherever a rule acts or an experiment measures the site."""
-        return self.in_experiment or bool(self.acting) or bool(self.scoped and self.scoped.logging)
+        return self.in_experiment or bool(self.acting or self.networks) or bool(self.scoped and self.scoped.logging)
+
+    @property
+    def network_answers(self) -> list[Entry]:
+        return [e for e in self.networks if e.action in BLOCKING]
 
     def template_for(self, entry: Entry) -> TemplateRef | None:
         status = ACTION_STATUS.get(entry.action)
@@ -210,13 +254,13 @@ class AccessPolicy:
 
     @property
     def uses_templates(self) -> bool:
-        own = any(self.template_for(e) for e in self.entries if e.action in BLOCKING)
+        own = any(self.template_for(e) for e in [*self.entries, *self.networks] if e.action in BLOCKING)
         return own or bool(self.scoped and self.scope and self.scoped.uses_templates)
 
     @property
     def extended(self) -> bool:
-        """Rendered as one `handle` per answer (templates, scopes); otherwise the original bare `respond`s."""
-        return self.scope is not None or self.uses_templates
+        """Rendered as one `handle` per answer (templates, scopes, networks); otherwise the original `respond`s."""
+        return self.scope is not None or self.uses_templates or bool(self.network_answers)
 
     @property
     def exempt_regex(self) -> str:
@@ -226,10 +270,34 @@ class AccessPolicy:
     def in_scope(self, ip: str | None) -> bool:
         return self.scoped is not None and bool(self.scope) and contains(self.scope, ip)
 
+    def network_entry(self, user_agent: str, ip: str | None) -> Entry | None:
+        """The network rule this client address falls under, an answering one first in precedence order (as the
+        handles are written); None for a search engine's User-Agent, exempt like from every answer."""
+        if not ip or not self.networks or re.search(SEARCH_ENGINE_RE, user_agent or ""):
+            return None
+        for action in (*ACTION_STATUS, Action.LOG):
+            if entry := next((e for e in self.networks if e.action == action and contains(e.networks, ip)), None):
+                return entry
+        return None
+
+    def _decide(self, user_agent: str, ip: str | None) -> tuple["AccessPolicy", str | None, Entry | None]:
+        """(the policy that decided, its action, the entry): a network rule's answer, else the experiment's policy
+        for its sources or this one, by User-Agent; a network rule that only logs counts when nothing else acts."""
+        net = self.network_entry(user_agent, ip)
+        if net is not None and net.action in BLOCKING:
+            return self, net.action, net
+        policy = self.scoped if self.in_scope(ip) else self
+        action, entry = policy._by_user_agent(user_agent)
+        if action is None and net is not None:
+            return self, net.action, net
+        return policy, action, entry
+
     def classify(self, user_agent: str, ip: str | None = None) -> tuple[str | None, Entry | None]:
         """What the rendered config answers this User-Agent (from this client address): an action or None."""
-        if self.in_scope(ip):
-            return self.scoped.classify(user_agent)
+        _, action, entry = self._decide(user_agent, ip)
+        return action, entry
+
+    def _by_user_agent(self, user_agent: str) -> tuple[str | None, Entry | None]:
         ua = user_agent or ""
 
         def first(action):
@@ -243,8 +311,7 @@ class AccessPolicy:
         return None, None
 
     def decide(self, user_agent: str, ip: str | None = None) -> Decision:
-        policy = self.scoped if self.in_scope(ip) else self
-        action, entry = policy.classify(user_agent)
+        policy, action, entry = self._decide(user_agent, ip)
         answered = entry is not None and action in BLOCKING
         return Decision(action, entry, ACTION_STATUS.get(action) if answered else None,
                         policy.template_for(entry) if answered else None, policy is not self)  # fmt: skip
@@ -293,17 +360,54 @@ class AccessPolicy:
 
     def _render_extended(self, indent: str) -> str:
         i = indent
-        body = ""
+        body = self._network_groups(i)
+        # a rate limiter is not a handle, so it would see the requests the network handles answer: it skips them
+        answered = " ".join(sorted({n for e in self.network_answers for n in e.networks}))
+        skip = f"not client_ip {answered}" if answered else ""
         if self.scope is not None:
             nets = " ".join(self.scope)
-            body += self._groups(i, "crawler_", f"not client_ip {nets}" if nets else "")
+            body += self._groups(i, "crawler_", f"not client_ip {nets}" if nets else "", skip)
             if nets:  # an empty scope answers nobody from the experiment's policy
-                body += self.scoped._groups(i, "crawler_test_", f"client_ip {nets}")
+                body += self.scoped._groups(i, "crawler_test_", f"client_ip {nets}", skip)
         else:
-            body = self._groups(i, "crawler_", "")
+            body += self._groups(i, "crawler_", "", skip)
         return f"{i}# crawler access policy (PBNify → Crawler Access)\n{body}" if body else ""
 
-    def _groups(self, i: str, prefix: str, ip_clause: str) -> str:
+    def _network_groups(self, i: str) -> str:
+        """The network rules' answers, first: one matcher by client address per (action, page, Retry-After), with
+        search engines' User-Agents exempt."""
+        out = []
+        for action in BLOCKING:
+            groups: dict[tuple, list[Entry]] = {}
+            for e in (e for e in self.network_answers if e.action == action):
+                groups.setdefault(self._answer_key(e), []).append(e)
+            for n, ((_, seconds), group) in enumerate(groups.items(), start=1):
+                nets = " ".join(sorted({net for e in group for net in e.networks}))
+                name = f"crawler_net_{action}_{n}"
+                out.append(f"{i}@{name} {{\n{i}\tclient_ip {nets}\n"
+                           f"{i}\tnot header_regexp User-Agent `{SEARCH_ENGINE_RE}`\n{i}}}\n")  # fmt: skip
+                out.append(self._handle(i, name, action, seconds, self.template_for(group[0])))
+        return "".join(out)
+
+    def _answer_key(self, e: Entry) -> tuple:
+        """Entries answered alike share a matcher: the same page and the same Retry-After."""
+        page = self.template_for(e)
+        return (page.key if page else "", e.retry_after if e.action in WITH_RETRY_AFTER else 0)
+
+    @staticmethod
+    def _handle(i: str, name: str, action: str, seconds: int, page: TemplateRef | None) -> str:
+        out = [f"{i}handle @{name} {{\n"]
+        if seconds:
+            out.append(f'{i}\theader Retry-After "{seconds}"\n')
+        status = ACTION_STATUS[action]
+        if page:
+            out.append(tpl.header_lines(page, i + "\t") + tpl.heredoc(page.body, status, i + "\t"))
+        else:
+            out.append(f"{i}\trespond {status}\n")
+        out.append(f"{i}}}\n")
+        return "".join(out)
+
+    def _groups(self, i: str, prefix: str, ip_clause: str, limit_skip: str = "") -> str:
         """One matcher and one `handle` per (action, page, Retry-After), in precedence order: handles are
         exclusive and tried in the order written, as `classify` tries the actions."""
         out = []
@@ -313,33 +417,22 @@ class AccessPolicy:
             if not entries:
                 continue
             if action == Action.THROTTLE and settings.CRAWLER_RATE_LIMIT_PLUGIN:
-                out.append(self._rate_limit(i, prefix, entries, ip_clause))
+                out.append(self._rate_limit(i, prefix, entries, [c for c in (ip_clause, limit_skip) if c]))
                 continue
             groups: dict[tuple, list[Entry]] = {}
             for e in entries:
-                page = self.template_for(e)
-                key = (page.key if page else "", e.retry_after if action in WITH_RETRY_AFTER else 0)
-                groups.setdefault(key, []).append(e)
+                groups.setdefault(self._answer_key(e), []).append(e)
             for n, ((_, seconds), group) in enumerate(groups.items(), start=1):
                 name = f"{prefix}{action}_{n}"
-                page = self.template_for(group[0])
                 out.append(f"{i}@{name} {{\n{i}\theader_regexp User-Agent `{combined([e.regex for e in group])}`\n"
-                           f"{i}\tnot header_regexp User-Agent `{self.exempt_regex}`\n{extra}{i}}}\n"
-                           f"{i}handle @{name} {{\n")  # fmt: skip
-                if seconds:
-                    out.append(f'{i}\theader Retry-After "{seconds}"\n')
-                status = ACTION_STATUS[action]
-                if page:
-                    out.append(tpl.header_lines(page, i + "\t") + tpl.heredoc(page.body, status, i + "\t"))
-                else:
-                    out.append(f"{i}\trespond {status}\n")
-                out.append(f"{i}}}\n")
+                           f"{i}\tnot header_regexp User-Agent `{self.exempt_regex}`\n{extra}{i}}}\n")  # fmt: skip
+                out.append(self._handle(i, name, action, seconds, self.template_for(group[0])))
         return "".join(out)
 
-    def _rate_limit(self, i: str, prefix: str, entries: list[Entry], ip_clause: str) -> str:
+    def _rate_limit(self, i: str, prefix: str, entries: list[Entry], clauses: list[str]) -> str:
         """github.com/mholt/caddy-ratelimit answers with its own empty 429: no page there."""
         out = [f"{i}rate_limit {{\n"]
-        scope = f"{i}\t\t\t{ip_clause}\n" if ip_clause else ""
+        scope = "".join(f"{i}\t\t\t{c}\n" for c in clauses)
         for e in entries:
             out.append(f"{i}\tzone {prefix}{e.rule_id} {{\n{i}\t\tmatch {{\n"
                        f"{i}\t\t\theader_regexp User-Agent `(?i){e.regex}`\n"
@@ -390,6 +483,16 @@ def policies_for(sites) -> dict[int, AccessPolicy]:
     for site_id, rule_id, action in SiteCrawlerOverride.objects.filter(**site_filter).values_list(
             "site_id", "rule_id", "action"):  # fmt: skip
         overrides[site_id][rule_id] = action
+    net_rules = list(NetworkRule.objects.all())
+    net_overrides: dict[int, dict[int, str]] = defaultdict(dict)
+    group_nets: dict[str, list[str]] = defaultdict(list)
+    if net_rules:  # no network rule: no more queries
+        for site_id, rule_id, action in SiteNetworkOverride.objects.filter(**site_filter).values_list(
+                "site_id", "rule_id", "action"):  # fmt: skip
+            net_overrides[site_id][rule_id] = action
+        for group, cidr in NetworkSource.objects.filter(group__in={r.group for r in net_rules}, enabled=True).order_by(
+                "cidr").values_list("group", "cidr"):  # fmt: skip
+            group_nets[group].append(cidr)
     assignments = list(ExperimentAssignment.objects.filter(**site_filter, experiment__status=Experiment.Status.RUNNING)
                        .values_list("site_id", "experiment_id", "experiment__environment", "variant__action",
                                     "variant__key", "variant__template_id"))  # fmt: skip
@@ -415,10 +518,31 @@ def policies_for(sites) -> dict[int, AccessPolicy]:
     shared: dict[tuple, AccessPolicy] = {}
     out = {}
     for site_id in ids:
-        key = (tuple(sorted(overrides[site_id].items())), tested.get(site_id))
+        key = (tuple(sorted(overrides[site_id].items())), tested.get(site_id),
+               tuple(sorted(net_overrides[site_id].items())))  # fmt: skip
         if key not in shared:
-            shared[key] = _site_policy(rules, overrides[site_id], key[1], defaults, pages)
+            policy = _site_policy(rules, overrides[site_id], key[1], defaults, pages)
+            policy.networks = _networks(net_rules, net_overrides[site_id], group_nets)
+            shared[key] = policy
         out[site_id] = shared[key]
+    return out
+
+
+def _networks(rules, overrides: dict, group_nets: dict) -> list[Entry]:
+    """The site's network rules in force: its override, else the rule if enabled; never Allow (it answers nothing),
+    nor a group with no enabled network (it answers nobody)."""
+    out = []
+    for rule in rules:
+        if rule.pk in overrides:
+            action, source = overrides[rule.pk], "site"
+        elif rule.enabled:
+            action, source = rule.action, "default"
+        else:
+            continue
+        if action == Action.ALLOW or not group_nets.get(rule.group):
+            continue
+        out.append(Entry(rule.pk, rule.name, NETWORK, "", action, source, rule.retry_after,
+                         networks=tuple(group_nets[rule.group])))  # fmt: skip
     return out
 
 

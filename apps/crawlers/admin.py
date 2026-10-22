@@ -5,9 +5,11 @@ from .models import (
     Experiment,
     ExperimentAssignment,
     ExperimentVariant,
+    NetworkRule,
     Rollout,
     SiteAccessState,
     SiteCrawlerOverride,
+    SiteNetworkOverride,
 )
 
 
@@ -20,6 +22,19 @@ class CrawlerRuleAdmin(admin.ModelAdmin):
 
 @admin.register(SiteCrawlerOverride)
 class SiteCrawlerOverrideAdmin(admin.ModelAdmin):
+    list_display = ("site", "rule", "action")
+    list_filter = ("action",)
+
+
+@admin.register(NetworkRule)
+class NetworkRuleAdmin(admin.ModelAdmin):
+    list_display = ("name", "group", "action", "enabled")
+    list_filter = ("action", "enabled")
+    search_fields = ("name", "group")
+
+
+@admin.register(SiteNetworkOverride)
+class SiteNetworkOverrideAdmin(admin.ModelAdmin):
     list_display = ("site", "rule", "action")
     list_filter = ("action",)
 

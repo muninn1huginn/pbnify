@@ -18,7 +18,7 @@ from apps.crawlers.models import (
     ResponseTemplate,
     ResponseTemplateVersion,
 )
-from apps.crawlers.policy import effective_policy
+from apps.crawlers.policy import InvalidRule, check_sources_join, effective_policy
 from apps.crawlers.services import audit
 from apps.crawlers.sources import ImportErrors, InvalidSource, expand, import_rows, normalize, parse_csv
 from apps.projects.access import sites_for
@@ -85,6 +85,20 @@ class SourceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"{cidr} is already listed as “{clash.name}”")
         return cidr
 
+    def validate(self, attrs):
+        merged = {f: attrs.get(f, getattr(self.instance, f, None)) for f in ("cidr", "group", "enabled")}
+        if merged["enabled"] is not False:
+            _check_join([(merged["cidr"], merged["group"] or "")], "cidr")
+        return attrs
+
+
+def _check_join(pairs: list[tuple[str, str]], field: str = "detail") -> None:
+    """A source may not bring the platform's own address into a network rule's group (check_sources_join)."""
+    try:
+        check_sources_join(pairs)
+    except InvalidRule as exc:
+        raise serializers.ValidationError({field: str(exc)}) from exc
+
 
 def _source_fields(s: NetworkSource) -> dict:
     return {"name": s.name, "group": s.group, "purpose": s.purpose, "cidr": s.cidr, "enabled": s.enabled}
@@ -144,9 +158,12 @@ class SourceViewSet(viewsets.ModelViewSet):
         if bad or not new or not name:
             detail = "; ".join(bad) or ("Give it a name" if new else "Nothing new to add")
             return Response({**out, "detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+        group = str(data.get("group") or "").strip()[:80]
+        if data.get("enabled", True) is not False:
+            _check_join([(c, group) for c in new])
         with transaction.atomic():
             NetworkSource.objects.bulk_create(
-                NetworkSource(name=name, group=str(data.get("group") or "").strip()[:80], cidr=c,
+                NetworkSource(name=name, group=group, cidr=c,
                               enabled=data.get("enabled", True) is not False, notes=str(data.get("notes") or ""),
                               created_by=request.user)
                 for c in new
@@ -179,6 +196,7 @@ class SourceViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(exc), "errors": exc.errors}, status=status.HTTP_400_BAD_REQUEST)
         except InvalidSource as exc:
             return _bad(str(exc))
+        _check_join([(r["cidr"], r["group"]) for r in rows if r["enabled"]])
         if str(request.data.get("dry_run", "")).lower() in ("1", "true", "yes"):
             return Response({"rows": len(rows), "dry_run": True})
         counts = import_rows(rows, request.user)

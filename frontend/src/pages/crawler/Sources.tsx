@@ -354,9 +354,9 @@ export default function SourcesTab() {
   return (
     <Stack>
       <Alert variant="light" color="blue">
-        Addresses you control: test clients, office, own monitoring, a lab. A source never blocks anyone: only a <b>controlled</b> A/B test answers its variants to them (everyone else
-        keeps the site's policy), and the simulator below shows what they would get. Turning a source on or off makes the sites of its running experiments pending until the next
-        apply.
+        Addresses in named groups: your own (test clients, office, monitoring, a lab) or a crawler's published ones. A source does nothing by itself: a <b>controlled</b> A/B test
+        answers its variants to its sources (everyone else keeps the site's policy), a <b>network rule</b> (Rules tab, By address) answers every request from its group, and the
+        simulator below shows what they would get. Adding, changing or turning off a source in use makes those sites pending until the next apply.
       </Alert>
       <Group justify="space-between" align="end">
         <Group gap="xs" align="end">

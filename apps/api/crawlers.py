@@ -1,4 +1,4 @@
-"""Crawler Access: the User-Agent registry, per-site policies, rollouts, experiments, change log.
+"""Crawler Access: the User-Agent registry, network rules, per-site policies, rollouts, experiments, change log.
 
 Admins change everything here; an operator can see the policy of a site in their projects. A change to a
 rule or an override only changes what the platform would generate: servers get it through an apply (a
@@ -9,7 +9,8 @@ import hashlib
 import secrets
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.response import Response
@@ -20,18 +21,27 @@ from apps.crawlers import tasks as crawler_tasks
 from apps.crawlers.models import (
     ACTION_STATUS,
     BLOCKING,
+    NETWORK_ACTIONS,
     Action,
     Category,
     CrawlerRule,
     Experiment,
     ExperimentVariant,
+    NetworkRule,
     NetworkSource,
     ResponseTemplate,
     Rollout,
     SiteAccessState,
     SiteCrawlerOverride,
+    SiteNetworkOverride,
 )
-from apps.crawlers.policy import InvalidRule, effective_policy, validate_rule
+from apps.crawlers.policy import (
+    InvalidRule,
+    check_network_group,
+    effective_policy,
+    validate_network_action,
+    validate_rule,
+)
 from apps.crawlers.services import (
     ExperimentError,
     audit,
@@ -140,6 +150,93 @@ def _rule_fields(rule) -> dict:
             "enabled": rule.enabled}  # fmt: skip
 
 
+# --- network rules --------------------------------------------------------------------------------------
+class NetworkRuleSerializer(serializers.ModelSerializer):
+    networks = serializers.IntegerField(read_only=True, default=0)
+    sites_overridden = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = NetworkRule
+        fields = ["id", "name", "group", "action", "enabled", "retry_after", "notes", "networks", "sites_overridden",
+                  "updated_at"]  # fmt: skip
+
+    def validate_group(self, value):
+        value = value.strip()
+        if not NetworkSource.objects.filter(group=value).exists():
+            raise serializers.ValidationError(f"No Network Sources group “{value}”: add its addresses there first")
+        try:
+            check_network_group(value)
+        except InvalidRule as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return value
+
+    def validate_action(self, value):
+        try:
+            validate_network_action(value)
+        except InvalidRule as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return value
+
+
+def network_rules_annotated():
+    """Network rules with how many enabled networks their group has now and how many sites set them."""
+    enabled_nets = NetworkSource.objects.filter(group=OuterRef("group"), enabled=True).values("group")
+    return NetworkRule.objects.annotate(
+        networks=Coalesce(Subquery(enabled_nets.annotate(n=Count("pk")).values("n")[:1]), 0),
+        sites_overridden=Count("overrides", distinct=True),
+    )
+
+
+def _network_rule_fields(rule) -> dict:
+    return {"group": rule.group, "rule_action": rule.action, "enabled": rule.enabled}
+
+
+class NetworkRuleViewSet(viewsets.ModelViewSet):
+    permission_classes = ADMIN
+    serializer_class = NetworkRuleSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return network_rules_annotated()
+
+    def perform_create(self, serializer):
+        rule = serializer.save(created_by=self.request.user)
+        audit("network_rule_created", rule, actor=self.request.user, **_network_rule_fields(rule))
+        serializer.instance = self.get_queryset().get(pk=rule.pk)  # answered with its counts, as the list shows it
+
+    def perform_update(self, serializer):
+        before = _network_rule_fields(serializer.instance)
+        rule = serializer.save()
+        after = _network_rule_fields(rule)
+        audit("network_rule_updated", rule, actor=self.request.user,
+              changes={k: [before[k], after[k]] for k in after if before[k] != after[k]})  # fmt: skip
+        serializer.instance = self.get_queryset().get(pk=rule.pk)
+
+    def perform_destroy(self, instance):
+        audit("network_rule_deleted", None, actor=self.request.user, name=instance.name,
+              **_network_rule_fields(instance))  # fmt: skip
+        instance.delete()
+
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        """{"ids": [...], "enabled": bool?, "action": str?}: switch or re-point many network rules at once."""
+        ids = request.data.get("ids") or []
+        changes = {k: request.data[k] for k in ("enabled", "action") if k in request.data}
+        if not ids or not changes:
+            return _bad("Give ids and enabled and/or action")
+        try:
+            if "action" in changes:
+                validate_network_action(changes["action"])
+        except InvalidRule as exc:
+            return _bad(str(exc))
+        rules = list(NetworkRule.objects.filter(pk__in=ids))
+        with transaction.atomic():
+            NetworkRule.objects.filter(pk__in=[r.pk for r in rules]).update(**changes)
+            audit("network_rules_bulk", None, actor=request.user, rules=[r.name for r in rules],
+                  **{("rule_action" if k == "action" else k): v for k, v in changes.items()})  # fmt: skip
+        return Response({"updated": len(rules)})
+
+
 PENDING_SAMPLE = 20
 
 
@@ -191,6 +288,9 @@ def overview(request):
         "deployed_count": deployed.count(),
         **_pending_summary(deployed),
         "running_experiments": Experiment.objects.filter(status=Experiment.Status.RUNNING).count(),
+        "network_rules": NetworkRule.objects.count(),
+        "network_rules_enabled": NetworkRule.objects.filter(enabled=True).count(),
+        "network_actions": [a for a in _choices(Action.choices) if a["value"] in NETWORK_ACTIONS],
         "action_statuses": {a: code for a, code in ACTION_STATUS.items()},
         "environments": _choices(Experiment.Environment.choices),
         "purposes": _choices(NetworkSource.Purpose.choices),
@@ -213,10 +313,21 @@ def _entries(policy) -> list[dict]:
     return out
 
 
+def _network_entries(policy) -> list[dict]:
+    out = []
+    for e in policy.networks:
+        page = policy.template_for(e)
+        out.append({"rule": e.rule_id, "name": e.name, "action": e.action, "source": e.source,
+                    "networks": len(e.networks),
+                    "template": f"{page.name} v{page.number}" if page else None})  # fmt: skip
+    return out
+
+
 def _site_policy(site) -> dict:
     policy = effective_policy(site)
     state = SiteAccessState.objects.filter(site=site).first()
     overrides = dict(SiteCrawlerOverride.objects.filter(site=site).values_list("rule_id", "action"))
+    net_overrides = dict(SiteNetworkOverride.objects.filter(site=site).values_list("rule_id", "action"))
     return {
         "site": site.pk,
         "domain": site.domain.name,
@@ -226,6 +337,8 @@ def _site_policy(site) -> dict:
         # a controlled experiment: what its test sources get instead
         "scoped": {"scope": list(policy.scope), "entries": _entries(policy.scoped)} if policy.scoped else None,
         "overrides": {str(k): v for k, v in overrides.items()},
+        "networks": _network_entries(policy),
+        "network_overrides": {str(k): v for k, v in net_overrides.items()},
         "caddy": policy.render(),
         "pending": (state.applied_hash if state else "") != policy.access_hash(),
         "applied_at": state.applied_at if state else None,
@@ -235,15 +348,53 @@ def _site_policy(site) -> dict:
 
 
 def site_policy(request, site) -> Response:
-    """GET: the site's effective policy. PUT (admins) {"overrides": {rule_id: action|null}}: set or clear.
-    Served as /api/sites/<id>/crawler_policy/, so only those who see the site get here."""
+    """GET: the site's effective policy. PUT (admins) {"overrides": {rule_id: action|null}, "network_overrides":
+    {network rule id: action|null}}: set or clear. Served as /api/sites/<id>/crawler_policy/, so only those who see
+    the site get here."""
     if request.method == "PUT":
         if not request.user.is_superuser:
             return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
-        error = _set_overrides([site], request.data.get("overrides") or {}, request.user)
+        error = _set_all_overrides([site], request.data, request.user)
         if error:
             return _bad(error)
     return Response(_site_policy(site))
+
+
+def _set_all_overrides(sites, data, user) -> str | None:
+    """Both kinds in one transaction: a refusal of either leaves the sites as they were."""
+    overrides, net_overrides = data.get("overrides") or {}, data.get("network_overrides") or {}
+    if not isinstance(overrides, dict) or not isinstance(net_overrides, dict):
+        return "overrides and network_overrides: {rule id: action or null}"
+    with transaction.atomic():
+        error = (_set_overrides(sites, overrides, user) if overrides else None) or (
+            _set_network_overrides(sites, net_overrides, user) if net_overrides else None)  # fmt: skip
+        if error:
+            transaction.set_rollback(True)
+    return error
+
+
+def _set_network_overrides(sites, overrides: dict, user) -> str | None:
+    rules = {str(r.pk): r for r in NetworkRule.objects.filter(pk__in=[k for k in overrides if str(k).isdigit()])}
+    for rule_id, act in overrides.items():
+        if str(rule_id) not in rules:
+            return f"No network rule {rule_id}"
+        if act is None:
+            continue
+        try:
+            validate_network_action(act)
+        except InvalidRule as exc:
+            return f"{rules[str(rule_id)].name}: {exc}"
+    with transaction.atomic():
+        for site in sites:
+            for rule_id, act in overrides.items():
+                rule = rules[str(rule_id)]
+                if act is None:
+                    SiteNetworkOverride.objects.filter(site=site, rule=rule).delete()
+                else:
+                    SiteNetworkOverride.objects.update_or_create(site=site, rule=rule, defaults={"action": act})
+        audit("network_overrides", None, actor=user, sites=[s.domain.name for s in sites][:500],
+              overrides={rules[str(k)].name: v for k, v in overrides.items()})  # fmt: skip
+    return None
 
 
 def _set_overrides(sites, overrides: dict, user) -> str | None:
@@ -285,9 +436,10 @@ def share_of(site_ids: list[int], percent: int, seed: str) -> list[int]:
 @api_view(["POST"])
 @permission_classes(ADMIN)
 def bulk_overrides(request):
-    """The same per-site setting on many sites. {"overrides": {rule_id: action|null}} and the sites as one of
-    "site_ids": [...], "project": id, "all": true (deployed sites only), optionally "share": 1-100 percent of them
-    picked by "seed". "dry_run": true only says which sites it would be. → {"sites", "of", "sample", "seed"}."""
+    """The same per-site setting on many sites. {"overrides": {rule_id: action|null}} and/or {"network_overrides":
+    {network rule id: action|null}}, and the sites as one of "site_ids": [...], "project": id, "all": true (deployed
+    sites only), optionally "share": 1-100 percent of them picked by "seed". "dry_run": true only says which sites
+    it would be. → {"sites", "of", "sample", "seed"}."""
     data = request.data
     pool = deployed_sites().filter(pk__in=sites_for(request.user).values("pk"))
     if data.get("all"):
@@ -310,10 +462,9 @@ def bulk_overrides(request):
     out = {"sites": len(sites), "of": pool.count(), "sample": [s.domain.name for s in sites[:30]], "seed": seed}
     if data.get("dry_run"):
         return Response(out)
-    overrides = data.get("overrides") or {}
-    if not overrides:
+    if not (data.get("overrides") or data.get("network_overrides")):
         return _bad("Pick the rules and what the sites do")
-    error = _set_overrides(sites, overrides, request.user)
+    error = _set_all_overrides(sites, data, request.user)
     return _bad(error) if error else Response(out)
 
 
