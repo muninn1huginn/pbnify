@@ -522,6 +522,8 @@ def guard(run: GenerationRun, next_cost: Decimal = Decimal(0)) -> None:
         raise Halt(run.status)
     if run.status == R.AWAITING_BLUEPRINT:
         raise Halt("waiting for the blueprint review")
+    if run.status == R.AWAITING_STRUCTURE:
+        raise Halt("waiting for the structure review")
     if run.cancel_requested:
         cancel_now(run)
         raise Halt("cancelled")
@@ -1113,9 +1115,18 @@ def save_blueprint(run: GenerationRun, data: dict, user) -> SiteBlueprint:
 
 
 def continue_run(run: GenerationRun, user) -> GenerationRun:
-    """After the blueprint review: write the pages."""
+    """After the blueprint review: research and write the pages. After the structure review: the structures are
+    approved as they stand and the pages are written."""
+    if run.status == R.AWAITING_STRUCTURE:
+        from apps.seo.services import approve_structures
+
+        n = approve_structures(run, user)
+        run.transition(R.GENERATING)
+        AuditLog.record(AuditLog.Kind.CONFIG, run, actor=user, action="aigen_structures_approved", pages=n)
+        _launch(run, user)
+        return run
     if run.status != R.AWAITING_BLUEPRINT:
-        raise ValidationError("The run is not waiting for a blueprint review")
+        raise ValidationError("The run is not waiting for a review")
     if run.blueprint() is None or run.blueprint().data.get("_problems"):
         raise ValidationError("Save a valid plan first")
     materialize_pages(run)

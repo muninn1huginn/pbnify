@@ -7,15 +7,15 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from apps.aigen.models import GeneratedPage
+from apps.aigen.models import GeneratedPage, GenerationSpec
 from apps.core.models import AuditLog
 from apps.projects.access import sites_for
 from apps.seo import dataforseo, services, tfidf
 from apps.seo import keywords as kw
-from apps.seo.models import DataForSeoAccount, PageSeo
+from apps.seo.models import DataForSeoAccount, PageSeo, SiteResearch
 from apps.seo.text import lang_of
 
-from .aigen import _bad, _guarded
+from .aigen import _bad, _guarded, _site
 from .permissions import IsAdmin
 
 # --- Settings → DataForSEO -----------------------------------------------------------------------------
@@ -160,3 +160,56 @@ def parse_keywords(request):
     except UnicodeDecodeError:
         return _bad("The file must be UTF-8 CSV")
     return Response(kw.parse(text)[: kw.MAX_SITE_KEYWORDS])
+
+
+# --- a site's research, before generation ---------------------------------------------------------------
+
+
+def research_json(research: SiteResearch) -> dict:
+    terms = (research.terms or {}).get("terms", [])
+    target = (research.terms or {}).get("median_words") or 800
+    return {
+        "state": research.state,
+        "error": research.error,
+        "job": research.job_id,
+        "keywords": research.keywords,
+        "countries": research.countries,
+        "locale": research.locale,
+        "location_code": research.location_code,
+        "serp": research.serp,
+        "selected_urls": research.selected_urls,
+        "competitors": research.competitors,
+        "terms": tfidf.mentions(terms, "", research.language_code or lang_of(research.locale), target),
+        "terms_info": {k: v for k, v in (research.terms or {}).items() if k != "terms"},
+        "questions": research.questions,
+        "selected_questions": research.selected_questions,
+        "cost_usd": str(research.cost_usd),
+        "max_competitors": settings.SEO_MAX_COMPETITORS,
+        "dataforseo": DataForSeoAccount.current().has_key,
+    }
+
+
+def _research(request, site_id) -> SiteResearch:
+    spec = get_object_or_404(GenerationSpec, site=_site(request, site_id))
+    return services.research_of(spec)
+
+
+@api_view(["GET", "PUT"])
+def site_research(request, site_id):
+    research = _research(request, site_id)
+    if request.method == "GET":
+        return Response(research_json(research))
+    data = request.data if isinstance(request.data, dict) else {}
+    return _guarded(lambda: Response(research_json(services.update(research, data, request.user))))
+
+
+@api_view(["POST"])
+def site_research_start(request, site_id, stage):
+    research = _research(request, site_id)
+
+    def do():
+        services.start(research, stage, request.user)
+        research.refresh_from_db()
+        return Response(research_json(research))
+
+    return _guarded(do)

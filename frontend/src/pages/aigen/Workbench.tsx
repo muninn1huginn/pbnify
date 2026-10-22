@@ -142,6 +142,17 @@ export function Workbench({ run, canApprove }: { run: AiRunDetail; canApprove: b
         </Card>
       )}
 
+      {run.status === "awaiting_structure_review" && (
+        <Alert color="yellow" variant="light" title="Review the structures before the pages are written">
+          <Text size="sm" mb="xs">
+            Claude planned the H1–H4 of every page from its keywords and the competitors you picked. Open a page's SEO to edit or approve its structure; the rest are
+            approved as they are when you go on.
+          </Text>
+          <Button size="xs" onClick={() => act.mutate({ action: "continue" })} loading={act.isPending}>
+            Approve the structures and write the pages
+          </Button>
+        </Alert>
+      )}
       {run.pages.some((p) => p.seo) && <SeoOverview pages={run.pages.filter((p) => p.seo)} onOpen={(id) => setOpenPage({ id, tab: "seo" })} />}
 
       <ReleaseCard run={run} canApprove={canApprove} onBuild={() => act.mutate({ action: "build-preview" })} onDeploy={() => act.mutate({ action: "deploy" })} busy={act.isPending} />

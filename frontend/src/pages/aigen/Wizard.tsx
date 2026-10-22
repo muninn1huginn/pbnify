@@ -26,6 +26,7 @@ import { ApiError, post, put, type AiEstimate, type AiMeta, type AiRunDetail, ty
 import { notifyError } from "../../components/notify";
 import { KeywordsEditor } from "./Keywords";
 import { MediaLibrary } from "./Media";
+import { ResearchPanel } from "./Research";
 import { money, useAiInvalidate } from "./shared";
 
 const DEFAULTS: Omit<AiSpec, "site"> = {
@@ -119,6 +120,17 @@ export function SpecWizard({
   const mixTotal = Object.values(mix).reduce((a, b) => a + b, 0);
   const locales = [form.primary_locale, ...form.extra_locales.filter((l) => l !== form.primary_locale)];
 
+  /** The research needs the spec saved (its keywords and country), without an estimate. */
+  const saveSpec = async () => {
+    try {
+      await put(`/ai-generator/sites/${siteId}/spec/`, { ...form, facts: textToKv(facts), contacts: textToKv(contacts) });
+      setErrors({});
+      invalidate();
+    } catch (e) {
+      setErrors(errorsOf(e));
+      throw e;
+    }
+  };
   const save = useMutation({
     mutationFn: async () => {
       await put(`/ai-generator/sites/${siteId}/spec/`, { ...form, facts: textToKv(facts), contacts: textToKv(contacts) });
@@ -258,6 +270,7 @@ export function SpecWizard({
                 {msg(errors.keywords)}
               </Text>
             )}
+            <ResearchPanel siteId={siteId} saveSpec={saveSpec} ready={form.keywords.length > 0 && form.countries.length > 0} />
           </Stack>
         </Stepper.Step>
 

@@ -136,6 +136,9 @@ def run(make_site, admin):
     )  # fmt: skip
     r = services.start_run(spec, admin, "k1")
     r.refresh_from_db()
+    assert r.status == "awaiting_structure_review", "the structures are reviewed before any text"
+    services.continue_run(r, admin)
+    r.refresh_from_db()
     return r
 
 
@@ -411,21 +414,76 @@ def test_a_stage_whose_job_died_frees_the_page(run, api):
     assert r["state"] == "idle" and "no heartbeat" in r["error"]
 
 
-def test_the_run_prepares_seo_before_writing_and_the_draft_follows_it(run):
-    steps = list(run.job.steps.order_by("order").values_list("name", "status"))
-    assert steps == [("plan", "done"), ("seo", "done"), ("content", "done")]
-    assert run.job.steps.get(name="seo").output == {"structures": 2, "failed": 0}
+def test_the_run_researches_waits_for_the_structures_then_writes(make_site, admin):
+    site = make_site("wait.test")
+    spec = GenerationSpec.objects.create(
+        site=site, owner=admin, brand_name="Hair Notes", topic="догляд за волоссям", page_target=6,
+        primary_locale="uk-UA", countries=["UA"], keywords=[{"keyword": "догляд за волоссям", "volume": 2400}],
+    )  # fmt: skip
+    run = services.start_run(spec, admin, "k")
+    run.refresh_from_db()
+    steps = dict(run.job.steps.values_list("name", "output"))
+    assert steps["seo"] == {"halted": "waiting for the structures to be reviewed"}
+    assert run.status == "awaiting_structure_review" and not run.pages.filter(current_revision__isnull=False).exists()
     home = run.pages.get(page_type="home")
     seo = PageSeo.objects.get(page=home)
-    assert seo.structure_approved and seo.structure_approved_by is None, "approved for the first draft"
+    assert seo.structure and not seo.structure_approved, "Claude's structure waits for the operator"
     assert seo.competitors and seo.terms["terms"] and 0 < len(seo.selected_questions) <= 5
+
+    services.continue_run(run, admin)
+    run.refresh_from_db()
+    seo.refresh_from_db()
+    assert run.status == "draft_ready" and seo.structure_approved_by == admin
+    home.refresh_from_db()
     content = home.current_revision.content
     assert content["title"] == seo.structure[0]["text"] == "догляд за волоссям"
-    assert any(b["type"] == "faq" for b in content["blocks"])
-    assert home.qa["seo"]["score"] > 0 and run.status == "draft_ready"
+    assert any(b["type"] == "faq" for b in content["blocks"]) and home.qa["seo"]["score"] > 0
     prompt = next(r.prompt for r in FakeProvider.calls if r.kind == "content" and "догляд за волоссям" in r.prompt)
     assert "APPROVED STRUCTURE" in prompt
-    assert any(row["step"] == "seo_structure" and row["calls"] == 2 for row in run.estimate["steps"])
+    assert any(row["step"] == "seo_structure" and row["calls"] == 1 for row in run.estimate["steps"])
+
+
+def test_the_sites_research_before_generation_decides_the_pages_competitors(make_site, admin, api, seo_env):
+    site = make_site("research.test")
+    spec = {"brand_name": "Hair Notes", "topic": "догляд за волоссям", "primary_locale": "uk-UA", "countries": ["UA"],
+            "page_target": 6, "keywords": [{"keyword": "догляд за волоссям", "volume": 2400},
+                                           {"keyword": "шампунь для сухого волосся"}]}  # fmt: skip
+    assert api.put(f"/api/ai-generator/sites/{site.pk}/spec/", spec, format="json").status_code == 201
+    url = f"/api/ai-generator/sites/{site.pk}/research/"
+    assert api.post(f"{url}competitors/").status_code == 400, "nothing chosen yet"
+
+    r = api.post(f"{url}analyze/").json()
+    assert r["state"] == "idle" and not r["error"], r["error"]
+    urls = [c["url"] for c in r["serp"]]
+    assert len(urls) == len(set(urls)) == 9 and r["serp"][0]["keywords"][1]["keyword"] == "шампунь для сухого волосся"
+    assert r["keywords"][1]["volume"] == 880, "the site's list gets Google Ads volumes"
+    assert GenerationSpec.objects.get(site=site).keywords[1]["volume"] == 880
+
+    chosen = ["https://comp2.example/guide", "https://comp3.example/guide", "https://comp8.example/a"]
+    r = api.put(url, {"selected_urls": chosen, "selected_questions": ["Чи шкодить фен?"]}, format="json").json()
+    assert r["selected_urls"] == chosen
+    assert api.put(url, {"structure": []}, format="json").status_code == 400, "a site has no structure"
+    r = api.post(f"{url}competitors/").json()
+    assert [c["url"] for c in r["competitors"]] == chosen and r["terms"] and r["terms_info"]["competitors"] == 3
+    assert {c["url"] for c in r["competitors"]} == {c.url for c in CompetitorPage.objects.all()}, "only those are read"
+
+    before = len(seo_env)
+    run = api.post(f"/api/ai-generator/sites/{site.pk}/runs/", {"idempotency_key": "r1"}, format="json").json()
+    assert run["status"] == "awaiting_structure_review"
+    assert not [c for c in seo_env[before:] if "organic" in c or ".example" in c], (
+        "the research is reused, not paid again"
+    )
+    pages = {p.page.logical_id: p for p in PageSeo.objects.select_related("page").exclude(keywords=[])}
+    for seo in pages.values():
+        assert seo.selected_urls and set(seo.selected_urls) <= set(chosen), (seo.page, seo.selected_urls)
+    shampoo = next(p for p in pages.values() if p.primary == "шампунь для сухого волосся")
+    hair = next(p for p in pages.values() if p.primary == "догляд за волоссям")
+    assert shampoo.selected_questions == ["Чи шкодить фен?"] and hair.selected_questions == []
+    assert set(hair.selected_urls) == {"https://comp2.example/guide", "https://comp3.example/guide"}
+
+    run = api.post(f"/api/ai-generator/runs/{run['id']}/continue/").json()
+    assert run["status"] == "draft_ready"
+    assert all(p["seo"]["structure"] == "approved" for p in run["pages"] if p["seo"])
 
 
 def test_without_dataforseo_the_run_writes_from_keywords_alone(make_site, admin):

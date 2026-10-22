@@ -14,7 +14,7 @@ type AiSite = { site: number; domain: string; topic: string; page_target: number
 type GroupEstimate = { usd: string; monthly_budget_left: string | null; within_monthly_budget: boolean; sites: { site: number; domain: string; usd: string; within_budget: boolean; localized_urls: number }[]; without_spec: number[] };
 type ImportResult = { valid: number; applied: number; dry_run: boolean; errors: { line: number; domain?: string; errors: Record<string, string> }[] };
 
-const STATUSES = ["queued", "planning", "generating", "awaiting_blueprint_review", "draft_ready", "awaiting_approval", "ready_to_deploy", "deployed", "paused", "paused_budget", "failed", "cancelled"];
+const STATUSES = ["queued", "planning", "generating", "awaiting_blueprint_review", "awaiting_structure_review", "draft_ready", "awaiting_approval", "ready_to_deploy", "deployed", "paused", "paused_budget", "failed", "cancelled"];
 
 /** Every AI run the user can see, and work on many sites at once. Approvals stay per page and per release. */
 export default function AiRunsPage() {

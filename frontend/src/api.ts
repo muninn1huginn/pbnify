@@ -1154,3 +1154,7 @@ export type PageSeo = {
   max_competitors: number;
   dataforseo: boolean;
 };
+export type SiteResearch = Pick<
+  PageSeo,
+  "state" | "error" | "job" | "keywords" | "serp" | "selected_urls" | "competitors" | "terms" | "terms_info" | "questions" | "selected_questions" | "cost_usd" | "max_competitors" | "dataforseo"
+> & { countries: string[]; locale: string; location_code: number | null };

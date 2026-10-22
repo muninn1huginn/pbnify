@@ -163,6 +163,7 @@ class GenerationRun(TimeStamped):
         QUEUED = "queued", "Queued"
         PLANNING = "planning", "Planning"
         AWAITING_BLUEPRINT = "awaiting_blueprint_review", "Blueprint review"
+        AWAITING_STRUCTURE = "awaiting_structure_review", "Structure review"
         GENERATING = "generating", "Generating"
         DRAFT_READY = "draft_ready", "Draft ready"
         AWAITING_APPROVAL = "awaiting_approval", "Awaiting approval"
@@ -176,12 +177,13 @@ class GenerationRun(TimeStamped):
     S = Status
     ACTIVE = (S.QUEUED, S.PLANNING, S.GENERATING)
     FINAL = (S.DEPLOYED, S.FAILED, S.CANCELLED)
-    # plan → (blueprint review) → SEO and pages → draft → preview awaiting approval → ready → deployed
+    # plan → (blueprint review) → SEO → (structure review) → pages → draft → preview approval → ready → deployed
     TRANSITIONS = {
         S.QUEUED: {S.PLANNING, S.GENERATING, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
         S.PLANNING: {S.AWAITING_BLUEPRINT, S.GENERATING, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
         S.AWAITING_BLUEPRINT: {S.GENERATING, S.PLANNING, S.CANCELLED},
-        S.GENERATING: {S.DRAFT_READY, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
+        S.GENERATING: {S.AWAITING_STRUCTURE, S.DRAFT_READY, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
+        S.AWAITING_STRUCTURE: {S.GENERATING, S.CANCELLED},
         S.DRAFT_READY: {S.AWAITING_APPROVAL, S.GENERATING, S.CANCELLED},
         S.AWAITING_APPROVAL: {S.READY_TO_DEPLOY, S.DRAFT_READY, S.GENERATING, S.CANCELLED},
         S.READY_TO_DEPLOY: {S.DEPLOYED, S.DRAFT_READY, S.GENERATING, S.CANCELLED},

@@ -267,7 +267,9 @@ export function SeoPanel({ pageId, onRegenerate, regenerating, hasContent }: { p
   );
 }
 
-function CompetitorTable({ seo, selected, onSelect }: { seo: PageSeo; selected: string[]; onSelect: (u: string[]) => void }) {
+type SerpView = Pick<PageSeo, "serp" | "competitors" | "max_competitors">;
+
+export function CompetitorTable({ seo, selected, onSelect }: { seo: SerpView; selected: string[]; onSelect: (u: string[]) => void }) {
   const read = Object.fromEntries(seo.competitors.map((c) => [c.url, c]));
   const [open, setOpen] = useState<string | null>(null);
   return (
@@ -340,7 +342,7 @@ function CompetitorTable({ seo, selected, onSelect }: { seo: PageSeo; selected: 
   );
 }
 
-function TermsTable({ terms, hasContent }: { terms: SeoTerm[]; hasContent: boolean }) {
+export function TermsTable({ terms, hasContent }: { terms: SeoTerm[]; hasContent: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all ? terms : terms.slice(0, 25);
   return (

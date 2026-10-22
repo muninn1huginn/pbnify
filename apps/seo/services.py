@@ -1,6 +1,7 @@
-"""SEO work on an AI Generator page, step by step, each step started by the operator:
+"""SEO work for AI Generator sites and pages, step by step, each step started by the operator: the site's
+research in the wizard before anything is generated, then each page's on its SEO tab.
 
-1. keywords (typed, pasted, CSV) with their volumes, one of them primary;
+1. keywords (typed, pasted, CSV) with their volumes; a page's have one primary;
 2. "Analyze competitors": Google's top 10 of every keyword (DataForSEO), merged into one list without repeated
    URLs, each with the keywords it was found for; People also ask, without repeats;
 3. the operator picks up to 10 competitors; only those are read: H1–H4, main text, words, then TF-IDF;
@@ -8,7 +9,8 @@
    the operator edits and approves it;
 5. the operator picks FAQ questions; "Generate text" is the page's regenerate, with the SEO brief in the prompt.
 
-Steps 2–4 run as one job type ("seo_page", queue "generation") with the stage in its params. Nothing here
+Steps 2–4 run as a job ("seo_site" before generation, "seo_page" for a page; queue "generation") with the
+stage in its params; the run's own SEO step does the same for every page. Nothing here
 publishes or changes a page revision.
 """
 
@@ -29,7 +31,7 @@ from apps.core.tasks import enqueue_job
 
 from . import dataforseo, fetch, tfidf
 from . import keywords as kw
-from .models import CompetitorPage, DataForSeoAccount, PageSeo, SerpResult
+from .models import CompetitorPage, DataForSeoAccount, PageSeo, Research, SerpResult, SiteResearch
 from .text import lang_of, words
 
 log = logging.getLogger(__name__)
@@ -57,18 +59,36 @@ STRUCTURE_SCHEMA = {
 }
 
 
-def of(page) -> PageSeo:
-    """The page's SEO state. A stage whose job ended without saying so (a lost worker, a cancelled job) frees the
-    page again instead of leaving it busy for ever."""
+def _save(seo: Research, **fields) -> None:
+    type(seo).objects.filter(pk=seo.pk).update(**fields)
+
+
+def settle(seo: Research) -> Research:
+    """A stage whose job ended without saying so (a lost worker, a cancelled job) frees the research again
+    instead of leaving it busy for ever."""
     from apps.core.models import Job
 
-    seo = PageSeo.objects.select_related("job").get_or_create(page=page)[0]
     ended = (Job.Status.SUCCEEDED, Job.Status.FAILED, Job.Status.CANCELLED)
     if seo.state != S.IDLE and (seo.job is None or seo.job.status in ended):
         error = seo.error or (f"Interrupted: {seo.job.error}" if seo.job and seo.job.error else "Interrupted")
-        PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error=error[:2000])
+        _save(seo, state=S.IDLE, error=error[:2000])
         seo.state, seo.error = S.IDLE, error
     return seo
+
+
+def of(page) -> PageSeo:
+    """The page's SEO state."""
+    return settle(PageSeo.objects.select_related("job").get_or_create(page=page)[0])
+
+
+def research_of(spec) -> SiteResearch:
+    """The site's research, before generation."""
+    return settle(SiteResearch.objects.select_related("job", "spec__site__domain").get_or_create(spec=spec)[0])
+
+
+def _target(seo: Research):
+    """What the audit log names: the page, or the site's spec."""
+    return seo.page if isinstance(seo, PageSeo) else seo.spec
 
 
 # --- what the operator changes --------------------------------------------------------------------------
@@ -112,10 +132,16 @@ def repair_structure(items: list[dict], title: str) -> list[dict]:
     return out[:MAX_HEADINGS]
 
 
-def update(seo: PageSeo, data: dict, user) -> PageSeo:
-    """Keywords, chosen competitors, structure (and its approval), chosen questions, target length."""
+PAGE_ONLY = ("keywords", "structure", "approve_structure", "target_words")
+
+
+def update(seo: Research, data: dict, user) -> Research:
+    """Chosen competitors and questions; for a page also its keywords, structure (and its approval) and length.
+    A site's keywords are the spec's."""
     if seo.state != S.IDLE:
         raise ValidationError(f"Wait: {seo.get_state_display().lower()}")
+    if isinstance(seo, SiteResearch) and any(k in data for k in PAGE_ONLY):
+        raise ValidationError("A site's research has only competitors and questions to choose")
     changed = []
     if "keywords" in data:
         try:
@@ -163,7 +189,7 @@ def update(seo: PageSeo, data: dict, user) -> PageSeo:
         changed.append("target_words")
     seo.error = ""
     seo.save()
-    AuditLog.record(AuditLog.Kind.CONFIG, seo.page, actor=user, action="seo_page_updated", fields=changed)
+    AuditLog.record(AuditLog.Kind.CONFIG, _target(seo), actor=user, action="seo_research_updated", fields=changed)
     return seo
 
 
@@ -172,14 +198,14 @@ def update(seo: PageSeo, data: dict, user) -> PageSeo:
 STAGES = {"serp": S.SERP, "pages": S.PAGES, "structure": S.STRUCTURE}
 
 
-def start(seo: PageSeo, stage: str, user):
+def start(seo: Research, stage: str, user):
     """Start one stage as a job. A stage needs what the one before it produced."""
-    if stage not in STAGES:
+    if stage not in STAGES or stage == "structure" and isinstance(seo, SiteResearch):
         raise ValidationError("Unknown stage")
     if seo.state != S.IDLE:
         raise ValidationError(f"Wait: {seo.get_state_display().lower()}")
     if not seo.keywords:
-        raise ValidationError("Add the page's keywords first")
+        raise ValidationError("Add the keywords first")
     if stage == "pages" and not seo.selected_urls:
         raise ValidationError("Select the competitors to analyze (up to 10)")
     if stage == "structure" and not seo.competitors:
@@ -188,23 +214,23 @@ def start(seo: PageSeo, stage: str, user):
         from apps.aigen.services import _editable
 
         _editable(seo.page.run)
-    PageSeo.objects.filter(pk=seo.pk).update(state=STAGES[stage], error="")
-    job = create_job("seo_page", seo, user=user, params={"stage": stage})
-    PageSeo.objects.filter(pk=seo.pk).update(job=job)
-    AuditLog.record(AuditLog.Kind.CONFIG, seo.page, actor=user, action=f"seo_{stage}_started", job=job.pk)
+    _save(seo, state=STAGES[stage], error="")
+    job = create_job("seo_page" if isinstance(seo, PageSeo) else "seo_site", seo, user=user, params={"stage": stage})
+    _save(seo, job=job)
+    AuditLog.record(AuditLog.Kind.CONFIG, _target(seo), actor=user, action=f"seo_{stage}_started", job=job.pk)
     enqueue_job(job, queue="generation")
     seo.refresh_from_db()
     return job
 
 
 def work(ctx: StepContext):
-    seo = PageSeo.objects.select_related("page__run__site__domain").get(pk=ctx.job.object_id)
+    seo = ctx.job.content_type.model_class().objects.get(pk=ctx.job.object_id)
     stage = ctx.job.params.get("stage")
     try:
         result = {"serp": collect_serp, "pages": read_competitors, "structure": write_structure}[stage](seo, ctx)
     except (dataforseo.SeoProviderError, ValidationError, ValueError) as exc:
         message = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
-        PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error=message[:2000])
+        _save(seo, state=S.IDLE, error=message[:2000])
         raise ValueError(message) from exc
     except Exception as exc:
         from apps.aigen.providers import ProviderError
@@ -212,14 +238,19 @@ def work(ctx: StepContext):
 
         if isinstance(exc, RateLimited) or isinstance(exc, ProviderError) and exc.transient:
             raise  # the job waits and tries again; the page stays busy
-        PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error=f"{stage}: {exc}"[:2000])
+        _save(seo, state=S.IDLE, error=f"{stage}: {exc}"[:2000])
         raise
-    PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error="")
+    _save(seo, state=S.IDLE, error="")
     return result
 
 
 @register_pipeline("seo_page")
 def seo_page_steps():
+    return [("work", work)]
+
+
+@register_pipeline("seo_site")
+def seo_site_steps():
     return [("work", work)]
 
 
@@ -236,16 +267,15 @@ def question_key(q: str) -> str:
     return " ".join(words(q))
 
 
-def location(seo: PageSeo) -> tuple[int, str]:
-    spec = seo.page.run.snapshot["spec"]
+def location(seo: Research) -> tuple[int, str]:
     codes = dataforseo.countries()
-    country = next((c.upper() for c in spec.get("countries") or [] if c.upper() in codes), None)
+    country = next((c.upper() for c in seo.countries if c.upper() in codes), None)
     if country is None:
-        locale = seo.page.locale.split("-")
+        locale = seo.locale.split("-")
         country = locale[-1].upper() if len(locale) > 1 and locale[-1].upper() in codes else None
     if country is None:
-        raise ValidationError("Set the site's country in the spec (Basics → Countries) to read Google's results")
-    return codes[country], lang_of(seo.page.locale)
+        raise ValidationError("Set the site's country (Market → Countries) to read Google's results")
+    return codes[country], lang_of(seo.locale)
 
 
 def serp_of(keyword: str, location_code: int, language: str) -> tuple[SerpResult, Decimal]:
@@ -272,10 +302,13 @@ def serp_of(keyword: str, location_code: int, language: str) -> tuple[SerpResult
     return row, found["cost"]
 
 
-def collect_serp(seo: PageSeo, ctx: StepContext) -> dict:
+def collect_serp(seo: Research, ctx: StepContext) -> dict:
     location_code, language = location(seo)
-    own = seo.page.site.domain.name.lower()
-    chosen = sorted(seo.keywords, key=lambda k: (not k["primary"], -(k["volume"] or 0)))[: settings.SEO_MAX_KEYWORDS]
+    own = seo.domain.lower()
+    keywords = [dict(k) for k in seo.keywords]
+    chosen = sorted(keywords, key=lambda k: (not k.get("primary"), -(k.get("volume") or 0)))[
+        : settings.SEO_MAX_KEYWORDS
+    ]
     spent = Decimal(0)
     merged: dict[str, dict] = {}
     questions: dict[str, dict] = {}
@@ -298,21 +331,24 @@ def collect_serp(seo: PageSeo, ctx: StepContext) -> dict:
             if item["keyword"] not in entry["keywords"]:
                 entry["keywords"].append(item["keyword"])
         ctx.heartbeat()
-    missing = [k["keyword"] for k in seo.keywords if k["volume"] is None]
+    missing = [k["keyword"] for k in keywords if k.get("volume") is None]
     if missing:
         volumes, cost = dataforseo.search_volume(missing, location_code, language)
         spent += cost
         lowered = {k.lower(): v for k, v in volumes.items()}
-        for k in seo.keywords:
-            if k["volume"] is None and lowered.get(k["keyword"].lower()) is not None:
+        for k in keywords:
+            if k.get("volume") is None and lowered.get(k["keyword"].lower()) is not None:
                 k["volume"] = lowered[k["keyword"].lower()]
+        if isinstance(seo, SiteResearch):
+            seo.keywords = keywords  # the spec's list gets the volumes
     # most keywords first, then the best position: a page ranking for many of our keywords is the best model
     serp = sorted(merged.values(), key=lambda c: (-len(c["keywords"]), c["position"], c["url"]))
     selected = [u for u in seo.selected_urls if u in merged] or [c["url"] for c in serp[: settings.SEO_MAX_COMPETITORS]]
-    PageSeo.objects.filter(pk=seo.pk).update(
+    _save(
+        seo,
+        **({"keywords": keywords} if isinstance(seo, PageSeo) else {}),
         location_code=location_code,
         language_code=language,
-        keywords=seo.keywords,
         serp=serp,
         questions=list(questions.values()),
         selected_urls=selected,
@@ -360,8 +396,8 @@ def background(language: str, exclude: list[str]) -> list[str]:
     return [t[:40_000] for t in rows]
 
 
-def read_competitors(seo: PageSeo, ctx: StepContext) -> dict:
-    language = seo.language_code or lang_of(seo.page.locale)
+def read_competitors(seo: Research, ctx: StepContext) -> dict:
+    language = seo.language_code or lang_of(seo.locale)
     pages = []
     for url in seo.selected_urls:
         pages.append(page_of(url, language))
@@ -377,7 +413,7 @@ def read_competitors(seo: PageSeo, ctx: StepContext) -> dict:
         keywords=[k["keyword"] for k in seo.keywords],
         background=background(language, seo.selected_urls),
     )
-    PageSeo.objects.filter(pk=seo.pk).update(competitors=competitors, terms=terms)
+    _save(seo, competitors=competitors, terms=terms)
     return {"read": len(docs), "failed": len(pages) - len(docs), "terms": len(terms["terms"])}
 
 
@@ -473,13 +509,41 @@ def write_structure(seo: PageSeo, ctx: StepContext, *, in_run: bool = False) -> 
 AUTO_QUESTIONS = 5
 
 
+def from_research(seo: PageSeo, research: SiteResearch | None) -> str:
+    """The site's research decides the page's competitors and questions: the chosen competitors that rank for
+    this page's keywords, the chosen questions that came from them. → a note when it could not."""
+    if research is None or not research.selected_urls:
+        return ""
+    chosen = set(research.selected_urls)
+    urls = [c["url"] for c in seo.serp if c["url"] in chosen][: settings.SEO_MAX_COMPETITORS]
+    own = {k["keyword"].lower() for k in seo.keywords}
+    questions = [
+        q
+        for q in research.questions
+        if q["question"] in research.selected_questions and own & {k.lower() for k in q["keywords"]}
+    ]
+    known = {question_key(q["question"]) for q in seo.questions}
+    _save(
+        seo,
+        **({"selected_urls": urls} if urls else {}),
+        questions=seo.questions + [q for q in questions if question_key(q["question"]) not in known],
+        selected_questions=[q["question"] for q in questions],
+    )
+    seo.refresh_from_db()
+    return "" if urls else "None of the chosen competitors rank for this page's keywords: Google's top results are used"
+
+
 def prepare_run(run, ctx: StepContext) -> dict:
-    """Steps 2–5 for every primary-locale page the plan gave keywords, before any text is written: the SERP, the
-    top competitors, their terms, Claude's structure and the most shared questions. The first draft follows
-    them; the operator reviews them on the SEO tab and regenerates a page after any change.
+    """Steps 2–4 for every primary-locale page the plan gave keywords, before any text is written: the SERP of
+    its keywords, the competitors and questions the operator chose in the site's research (or Google's top
+    results without one), their terms and Claude's structure. Then the run waits for the operator to review the
+    structures; the pages are written after that.
 
     Idempotent (a page with a structure is done) and per page: one page failing is noted on it, the others go on.
     Without a DataForSEO account nothing is done: the pages are written from their keywords alone."""
+    from apps.aigen.models import GenerationRun
+    from apps.aigen.services import Halt
+
     account = DataForSeoAccount.current()
     primary = run.snapshot["spec"]["primary_locale"]
     pages = list(
@@ -492,6 +556,7 @@ def prepare_run(run, ctx: StepContext) -> dict:
         return {"skipped": "no page has keywords"}
     if not (account.has_key and account.is_active):
         return {"skipped": "DataForSEO is not set up"}
+    research = SiteResearch.objects.filter(spec_id=run.spec_id).first()
     done, failed = 0, 0
     for seo in pages:
         if seo.structure:
@@ -500,23 +565,39 @@ def prepare_run(run, ctx: StepContext) -> dict:
             if not seo.serp:
                 collect_serp(seo, ctx)
                 seo.refresh_from_db()
+                note = from_research(seo, research)
+                if not research and not seo.selected_questions and seo.questions:
+                    shared = sorted(seo.questions, key=lambda q: -len(q["keywords"]))[:AUTO_QUESTIONS]
+                    _save(seo, selected_questions=[q["question"] for q in shared])
+                if note:
+                    _save(seo, error=note)
             if not seo.competitors and seo.selected_urls:
                 read_competitors(seo, ctx)
                 seo.refresh_from_db()
-            if not seo.selected_questions and seo.questions:
-                shared = sorted(seo.questions, key=lambda q: -len(q["keywords"]))[:AUTO_QUESTIONS]
-                PageSeo.objects.filter(pk=seo.pk).update(selected_questions=[q["question"] for q in shared])
             if any(not c["error"] for c in seo.competitors):
                 write_structure(seo, ctx, in_run=True)
-                PageSeo.objects.filter(pk=seo.pk).update(structure_approved_at=timezone.now(), error="")
                 done += 1
         except (dataforseo.SeoProviderError, ValidationError, ValueError) as exc:
             message = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
-            PageSeo.objects.filter(pk=seo.pk).update(error=f"Automatic SEO: {message}"[:2000])
+            _save(seo, error=f"Automatic SEO: {message}"[:2000])
             ctx.log(f"SEO of {seo.page}: {message}")
             failed += 1
         ctx.heartbeat()
+    waiting = PageSeo.objects.filter(page__run=run).exclude(structure=[]).filter(structure_approved_at__isnull=True)
+    if waiting.exists():
+        run.transition(GenerationRun.Status.AWAITING_STRUCTURE)
+        raise Halt("waiting for the structures to be reviewed")
     return {"structures": done, "failed": failed}
+
+
+def approve_structures(run, user) -> int:
+    """The operator's "write the pages": every structure still waiting is approved as it stands now."""
+    return (
+        PageSeo.objects.filter(page__run=run)
+        .exclude(structure=[])
+        .filter(structure_approved_at__isnull=True)
+        .update(structure_approved_at=timezone.now(), structure_approved_by=user)
+    )
 
 
 # --- 5. the brief in the content prompt ----------------------------------------------------------------

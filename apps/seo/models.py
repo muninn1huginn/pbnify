@@ -73,10 +73,9 @@ class CompetitorPage(models.Model):
         return self.url
 
 
-class PageSeo(TimeStamped):
-    """The SEO work on one generated page: keywords → competitors (SERP) → the ones the operator picked → their
-    headings and texts → TF-IDF terms → a heading structure (Claude, then the operator) → FAQ questions.
-    Generating the text reads the approved parts of it; the QA checks the text against it."""
+class Research(TimeStamped):
+    """Google's results for a set of keywords → the competitors the operator picked → their headings and texts →
+    TF-IDF terms, plus People also ask. A site's research comes before generation; a page's refines it."""
 
     class State(models.TextChoices):
         IDLE = "idle", "Idle"
@@ -84,8 +83,6 @@ class PageSeo(TimeStamped):
         PAGES = "pages", "Reading competitors"
         STRUCTURE = "structure", "Writing the structure"
 
-    page = models.OneToOneField("aigen.GeneratedPage", related_name="seo", on_delete=models.CASCADE)
-    keywords = models.JSONField(default=list, blank=True, help_text="[{keyword, volume, primary}]")
     location_code = models.PositiveIntegerField(null=True, blank=True)
     language_code = models.CharField(max_length=8, blank=True)
     serp = models.JSONField(default=list, blank=True, help_text="[{url, domain, title, position, keywords}]")
@@ -93,24 +90,79 @@ class PageSeo(TimeStamped):
     selected_urls = models.JSONField(default=list, blank=True)
     competitors = models.JSONField(default=list, blank=True, help_text="[{url, title, h1, headings, words, error}]")
     terms = models.JSONField(default=dict, blank=True, help_text="tfidf.analyze() of the selected competitors")
-    structure = models.JSONField(default=list, blank=True, help_text="[{level 1–4, text}]")
-    structure_approved_at = models.DateTimeField(null=True, blank=True)
-    structure_approved_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+", on_delete=models.SET_NULL
-    )
     selected_questions = models.JSONField(default=list, blank=True)
-    target_words = models.PositiveIntegerField(default=0, help_text="0 = the competitors' median")
     state = models.CharField(max_length=10, choices=State.choices, default=State.IDLE)
     job = models.ForeignKey("core.Job", null=True, blank=True, related_name="+", on_delete=models.SET_NULL)
     error = models.TextField(blank=True)
     cost_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0, help_text="DataForSEO, all calls")
 
-    def __str__(self):
-        return f"SEO of {self.page}"
+    class Meta:
+        abstract = True
 
     @property
     def primary(self) -> str:
         return next((k["keyword"] for k in self.keywords if k.get("primary")), "")
+
+
+class SiteResearch(Research):
+    """The site's keywords researched before anything is written: the competitors and questions chosen here are
+    the ones the pages are written against."""
+
+    spec = models.OneToOneField("aigen.GenerationSpec", related_name="research", on_delete=models.CASCADE)
+
+    def __str__(self):
+        return f"SEO research of {self.spec.site}"
+
+    @property
+    def keywords(self) -> list[dict]:
+        return self.spec.keywords or []
+
+    @keywords.setter
+    def keywords(self, items: list[dict]) -> None:
+        self.spec.keywords = items
+        self.spec.save(update_fields=["keywords", "updated_at"])
+
+    @property
+    def countries(self) -> list[str]:
+        return self.spec.countries or []
+
+    @property
+    def locale(self) -> str:
+        return self.spec.primary_locale
+
+    @property
+    def domain(self) -> str:
+        return self.spec.site.domain.name
+
+
+class PageSeo(Research):
+    """The SEO work on one generated page: its keywords, its competitors (from the site's research or picked
+    again here), their TF-IDF terms, a heading structure (Claude, then the operator) and the FAQ questions.
+    Generating the text reads the approved parts of it; the QA checks the text against it."""
+
+    page = models.OneToOneField("aigen.GeneratedPage", related_name="seo", on_delete=models.CASCADE)
+    keywords = models.JSONField(default=list, blank=True, help_text="[{keyword, volume, primary}]")
+    structure = models.JSONField(default=list, blank=True, help_text="[{level 1–4, text}]")
+    structure_approved_at = models.DateTimeField(null=True, blank=True)
+    structure_approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+", on_delete=models.SET_NULL
+    )
+    target_words = models.PositiveIntegerField(default=0, help_text="0 = the competitors' median")
+
+    def __str__(self):
+        return f"SEO of {self.page}"
+
+    @property
+    def countries(self) -> list[str]:
+        return self.page.run.snapshot["spec"].get("countries") or []
+
+    @property
+    def locale(self) -> str:
+        return self.page.locale
+
+    @property
+    def domain(self) -> str:
+        return self.page.site.domain.name
 
     @property
     def structure_approved(self) -> bool:

@@ -10,6 +10,7 @@ const RUN_COLORS: Record<string, string> = {
   planning: "blue",
   generating: "blue",
   awaiting_blueprint_review: "yellow",
+  awaiting_structure_review: "yellow",
   draft_ready: "teal",
   awaiting_approval: "yellow",
   ready_to_deploy: "teal",
