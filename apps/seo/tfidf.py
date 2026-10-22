@@ -1,6 +1,6 @@
 """What the competitors' texts have in common: the terms a page on the topic is expected to use, and how often.
 
-For each 1–4-word term (counted by stems, so word forms are one term):
+For each 1–5-word term (counted by stems, so word forms are one term):
 
 - WDF (within-document frequency, Harman 1992; the SEO "WDF*IDF"): log2(count + 1) / log2(words + 1), so one
   long competitor cannot dominate and a term's weight grows slower than its count;
@@ -12,8 +12,9 @@ For each 1–4-word term (counted by stems, so word forms are one term):
   the page's target length, so a 1500-word page and a 600-word page get different numbers for the same term.
 
 A shorter term that almost only occurs inside a longer one ("online" inside "online casino") is folded into it,
-and the page's own keywords are left out (they have their own checks). Terms of 1–4 words are kept with a quota
-per length and listed longest first: the phrases lead, the single words follow.
+and the page's own keywords are left out (they have their own checks). Terms of 1–5 words are kept with a quota
+per length and listed longest first: the long phrases (3–5 words) lead, the short ones and single words follow,
+so the brief Claude gets (its first BRIEF_TERMS) is mostly phrases.
 """
 
 import math
@@ -22,12 +23,12 @@ from statistics import median
 from .text import Tokens, counts, phrase_key
 
 MIN_WORDS = 120  # a page shorter than this (a consent wall, a listing) is not a text to learn from
-MAX_N = 4
+MAX_N = 5
 # How many terms of each length are kept, longest first: phrases are what a text is built of, and single words
 # (always more frequent) would otherwise crowd them out.
-QUOTA = {4: 15, 3: 25, 2: 25, 1: 15}
+QUOTA = {5: 10, 4: 15, 3: 20, 2: 20, 1: 10}
 MUST, SHOULD = 0.6, 0.35
-NGRAM_BONUS = {1: 1.0, 2: 1.2, 3: 1.3, 4: 1.4}
+NGRAM_BONUS = {1: 1.0, 2: 1.2, 3: 1.3, 4: 1.4, 5: 1.5}
 MIN_BACKGROUND = 25
 BRIEF_TERMS = 40  # terms listed in the content brief (and checked by the SEO QA)
 
@@ -45,7 +46,7 @@ def background_df(texts: list[str], lang: str, keys: set[str]) -> tuple[int, dic
     """How many background documents contain each candidate key."""
     df = dict.fromkeys(keys, 0)
     for text in texts:
-        found, _ = counts(Tokens(text, lang))
+        found, _ = counts(Tokens(text, lang), MAX_N)
         for key in keys & found.keys():
             df[key] += 1
     return len(texts), df

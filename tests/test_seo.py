@@ -35,7 +35,7 @@ def article(n: int, extra: str = "") -> str:
     for i in range(40):
         sentences.append(
             f"Догляд за волоссям {i} починається з шампуню для сухого волосся. Маска для волосся і олія для волосся "
-            f"дають зволоження кінчиків. {' '.join(FILLER)} {extra} {n}."
+            f"дають зволоження кінчиків. Добра маска для волосся потрібна раз на тиждень. {' '.join(FILLER)} {extra} {n}."
         )
     return " ".join(sentences)
 
@@ -169,6 +169,9 @@ def test_tfidf_finds_the_topic_scales_ranges_and_uses_a_background():
     assert not any("унікальнеслово" in t for t in terms), "a word one competitor uses is not a topic term"
     assert "догляд за волоссям" not in terms, "the page's own keywords have their own checks"
     assert "маска" not in terms, "a word that only occurs inside a longer term is folded into it"
+    lengths = [t["n"] for t in found["terms"]]
+    assert lengths == sorted(lengths, reverse=True) and lengths[0] == 5, "phrases of 5 words lead, single words last"
+    assert tfidf.brief_terms(found["terms"], [], {})[0]["n"] == 5, "Claude's brief starts with the long phrases"
     mask = terms["маска для волосся"]
     assert tfidf.target_range(mask, 2000)[1] > tfidf.target_range(mask, 500)[1], "ranges follow the target length"
 
@@ -310,6 +313,7 @@ def test_keywords_competitors_structure_faq_text_and_qa(run, api, seo_env, setti
     checks = {c["code"]: c for c in seo["qa"]["checks"]}
     assert checks["structure"]["ok"], checks["structure"]
     assert checks["primary_title"]["ok"] and checks["faq"]["ok"]
+    assert "terms" in checks and seo["qa"]["terms"], "the text is checked against the TF-IDF terms"
     assert not checks["length"]["ok"], "the fake text is far shorter than 900 words"
     rows = {k["keyword"]: k for k in seo["qa"]["keywords"]}
     assert rows["догляд за волоссям"]["title"] and rows["догляд за волоссям"]["primary"]

@@ -86,6 +86,7 @@ export function BriefFlow<T extends SeoResearchBase>({
   structure,
   after,
   hasText = false,
+  only,
 }: {
   target: BriefTarget;
   source: ReactNode;
@@ -96,7 +97,12 @@ export function BriefFlow<T extends SeoResearchBase>({
   structure?: (r: T) => ReactNode;
   after?: (r: T) => { label: string; content: ReactNode };
   hasText?: boolean;
+  /** "research": keywords, competitors, FAQ; "outline": the structure and the terms the text is written to.
+   * Both when not given. */
+  only?: "research" | "outline";
 }) {
+  const research = only !== "outline";
+  const outline = only !== "research";
   const brief = useBrief<T>(target);
   const { save, run } = useBriefActions<T>(target);
   const r = brief.data;
@@ -117,6 +123,12 @@ export function BriefFlow<T extends SeoResearchBase>({
   }, [brief.data === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (brief.isLoading) return <Loader />;
+  if (r === null && only === "outline")
+    return (
+      <Text c="dimmed" size="sm">
+        Nothing yet: analyze the keywords in Keywords first; the structure and the terms come from the competitors found there.
+      </Text>
+    );
   if (r === null || r === undefined)
     return ensureError ? (
       <Alert color="red" variant="light" title="The site's settings could not be saved">
@@ -139,8 +151,15 @@ export function BriefFlow<T extends SeoResearchBase>({
           ? "Claude is writing the structure…"
           : "";
   let n = 0;
+  if (only === "outline" && !r.terms.length && !r.groups.length)
+    return (
+      <Text c="dimmed" size="sm">
+        Nothing yet: analyze the keywords in Keywords first; the structure and the terms come from the competitors found there.
+      </Text>
+    );
   return (
     <Stack>
+      {research && (
       <Section n={++n} title="Keywords and search engine" hint="Google's top for every keyword, in this place and language">
         <Stack>
           {source}
@@ -170,8 +189,9 @@ export function BriefFlow<T extends SeoResearchBase>({
           </Group>
         </Stack>
       </Section>
+      )}
 
-      {r.serp.length > 0 && (
+      {research && r.serp.length > 0 && (
         <Section n={++n} title="Competitors" hint={`Google's top ${r.depth}; the first ${r.max_competitors} that are real texts are picked — untick or tick to change`}>
           <Competitors
             r={r}
@@ -182,7 +202,7 @@ export function BriefFlow<T extends SeoResearchBase>({
         </Section>
       )}
 
-      {structure && r.competitors.length > 0 ? (
+      {!outline ? null : structure && r.competitors.length > 0 ? (
         <Section n={++n} title="Structure" hint="H1–H4 the text is written to">
           {structure(r)}
         </Section>
@@ -204,13 +224,13 @@ export function BriefFlow<T extends SeoResearchBase>({
         )
       )}
 
-      {r.terms.length > 0 && (
-        <Section n={++n} title="Terms (TF-IDF)" hint="Counted automatically from the competitors; Claude gets each with its typical count">
+      {outline && r.terms.length > 0 && (
+        <Section n={++n} title="Terms (TF-IDF)" hint="Counted from the competitors; the long phrases (3–5 words) first. Claude gets the first 40 with their typical count, and the text is checked against them">
           <Terms r={r} hasText={hasText} />
         </Section>
       )}
 
-      {r.questions.length > 0 && (
+      {research && r.questions.length > 0 && (
         <Section n={++n} title="FAQ" hint="People also ask; the most shared are ticked — the text answers the ticked ones">
           <Stack gap={6}>
             {r.questions.map((q) => (
@@ -444,6 +464,7 @@ function Terms({ r, hasText }: { r: SeoResearchBase; hasText: boolean }) {
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Term</Table.Th>
+            <Table.Th ta="center">Words</Table.Th>
             <Table.Th>Priority</Table.Th>
             <Table.Th ta="center">Competitors</Table.Th>
             <Table.Th ta="center">Use</Table.Th>
@@ -454,6 +475,11 @@ function Terms({ r, hasText }: { r: SeoResearchBase; hasText: boolean }) {
           {shown.map((t) => (
             <Table.Tr key={t.key}>
               <Table.Td>{t.term}</Table.Td>
+              <Table.Td ta="center">
+                <Badge size="sm" variant={t.n >= 3 ? "filled" : "light"} color={t.n >= 3 ? "blue" : "gray"} circle>
+                  {t.n}
+                </Badge>
+              </Table.Td>
               <Table.Td>
                 <Badge size="sm" variant="light" color={PRIORITY[t.importance][1]}>
                   {PRIORITY[t.importance][0]}

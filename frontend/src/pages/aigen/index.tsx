@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, Card, Group, Stack, Tabs, Text, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconAdjustments, IconArrowRight, IconFileText, IconPalette, IconPhoto, IconRocket, IconSearch } from "@tabler/icons-react";
+import { IconAdjustments, IconArrowRight, IconFileText, IconListDetails, IconPalette, IconPhoto, IconRocket, IconSearch } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -14,7 +14,7 @@ import { MediaLibrary } from "./Media";
 import { SettingsSection, useSaveSpec } from "./Settings";
 import { RUN_ACTIVE, human, useAiMeta, useRun, useSiteSpec } from "./shared";
 
-type Section = "settings" | "seo" | "content" | "design" | "media" | "publish";
+type Section = "settings" | "seo" | "outline" | "content" | "design" | "media" | "publish";
 type Next = { text: string; section: Section; action?: string };
 
 /** What the operator does next, from where the site is. */
@@ -65,6 +65,7 @@ export function AiGeneratorTab({ siteId }: { siteId: number }) {
   const status: Record<Section, ReactNode> = {
     settings: s ? <Dot color="teal" /> : <Dot color="blue" />,
     seo: s?.keywords.length ? <Count n={s.keywords.length} /> : null,
+    outline: null,
     content: current ? <Badge size="xs" variant="light">{human(current.status)}</Badge> : null,
     design: current?.design.revision ? <Badge size="xs" variant="light">v{current.design.revision}</Badge> : null,
     media: null,
@@ -73,6 +74,7 @@ export function AiGeneratorTab({ siteId }: { siteId: number }) {
   const items: { value: Section; label: string; icon: ReactNode; needsSpec?: boolean }[] = [
     { value: "settings", label: "Settings", icon: <IconAdjustments size={18} /> },
     { value: "seo", label: "Keywords", icon: <IconSearch size={18} />, needsSpec: true },
+    { value: "outline", label: "Structure & terms", icon: <IconListDetails size={18} />, needsSpec: true },
     { value: "content", label: "Content", icon: <IconFileText size={18} />, needsSpec: true },
     { value: "design", label: "Design", icon: <IconPalette size={18} />, needsSpec: true },
     { value: "media", label: "Images", icon: <IconPhoto size={18} />, needsSpec: true },
@@ -118,6 +120,15 @@ export function AiGeneratorTab({ siteId }: { siteId: number }) {
               <Tabs.Panel value="seo">
                 <KeywordsSection siteId={siteId} spec={s} />
               </Tabs.Panel>
+              <Tabs.Panel value="outline">
+                <Card withBorder padding="lg">
+                  <Title order={4}>Structure & terms</Title>
+                  <Text size="sm" c="dimmed" mb="md">
+                    What the competitors' pages are built of and the phrases they use. Every page is written to these, and checked against them once written.
+                  </Text>
+                  <BriefFlow target={{ kind: "site", siteId }} ready source={null} only="outline" />
+                </Card>
+              </Tabs.Panel>
               <Tabs.Panel value="content">
                 <ContentSection siteId={siteId} runs={runs} run={current} canApprove={meta.data.can_approve} onPickRun={setPicked} />
               </Tabs.Panel>
@@ -148,9 +159,16 @@ function KeywordsSection({ siteId, spec }: { siteId: number; spec: AiSpec }) {
       <Card withBorder padding="lg">
         <Title order={4}>Keywords</Title>
         <Text size="sm" c="dimmed" mb="md">
-          Optional but recommended. Claude reads Google's top results for them, picks the competitors, their key terms and FAQ, and gives every page its own keywords.
+          Optional but recommended. Claude reads Google's top results for them, picks the competitors and the FAQ, and gives every page its own keywords; the competitors' structure and terms are in Structure & terms.
         </Text>
-        <BriefFlow target={{ kind: "site", siteId }} ready={keywords.length > 0} beforeAnalyze={persist} ensure={persist} source={<KeywordsEditor value={keywords} onChange={setKeywords} />} />
+        <BriefFlow
+          target={{ kind: "site", siteId }}
+          ready={keywords.length > 0}
+          beforeAnalyze={persist}
+          ensure={persist}
+          source={<KeywordsEditor value={keywords} onChange={setKeywords} />}
+          only="research"
+        />
       </Card>
     </Stack>
   );
