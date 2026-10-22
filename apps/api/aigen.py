@@ -4,6 +4,7 @@ Writes that cost money (starting a run, regenerating a page, testing a prompt) a
 recorded in the audit log by the services they call.
 """
 
+import re
 import uuid
 from decimal import Decimal, InvalidOperation
 
@@ -28,16 +29,12 @@ from apps.aigen.models import (
     PromptVersion,
     SiteRelease,
 )
-from apps.aigen.providers import ProviderError, Request, get_provider
+from apps.aigen.providers import ProviderError
 from apps.aigen.validation import (
     BLOCK_TYPES,
-    BLUEPRINT_SCHEMA,
     CONTENT_SCHEMA,
     PAGE_TYPES,
-    BlueprintInvalid,
-    check_blueprint,
     default_mix,
-    design_schema,
 )
 from apps.core.models import AuditLog
 from apps.core.ratelimit import RateLimited
@@ -527,188 +524,63 @@ def release_approve(request, pk):
 # --- prompts (admin) ------------------------------------------------------------------------------------
 
 
-def version_json(v: PromptVersion) -> dict:
+def prompt_json(preset: PromptPreset) -> dict:
+    """The prompt as it is used now, with the built-in text to restore and the placeholders that text fills."""
+    from apps.aigen.prompts import DEFAULTS
+
+    current = preset.published()
+    _, _, default_system, default_template = DEFAULTS.get(preset.purpose, ("", "", "", ""))
     return {
-        "id": v.pk,
-        "number": v.number,
-        "status": v.status,
-        "system": v.system,
-        "template": v.template,
-        "checksum": v.checksum,
-        "changelog": v.changelog,
-        "fixture": v.fixture,
-        "created_by": getattr(v.created_by, "username", None),
-        "created_at": v.created_at,
-        "published_by": getattr(v.published_by, "username", None),
-        "published_at": v.published_at,
-        "runs": GenerationRun.objects.filter(**{f"snapshot__prompts__{v.preset.purpose}": v.pk}).count(),
+        "id": preset.pk,
+        "slug": preset.slug,
+        "purpose": preset.purpose,
+        "description": preset.description,
+        "system": current.system if current else "",
+        "template": current.template if current else "",
+        "default_system": default_system,
+        "default_template": default_template,
+        "placeholders": sorted(set(re.findall(r"\{(\w+)\}", default_template))),
+        "updated_at": current.published_at if current else None,
+        "updated_by": getattr(current.published_by, "username", None) if current else None,
     }
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated, SecondFactorDone, IsAdmin])
 def prompts(request):
-    rows = PromptPreset.objects.annotate(n=Count("versions"), last=Max("versions__number"))
-    return Response(
-        [
-            {
-                "id": p.pk,
-                "slug": p.slug,
-                "purpose": p.purpose,
-                "description": p.description,
-                "is_active": p.is_active,
-                "versions": p.n,
-                "published": getattr(p.published(), "number", None),
-            }
-            for p in rows
-        ]
-    )
+    return Response([prompt_json(p) for p in PromptPreset.objects.order_by("pk")])
 
 
-@api_view(["GET", "POST"])
+@api_view(["PUT"])
 @permission_classes([IsAuthenticated, SecondFactorDone, IsAdmin])
-def prompt_versions(request, pk):
+def prompt_save(request, pk):
+    """Save the prompt's text. A run keeps the text it started with, so a save is stored as the next version
+    of the prompt and used from now on; the operator only ever sees the current text."""
     preset = get_object_or_404(PromptPreset, pk=pk)
-    if request.method == "GET":
-        return Response(
-            {
-                "id": preset.pk,
-                "slug": preset.slug,
-                "purpose": preset.purpose,
-                "versions": [version_json(v) for v in preset.versions.select_related("created_by", "published_by")],
-            }
-        )
-    source = None
-    if request.data.get("from_version"):
-        source = get_object_or_404(PromptVersion, preset=preset, pk=request.data["from_version"])
-    system = str(request.data.get("system", source.system if source else "")).strip()
-    template = str(request.data.get("template", source.template if source else "")).strip()
+    system = str(request.data.get("system", "")).strip()
+    template = str(request.data.get("template", "")).strip()
     if not system or not template:
-        return _bad("system and template are required")
-    fixture = request.data.get("fixture", source.fixture if source else {})
-    if not isinstance(fixture, dict):
-        return _bad("fixture: an object of placeholder values")
+        return _bad("Both texts are required")
+    current = preset.published()
+    if current and current.system == system and current.template == template:
+        return Response(prompt_json(preset))
     with transaction.atomic():
         number = (preset.versions.select_for_update().aggregate(n=Max("number"))["n"] or 0) + 1
+        preset.versions.filter(status=PromptVersion.Status.PUBLISHED).update(status=PromptVersion.Status.RETIRED)
         version = PromptVersion.objects.create(
             preset=preset,
             number=number,
             system=system,
             template=template,
-            fixture=fixture,
+            fixture=current.fixture if current else {},
             created_by=request.user,
-            changelog=str(request.data.get("changelog", "") or (f"Copy of v{source.number}" if source else ""))[:2000],
+            changelog="Edited",
+            status=PromptVersion.Status.PUBLISHED,
+            published_by=request.user,
+            published_at=timezone.now(),
         )
-    AuditLog.record(
-        AuditLog.Kind.CONFIG,
-        version,
-        actor=request.user,
-        action="aigen_prompt_version_created",
-        preset=preset.slug,
-        number=number,
-        from_version=getattr(source, "number", None),
-    )
-    return Response(version_json(version), status=201)
-
-
-@api_view(["POST"])
-@permission_classes([IsAuthenticated, SecondFactorDone, IsAdmin])
-def prompt_publish(request, pk, version_pk):
-    version = get_object_or_404(PromptVersion, preset_id=pk, pk=version_pk)
-    with transaction.atomic():
-        version.preset.versions.filter(status=PromptVersion.Status.PUBLISHED).exclude(pk=version.pk).update(
-            status=PromptVersion.Status.RETIRED
-        )
-        PromptVersion.objects.filter(pk=version.pk).update(
-            status=PromptVersion.Status.PUBLISHED, published_by=request.user, published_at=timezone.now()
-        )
-    AuditLog.record(
-        AuditLog.Kind.CONFIG,
-        version,
-        actor=request.user,
-        action="aigen_prompt_published",
-        preset=version.preset.slug,
-        number=version.number,
-    )
-    version.refresh_from_db()
-    return Response(version_json(version))
-
-
-SAMPLE = {
-    "brand_name": "Sample site",
-    "topic": "hair care",
-    "audience": "adults",
-    "primary_locale": "en",
-    "locale": "en",
-    "page_type": "article",
-    "title": "Hair care basics",
-    "mix": '{"home": 1, "about": 1, "legal": 1, "category": 1, "article": 1}',
-    "pages": 5,
-}
-
-
-@api_view(["POST"])
-@permission_classes([IsAuthenticated, SecondFactorDone, IsAdmin])
-def prompt_test(request, pk):
-    """Run one version on its fixture. Nothing is stored except the ledger row (it costs money)."""
-    from apps.ai.models import ClaudeAccount
-    from apps.aigen import prompts as prompt_text
-
-    preset = get_object_or_404(PromptPreset, pk=pk)
-    version = get_object_or_404(PromptVersion, preset=preset, pk=request.data.get("version"))
-    values = {**SAMPLE, **(version.fixture or {}), **(request.data.get("fixture") or {})}
-    from apps.seo.services import STRUCTURE_SCHEMA
-
-    schema = {"blueprint": BLUEPRINT_SCHEMA, "design": design_schema(), "structure": STRUCTURE_SCHEMA}.get(
-        preset.purpose, CONTENT_SCHEMA
-    )
-    mix = {"home": 1, "about": 1, "legal": 1, "category": 1, "article": 1}
-    req = Request(
-        kind=preset.purpose,
-        model=str(request.data.get("model") or ClaudeAccount.current().model),
-        system=version.system,
-        prompt=prompt_text.fill(version.template, values),
-        schema=schema,
-        max_tokens=settings.AIGEN_MAX_TOKENS,
-        context={"mix": mix, "topic": values["topic"], "title": values["title"], "locale": values["locale"]},
-    )
-
-    def run_test():
-        key = f"prompt-test:{version.pk}:{uuid.uuid4()}"
-        completion = get_provider().complete_json(req)
-        services.record(None, completion, key=key, step=f"prompt-test:{preset.purpose}")
-        problems = []
-        if completion.data is None:
-            problems.append("The answer was not valid JSON")
-        elif preset.purpose == "blueprint":
-            try:
-                check_blueprint(completion.data, pages=5, mix=mix)
-            except BlueprintInvalid as exc:
-                problems = exc.problems
-        AuditLog.record(
-            AuditLog.Kind.CONFIG,
-            version,
-            actor=request.user,
-            action="aigen_prompt_tested",
-            preset=preset.slug,
-            number=version.number,
-            request_id=completion.request_id,
-        )
-        u = completion.usage
-        return Response(
-            {
-                "prompt": req.prompt,
-                "output": completion.data,
-                "problems": problems,
-                "usage": {
-                    "input_tokens": u.input_tokens,
-                    "output_tokens": u.output_tokens,
-                    "cost_usd": str(services.cost(req.model, u.input_tokens, u.output_tokens)),
-                },
-            }
-        )
-
-    return _guarded(run_test)
+    AuditLog.record(AuditLog.Kind.CONFIG, version, actor=request.user, action="aigen_prompt_saved", preset=preset.slug)
+    return Response(prompt_json(preset))
 
 
 @api_view(["GET"])

@@ -89,8 +89,6 @@ urlpatterns = [
     path("ai-generator/bulk/import/", aigen.bulk_import),
     path("ai-generator/bulk/start/", aigen.bulk_start),
     path("ai-generator/prompts/", aigen.prompts),
-    path("ai-generator/prompts/<int:pk>/versions/", aigen.prompt_versions),
-    path("ai-generator/prompts/<int:pk>/versions/<int:version_pk>/publish/", aigen.prompt_publish),
-    path("ai-generator/prompts/<int:pk>/test/", aigen.prompt_test),
+    path("ai-generator/prompts/<int:pk>/", aigen.prompt_save),
     path("", include(router.urls)),
 ]

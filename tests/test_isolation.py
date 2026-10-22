@@ -207,9 +207,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/ai-generator/bulk/import/": {"post": SCOPED},
     "api/ai-generator/bulk/start/": {"post": SCOPED},
     "api/ai-generator/prompts/": {"get": ADMIN},
-    "api/ai-generator/prompts/<int:pk>/versions/": {"get": ADMIN, "post": ADMIN},
-    "api/ai-generator/prompts/<int:pk>/versions/<int:version_pk>/publish/": {"post": ADMIN},
-    "api/ai-generator/prompts/<int:pk>/test/": {"post": ADMIN},
+    "api/ai-generator/prompts/<int:pk>/": {"put": ADMIN},
 }
 
 

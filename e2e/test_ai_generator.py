@@ -154,30 +154,20 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     expect(page.get_by_text("deployed", exact=True).first).to_be_visible(timeout=30_000)
 
 
-def test_prompt_versions_test_publish_and_roll_back(admin: Page):
+def test_prompts_are_edited_in_place_and_restored(admin: Page):
     page = admin
-    page.on("dialog", lambda d: d.accept())
     page.goto("/ai-prompts")
-    page.get_by_role("tab", name=re.compile("page-content")).click()
-    rows = page.locator("tbody tr")
-    first = rows.filter(has_text="v1")
-    first.get_by_role("button", name="Test").click()
-    expect(page.get_by_text("Test result")).to_be_visible()
-    first.get_by_role("button", name="New version from this").click()
-    page.get_by_label("Changelog").fill(f"e2e {STAMP}")
-    page.get_by_role("button", name="Save as a draft").click()
-    newest = rows.filter(has_text=f"e2e {STAMP}")
-    expect(newest.get_by_text("draft")).to_be_visible()
-    newest.get_by_role("button", name="Publish").click()
-    expect(newest.get_by_text("published")).to_be_visible()
-    # roll back: a new version with v1's text, published
-    first.get_by_role("button", name="New version from this").click()
-    page.get_by_label("Changelog").fill(f"rollback {STAMP}")
-    page.get_by_role("button", name="Save as a draft").click()
-    back = rows.filter(has_text=f"rollback {STAMP}")
-    back.get_by_role("button", name="Publish").click()
-    expect(back.get_by_text("published")).to_be_visible()
-    expect(newest.get_by_text("retired")).to_be_visible()
+    page.get_by_role("tab", name="Page text").click()
+    message = page.get_by_label("Message")
+    message.fill(message.input_value() + f"\nKeep it short ({STAMP}).")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("button", name="Saved")).to_be_disabled()
+    page.reload()
+    page.get_by_role("tab", name="Page text").click()
+    expect(page.get_by_label("Message")).to_have_value(re.compile(f"Keep it short \\({STAMP}\\)"))
+    page.get_by_role("button", name="Restore the built-in text").click()
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("button", name="Restore the built-in text")).to_be_disabled()
 
 
 def test_an_operator_without_the_permission_cannot_approve(browser, admin: Page):

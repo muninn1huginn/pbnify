@@ -1083,21 +1083,18 @@ export type AiMedia = {
   url: string;
 };
 export type AiMediaRef = { asset: number; placement: "hero" | "inline"; alt: string; caption: string };
-export type AiPromptPreset = { id: number; slug: string; purpose: string; description: string; is_active: boolean; versions: number; published: number | null };
-export type AiPromptVersion = {
+export type AiPrompt = {
   id: number;
-  number: number;
-  status: "draft" | "published" | "retired";
+  slug: string;
+  purpose: string;
+  description: string;
   system: string;
   template: string;
-  checksum: string;
-  changelog: string;
-  fixture: Record<string, unknown>;
-  created_by: string | null;
-  created_at: string;
-  published_by: string | null;
-  published_at: string | null;
-  runs: number;
+  default_system: string;
+  default_template: string;
+  placeholders: string[];
+  updated_at: string | null;
+  updated_by: string | null;
 };
 
 // --- SEO of AI pages ----------------------------------------------------------------------------------------

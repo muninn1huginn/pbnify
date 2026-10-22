@@ -845,31 +845,48 @@ def test_create_plan_write_review_preview_approve_and_deploy_through_the_api(mak
     assert usage and all("cost_usd" in u and u["estimate"] for u in usage)
 
 
-def test_prompt_admin_creates_tests_and_publishes_versions(admin):
+def test_the_prompt_admin_edits_the_current_text_and_runs_keep_theirs(spec_for, admin):
     from rest_framework.test import APIClient
 
     api = APIClient()
     api.force_authenticate(admin)
-    presets = api.get("/api/ai-generator/prompts/").json()
-    content = next(p for p in presets if p["purpose"] == "content")
-    versions = api.get(f"/api/ai-generator/prompts/{content['id']}/versions/").json()["versions"]
-    v1 = versions[0]
-    r = api.post(
-        f"/api/ai-generator/prompts/{content['id']}/versions/",
-        {"from_version": v1["id"], "template": v1["template"] + "\nKeep it short.", "changelog": "shorter"},
+    run = run_for(spec_for(), admin)
+    content = next(p for p in api.get("/api/ai-generator/prompts/").json() if p["purpose"] == "content")
+    assert content["template"] and "topic" in content["placeholders"] and content["default_template"]
+    old = content["template"]
+    r = api.put(
+        f"/api/ai-generator/prompts/{content['id']}/",
+        {"system": content["system"], "template": old + "\nKeep it short."},
         format="json",
     )
-    assert r.status_code == 201 and r.json()["number"] == 2 and r.json()["status"] == "draft"
-    v2 = r.json()
-    test = api.post(f"/api/ai-generator/prompts/{content['id']}/test/", {"version": v2["id"]}, format="json").json()
-    assert test["output"]["title"] and test["problems"] == [] and "Keep it short." in test["prompt"]
-    assert UsageRecord.objects.filter(step="prompt-test:content", run=None).count() == 1
-    r = api.post(f"/api/ai-generator/prompts/{content['id']}/versions/{v2['id']}/publish/")
-    assert r.json()["status"] == "published"
-    assert PromptVersion.objects.get(pk=v1["id"]).status == "retired"
-    # rollback = a new version with v1's text
-    r = api.post(f"/api/ai-generator/prompts/{content['id']}/versions/", {"from_version": v1["id"]}, format="json")
-    assert r.json()["number"] == 3 and r.json()["template"] == v1["template"]
+    assert (
+        r.status_code == 200
+        and r.json()["template"].endswith("Keep it short.")
+        and r.json()["updated_by"] == admin.username
+    )
+    assert services.published_prompts()["content"].template.endswith("Keep it short."), "new runs use the edited text"
+    assert PromptVersion.objects.get(pk=run.snapshot["prompts"]["content"]).template == old, (
+        "a run keeps the text it started with"
+    )
+    count = PromptVersion.objects.count()
+    api.put(
+        f"/api/ai-generator/prompts/{content['id']}/",
+        {"system": content["system"], "template": old + "\nKeep it short."},
+        format="json",
+    )
+    assert PromptVersion.objects.count() == count, "saving the same text again changes nothing"
+    r = api.put(
+        f"/api/ai-generator/prompts/{content['id']}/",
+        {"system": content["default_system"], "template": content["default_template"]},
+        format="json",
+    )
+    assert r.json()["template"] == content["default_template"], "restore the built-in text"
+    assert (
+        api.put(
+            f"/api/ai-generator/prompts/{content['id']}/", {"system": "", "template": "x"}, format="json"
+        ).status_code
+        == 400
+    )
 
 
 # --- 11/12. many sites, quotas, the queue ---------------------------------------------------------------
