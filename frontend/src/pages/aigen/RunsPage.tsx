@@ -1,6 +1,6 @@
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Group, MultiSelect, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Group, MultiSelect, Stack, Table, Tabs, Text, Textarea, Title } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
-import { IconExternalLink, IconPlus } from "@tabler/icons-react";
+import { IconPlus } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -31,9 +31,9 @@ type ImportResult = { valid: number; applied: number; dry_run: boolean; errors: 
 
 const STATUSES = ["queued", "planning", "generating", "awaiting_blueprint_review", "awaiting_structure_review", "draft_ready", "awaiting_approval", "ready_to_deploy", "deployed", "paused", "paused_budget", "failed", "cancelled"];
 
-/** The AI sites: each opens its workspace. Below, every run at once and many sites from a CSV. */
+/** Every AI run at once and many sites from a CSV; a site itself is worked on in its AI Generator tab. */
 export default function AiRunsPage() {
-  const [tab, setTab] = useState<string | null>("sites");
+  const [tab, setTab] = useState<string | null>("runs");
   const [creating, { open, close }] = useDisclosure(false);
   return (
     <Stack>
@@ -46,13 +46,9 @@ export default function AiRunsPage() {
       <NewSiteModal opened={creating} onClose={close} aiOnly />
       <Tabs value={tab} onChange={setTab}>
         <Tabs.List>
-          <Tabs.Tab value="sites">Sites</Tabs.Tab>
           <Tabs.Tab value="runs">All runs</Tabs.Tab>
           <Tabs.Tab value="bulk">Many sites (CSV)</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value="sites" pt="md">
-          <SitesGrid onNew={open} />
-        </Tabs.Panel>
         <Tabs.Panel value="runs" pt="md">
           <RunsQueue />
         </Tabs.Panel>
@@ -61,82 +57,6 @@ export default function AiRunsPage() {
         </Tabs.Panel>
       </Tabs>
     </Stack>
-  );
-}
-
-/** Where each site is: one card per site, the stage in words and the way in. */
-function stageOf(s: AiSite): [string, string] {
-  if (["live", "deployed"].includes(s.site_status)) return ["Live", "green"];
-  if (!s.has_spec) return ["Not set up", "gray"];
-  if (!s.status) return ["Ready to generate", "blue"];
-  if (RUN_ACTIVE.includes(s.status)) return ["Generating…", "blue"];
-  if (["failed", "paused", "paused_budget"].includes(s.status)) return [human(s.status), "orange"];
-  return ["Draft to check", "yellow"];
-}
-
-function SitesGrid({ onNew }: { onNew: () => void }) {
-  const sites = useQuery({
-    queryKey: ["ai-sites"],
-    queryFn: () => api<AiSite[]>("/ai-generator/sites/"),
-    refetchInterval: (q) => (q.state.data?.some((s) => s.status && RUN_ACTIVE.includes(s.status)) ? 5000 : false),
-  });
-  if (!sites.data) return <Loading />;
-  if (!sites.data.length)
-    return (
-      <Card withBorder padding="xl">
-        <Stack align="center" gap="sm">
-          <Title order={4}>No AI sites yet</Title>
-          <Text c="dimmed" ta="center" maw={420}>
-            Pick a domain, describe the site, and Claude writes, designs and publishes it after you check it.
-          </Text>
-          <Button leftSection={<IconPlus size={16} />} onClick={onNew}>
-            New AI site
-          </Button>
-        </Stack>
-      </Card>
-    );
-  return (
-    <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
-      {sites.data.map((s) => {
-        const [stage, color] = stageOf(s);
-        return (
-          <Card key={s.site} withBorder padding="lg" component={Link} to={`/sites/${s.site}?tab=ai`} style={{ textDecoration: "none", color: "inherit" }}>
-            <Group justify="space-between" mb={6} wrap="nowrap">
-              <Text fw={700} truncate>
-                {s.domain}
-              </Text>
-              <Badge color={color} variant="light">
-                {stage}
-              </Badge>
-            </Group>
-            <Text size="sm" c="dimmed" lineClamp={1} mb="sm">
-              {s.topic || "No topic yet"}
-            </Text>
-            <Group justify="space-between">
-              <Text size="xs" c="dimmed">
-                {s.has_spec ? `${s.page_target} pages · ${s.locales.join(", ")}` : "Open to set it up"}
-                {s.cost_usd ? ` · ${money(s.cost_usd)}` : ""}
-              </Text>
-              {stage === "Live" && (
-                <Text
-                  span
-                  size="xs"
-                  c="blue"
-                  role="link"
-                  aria-label={`Open ${s.domain}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    window.open(`https://${s.domain}/`, "_blank", "noopener");
-                  }}
-                >
-                  <IconExternalLink size={14} />
-                </Text>
-              )}
-            </Group>
-          </Card>
-        );
-      })}
-    </SimpleGrid>
   );
 }
 
