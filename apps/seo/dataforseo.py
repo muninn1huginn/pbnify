@@ -10,7 +10,7 @@ from django.core.cache import cache
 
 from apps.core import http
 
-from .models import DataForSeoAccount
+from .models import DataForSeoAccount, SeoLocation
 
 BASE = "https://api.dataforseo.com/v3"
 OK = 20000
@@ -55,28 +55,67 @@ def balance() -> dict:
     return {"login": info.get("login"), "balance": (info.get("money") or {}).get("balance")}
 
 
+# Languages Google is searched in (DataForSEO language_code → name): the common ones; any other code also works.
+LANGUAGES = {
+    "uk": "Ukrainian", "ru": "Russian", "en": "English", "pl": "Polish", "de": "German", "fr": "French",
+    "es": "Spanish", "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "cs": "Czech", "sk": "Slovak",
+    "ro": "Romanian", "hu": "Hungarian", "bg": "Bulgarian", "el": "Greek", "tr": "Turkish", "sv": "Swedish",
+    "da": "Danish", "no": "Norwegian", "fi": "Finnish", "lt": "Lithuanian", "lv": "Latvian", "et": "Estonian",
+    "hr": "Croatian", "sr": "Serbian", "sl": "Slovenian", "ka": "Georgian", "kk": "Kazakh", "az": "Azerbaijani",
+    "he": "Hebrew", "ar": "Arabic", "hi": "Hindi", "ja": "Japanese", "ko": "Korean", "zh-CN": "Chinese",
+}  # fmt: skip
+
+
+def load_locations() -> int:
+    """Google's locations (free call) into SeoLocation, once; the search reads the table."""
+    if SeoLocation.objects.exists():
+        return 0
+    result, _ = _call("GET", "/serp/google/locations")
+    rows = [
+        SeoLocation(
+            code=r["location_code"],
+            name=r.get("location_name") or "",
+            kind=r.get("location_type") or "",
+            country=(r.get("country_iso_code") or "").upper()[:2],
+            parent=r.get("location_code_parent"),
+        )
+        for r in result
+        if r.get("location_code")
+    ]
+    SeoLocation.objects.bulk_create(rows, batch_size=5000, ignore_conflicts=True)
+    return len(rows)
+
+
 def countries() -> dict[str, int]:
-    """ISO 3166 alpha-2 → Google location_code, for countries (the list is free; cached for a day)."""
+    """ISO 3166 alpha-2 → Google location_code, for countries."""
     found = cache.get("dataforseo:countries")
     if found is None:
-        result, _ = _call("GET", "/serp/google/locations")
-        found = {
-            r["country_iso_code"].upper(): r["location_code"]
-            for r in result
-            if r.get("location_type") == "Country" and r.get("country_iso_code")
-        }
+        load_locations()
+        found = dict(SeoLocation.objects.filter(kind="Country").exclude(country="").values_list("country", "code"))
         cache.set("dataforseo:countries", found, 86400)
     return found
 
 
-def serp(keyword: str, location_code: int, language_code: str, depth: int = 10) -> dict:
+def search_locations(q: str, limit: int = 20) -> list[dict]:
+    """Countries first, then regions and cities, whose name contains q."""
+    load_locations()
+    rows = SeoLocation.objects.filter(name__icontains=q.strip())[:500]
+    order = {"Country": 0, "Region": 1, "State": 1, "City": 2}
+    found = sorted(rows, key=lambda r: (order.get(r.kind, 3), len(r.name), r.name))[:limit]
+    return [{"code": r.code, "name": r.name, "kind": r.kind, "country": r.country} for r in found]
+
+
+def serp(
+    keyword: str, location_code: int, language_code: str, depth: int = 10, device: str = "desktop", se_domain: str = ""
+) -> dict:
     """Google's organic top `depth` for the keyword, plus People also ask and Related searches."""
     task = {
         "keyword": keyword,
         "location_code": location_code,
         "language_code": language_code,
-        "device": "desktop",
+        "device": device,
         "depth": depth,
+        **({"se_domain": se_domain} if se_domain else {}),
     }
     result, cost = _call("POST", "/serp/google/organic/live/advanced", [task])
     items = (result[0] if result else {}).get("items") or []

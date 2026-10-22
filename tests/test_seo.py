@@ -45,7 +45,8 @@ def html_page(n: int, extra: str = "") -> str:
         f"<html><head><title>Конкурент {n}</title></head><body><nav>Меню Головна Контакти</nav>"
         f"<header><h1>Догляд за волоссям: гід {n}</h1></header><main>"
         f"<h2>Як вибрати шампунь</h2><p>{article(n, extra)}</p><h3>Для сухого волосся</h3><p>Текст {n}.</p>"
-        f"<h2>Маски та олії</h2><h4>Як часто</h4><p>Ще текст.</p></main><footer>© {n}</footer></body></html>"
+        f"<h2>Маски та олії</h2><h4>Як часто</h4><p>Ще текст.</p><img src='/a.jpg' alt='маска'>"
+        f"<ul><li>шампунь</li><li>маска</li></ul></main><footer>© {n}</footer></body></html>"
     )
 
 
@@ -59,6 +60,9 @@ PAA = {
 }
 
 
+SENT_TASKS: list[dict] = []  # the SERP tasks DataForSEO received
+
+
 def dataforseo_handler(calls: list):
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append(str(request.url))
@@ -70,11 +74,14 @@ def dataforseo_handler(calls: list):
             result = [{"login": "seo@x", "money": {"balance": 42.5}}]
         elif path.endswith("/serp/google/locations"):
             result = [
-                {"location_code": 2804, "country_iso_code": "UA", "location_type": "Country"},
-                {"location_code": 1012, "country_iso_code": "UA", "location_type": "City"},
-            ]
+                {"location_code": 2804, "location_name": "Ukraine", "country_iso_code": "UA",
+                 "location_type": "Country"},
+                {"location_code": 1012, "location_name": "Kyiv,Kyiv city,Ukraine", "country_iso_code": "UA",
+                 "location_type": "City", "location_code_parent": 2804},
+            ]  # fmt: skip
         elif path.endswith("/organic/live/advanced"):
             task = json.loads(request.content)[0]
+            SENT_TASKS.append(task)
             urls = SERP.get(task["keyword"], [])
             items = [
                 {"type": "organic", "rank_group": i + 1, "url": u, "domain": httpx.URL(u).host, "title": f"T{i}"}
@@ -101,6 +108,7 @@ def seo_env(settings, tmp_path, monkeypatch):
     settings.AIGEN_PREVIEW_ROOT = tmp_path / "previews"
     settings.AIGEN_BATCH_MIN_PAGES = 1000
     FakeProvider.reset()
+    SENT_TASKS.clear()
     calls = []
     monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", httpx.MockTransport(dataforseo_handler(calls)))
     monkeypatch.setattr(fetch, "public_host", lambda host: host.endswith(".example"))
@@ -558,3 +566,71 @@ def test_the_builtin_builder_renders_every_feature_and_other_engines_stay_plugga
         assert "builder" in validate_spec(spec)
     with pytest.raises(ValidationError):
         spec.full_clean()
+
+
+def test_a_brief_like_seoticas_engine_urls_analysis_structure_and_terms(make_site, admin, api, seo_env):
+    """Search engine (city, language, device, Google domain), the top 30 with snippets and the operator's own
+    URLs, the analysis' metrics and structure targets, grouped headings, and a term plan that reaches Claude."""
+    site = make_site("brief.test")
+    spec = {"brand_name": "Hair Notes", "topic": "догляд за волоссям", "primary_locale": "uk-UA", "countries": ["UA"],
+            "page_target": 6, "keywords": [{"keyword": "догляд за волоссям", "volume": 2400}]}  # fmt: skip
+    api.put(f"/api/ai-generator/sites/{site.pk}/spec/", spec, format="json")
+    found = api.get("/api/ai-generator/seo/locations/?q=kyiv").json()
+    assert found == [{"code": 1012, "name": "Kyiv,Kyiv city,Ukraine", "kind": "City", "country": "UA"}]
+    assert api.get("/api/ai-generator/seo/locations/?q=ukr").json()[0]["kind"] == "Country", "countries first"
+
+    url = f"/api/ai-generator/sites/{site.pk}/research/"
+    engine = {"location_code": 1012, "language_code": "uk", "device": "mobile", "se_domain": "google.com.ua"}
+    r = api.put(url, engine, format="json").json()
+    assert r["location_name"] == "Kyiv,Kyiv city,Ukraine" and r["device"] == "mobile" and "uk" in r["languages"]
+    assert api.put(url, {"se_domain": "evil.example"}, format="json").status_code == 400
+    assert api.put(url, {"location_code": 999}, format="json").status_code == 400
+
+    r = api.post(f"{url}analyze/").json()
+    task = next(t for t in SENT_TASKS if t["keyword"] == "догляд за волоссям")
+    assert (task["location_code"], task["device"], task["se_domain"], task["depth"]) == (
+        1012,
+        "mobile",
+        "google.com.ua",
+        30,
+    )
+    assert SerpResult.objects.get().device == "mobile" and r["depth"] == 30
+
+    r = api.put(url, {"add_urls": ["https://comp9.example/mine", "ftp://x"]}, format="json")
+    assert r.status_code == 400, "not a page address"
+    r = api.put(url, {"add_urls": ["https://comp9.example/mine"]}, format="json").json()
+    assert r["serp"][-1] == {"url": "https://comp9.example/mine", "domain": "comp9.example", "title": "",
+                             "description": "", "position": None, "keywords": [], "manual": True}  # fmt: skip
+    chosen = ["https://comp1.example/guide", "https://comp2.example/guide", "https://comp9.example/mine"]
+    api.put(url, {"selected_urls": chosen}, format="json")
+    r = api.post(f"{url}competitors/").json()
+    assert r["progress"] == {"total": 3, "done": 3, "failed": 0}
+    row = r["competitors"][0]
+    assert row["stats"]["h2"] == 2 and row["stats"]["images"] == 1 and row["stats"]["lists"] == 1
+    assert 0 < row["stats"]["readability"] <= 100 and row["stats"]["grade"] > 0 and row["seo_score"] >= 70
+    assert r["targets"]["pages"] == 3 and r["targets"]["h2"] == {"median": 2, "range": [2, 2]}
+    assert r["targets"]["lists_on"] == 3 and r["targets"]["tables_on"] == 0
+    group = next(g for g in r["groups"] if g["text"] == "Як вибрати шампунь")
+    assert group["competitors"] == 3 and group["level"] == 2
+    term = next(t for t in r["terms"] if t["term"] == "маска для волосся")
+    assert len(term["counts"]) == 3 and term["tfidf"] > 0 and 0 < term["percentile"] <= 100 and term["typical"] >= 1
+
+    plan = {term["key"]: 4, next(t for t in r["terms"] if t["term"] == "олія для волосся")["key"]: 0}
+    dropped = next(t for t in r["terms"] if t["key"] not in plan and t["importance"] != "lsi")
+    excluded = [dropped["key"]]
+    r = api.put(url, {"term_plan": plan, "excluded_terms": excluded}, format="json").json()
+    assert next(t for t in r["terms"] if t["term"] == "маска для волосся")["count"] == 4, "your usage = the plan"
+    assert api.put(url, {"term_plan": {"unknown": 1}}, format="json").status_code == 400
+
+    run = api.post(f"/api/ai-generator/sites/{site.pk}/runs/", {"idempotency_key": "b"}, format="json").json()
+    home = PageSeo.objects.select_related("page").get(page__page_type="home")
+    assert home.device == "mobile" and home.se_domain == "google.com.ua" and home.excluded_terms == excluded
+    assert "https://comp9.example/mine" in home.selected_urls, "the operator's own URL reaches every page"
+    page = api.get(f"/api/ai-generator/pages/{home.page_id}/seo/").json()
+    assert page["groups"] and isinstance(page["missing_sections"], list)
+    PageSeo.objects.filter(pk=home.pk).update(term_plan=plan)
+    api.post(f"/api/ai-generator/runs/{run['id']}/continue/")
+    prompt = [c.prompt for c in FakeProvider.calls if c.kind == "content" and "SEO BRIEF" in c.prompt][-1]
+    assert "маска для волосся (about 4)" in prompt and "олія для волосся (avoid)" in prompt
+    listed = [x.rsplit(" (", 1)[0] for x in prompt.split("accuracy always comes first: ")[1].split("\n")[0].split("; ")]
+    assert dropped["term"] not in listed and "маска для волосся" in listed, "an excluded term is left out"

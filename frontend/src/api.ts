@@ -1105,8 +1105,81 @@ export type SeoTerm = {
   avg: number;
   importance: "must" | "should" | "lsi";
   range: [number, number];
+  typical: number;
+  rate_median: number;
+  tfidf: number;
+  percentile: number;
+  counts: number[];
   count: number;
   status: SeoTermStatus;
+};
+export type SeoStats = {
+  h2?: number;
+  h3?: number;
+  h4?: number;
+  paragraphs?: number;
+  images?: number;
+  lists?: number;
+  tables?: number;
+  questions?: number;
+  readability?: number | null;
+  grade?: number | null;
+};
+export type SeoCompetitor = { url: string; domain: string; title: string; h1: string; headings: SeoHeading[]; words: number; error: string; stats: SeoStats; seo_score: number };
+export type SeoSerpRow = {
+  url: string;
+  domain: string;
+  title: string;
+  description: string;
+  position: number | null;
+  keywords: { keyword: string; position: number }[];
+  manual?: boolean;
+};
+export type SeoRange = { median: number; range: [number, number] };
+export type SeoTargets = {
+  pages?: number;
+  words?: SeoRange;
+  h2?: SeoRange;
+  h3?: SeoRange;
+  paragraphs?: SeoRange;
+  images?: SeoRange;
+  lists?: SeoRange;
+  tables?: SeoRange;
+  tables_on?: number;
+  lists_on?: number;
+  faq_on?: number;
+  faq_questions?: number;
+};
+export type SeoGroup = { text: string; level: number; competitors: number; also: string[]; first: number };
+/** What a site's and a page's research both have. */
+export type SeoResearchBase = {
+  state: "idle" | "serp" | "pages" | "structure";
+  error: string;
+  job: number | null;
+  keywords: AiKeyword[];
+  serp: SeoSerpRow[];
+  selected_urls: string[];
+  competitors: SeoCompetitor[];
+  terms: SeoTerm[];
+  terms_info: { competitors?: number; median_words?: number; background?: number };
+  questions: { question: string; keywords: string[] }[];
+  selected_questions: string[];
+  cost_usd: string;
+  max_competitors: number;
+  dataforseo: boolean;
+  location_code: number | null;
+  location_name: string;
+  language_code: string;
+  device: "desktop" | "mobile";
+  se_domain: string;
+  languages: Record<string, string>;
+  term_plan: Record<string, number>;
+  excluded_terms: string[];
+  targets: SeoTargets;
+  groups: SeoGroup[];
+  docs: string[];
+  progress: { total: number; done: number; failed: number };
+  depth: number;
 };
 export type SeoCheck = { code: string; ok: boolean; level: "error" | "warning" | "info"; message: string };
 export type SeoQa = {
@@ -1128,33 +1201,17 @@ export type SeoQa = {
   words: number;
   target_words: number;
 };
-export type PageSeo = {
+export type PageSeo = SeoResearchBase & {
   page: number;
-  state: "idle" | "serp" | "pages" | "structure";
-  error: string;
-  job: number | null;
-  keywords: AiKeyword[];
   primary: string;
-  serp: { url: string; domain: string; title: string; position: number; keywords: { keyword: string; position: number }[] }[];
-  selected_urls: string[];
-  competitors: { url: string; title: string; h1: string; headings: SeoHeading[]; words: number; error: string }[];
-  terms: SeoTerm[];
-  terms_info: { competitors?: number; median_words?: number; background?: number };
   term_score: number | null;
   structure: SeoHeading[];
   structure_approved: boolean;
   structure_approved_at: string | null;
   structure_approved_by: string | null;
-  questions: { question: string; keywords: string[] }[];
-  selected_questions: string[];
   target_words: number;
   target_words_effective: number;
-  cost_usd: string;
   qa: SeoQa | null;
-  max_competitors: number;
-  dataforseo: boolean;
+  missing_sections: SeoGroup[];
 };
-export type SiteResearch = Pick<
-  PageSeo,
-  "state" | "error" | "job" | "keywords" | "serp" | "selected_urls" | "competitors" | "terms" | "terms_info" | "questions" | "selected_questions" | "cost_usd" | "max_competitors" | "dataforseo"
-> & { countries: string[]; locale: string; location_code: number | null };
+export type SiteResearch = SeoResearchBase & { countries: string[]; locale: string };

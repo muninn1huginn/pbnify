@@ -1,398 +1,255 @@
-import {
-  ActionIcon,
-  Alert,
-  Anchor,
-  Badge,
-  Button,
-  Checkbox,
-  Group,
-  List,
-  Loader,
-  NumberInput,
-  Paper,
-  Progress,
-  Select,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-  Title,
-  Tooltip,
-} from "@mantine/core";
-import { IconArrowDown, IconArrowUp, IconCheck, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { ActionIcon, Alert, Badge, Button, Card, Group, List, NumberInput, Paper, ScrollArea, Select, SimpleGrid, Stack, Table, Text, TextInput, Title, Tooltip, UnstyledButton } from "@mantine/core";
+import { IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconChevronRight, IconHierarchy, IconListNumbers, IconPlus, IconSparkles, IconStar, IconTrash, IconX } from "@tabler/icons-react";
+import { useEffect, useState } from "react";
 
-import { api, post, put, type AiKeyword, type PageSeo, type SeoHeading, type SeoQa, type SeoTerm } from "../../api";
-import { notifyError, notifyOk } from "../../components/notify";
+import type { AiKeyword, PageSeo, SeoHeading, SeoQa } from "../../api";
+import { notifyOk } from "../../components/notify";
+import { BriefFlow, useBrief, useBriefActions, type BriefTarget } from "./Brief";
 import { KeywordsEditor } from "./Keywords";
-import { money } from "./shared";
 
-const BUSY: Record<string, string> = { serp: "Reading Google's results…", pages: "Reading the competitors' pages…", structure: "Claude is writing the structure…" };
-const STATUS_COLOR: Record<string, string> = { missing: "red", too_few: "orange", in_range: "teal", too_many: "grape" };
-const IMPORTANCE_COLOR: Record<string, string> = { must: "red", should: "orange", lsi: "blue" };
-
-export function usePageSeo(pageId: number) {
-  return useQuery({
-    queryKey: ["ai-seo", pageId],
-    queryFn: () => api<PageSeo>(`/ai-generator/pages/${pageId}/seo/`),
-    refetchInterval: (q) => (q.state.data && q.state.data.state !== "idle" ? 2500 : false),
-  });
-}
-
-function Step({ n, title, done, children, right }: { n: number; title: string; done?: boolean; children: ReactNode; right?: ReactNode }) {
-  return (
-    <Paper withBorder p="sm">
-      <Group justify="space-between" mb="xs">
-        <Group gap="xs">
-          <Badge circle color={done ? "teal" : "gray"}>
-            {n}
-          </Badge>
-          <Title order={5}>{title}</Title>
-        </Group>
-        {right}
-      </Group>
-      {children}
-    </Paper>
-  );
-}
-
-/** The page's SEO, in the order it is done: keywords → competitors → terms → structure → FAQ → text → checks. */
+/** The page's SEO: the same brief as the site's (Source → URLs → Analysis → Keywords → FAQ) plus its Structure,
+ * then the text written from all of it and the checks of that text. */
 export function SeoPanel({ pageId, onRegenerate, regenerating, hasContent }: { pageId: number; onRegenerate: () => void; regenerating: boolean; hasContent: boolean }) {
-  const qc = useQueryClient();
-  const seo = usePageSeo(pageId);
-  const s = seo.data;
+  const target: BriefTarget = { kind: "page", pageId };
+  const { data: s } = useBrief<PageSeo>(target);
+  const { save, run } = useBriefActions<PageSeo>(target);
   const [keywords, setKeywords] = useState<AiKeyword[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [structure, setStructure] = useState<SeoHeading[]>([]);
-  const [questions, setQuestions] = useState<string[]>([]);
-  const [target, setTarget] = useState<string | number>(0);
-  useEffect(() => {
-    if (!s) return;
-    setKeywords(s.keywords);
-    setSelected(s.selected_urls);
-    setStructure(s.structure);
-    setQuestions(s.selected_questions);
-    setTarget(s.target_words);
-  }, [s?.keywords, s?.selected_urls, s?.structure, s?.selected_questions, s?.target_words]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const store = (d: PageSeo) => qc.setQueryData(["ai-seo", pageId], d);
-  const update = useMutation({
-    mutationFn: (body: Record<string, unknown>) => put<PageSeo>(`/ai-generator/pages/${pageId}/seo/`, body),
-    onSuccess: (d) => (store(d), notifyOk("Saved")),
-    onError: notifyError,
-  });
-  const run = useMutation({
-    mutationFn: async ({ stage, before }: { stage: "analyze" | "competitors" | "structure"; before?: Record<string, unknown> }) => {
-      if (before) await put<PageSeo>(`/ai-generator/pages/${pageId}/seo/`, before);
-      return post<PageSeo>(`/ai-generator/pages/${pageId}/seo/${stage}/`);
-    },
-    onSuccess: (d) => {
-      store(d);
-      if (d.error) notifyError(new Error(d.error));
-    },
-    onError: notifyError,
-  });
-
-  if (!s) return <Loader />;
-  const busy = s.state !== "idle";
-  const keywordsChanged = JSON.stringify(keywords) !== JSON.stringify(s.keywords);
-  const structureChanged = JSON.stringify(structure) !== JSON.stringify(s.structure);
+  const [words, setWords] = useState<string | number>(0);
+  useEffect(() => setKeywords(s?.keywords ?? []), [s?.keywords]);
+  useEffect(() => setWords(s?.target_words ?? 0), [s?.target_words]);
+  const keywordsChanged = !!s && JSON.stringify(keywords) !== JSON.stringify(s.keywords);
 
   return (
-    <Stack>
-      {busy && (
-        <Alert color="blue" variant="light" icon={<Loader size="xs" />}>
-          {BUSY[s.state]}
-        </Alert>
-      )}
-      {s.error && <Alert color="red">{s.error}</Alert>}
-      {!s.dataforseo && (
-        <Alert color="yellow" variant="light">
-          DataForSEO is not set up: an admin adds the API login in Settings → DataForSEO. Keywords, the structure and the checks work without it.
-        </Alert>
-      )}
-
-      <Step n={1} title="Keywords" done={s.keywords.length > 0}>
-        <KeywordsEditor value={keywords} onChange={setKeywords} primary disabled={busy} />
-        <Group mt="xs">
-          <Button size="xs" onClick={() => update.mutate({ keywords })} disabled={!keywordsChanged || busy} loading={update.isPending}>
+    <BriefFlow<PageSeo>
+      target={target}
+      hasText={hasContent}
+      ready={keywords.length > 0}
+      beforeAnalyze={keywordsChanged ? () => new Promise((ok, fail) => save.mutate({ keywords }, { onSuccess: ok, onError: fail })) : undefined}
+      source={
+        <Stack gap="xs">
+          <KeywordsEditor value={keywords} onChange={setKeywords} primary disabled={s ? s.state !== "idle" : false} />
+          <Button size="xs" variant="default" w="fit-content" disabled={!keywordsChanged} onClick={() => save.mutate({ keywords }, { onSuccess: () => notifyOk("Keywords saved") })}>
             Save keywords
           </Button>
-          <Button
-            size="xs"
-            variant="light"
-            disabled={busy || !keywords.length || !s.dataforseo}
-            loading={run.isPending && run.variables?.stage === "analyze"}
-            onClick={() => run.mutate({ stage: "analyze", before: keywordsChanged ? { keywords } : undefined })}
-          >
-            Analyze competitors
-          </Button>
-          <Text size="xs" c="dimmed">
-            Google's top 10 for every keyword, merged; DataForSEO spent on this page: {money(s.cost_usd)}
-          </Text>
-        </Group>
-      </Step>
-
-      {s.serp.length > 0 && (
-        <Step
-          n={2}
-          title={`Competitors (${selected.length} of up to ${s.max_competitors} selected)`}
-          done={s.competitors.length > 0}
-          right={
-            <Button
-              size="xs"
-              disabled={busy || !selected.length}
-              loading={run.isPending && run.variables?.stage === "competitors"}
-              onClick={() => run.mutate({ stage: "competitors", before: { selected_urls: selected } })}
-            >
-              Analyze the selected
-            </Button>
-          }
-        >
-          <CompetitorTable seo={s} selected={selected} onSelect={setSelected} />
-        </Step>
+        </Stack>
+      }
+      structure={(r) => (
+        <StructureStep
+          r={r}
+          onSave={(body) => save.mutate(body, { onSuccess: () => notifyOk("Saved") })}
+          onGenerate={() => run.mutate({ stage: "structure" })}
+          generating={run.isPending && run.variables?.stage === "structure"}
+        />
       )}
+      after={(r) => ({
+        label: "Text",
+        description: "Write & check",
+        done: !!r.qa,
+        content: (
+          <Stack>
+            <Group align="flex-end">
+              <NumberInput
+                label="Target length, words"
+                description={`0 = the competitors' median (${r.terms_info.median_words ?? "—"})`}
+                min={0}
+                max={10000}
+                value={words}
+                onChange={setWords}
+                w={240}
+              />
+              <Button variant="default" disabled={Number(words) === r.target_words} onClick={() => save.mutate({ target_words: Number(words) || 0 })}>
+                Save
+              </Button>
+            </Group>
+            <Group>
+              <Tooltip label="Approve the structure first" disabled={r.structure_approved}>
+                <Button onClick={onRegenerate} loading={regenerating} disabled={!r.structure_approved || r.state !== "idle"}>
+                  Generate text
+                </Button>
+              </Tooltip>
+              <Text size="xs" c="dimmed">
+                A new revision from all the keywords, the approved structure, the planned terms, {r.target_words_effective} words and the FAQ. Review and approve it as usual.
+              </Text>
+            </Group>
+            {r.qa ? <SeoChecks qa={r.qa} /> : <Text c="dimmed">The SEO checks appear once the page has a text.</Text>}
+          </Stack>
+        ),
+      })}
+    />
+  );
+}
 
-      {s.terms.length > 0 && (
-        <Step n={3} title="Terms (TF-IDF of the selected competitors)" done>
-          <Group align="end" mb="xs">
-            <NumberInput
-              size="xs"
-              label="Target length, words"
-              description={`0 = the competitors' median (${s.terms_info.median_words ?? "—"})`}
-              min={0}
-              max={10000}
-              value={target}
-              onChange={setTarget}
-              w={220}
-            />
-            <Button size="xs" variant="light" disabled={Number(target) === s.target_words} onClick={() => update.mutate({ target_words: Number(target) || 0 })}>
+/** As in Seotica: the competitors' structures and the sections they share on the left, yours on the right. */
+function StructureStep({ r, onSave, onGenerate, generating }: { r: PageSeo; onSave: (b: Record<string, unknown>) => void; onGenerate: () => void; generating: boolean }) {
+  const [structure, setStructure] = useState<SeoHeading[]>(r.structure);
+  const [open, setOpen] = useState<string | null>(null);
+  const [custom, setCustom] = useState("");
+  const [level, setLevel] = useState("2");
+  useEffect(() => setStructure(r.structure), [r.structure]);
+  const changed = JSON.stringify(structure) !== JSON.stringify(r.structure);
+  const add = (h: SeoHeading) => {
+    if (!structure.length && h.level !== 1) setStructure([{ level: 1, text: r.primary || h.text }, { ...h, level: Math.max(2, h.level) }]);
+    else setStructure([...structure, { ...h, level: structure.length ? Math.max(2, h.level) : 1 }]);
+  };
+  const ok = r.competitors.filter((c) => !c.error);
+  return (
+    <Stack>
+      <div>
+        <Title order={4}>Build the content structure</Title>
+        <Text size="sm" c="dimmed">
+          From the competitors' headings and Claude's plan; approved, it is what the text is written to
+        </Text>
+      </div>
+      <SimpleGrid cols={{ base: 1, md: 2 }}>
+        <Card withBorder>
+          <Group gap="xs" mb="sm">
+            <IconHierarchy size={18} color="var(--mantine-color-pink-6)" />
+            <Text fw={600}>Competitor structures</Text>
+          </Group>
+          <ScrollArea.Autosize mah={420}>
+            <Stack gap={6}>
+              {ok.map((c) => (
+                <Paper key={c.url} withBorder p={6}>
+                  <UnstyledButton w="100%" onClick={() => setOpen(open === c.url ? null : c.url)}>
+                    <Group justify="space-between">
+                      <Group gap={4}>
+                        {open === c.url ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+                        <Text size="sm">{c.domain}</Text>
+                      </Group>
+                      <Badge variant="light" color="gray">
+                        {c.headings.length} headings
+                      </Badge>
+                    </Group>
+                  </UnstyledButton>
+                  {open === c.url &&
+                    c.headings.map((h, i) => (
+                      <Group key={i} gap={4} pl={(h.level - 1) * 12} wrap="nowrap">
+                        <Badge size="xs" variant="light" color="yellow">
+                          H{h.level}
+                        </Badge>
+                        <Text size="xs" style={{ flex: 1 }}>
+                          {h.text}
+                        </Text>
+                        <ActionIcon size="xs" variant="subtle" onClick={() => add(h)} aria-label="Add">
+                          <IconPlus size={12} />
+                        </ActionIcon>
+                      </Group>
+                    ))}
+                </Paper>
+              ))}
+            </Stack>
+          </ScrollArea.Autosize>
+          {r.groups.length > 0 && (
+            <>
+              <Group gap={4} mt="md" mb={6}>
+                <IconSparkles size={16} color="var(--mantine-color-violet-6)" />
+                <Text size="sm" fw={600} c="dimmed">
+                  SUGGESTED STRUCTURE (sections the competitors share)
+                </Text>
+              </Group>
+              <ScrollArea.Autosize mah={360}>
+                <Stack gap={6}>
+                  {r.groups.map((g) => (
+                    <Group key={g.text} wrap="nowrap" align="flex-start" gap="xs">
+                      <Badge size="sm" variant="light" color="yellow">
+                        H{g.level}
+                      </Badge>
+                      <div style={{ flex: 1 }}>
+                        <Text size="sm">{g.text}</Text>
+                        <Text size="xs" c="dimmed">
+                          {g.competitors} competitors{g.also.length ? ` · also: ${g.also.join("; ")}` : ""}
+                        </Text>
+                      </div>
+                      <ActionIcon size="sm" variant="subtle" onClick={() => add({ level: g.level, text: g.text })} aria-label="Add">
+                        <IconPlus size={14} />
+                      </ActionIcon>
+                    </Group>
+                  ))}
+                </Stack>
+              </ScrollArea.Autosize>
+            </>
+          )}
+        </Card>
+        <Card withBorder>
+          <Group justify="space-between" mb="sm">
+            <Group gap="xs">
+              <IconListNumbers size={18} color="var(--mantine-color-blue-6)" />
+              <Text fw={600}>Your content structure</Text>
+            </Group>
+            <Badge variant="light">{structure.length} sections</Badge>
+          </Group>
+          {structure.length ? (
+            <StructureEditor value={structure} onChange={setStructure} />
+          ) : (
+            <Paper withBorder p="lg" style={{ borderStyle: "dashed" }}>
+              <Text ta="center" c="dimmed" size="sm">
+                Add headings with + on the left, write your own below, or let Claude plan it
+              </Text>
+            </Paper>
+          )}
+          <Group mt="sm" align="flex-end" gap="xs">
+            <Select w={80} data={["1", "2", "3", "4"].map((l) => ({ value: l, label: `H${l}` }))} value={level} onChange={(v) => v && setLevel(v)} allowDeselect={false} />
+            <TextInput style={{ flex: 1 }} placeholder="A heading of your own" value={custom} onChange={(e) => setCustom(e.currentTarget.value)} />
+            <Button
+              leftSection={<IconPlus size={14} />}
+              disabled={!custom.trim()}
+              onClick={() => {
+                add({ level: Number(level), text: custom.trim() });
+                setCustom("");
+              }}
+            >
+              Add custom heading
+            </Button>
+          </Group>
+          <Button mt="sm" variant="light" leftSection={<IconSparkles size={14} />} loading={generating} onClick={onGenerate} disabled={!ok.length || r.state !== "idle"}>
+            {r.structure.length ? "Plan again with Claude" : "Plan with Claude"}
+          </Button>
+          {r.missing_sections.length > 0 && (
+            <>
+              <Group gap={4} mt="md" mb={6}>
+                <IconStar size={16} />
+                <Text size="sm" fw={600} c="dimmed">
+                  RECOMMENDED SECTIONS
+                </Text>
+              </Group>
+              <Stack gap={6}>
+                {r.missing_sections.slice(0, 8).map((g) => (
+                  <Alert key={g.text} color="yellow" variant="light" p="xs">
+                    <Group justify="space-between" wrap="nowrap">
+                      <Text size="sm">
+                        Missing: <b>{g.text}</b> <Text span size="xs" c="dimmed">({g.competitors} competitors)</Text>
+                      </Text>
+                      <Button size="xs" variant="white" onClick={() => add({ level: g.level, text: g.text })}>
+                        Add
+                      </Button>
+                    </Group>
+                  </Alert>
+                ))}
+              </Stack>
+            </>
+          )}
+          <Group mt="md">
+            <Button variant="default" disabled={!changed} onClick={() => onSave({ structure })}>
               Save
             </Button>
-            {s.term_score !== null && <Badge size="lg" color={s.term_score >= 60 ? "teal" : "orange"}>terms in range {s.term_score}%</Badge>}
-          </Group>
-          <TermsTable terms={s.terms} hasContent={hasContent} />
-          <Text size="xs" c="dimmed" mt={4}>
-            {s.terms_info.competitors} competitors; ranges are for {s.target_words_effective} words. MUST: used by 60%+ of them, SHOULD: 35%+. Background IDF over{" "}
-            {s.terms_info.background || 0} other pages{(s.terms_info.background ?? 0) < 25 ? " (too few yet: not used)" : ""}. Claude gets them as suggestions, never as a quota.
-          </Text>
-        </Step>
-      )}
-
-      {s.competitors.length > 0 && (
-        <Step
-          n={4}
-          title="Structure H1–H4"
-          done={s.structure_approved}
-          right={
-            <Button size="xs" variant="light" disabled={busy} loading={run.isPending && run.variables?.stage === "structure"} onClick={() => run.mutate({ stage: "structure" })}>
-              {s.structure.length ? "Generate again" : "Generate structure"}
-            </Button>
-          }
-        >
-          {structure.length ? (
-            <>
-              <StructureEditor value={structure} onChange={setStructure} />
-              <Group mt="xs">
-                <Button size="xs" variant="default" disabled={!structureChanged || busy} onClick={() => update.mutate({ structure })}>
-                  Save
-                </Button>
-                {s.structure_approved && !structureChanged ? (
-                  <>
-                    <Badge color="teal" leftSection={<IconCheck size={12} />}>
-                      {s.structure_approved_by ? `approved by ${s.structure_approved_by}` : "approved automatically for the first draft"}
-                    </Badge>
-                    <Button size="xs" variant="subtle" color="orange" onClick={() => update.mutate({ approve_structure: false })}>
-                      Withdraw approval
-                    </Button>
-                  </>
-                ) : (
-                  <Button size="xs" color="teal" disabled={busy} onClick={() => update.mutate({ structure, approve_structure: true })}>
-                    {structureChanged ? "Save and approve" : "Approve"}
-                  </Button>
-                )}
-              </Group>
-            </>
-          ) : (
-            <Text size="sm" c="dimmed">
-              Claude plans one H1–H4 structure from all the keywords and the selected competitors' headings. Then edit it and approve it.
-            </Text>
-          )}
-        </Step>
-      )}
-
-      {s.questions.length > 0 && (
-        <Step n={5} title="FAQ: People also ask" done={s.selected_questions.length > 0}>
-          <Stack gap={4}>
-            {s.questions.map((q) => (
-              <Checkbox
-                key={q.question}
-                label={
-                  <Group gap={4}>
-                    {q.question}
-                    {q.keywords.map((k) => (
-                      <Badge key={k} size="xs" variant="outline">
-                        {k}
-                      </Badge>
-                    ))}
-                  </Group>
-                }
-                checked={questions.includes(q.question)}
-                onChange={(e) => setQuestions(e.currentTarget.checked ? [...questions, q.question] : questions.filter((x) => x !== q.question))}
-              />
-            ))}
-          </Stack>
-          <Button mt="xs" size="xs" variant="default" disabled={JSON.stringify(questions) === JSON.stringify(s.selected_questions)} onClick={() => update.mutate({ selected_questions: questions })}>
-            Save the questions
-          </Button>
-        </Step>
-      )}
-
-      <Step n={6} title="Text" done={!!s.qa}>
-        <Group>
-          <Tooltip label="Approve the structure first" disabled={s.structure_approved}>
-            <Button onClick={onRegenerate} loading={regenerating} disabled={!s.structure_approved || busy || structureChanged}>
-              Generate text
-            </Button>
-          </Tooltip>
-          <Text size="xs" c="dimmed">
-            A new revision with all the keywords, the approved structure, the terms, the target length and the FAQ. Review, edit and approve it as usual.
-          </Text>
-        </Group>
-      </Step>
-
-      {s.qa && <SeoChecks qa={s.qa} />}
-    </Stack>
-  );
-}
-
-type SerpView = Pick<PageSeo, "serp" | "competitors" | "max_competitors">;
-
-export function CompetitorTable({ seo, selected, onSelect }: { seo: SerpView; selected: string[]; onSelect: (u: string[]) => void }) {
-  const read = Object.fromEntries(seo.competitors.map((c) => [c.url, c]));
-  const [open, setOpen] = useState<string | null>(null);
-  return (
-    <Table striped withTableBorder verticalSpacing={4} fz="sm">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th w={30} />
-          <Table.Th>Page</Table.Th>
-          <Table.Th w={60}>Best</Table.Th>
-          <Table.Th>Found for</Table.Th>
-          <Table.Th w={90}>Words</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {seo.serp.map((c) => {
-          const page = read[c.url];
-          const checked = selected.includes(c.url);
-          return (
-            <Fragment key={c.url}>
-              <Table.Tr>
-                <Table.Td>
-                  <Checkbox
-                    size="xs"
-                    checked={checked}
-                    disabled={!checked && selected.length >= seo.max_competitors}
-                    onChange={(e) => onSelect(e.currentTarget.checked ? [...selected, c.url] : selected.filter((u) => u !== c.url))}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <Anchor href={c.url} target="_blank" rel="noreferrer noopener" size="sm">
-                    {c.domain}
-                  </Anchor>
-                  <Text size="xs" c="dimmed" lineClamp={1}>
-                    {c.title}
-                  </Text>
-                  {page?.h1 && (
-                    <Anchor component="button" size="xs" onClick={() => setOpen(open === c.url ? null : c.url)}>
-                      H1: {page.h1} · {page.headings.length} headings
-                    </Anchor>
-                  )}
-                </Table.Td>
-                <Table.Td>#{c.position}</Table.Td>
-                <Table.Td>
-                  <Group gap={4}>
-                    {c.keywords.map((k) => (
-                      <Badge key={k.keyword} size="xs" variant="light">
-                        {k.keyword} #{k.position}
-                      </Badge>
-                    ))}
-                  </Group>
-                </Table.Td>
-                <Table.Td>{page ? page.error ? <Badge color="red" size="xs" title={page.error}>failed</Badge> : page.words : "—"}</Table.Td>
-              </Table.Tr>
-              {open === c.url && page && (
-                <Table.Tr>
-                  <Table.Td colSpan={5}>
-                    {page.headings.map((h, i) => (
-                      <Text key={i} size="xs" pl={(h.level - 1) * 16}>
-                        <b>H{h.level}</b> {h.text}
-                      </Text>
-                    ))}
-                  </Table.Td>
-                </Table.Tr>
-              )}
-            </Fragment>
-          );
-        })}
-      </Table.Tbody>
-    </Table>
-  );
-}
-
-export function TermsTable({ terms, hasContent }: { terms: SeoTerm[]; hasContent: boolean }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? terms : terms.slice(0, 25);
-  return (
-    <>
-      <Table striped withTableBorder verticalSpacing={2} fz="sm">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Term</Table.Th>
-            <Table.Th w={80}>Type</Table.Th>
-            <Table.Th w={120}>Competitors</Table.Th>
-            <Table.Th w={90}>Range</Table.Th>
-            <Table.Th w={110}>In our text</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {shown.map((t) => (
-            <Table.Tr key={t.key}>
-              <Table.Td>{t.term}</Table.Td>
-              <Table.Td>
-                <Badge size="xs" color={IMPORTANCE_COLOR[t.importance]} variant="light">
-                  {t.importance}
+            {r.structure_approved && !changed ? (
+              <>
+                <Badge color="teal" leftSection={<IconCheck size={12} />}>
+                  {r.structure_approved_by ? `approved by ${r.structure_approved_by}` : "approved"}
                 </Badge>
-              </Table.Td>
-              <Table.Td>
-                <Tooltip label={`Used by ${t.df}; ${t.avg} times on average where used`}>
-                  <Progress value={t.coverage * 100} size="sm" />
-                </Tooltip>
-              </Table.Td>
-              <Table.Td>
-                {t.range[0]}–{t.range[1]}
-              </Table.Td>
-              <Table.Td>
-                {hasContent ? (
-                  <Badge size="sm" color={STATUS_COLOR[t.status]} variant="light">
-                    {t.count} · {t.status.replace("_", " ")}
-                  </Badge>
-                ) : (
-                  "—"
-                )}
-              </Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-      {terms.length > 25 && (
-        <Anchor component="button" size="xs" onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show all ${terms.length}`}
-        </Anchor>
-      )}
-    </>
+                <Button size="xs" variant="subtle" color="orange" onClick={() => onSave({ approve_structure: false })}>
+                  Withdraw approval
+                </Button>
+              </>
+            ) : (
+              <Button color="teal" disabled={!structure.length} onClick={() => onSave({ structure, approve_structure: true })}>
+                {changed ? "Save and approve" : "Approve"}
+              </Button>
+            )}
+          </Group>
+        </Card>
+      </SimpleGrid>
+    </Stack>
   );
 }
 

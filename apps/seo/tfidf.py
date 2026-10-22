@@ -51,15 +51,16 @@ def analyze(docs: list[dict], lang: str, *, keywords=(), background: list[str] |
 
     Each term: key, term, n (words), df, coverage, weight, avg (mean count where used), rate (per 1000 words:
     [p25, p75]) and importance (must | should | lsi)."""
-    parsed = []
+    parsed, urls = [], []
     for d in docs:
         tokens = Tokens(d.get("text") or "", lang)
         if len(tokens) >= MIN_WORDS:
             found, forms = counts(tokens)
             parsed.append((len(tokens), found, forms))
+            urls.append(d.get("url", ""))
     n_docs = len(parsed)
     if not n_docs:
-        return {"terms": [], "competitors": 0, "median_words": 0}
+        return {"terms": [], "competitors": 0, "median_words": 0, "docs": []}
 
     df, total, forms = {}, {}, {}
     for _, found, doc_forms in parsed:
@@ -84,6 +85,7 @@ def analyze(docs: list[dict], lang: str, *, keywords=(), background: list[str] |
     for key in candidates:
         wdf = [math.log2(found.get(key, 0) + 1) / math.log2(words + 1) for words, found, _ in parsed]
         rates = [found[key] / words * 1000 for words, found, _ in parsed if key in found]
+        tfidf_value = sum(found.get(key, 0) / words for words, found, _ in parsed) / n_docs * idf(key)
         n = len(key.split())
         terms.append(
             {
@@ -95,12 +97,17 @@ def analyze(docs: list[dict], lang: str, *, keywords=(), background: list[str] |
                 "weight": round(sum(wdf) / n_docs * idf(key) * NGRAM_BONUS.get(n, 1.3) * 1000, 2),
                 "avg": round(total[key] / df[key], 1),
                 "rate": [round(percentile(rates, 0.25), 3), round(percentile(rates, 0.75), 3)],
+                "rate_median": round(median(rates), 3),
+                "tfidf": round(tfidf_value, 4),
+                "counts": [found.get(key, 0) for _, found, _ in parsed],
                 "importance": "lsi",
             }
         )
     terms = fold(terms, total)
     terms.sort(key=lambda t: (-t["weight"], t["key"]))
     terms = terms[:MAX_TERMS]
+    for i, t in enumerate(terms):
+        t["percentile"] = round(100 * (1 - i / len(terms)))
     for t in terms:
         if n_docs >= 3 and t["coverage"] >= MUST:
             t["importance"] = "must"
@@ -111,6 +118,7 @@ def analyze(docs: list[dict], lang: str, *, keywords=(), background: list[str] |
         "competitors": n_docs,
         "median_words": int(median(words for words, _, _ in parsed)),
         "background": bg_n,
+        "docs": urls,
     }
 
 
@@ -144,14 +152,35 @@ def status(count: int, lo: int, hi: int) -> str:
     return "in_range"
 
 
-def mentions(terms: list[dict], text: str, lang: str, target_words: int) -> list[dict]:
-    """Each term with its range for the target length, its count in our text and the status."""
+def mentions(terms: list[dict], text: str, lang: str, target_words: int, plan: dict | None = None) -> list[dict]:
+    """Each term with its range and typical count for the target length, its count in our text (or, before
+    there is a text, the operator's planned count) and the status."""
     tokens = Tokens(text, lang)
     out = []
     for t in terms:
         lo, hi = target_range(t, target_words)
-        c = tokens.count(t["key"])
-        out.append({**t, "range": [lo, hi], "count": c, "status": status(c, lo, hi)})
+        c = tokens.count(t["key"]) if text else (plan or {}).get(t["key"], 0)
+        typical = max(lo, round(t.get("rate_median", t["rate"][0]) * target_words / 1000))
+        out.append({**t, "range": [lo, hi], "typical": min(typical, hi), "count": c, "status": status(c, lo, hi)})
+    return out
+
+
+def structure_targets(stats: list[dict], words: list[int]) -> dict:
+    """What a page on the topic is built of: the competitors' median and middle 50% of each count, and on how
+    many of them tables, lists and an FAQ (3+ question headings) appear."""
+    out = {"pages": len(stats)}
+    if not stats:
+        return out
+    for name, values in [("words", words), *[(k, [s.get(k, 0) for s in stats]) for k in
+                                             ("h2", "h3", "paragraphs", "images", "lists", "tables")]]:  # fmt: skip
+        out[name] = {
+            "median": round(median(values)),
+            "range": [round(percentile(values, 0.25)), round(percentile(values, 0.75))],
+        }
+    out["tables_on"] = sum(1 for s in stats if s.get("tables"))
+    out["lists_on"] = sum(1 for s in stats if s.get("lists"))
+    faq = [s.get("questions", 0) for s in stats if s.get("questions", 0) >= 3]
+    out["faq_on"], out["faq_questions"] = len(faq), round(median(faq)) if faq else 0
     return out
 
 

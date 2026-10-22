@@ -192,6 +192,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/ai-generator/pages/<int:pk>/seo/": {"get": THEIRS, "put": THEIRS},
     **{f"api/ai-generator/pages/<int:pk>/seo/{a}/": {"post": THEIRS} for a in ("analyze", "competitors", "structure")},
     "api/ai-generator/keywords/parse/": {"post": OPEN},
+    "api/ai-generator/seo/locations/": {"get": OPEN},
     "api/ai-generator/sites/<int:site_id>/research/": {"get": THEIRS, "put": THEIRS},
     **{f"api/ai-generator/sites/<int:site_id>/research/{a}/": {"post": THEIRS} for a in ("analyze", "competitors")},
     "api/ai-generator/releases/<int:pk>/": {"get": THEIRS},

@@ -72,6 +72,7 @@ urlpatterns = [
     path("ai-generator/pages/<int:pk>/seo/competitors/", seo.page_seo_start, {"stage": "pages"}),
     path("ai-generator/pages/<int:pk>/seo/structure/", seo.page_seo_start, {"stage": "structure"}),
     path("ai-generator/keywords/parse/", seo.parse_keywords),
+    path("ai-generator/seo/locations/", seo.locations),
     path("ai-generator/sites/<int:site_id>/research/", seo.site_research),
     path("ai-generator/sites/<int:site_id>/research/analyze/", seo.site_research_start, {"stage": "serp"}),
     path("ai-generator/sites/<int:site_id>/research/competitors/", seo.site_research_start, {"stage": "pages"}),

@@ -37,6 +37,9 @@ class SerpResult(models.Model):
     keyword = models.CharField(max_length=200)
     location_code = models.PositiveIntegerField()
     language_code = models.CharField(max_length=8)
+    device = models.CharField(max_length=8, default="desktop")
+    se_domain = models.CharField(max_length=40, blank=True, help_text="google.com.ua…; empty = DataForSEO's default")
+    depth = models.PositiveSmallIntegerField(default=10)
     organic = models.JSONField(default=list, help_text="[{position, url, domain, title, description}]")
     questions = models.JSONField(default=list, help_text="People also ask")
     related = models.JSONField(default=list, help_text="Related searches")
@@ -62,6 +65,9 @@ class CompetitorPage(models.Model):
     headings = models.JSONField(default=list, blank=True, help_text="[{level 1–4, text}] in order")
     text = models.TextField(blank=True)
     words = models.PositiveIntegerField(default=0)
+    stats = models.JSONField(
+        default=dict, blank=True, help_text="Counts (h2, h3, paragraphs, images, lists, tables, questions), readability"
+    )
     language = models.CharField(max_length=8, blank=True, db_index=True, help_text="The SERP language it came from")
     fetched_at = models.DateTimeField(default=timezone.now)
 
@@ -71,6 +77,19 @@ class CompetitorPage(models.Model):
 
     def __str__(self):
         return self.url
+
+
+class SeoLocation(models.Model):
+    """Google's locations in DataForSEO (countries, regions, cities), loaded once for the location search."""
+
+    code = models.PositiveIntegerField(primary_key=True)
+    name = models.CharField(max_length=200, db_index=True)
+    kind = models.CharField(max_length=40, help_text="Country, City, Region…")
+    country = models.CharField(max_length=2, blank=True)
+    parent = models.PositiveIntegerField(null=True, blank=True)
+
+    def __str__(self):
+        return self.name
 
 
 class Research(TimeStamped):
@@ -83,14 +102,22 @@ class Research(TimeStamped):
         PAGES = "pages", "Reading competitors"
         STRUCTURE = "structure", "Writing the structure"
 
+    # the search engine: empty location = the site's first country, empty language = the page's
     location_code = models.PositiveIntegerField(null=True, blank=True)
+    location_name = models.CharField(max_length=200, blank=True)
     language_code = models.CharField(max_length=8, blank=True)
-    serp = models.JSONField(default=list, blank=True, help_text="[{url, domain, title, position, keywords}]")
+    device = models.CharField(max_length=8, default="desktop", choices=[("desktop", "Desktop"), ("mobile", "Mobile")])
+    se_domain = models.CharField(max_length=40, blank=True, help_text="google.com.ua…; empty = the default")
+    serp = models.JSONField(
+        default=list, blank=True, help_text="[{url, domain, title, description, position, keywords, manual}]"
+    )
     questions = models.JSONField(default=list, blank=True, help_text="People also ask: [{question, keywords}]")
     selected_urls = models.JSONField(default=list, blank=True)
     competitors = models.JSONField(default=list, blank=True, help_text="[{url, title, h1, headings, words, error}]")
     terms = models.JSONField(default=dict, blank=True, help_text="tfidf.analyze() of the selected competitors")
     selected_questions = models.JSONField(default=list, blank=True)
+    term_plan = models.JSONField(default=dict, blank=True, help_text="{term key: how many times our text uses it}")
+    excluded_terms = models.JSONField(default=list, blank=True, help_text="Term keys left out of the brief")
     state = models.CharField(max_length=10, choices=State.choices, default=State.IDLE)
     job = models.ForeignKey("core.Job", null=True, blank=True, related_name="+", on_delete=models.SET_NULL)
     error = models.TextField(blank=True)

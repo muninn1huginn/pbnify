@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from apps.aigen.models import GeneratedPage, GenerationSpec
 from apps.core.models import AuditLog
 from apps.projects.access import sites_for
-from apps.seo import dataforseo, services, tfidf
+from apps.seo import dataforseo, headings, services, tfidf
 from apps.seo import keywords as kw
 from apps.seo.models import DataForSeoAccount, PageSeo, SiteResearch
 from apps.seo.text import lang_of
@@ -84,6 +84,33 @@ def _page(request, pk) -> GeneratedPage:
     )
 
 
+def engine_json(r) -> dict:
+    """The search engine, the analysis' extras and what both a site's and a page's research return."""
+    terms = r.terms or {}
+    return {
+        "location_code": r.location_code,
+        "location_name": r.location_name,
+        "language_code": r.language_code,
+        "device": r.device,
+        "se_domain": r.se_domain,
+        "languages": dataforseo.LANGUAGES,
+        "term_plan": r.term_plan,
+        "excluded_terms": r.excluded_terms,
+        "targets": terms.get("targets") or {},
+        "groups": terms.get("groups") or [],
+        "docs": terms.get("docs") or [],
+        "progress": {
+            "total": len(r.selected_urls),
+            "done": len(r.competitors),
+            "failed": sum(1 for c in r.competitors if c.get("error")),
+        },
+        "depth": settings.SEO_SERP_DEPTH,
+    }
+
+
+INFO = ("competitors", "median_words", "background")
+
+
 def seo_json(seo: PageSeo) -> dict:
     page = seo.page
     target = services.target_words(seo)
@@ -94,8 +121,12 @@ def seo_json(seo: PageSeo) -> dict:
 
         body, _, faq = text_parts(page.current_revision.content)
         text = f"{body}\n{faq}"
-    rows = tfidf.mentions(terms, text, seo.language_code or lang_of(page.locale), target)
+    lang = seo.language_code or lang_of(page.locale)
+    rows = tfidf.mentions(terms, text, lang, target, seo.term_plan)
+    readable = sum(1 for c in seo.competitors if not c.get("error"))
     return {
+        **engine_json(seo),
+        "missing_sections": headings.missing((seo.terms or {}).get("groups") or [], seo.structure, lang, readable),
         "page": page.pk,
         "state": seo.state,
         "error": seo.error,
@@ -108,7 +139,7 @@ def seo_json(seo: PageSeo) -> dict:
         "selected_urls": seo.selected_urls,
         "competitors": seo.competitors,
         "terms": rows,
-        "terms_info": {k: v for k, v in (seo.terms or {}).items() if k != "terms"},
+        "terms_info": {k: v for k, v in (seo.terms or {}).items() if k in INFO},
         "term_score": tfidf.coverage_score(rows) if rows and text else None,
         "structure": seo.structure,
         "structure_approved": seo.structure_approved,
@@ -169,18 +200,20 @@ def research_json(research: SiteResearch) -> dict:
     terms = (research.terms or {}).get("terms", [])
     target = (research.terms or {}).get("median_words") or 800
     return {
+        **engine_json(research),
         "state": research.state,
         "error": research.error,
         "job": research.job_id,
         "keywords": research.keywords,
         "countries": research.countries,
         "locale": research.locale,
-        "location_code": research.location_code,
         "serp": research.serp,
         "selected_urls": research.selected_urls,
         "competitors": research.competitors,
-        "terms": tfidf.mentions(terms, "", research.language_code or lang_of(research.locale), target),
-        "terms_info": {k: v for k, v in (research.terms or {}).items() if k != "terms"},
+        "terms": tfidf.mentions(
+            terms, "", research.language_code or lang_of(research.locale), target, research.term_plan
+        ),
+        "terms_info": {k: v for k, v in (research.terms or {}).items() if k in INFO},
         "questions": research.questions,
         "selected_questions": research.selected_questions,
         "cost_usd": str(research.cost_usd),
@@ -213,3 +246,15 @@ def site_research_start(request, site_id, stage):
         return Response(research_json(research))
 
     return _guarded(do)
+
+
+@api_view(["GET"])
+def locations(request):
+    """?q= → Google's countries, regions and cities whose name contains it (loaded from DataForSEO once)."""
+    q = str(request.query_params.get("q") or "").strip()
+    if len(q) < 2:
+        return Response([])
+    try:
+        return Response(dataforseo.search_locations(q[:100]))
+    except dataforseo.SeoProviderError as exc:
+        return _bad(str(exc), 503)

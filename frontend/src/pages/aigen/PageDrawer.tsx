@@ -67,7 +67,7 @@ export function PageDrawer({ pageId, canApprove, onClose, tab: firstTab = "previ
       post<AiPageDetail>(`/ai-generator/pages/${pageId}/${a}/`, a === "approve" ? { revision: p?.current_revision, notes } : { notes }),
     onSuccess: (d, a) => {
       done({ approve: "Approved", reject: "Sent back to review", regenerate: "Written again" }[a])(d);
-      qc.invalidateQueries({ queryKey: ["ai-seo", pageId] });
+      qc.invalidateQueries({ queryKey: ["ai-brief", "page", pageId] });
     },
     onError: notifyError,
   });

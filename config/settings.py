@@ -246,6 +246,7 @@ SEO_SERP_CACHE_DAYS = int(os.environ.get("SEO_SERP_CACHE_DAYS", "7"))
 SEO_PAGE_CACHE_DAYS = int(os.environ.get("SEO_PAGE_CACHE_DAYS", "30"))
 SEO_MAX_KEYWORDS = int(os.environ.get("SEO_MAX_KEYWORDS", "20"))  # SERPs per analysis (~$0.002 each)
 SEO_MAX_COMPETITORS = int(os.environ.get("SEO_MAX_COMPETITORS", "10"))
+SEO_SERP_DEPTH = int(os.environ.get("SEO_SERP_DEPTH", "30"))  # results read per keyword (top 30, like Seotica)
 SEO_BACKGROUND_PAGES = int(os.environ.get("SEO_BACKGROUND_PAGES", "200"))  # IDF corpus: cached pages, same language
 
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).

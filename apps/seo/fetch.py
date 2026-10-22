@@ -71,7 +71,9 @@ def _clean(text: str) -> str:
 
 
 def extract(html: str) -> dict:
-    """{title, h1, headings [{level, text}] for H1–H4, text, words} of the page's main content."""
+    """{title, h1, headings [{level, text}] for H1–H4, text, words, stats} of the page's main content. The
+    stats count what the brief's structure targets compare: H2–H4, paragraphs of 15+ words, images, lists,
+    tables and question headings."""
     tree = LexborHTMLParser(html)
     title = _clean(tree.css_first("title").text()) if tree.css_first("title") else ""
     first_h1 = tree.css_first("h1")  # before the cleanup: many sites put the H1 in a <header>
@@ -84,12 +86,22 @@ def extract(html: str) -> dict:
             node.decompose()
     root = tree.css_first("article") or tree.css_first("main") or tree.css_first("[role=main]") or tree.body
     if root is None:
-        return {"title": title, "h1": first_h1, "headings": [], "text": "", "words": 0}
+        return {"title": title, "h1": first_h1, "headings": [], "text": "", "words": 0, "stats": {}}
     h1 = root.css_first("h1")
     h1 = _clean(h1.text()) if h1 else first_h1
     headings = [
         {"level": int(h.tag[1]), "text": _clean(h.text())[:300]} for h in root.css("h1, h2, h3, h4") if _clean(h.text())
     ][:80]
+    stats = {
+        "h2": len(root.css("h2")),
+        "h3": len(root.css("h3")),
+        "h4": len(root.css("h4")),
+        "paragraphs": sum(1 for p in root.css("p") if len(_clean(p.text()).split()) >= 15),
+        "images": len(root.css("img")),
+        "lists": len(root.css("ul, ol")),
+        "tables": len(root.css("table")),
+        "questions": sum(1 for h in headings if h["text"].endswith("?")),
+    }
     if h1 and not any(h["level"] == 1 for h in headings):
         headings.insert(0, {"level": 1, "text": h1[:300]})
     # one block per line, so that a phrase is never counted across a heading and the paragraph after it
@@ -100,4 +112,5 @@ def extract(html: str) -> dict:
         "headings": headings,
         "text": text[:200_000],
         "words": len(re.findall(r"\w+", text)),
+        "stats": stats,
     }

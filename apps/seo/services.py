@@ -29,10 +29,10 @@ from apps.core.jobs import StepContext, create_job, register_pipeline
 from apps.core.models import AuditLog
 from apps.core.tasks import enqueue_job
 
-from . import dataforseo, fetch, tfidf
+from . import dataforseo, fetch, headings, readability, tfidf
 from . import keywords as kw
-from .models import CompetitorPage, DataForSeoAccount, PageSeo, Research, SerpResult, SiteResearch
-from .text import lang_of, words
+from .models import CompetitorPage, DataForSeoAccount, PageSeo, Research, SeoLocation, SerpResult, SiteResearch
+from .text import Tokens, lang_of, phrase_key, words
 
 log = logging.getLogger(__name__)
 S = PageSeo.State
@@ -133,6 +133,9 @@ def repair_structure(items: list[dict], title: str) -> list[dict]:
 
 
 PAGE_ONLY = ("keywords", "structure", "approve_structure", "target_words")
+LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
+GOOGLE_DOMAIN = re.compile(r"^google(\.[a-z]{2,3}){1,2}$")
+MANUAL_URLS = 20
 
 
 def update(seo: Research, data: dict, user) -> Research:
@@ -149,6 +152,65 @@ def update(seo: Research, data: dict, user) -> Research:
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         changed.append("keywords")
+    if "location_code" in data:
+        code = data["location_code"]
+        if code in (None, ""):
+            seo.location_code, seo.location_name = None, ""
+        else:
+            found = SeoLocation.objects.filter(code=code).first()
+            if found is None:
+                raise ValidationError("location: pick one from the search")
+            seo.location_code, seo.location_name = found.code, found.name
+        changed.append("location")
+    if "language_code" in data:
+        lang = str(data["language_code"] or "")
+        if lang and not LANGUAGE.match(lang):
+            raise ValidationError("language: a code like uk, en or pt-BR")
+        seo.language_code = lang
+        changed.append("language")
+    if "device" in data:
+        if data["device"] not in ("desktop", "mobile"):
+            raise ValidationError("device: desktop or mobile")
+        seo.device = data["device"]
+        changed.append("device")
+    if "se_domain" in data:
+        domain = str(data["se_domain"] or "").strip().lower()
+        if domain and not GOOGLE_DOMAIN.match(domain):
+            raise ValidationError("Google domain: like google.com.ua, or empty")
+        seo.se_domain = domain
+        changed.append("se_domain")
+    if data.get("add_urls"):
+        added = []
+        for raw in data["add_urls"] if isinstance(data["add_urls"], list) else []:
+            url = canonical_url(str(raw))
+            parts = urlsplit(url)
+            if parts.scheme not in ("http", "https") or not parts.hostname or len(url) > 2000:
+                raise ValidationError(f"Not a page address: {raw}")
+            if url not in {c["url"] for c in seo.serp} and url not in added:
+                added.append(url)
+        if len([c for c in seo.serp if c.get("manual")]) + len(added) > MANUAL_URLS:
+            raise ValidationError(f"At most {MANUAL_URLS} URLs of your own")
+        seo.serp = seo.serp + [
+            {"url": u, "domain": urlsplit(u).hostname, "title": "", "description": "", "position": None,
+             "keywords": [], "manual": True}
+            for u in added
+        ]  # fmt: skip
+        changed.append("add_urls")
+    if "term_plan" in data:
+        plan = data["term_plan"]
+        keys = {t["key"] for t in (seo.terms or {}).get("terms", [])}
+        if not isinstance(plan, dict) or not all(
+            k in keys and isinstance(v, int) and 0 <= v <= 500 for k, v in plan.items()
+        ):
+            raise ValidationError("term_plan: {term: how many times, 0–500} for the analysed terms")
+        seo.term_plan = plan
+        changed.append("term_plan")
+    if "excluded_terms" in data:
+        excluded = data["excluded_terms"]
+        if not isinstance(excluded, list) or not all(isinstance(k, str) and len(k) < 200 for k in excluded):
+            raise ValidationError("excluded_terms: a list of terms")
+        seo.excluded_terms = list(dict.fromkeys(excluded))[:500]
+        changed.append("excluded_terms")
     if "selected_urls" in data:
         urls = data["selected_urls"]
         known = {c["url"] for c in seo.serp}
@@ -268,6 +330,10 @@ def question_key(q: str) -> str:
 
 
 def location(seo: Research) -> tuple[int, str]:
+    """The search engine's location and language: the operator's choice, else the site's first country and the
+    page's language."""
+    if seo.location_code:
+        return seo.location_code, seo.language_code or lang_of(seo.locale)
     codes = dataforseo.countries()
     country = next((c.upper() for c in seo.countries if c.upper() in codes), None)
     if country is None:
@@ -275,25 +341,37 @@ def location(seo: Research) -> tuple[int, str]:
         country = locale[-1].upper() if len(locale) > 1 and locale[-1].upper() in codes else None
     if country is None:
         raise ValidationError("Set the site's country (Market → Countries) to read Google's results")
-    return codes[country], lang_of(seo.locale)
+    return codes[country], seo.language_code or lang_of(seo.locale)
 
 
-def serp_of(keyword: str, location_code: int, language: str) -> tuple[SerpResult, Decimal]:
+def serp_of(
+    keyword: str, location_code: int, language: str, device="desktop", se_domain=""
+) -> tuple[SerpResult, Decimal]:
+    depth = settings.SEO_SERP_DEPTH
     since = timezone.now() - timedelta(days=settings.SEO_SERP_CACHE_DAYS)
     cached = (
         SerpResult.objects.filter(
-            keyword__iexact=keyword, location_code=location_code, language_code=language, fetched_at__gte=since
+            keyword__iexact=keyword,
+            location_code=location_code,
+            language_code=language,
+            device=device,
+            se_domain=se_domain,
+            depth__gte=depth,
+            fetched_at__gte=since,
         )
         .order_by("-fetched_at")
         .first()
     )
     if cached:
         return cached, Decimal(0)
-    found = dataforseo.serp(keyword, location_code, language)
+    found = dataforseo.serp(keyword, location_code, language, depth=depth, device=device, se_domain=se_domain)
     row = SerpResult.objects.create(
         keyword=keyword.lower(),
         location_code=location_code,
         language_code=language,
+        device=device,
+        se_domain=se_domain,
+        depth=depth,
         organic=found["organic"],
         questions=found["questions"],
         related=found["related"],
@@ -313,16 +391,23 @@ def collect_serp(seo: Research, ctx: StepContext) -> dict:
     merged: dict[str, dict] = {}
     questions: dict[str, dict] = {}
     for item in chosen:
-        row, cost = serp_of(item["keyword"], location_code, language)
+        row, cost = serp_of(item["keyword"], location_code, language, seo.device, seo.se_domain)
         spent += cost
-        for r in row.organic:
+        for r in row.organic[: settings.SEO_SERP_DEPTH]:
             url = canonical_url(r["url"])
             host = urlsplit(url).hostname or ""
             if host == own or host.endswith(f".{own}"):
                 continue
             entry = merged.setdefault(
                 url,
-                {"url": url, "domain": r["domain"], "title": r["title"], "position": r["position"], "keywords": []},
+                {
+                    "url": url,
+                    "domain": r["domain"],
+                    "title": r["title"],
+                    "description": r.get("description", ""),
+                    "position": r["position"],
+                    "keywords": [],
+                },
             )
             entry["position"] = min(entry["position"] or 99, r["position"] or 99)
             entry["keywords"].append({"keyword": item["keyword"], "position": r["position"]})
@@ -343,11 +428,15 @@ def collect_serp(seo: Research, ctx: StepContext) -> dict:
             seo.keywords = keywords  # the spec's list gets the volumes
     # most keywords first, then the best position: a page ranking for many of our keywords is the best model
     serp = sorted(merged.values(), key=lambda c: (-len(c["keywords"]), c["position"], c["url"]))
-    selected = [u for u in seo.selected_urls if u in merged] or [c["url"] for c in serp[: settings.SEO_MAX_COMPETITORS]]
+    serp += [c for c in seo.serp if c.get("manual") and c["url"] not in merged]  # the operator's own URLs stay
+    known = {c["url"] for c in serp}
+    selected = [u for u in seo.selected_urls if u in known] or [c["url"] for c in serp[: settings.SEO_MAX_COMPETITORS]]
+    name = seo.location_name or SeoLocation.objects.filter(code=location_code).values_list("name", flat=True).first()
     _save(
         seo,
         **({"keywords": keywords} if isinstance(seo, PageSeo) else {}),
         location_code=location_code,
+        location_name=name or "",
         language_code=language,
         serp=serp,
         questions=list(questions.values()),
@@ -364,8 +453,8 @@ def collect_serp(seo: Research, ctx: StepContext) -> dict:
 def page_of(url: str, language: str) -> CompetitorPage:
     since = timezone.now() - timedelta(days=settings.SEO_PAGE_CACHE_DAYS)
     cached = CompetitorPage.objects.filter(url_hash=CompetitorPage.hash_of(url)).first()
-    if cached and cached.fetched_at >= since:
-        return cached
+    if cached and cached.fetched_at >= since and (cached.stats or cached.error):
+        return cached  # (a page read before the stats existed is read again)
     row = cached or CompetitorPage(url_hash=CompetitorPage.hash_of(url), url=url)
     row.fetched_at, row.language = timezone.now(), language
     try:
@@ -377,10 +466,11 @@ def page_of(url: str, language: str) -> CompetitorPage:
         row.error = ""
         row.title, row.h1, row.headings = found["title"], found["h1"], found["headings"]
         row.text, row.words = found["text"], found["words"]
+        row.stats = {**found["stats"], **readability.measure(found["text"], language)}
     except (fetch.FetchFailed, fetch.httpx.HTTPError) as exc:
         row.error = str(exc)[:300] or exc.__class__.__name__
         row.title = row.h1 = row.text = ""
-        row.headings, row.words = [], 0
+        row.headings, row.words, row.stats = [], 0, {}
     row.save()
     return row
 
@@ -396,25 +486,64 @@ def background(language: str, exclude: list[str]) -> list[str]:
     return [t[:40_000] for t in rows]
 
 
+def keyword_coverage(page: CompetitorPage, keywords: list[dict], lang: str) -> int:
+    """0–100: how fully the page targets our keywords — in the title (30), the H1 (20), a heading (20), the text
+    (30) — averaged over the keywords."""
+    if not keywords or page.error:
+        return 0
+    title, h1 = Tokens(page.title, lang), Tokens(page.h1, lang)
+    heads, body = Tokens("\n".join(h["text"] for h in page.headings), lang), Tokens(page.text, lang)
+    total = 0
+    for k in keywords:
+        key = phrase_key(k["keyword"], lang)
+        total += 30 * bool(title.count(key)) + 20 * bool(h1.count(key)) + 20 * bool(heads.count(key))
+        total += 30 * bool(body.count(key))
+    return round(total / len(keywords))
+
+
+def competitor_row(page: CompetitorPage, keywords: list[dict], lang: str) -> dict:
+    return {
+        "url": page.url,
+        "domain": urlsplit(page.url).hostname or "",
+        "title": page.title,
+        "h1": page.h1,
+        "headings": page.headings,
+        "words": page.words,
+        "error": page.error,
+        "stats": page.stats,
+        "seo_score": keyword_coverage(page, keywords, lang),
+    }
+
+
 def read_competitors(seo: Research, ctx: StepContext) -> dict:
+    """Each selected page in turn (the list grows as they are read, so the progress shows), then TF-IDF, the
+    structure targets and the groups of headings."""
     language = seo.language_code or lang_of(seo.locale)
-    pages = []
+    pages, rows = [], []
+    _save(seo, competitors=[], terms={})
     for url in seo.selected_urls:
-        pages.append(page_of(url, language))
+        page = page_of(url, language)
+        pages.append(page)
+        rows.append(competitor_row(page, seo.keywords, language))
+        _save(seo, competitors=rows)
         ctx.heartbeat()
-    competitors = [
-        {"url": p.url, "title": p.title, "h1": p.h1, "headings": p.headings, "words": p.words, "error": p.error}
-        for p in pages
-    ]
-    docs = [{"url": p.url, "text": p.text} for p in pages if not p.error]
+    ok = [p for p in pages if not p.error and p.words]
     terms = tfidf.analyze(
-        docs,
+        [{"url": p.url, "text": p.text} for p in ok],
         language,
         keywords=[k["keyword"] for k in seo.keywords],
         background=background(language, seo.selected_urls),
     )
-    _save(seo, competitors=competitors, terms=terms)
-    return {"read": len(docs), "failed": len(pages) - len(docs), "terms": len(terms["terms"])}
+    terms["targets"] = tfidf.structure_targets([p.stats for p in ok], [p.words for p in ok])
+    terms["groups"] = headings.groups(rows, language)
+    keys = {t["key"] for t in terms["terms"]}
+    _save(
+        seo,
+        competitors=rows,
+        terms=terms,
+        term_plan={k: v for k, v in (seo.term_plan or {}).items() if k in keys},
+    )
+    return {"read": len(ok), "failed": len(pages) - len(ok), "terms": len(terms["terms"])}
 
 
 # --- 4. structure by Claude ----------------------------------------------------------------------------
@@ -509,13 +638,26 @@ def write_structure(seo: PageSeo, ctx: StepContext, *, in_run: bool = False) -> 
 AUTO_QUESTIONS = 5
 
 
+def inherit_engine(seo: PageSeo, research: SiteResearch | None) -> None:
+    """A page searches Google the way the site's research did, and leaves out the terms the operator left out."""
+    if research is None:
+        return
+    for field in ("location_code", "location_name", "language_code", "device", "se_domain"):
+        setattr(seo, field, getattr(research, field))
+    seo.excluded_terms = list(research.excluded_terms or [])
+    _save(seo, **{f: getattr(seo, f) for f in ("location_code", "location_name", "language_code", "device",
+                                                "se_domain", "excluded_terms")})  # fmt: skip
+
+
 def from_research(seo: PageSeo, research: SiteResearch | None) -> str:
     """The site's research decides the page's competitors and questions: the chosen competitors that rank for
     this page's keywords, the chosen questions that came from them. → a note when it could not."""
     if research is None or not research.selected_urls:
         return ""
     chosen = set(research.selected_urls)
-    urls = [c["url"] for c in seo.serp if c["url"] in chosen][: settings.SEO_MAX_COMPETITORS]
+    manual = [c for c in research.serp if c.get("manual") and c["url"] in chosen]  # the operator's own: every page
+    in_serp = [c["url"] for c in seo.serp if c["url"] in chosen]
+    urls = (in_serp + [c["url"] for c in manual if c["url"] not in in_serp])[: settings.SEO_MAX_COMPETITORS]
     own = {k["keyword"].lower() for k in seo.keywords}
     questions = [
         q
@@ -525,6 +667,7 @@ def from_research(seo: PageSeo, research: SiteResearch | None) -> str:
     known = {question_key(q["question"]) for q in seo.questions}
     _save(
         seo,
+        serp=seo.serp + [c for c in manual if c["url"] not in in_serp],
         **({"selected_urls": urls} if urls else {}),
         questions=seo.questions + [q for q in questions if question_key(q["question"]) not in known],
         selected_questions=[q["question"] for q in questions],
@@ -563,6 +706,7 @@ def prepare_run(run, ctx: StepContext) -> dict:
             continue
         try:
             if not seo.serp:
+                inherit_engine(seo, research)
                 collect_serp(seo, ctx)
                 seo.refresh_from_db()
                 note = from_research(seo, research)
@@ -633,12 +777,23 @@ def brief(page) -> str:
         lines += [f"{'  ' * (h['level'] - 1)}H{h['level']}: {h['text']}" for h in seo.structure]
     target = target_words(seo)
     lines.append(f"Length: about {target} words of body text (the competitors' pages are the reference).")
-    rows = [t for t in (seo.terms or {}).get("terms", []) if t["importance"] != "lsi"][:BRIEF_TERMS]
+    excluded, plan = set(seo.excluded_terms or []), seo.term_plan or {}
+    rows = [
+        t
+        for t in (seo.terms or {}).get("terms", [])
+        if t["key"] not in excluded and (t["importance"] != "lsi" or plan.get(t["key"]))
+    ][:BRIEF_TERMS]
+
+    def wanted(t) -> str:
+        if t["key"] in plan:
+            return f"about {plan[t['key']]}" if plan[t["key"]] else "avoid"
+        return "–".join(map(str, tfidf.target_range(t, target)))
+
     if rows:
         lines.append(
-            "Topic terms the ranking pages use (with a typical count for this length). Use the ones that fit the "
-            "page naturally; none of them is mandatory and accuracy always comes first: "
-            + "; ".join(f"{t['term']} ({'–'.join(map(str, tfidf.target_range(t, target)))})" for t in rows)
+            "Topic terms the ranking pages use (with how often to use each in this text). Use the ones that fit "
+            "the page naturally; none of them is mandatory and accuracy always comes first: "
+            + "; ".join(f"{t['term']} ({wanted(t)})" for t in rows)
         )
     if seo.selected_questions:
         lines.append(

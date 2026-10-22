@@ -4,7 +4,6 @@ import {
   Badge,
   Button,
   Group,
-  List,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -26,7 +25,7 @@ import { ApiError, post, put, type AiEstimate, type AiMeta, type AiRunDetail, ty
 import { notifyError } from "../../components/notify";
 import { KeywordsEditor } from "./Keywords";
 import { MediaLibrary } from "./Media";
-import { ResearchPanel } from "./Research";
+import { BriefFlow } from "./Brief";
 import { money, useAiInvalidate } from "./shared";
 
 const DEFAULTS: Omit<AiSpec, "site"> = {
@@ -251,26 +250,28 @@ export function SpecWizard({
           </Stack>
         </Stepper.Step>
 
-        <Stepper.Step label="Keywords">
+        <Stepper.Step label="SEO brief">
           <Stack mt="md">
             <Text size="sm" c="dimmed">
-              The site's keywords with their monthly search volume, in the primary language ({form.primary_locale}). What happens with them:
+              The site's keywords in {form.primary_locale}, researched before anything is written: Google's results, the competitors you pick, their TF-IDF terms and the
+              FAQ questions. The plan then gives each page its own keywords (one primary per page), each page is written against the competitors you picked that rank for its
+              keywords, and its H1–H4 structure is shown to you before the text.
             </Text>
-            <List size="sm" type="ordered">
-              <List.Item>The plan gives each page its own keywords; the primary one (title, H1, URL) belongs to one page only.</List.Item>
-              <List.Item>
-                For every such page: Google's top 10 in {form.countries[0] ?? "the first country"} for each keyword (DataForSEO), the competitors' pages, their H1–H4 and texts.
-              </List.Item>
-              <List.Item>TF-IDF of those texts: the terms and how often to use them; then Claude's H1–H4 structure and the FAQ from People also ask.</List.Item>
-              <List.Item>The pages are written from all of it. The run's SEO panel shows every page's research; change it there and write a page again.</List.Item>
-            </List>
-            <KeywordsEditor value={form.keywords} onChange={(k) => set("keywords", k)} />
-            {errors.keywords && (
-              <Text size="sm" c="red">
-                {msg(errors.keywords)}
-              </Text>
-            )}
-            <ResearchPanel siteId={siteId} saveSpec={saveSpec} ready={form.keywords.length > 0 && form.countries.length > 0} />
+            <BriefFlow
+              target={{ kind: "site", siteId }}
+              ready={form.keywords.length > 0 && form.countries.length > 0}
+              beforeAnalyze={saveSpec}
+              source={
+                <Stack gap="xs">
+                  <KeywordsEditor value={form.keywords} onChange={(k) => set("keywords", k)} />
+                  {errors.keywords && (
+                    <Text size="sm" c="red">
+                      {msg(errors.keywords)}
+                    </Text>
+                  )}
+                </Stack>
+              }
+            />
           </Stack>
         </Stepper.Step>
 
