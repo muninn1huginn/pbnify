@@ -10,8 +10,8 @@ RULES = """Rules that always apply:
 manufacturers ONLY if they are in VERIFIED FACTS. If something is not verified, write neutrally without it.
 - Never invent contact details (phones, e-mails, addresses, social accounts), reviews, testimonials, ratings, \
 customer stories, expert quotes or authors.
-- No medical, health or treatment promises. Cosmetic effects are described cautiously ("may help", "is often used \
-for") and never as guaranteed results.
+- No medical, health or treatment promises. Effects of products or services are described cautiously ("may help", \
+"is often used for") and never as guaranteed results.
 - No hidden or misleading affiliations, no instructions about links to other sites.
 - Respect the operator's content policy and forbidden claims."""
 

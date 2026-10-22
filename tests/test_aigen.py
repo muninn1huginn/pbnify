@@ -107,6 +107,19 @@ def test_sites_without_a_generator_build_and_launch_as_before(make_site, monkeyp
     assert not GenerationRun.objects.exists()
 
 
+def test_an_ai_sites_brand_profile_needs_no_cosmetic_niche(spec_for, admin):
+    from rest_framework.test import APIClient
+
+    site = spec_for().site
+    site.brand.delete()  # the fixture's site comes with a starter brand profile
+    api = APIClient()
+    api.force_authenticate(admin)
+    assert api.get(f"/api/sites/{site.pk}/").json()["has_ai"] is True
+    brand = {"brand_name": "Plinko ES", "market": "ES", "locale": "es"}
+    r = api.put(f"/api/sites/{site.pk}/brand/", brand, format="json")
+    assert r.status_code == 200 and r.json()["cosmetic_niche"] == "", r.json()
+
+
 # --- 2. spec and blueprint rules ------------------------------------------------------------------------
 
 

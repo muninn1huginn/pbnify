@@ -277,11 +277,12 @@ class SiteDetailSerializer(SiteListSerializer):
     template_name = serializers.CharField(source="template.name", read_only=True, default=None)
     preview_urls = serializers.SerializerMethodField()
     overview = serializers.SerializerMethodField()
+    has_ai = serializers.SerializerMethodField()
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
             "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
-            "preview_urls", "overview",
+            "preview_urls", "overview", "has_ai",
         ]  # fmt: skip
         # The domain is fixed once the site exists: a PATCH must not re-point it at another domain.
         # So are the platform's own records of what is deployed and how it answered.
@@ -295,6 +296,11 @@ class SiteDetailSerializer(SiteListSerializer):
 
         request = self.context.get("request")
         return site_overview(site, admin=bool(request and is_admin(request.user)))
+
+    def get_has_ai(self, site) -> bool:
+        from apps.aigen.services import has_generator
+
+        return has_generator(site)
 
     def get_preview_urls(self, site):
         from .preview import preview_url

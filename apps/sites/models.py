@@ -42,8 +42,8 @@ class Template(TimeStamped):
 
 class Site(TimeStamped):
     class Kind(models.TextChoices):
-        GENERATED = "generated", "Generated brand site"
-        WAYBACK = "wayback", "Archive migration"
+        GENERATED = "generated", "AI generated"
+        WAYBACK = "wayback", "Web Archive"
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -90,7 +90,8 @@ class BrandProfile(TimeStamped):
     brand_name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=120, unique=True)
     tagline = models.CharField(max_length=200, blank=True)
-    cosmetic_niche = models.CharField(max_length=32, choices=CosmeticNiche.choices)
+    # Starter pages only (their categories and about text); AI Generator sites have a topic instead.
+    cosmetic_niche = models.CharField(max_length=32, choices=CosmeticNiche.choices, blank=True)
     market = models.CharField(max_length=8, help_text="Country/market, ISO code (UA, PL, DE...)")
     locale = models.CharField(max_length=10, default="uk")
     target_audience = models.TextField(blank=True)

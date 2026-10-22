@@ -23,10 +23,9 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [dns, setDns] = useState<string | null>(null);
   const [server, setServer] = useState<string | null>(null);
   const servers = useQuery({ queryKey: ["servers", "for-new-site"], queryFn: () => api<Page<Server>>("/servers/"), enabled: opened });
-  const [method, setMethod] = useState("ai"); // a site kind, or "ai": a generated site written by the AI Generator
-  const kind = method === "ai" ? "generated" : method;
+  const [method, setMethod] = useState("ai"); // "ai": a generated site written by the AI Generator, or "wayback"
+  const kind = method === "ai" ? "generated" : "wayback";
   const [locale, setLocale] = useState("en");
-  const [template, setTemplate] = useState<string | null>(null);
   const current = useCurrentProject().id;
   const [project, setProject] = useState<string | null>(current);
   useEffect(() => {
@@ -52,7 +51,6 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
         server: server ? Number(server) : null,
         kind,
         locale,
-        template: template ? Number(template) : null,
         ...(project ? { project: Number(project) } : {}),
       }),
     onSuccess: (site) => {
@@ -133,28 +131,17 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
             onChange={setMethod}
             data={[
               { value: "ai", label: "AI Generator" },
-              ...(meta.data?.site_kinds ?? []).map((k) => ({ value: k.value, label: k.value === "generated" ? "Starter pages" : k.value === "wayback" ? "Web Archive" : k.label })),
+              { value: "wayback", label: "Web Archive" },
             ]}
           />
           <Text size="xs" c="dimmed">
             {method === "ai"
               ? "Claude writes a draft from your topic; you review, approve and deploy it on the AI Generator tab."
-              : method === "wayback"
-                ? "Restores an archived copy of the domain from the Wayback Machine."
-                : "A starter site from the brand profile."}
+              : "Restores an archived copy of the domain from the Wayback Machine."}
           </Text>
         </Stack>
-        <Group grow>
-          <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />
-          <Select
-            label="Template"
-            clearable
-            data={meta.data?.templates.map((t) => ({ value: String(t.id), label: t.name })) ?? []}
-            value={template}
-            onChange={setTemplate}
-          />
-        </Group>
-        <Button onClick={() => create.mutate()} disabled={!ready || !kind} loading={create.isPending}>
+        <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />
+        <Button onClick={() => create.mutate()} disabled={!ready} loading={create.isPending}>
           Create
         </Button>
       </Stack>

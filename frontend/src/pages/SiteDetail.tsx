@@ -628,7 +628,6 @@ function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string)
       ) : (
         <Rows
           rows={[
-            ["Template", site.template_name ?? "—"],
             ["Brand", site.brand?.brand_name ?? "no brand profile yet"],
             ["", <Anchor component="button" size="sm" onClick={() => onOpen("brand")}>Open brand profile</Anchor>],
           ]}
@@ -916,7 +915,7 @@ function textToKv(t: string): Record<string, string> {
 function BrandTab({ site }: { site: SiteDetail }) {
   const meta = useMeta();
   const qc = useQueryClient();
-  const [form, setForm] = useState<BrandProfile>(site.brand ?? { ...EMPTY_BRAND, locale: site.locale });
+  const [form, setForm] = useState<BrandProfile>(site.brand ?? { ...EMPTY_BRAND, locale: site.locale, cosmetic_niche: site.has_ai ? "" : "skincare" });
   const [contacts, setContacts] = useState(kvToText(site.brand?.contacts ?? {}));
   const [facts, setFacts] = useState(kvToText(site.brand?.verified_business_facts ?? {}));
   const set = (k: keyof BrandProfile) => (v: string) => setForm({ ...form, [k]: v });
@@ -940,9 +939,9 @@ function BrandTab({ site }: { site: SiteDetail }) {
           </Text>
         )}
       </Group>
-      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, md: site.has_ai ? 3 : 4 }}>
         <TextInput label="Brand name" required value={form.brand_name} onChange={ev("brand_name")} />
-        <Select label="Cosmetic niche" data={meta.data?.niches ?? []} value={form.cosmetic_niche} onChange={(v) => set("cosmetic_niche")(v ?? "")} />
+        {!site.has_ai && <Select label="Cosmetic niche" data={meta.data?.niches ?? []} value={form.cosmetic_niche} onChange={(v) => set("cosmetic_niche")(v ?? "")} />}
         <TextInput label="Market (ISO)" required value={form.market} onChange={ev("market")} placeholder="UA, PL, DE…" />
         <TextInput label="Locale" required value={form.locale} onChange={ev("locale")} />
       </SimpleGrid>
