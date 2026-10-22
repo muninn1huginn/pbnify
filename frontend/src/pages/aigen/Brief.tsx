@@ -8,7 +8,6 @@ import {
   Checkbox,
   Group,
   Loader,
-  Modal,
   NumberInput,
   Paper,
   Progress,
@@ -108,6 +107,7 @@ export function BriefFlow<T extends SeoResearchBase>({
   source,
   ready,
   beforeAnalyze,
+  ensure,
   structure,
   after,
   hasText = false,
@@ -116,6 +116,8 @@ export function BriefFlow<T extends SeoResearchBase>({
   source: ReactNode;
   ready: boolean;
   beforeAnalyze?: () => Promise<unknown>;
+  /** Creates what the research belongs to (the wizard saves the site's settings) when it does not exist yet. */
+  ensure?: () => Promise<unknown>;
   structure?: (r: T) => ReactNode;
   after?: (r: T) => Extra;
   hasText?: boolean;
@@ -125,6 +127,56 @@ export function BriefFlow<T extends SeoResearchBase>({
   const r = brief.data;
   const [active, setActive] = useState(0);
   const busy = !!r && r.state !== "idle";
+  const [ensureError, setEnsureError] = useState("");
+  const [ensuring, setEnsuring] = useState(false);
+  const create = async () => {
+    if (!ensure) return;
+    setEnsuring(true);
+    setEnsureError("");
+    try {
+      await ensure();
+      await brief.refetch();
+    } catch (e) {
+      setEnsureError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setEnsuring(false);
+    }
+  };
+  useEffect(() => {
+    if (brief.data === null && ensure) void create(); // the site's settings are saved once, on opening the brief
+  }, [brief.data === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const analyzeBlock = (
+    <Group>
+      <Button
+        leftSection={<IconSearch size={16} />}
+        disabled={!ready || busy || !r || !r.dataforseo}
+        loading={run.isPending && run.variables?.stage === "analyze"}
+        onClick={() => run.mutate({ stage: "analyze", before: beforeAnalyze }, { onSuccess: (d) => !d.error && setActive(1) })}
+      >
+        {r?.serp.length ? "Analyze competitors again" : "Analyze competitors"}
+      </Button>
+      <Text size="xs" c="dimmed">
+        {!ready ? "Add keywords (and a country in Market, or a location here) first." : `Google's top ${r?.depth ?? 30} for every keyword, merged without repeated pages.`}
+      </Text>
+    </Group>
+  );
+  const notReady =
+    r === null ? (
+      <Alert color={ensureError ? "red" : "blue"} variant="light" title={ensureError ? "The site's settings could not be saved" : "Saving the site's settings…"}>
+        {ensureError ? (
+          <Stack gap="xs">
+            <Text size="sm">{ensureError}</Text>
+            <Text size="sm">Fill in the Basics step (name, topic) and the Market step (country), then come back.</Text>
+            <Button size="xs" w="fit-content" onClick={create} loading={ensuring}>
+              Try again
+            </Button>
+          </Stack>
+        ) : (
+          <Loader size="sm" />
+        )}
+      </Alert>
+    ) : null;
 
   const steps: Extra[] = [
     {
@@ -139,20 +191,9 @@ export function BriefFlow<T extends SeoResearchBase>({
               DataForSEO is not set up (Settings → DataForSEO): Google's results cannot be read. The texts are written from the keywords alone.
             </Alert>
           )}
-          {r && <SearchEngine r={r} onSave={(body) => save.mutate(body)} disabled={busy} />}
-          <Group>
-            <Button
-              leftSection={<IconSearch size={16} />}
-              disabled={!ready || busy || (r ? !r.dataforseo : false)}
-              loading={run.isPending && run.variables?.stage === "analyze"}
-              onClick={() => run.mutate({ stage: "analyze", before: beforeAnalyze }, { onSuccess: (d) => !d.error && setActive(1) })}
-            >
-              {r?.serp.length ? "Analyze competitors again" : "Analyze competitors"}
-            </Button>
-            <Text size="xs" c="dimmed">
-              {ready ? `Google's top ${r?.depth ?? 30} for every keyword, merged without repeated pages.` : "Add keywords and a country first."}
-            </Text>
-          </Group>
+          {notReady}
+          {r && <SearchEngine r={r} onSave={(body) => save.mutate(body, { onSuccess: () => notifyOk("Search engine saved") })} disabled={busy} />}
+          {analyzeBlock}
         </Stack>
       ),
     },
@@ -160,7 +201,14 @@ export function BriefFlow<T extends SeoResearchBase>({
       label: "URLs",
       description: "Select competitors",
       done: !!r?.competitors.length,
-      content: r ? (
+      content: !r?.serp.length ? (
+        <Stack>
+          {notReady}
+          <Text c="dimmed">No competitors yet: Google's results are read for the keywords with this search engine.</Text>
+          {r && <SearchEngine r={r} onSave={(body) => save.mutate(body, { onSuccess: () => notifyOk("Search engine saved") })} disabled={busy} />}
+          {analyzeBlock}
+        </Stack>
+      ) : r ? (
         <UrlsStep
           r={r}
           busy={busy}
@@ -242,34 +290,22 @@ export function BriefFlow<T extends SeoResearchBase>({
 
 // --- the search engine ------------------------------------------------------------------------------------
 
+/** Where Google is searched, on the page itself: location (country, region or city), language, device and
+ * Google domain. Empty location = the site's first country; empty language = the page's language. */
 function SearchEngine({ r, onSave, disabled }: { r: SeoResearchBase; onSave: (body: Record<string, unknown>) => void; disabled: boolean }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Card withBorder padding="sm">
-      <Group justify="space-between">
-        <Group gap="xs">
-          <IconMapPin size={18} />
-          <Text size="sm">
-            <b>Google</b> · {r.location_name || "the site's first country"} · {r.languages[r.language_code] ?? (r.language_code || "the page's language")} · {r.device}
-            {r.se_domain ? ` · ${r.se_domain}` : ""}
-          </Text>
-        </Group>
-        <Button size="xs" variant="light" onClick={() => setOpen(true)} disabled={disabled}>
-          Change search engine
-        </Button>
-      </Group>
-      {open && <SearchEngineModal r={r} onClose={() => setOpen(false)} onSave={(b) => (onSave(b), setOpen(false))} />}
-    </Card>
-  );
-}
-
-function SearchEngineModal({ r, onClose, onSave }: { r: SeoResearchBase; onClose: () => void; onSave: (body: Record<string, unknown>) => void }) {
   const [q, setQ] = useState(r.location_name);
   const [debounced] = useDebouncedValue(q, 300);
   const [location, setLocation] = useState<string | null>(r.location_code ? String(r.location_code) : null);
   const [language, setLanguage] = useState<string | null>(r.language_code || null);
   const [device, setDevice] = useState<string>(r.device);
   const [domain, setDomain] = useState(r.se_domain);
+  useEffect(() => {
+    setLocation(r.location_code ? String(r.location_code) : null);
+    setQ(r.location_name);
+    setLanguage(r.language_code || null);
+    setDevice(r.device);
+    setDomain(r.se_domain);
+  }, [r.location_code, r.location_name, r.language_code, r.device, r.se_domain]);
   const found = useQuery({
     queryKey: ["seo-locations", debounced],
     queryFn: () => api<{ code: number; name: string; kind: string; country: string }[]>(`/ai-generator/seo/locations/?q=${encodeURIComponent(debounced)}`),
@@ -279,13 +315,27 @@ function SearchEngineModal({ r, onClose, onSave }: { r: SeoResearchBase; onClose
     ...(r.location_code ? [{ value: String(r.location_code), label: r.location_name }] : []),
     ...(found.data ?? []).filter((l) => l.code !== r.location_code).map((l) => ({ value: String(l.code), label: `${l.name} (${l.kind})` })),
   ];
+  const changed =
+    (location ?? "") !== (r.location_code ? String(r.location_code) : "") || (language ?? "") !== r.language_code || device !== r.device || domain !== r.se_domain;
   return (
-    <Modal opened onClose={onClose} title={<Title order={4}>Search engine</Title>} size="lg">
-      <Stack>
+    <Card withBorder padding="md">
+      <Group gap="xs" mb="sm">
+        <ThemeIcon variant="light">
+          <IconMapPin size={16} />
+        </ThemeIcon>
+        <div>
+          <Text fw={600}>Search engine</Text>
+          <Text size="xs" c="dimmed">
+            Where Google's results are read: now <b>Google</b> · {r.location_name || "the site's first country (Market)"} ·{" "}
+            {r.languages[r.language_code] ?? (r.language_code || "the page's language")} · {r.device}
+            {r.se_domain ? ` · ${r.se_domain}` : ""}
+          </Text>
+        </div>
+      </Group>
+      <SimpleGrid cols={{ base: 1, sm: 2, md: 5 }}>
         <Select label="Search engine" data={["Google"]} value="Google" disabled />
         <Select
           label="Location"
-          description="Empty = the site's first country (Market)"
           placeholder="Start typing a country or city"
           leftSection={<IconMapPin size={16} />}
           searchable
@@ -297,28 +347,38 @@ function SearchEngineModal({ r, onClose, onSave }: { r: SeoResearchBase; onClose
           onSearchChange={setQ}
           filter={({ options: o }) => o}
           nothingFoundMessage={found.isFetching ? "Searching…" : debounced.length < 2 ? "Type two letters or more" : "Nothing found"}
+          disabled={disabled}
         />
-        <Group grow>
-          <Select
-            label="Language"
-            description="Empty = the page's language"
-            searchable
-            clearable
-            data={Object.entries(r.languages).map(([value, label]) => ({ value, label: `${label} (${value})` }))}
-            value={language}
-            onChange={setLanguage}
-          />
-          <Select label="Device type" data={[{ value: "desktop", label: "Desktop" }, { value: "mobile", label: "Mobile" }]} value={device} onChange={(v) => v && setDevice(v)} allowDeselect={false} />
-        </Group>
-        <TextInput label="Google domain (optional)" placeholder="google.com.ua" value={domain} onChange={(e) => setDomain(e.currentTarget.value.trim())} />
-        <Group justify="flex-end">
-          <Button variant="default" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={() => onSave({ location_code: location ? Number(location) : null, language_code: language ?? "", device, se_domain: domain })}>Save</Button>
-        </Group>
-      </Stack>
-    </Modal>
+        <Select
+          label="Language"
+          placeholder="the page's language"
+          searchable
+          clearable
+          data={Object.entries(r.languages).map(([value, label]) => ({ value, label: `${label} (${value})` }))}
+          value={language}
+          onChange={setLanguage}
+          disabled={disabled}
+        />
+        <Select
+          label="Device type"
+          data={[{ value: "desktop", label: "Desktop" }, { value: "mobile", label: "Mobile" }]}
+          value={device}
+          onChange={(v) => v && setDevice(v)}
+          allowDeselect={false}
+          disabled={disabled}
+        />
+        <TextInput label="Google domain (optional)" placeholder="google.com.ua" value={domain} onChange={(e) => setDomain(e.currentTarget.value.trim())} disabled={disabled} />
+      </SimpleGrid>
+      <Button
+        mt="sm"
+        size="xs"
+        w="fit-content"
+        disabled={!changed || disabled}
+        onClick={() => onSave({ location_code: location ? Number(location) : null, language_code: language ?? "", device, se_domain: domain })}
+      >
+        Save the search engine
+      </Button>
+    </Card>
   );
 }
 
@@ -349,7 +409,6 @@ function UrlsStep({
   const toggle = (url: string, on: boolean) => setSelected(on ? [...selected, url].slice(0, max) : selected.filter((u) => u !== url));
   const changed = JSON.stringify(selected) !== JSON.stringify(r.selected_urls);
 
-  if (!r.serp.length) return <Text c="dimmed">Run “Analyze competitors” on the Source step first.</Text>;
   return (
     <Stack>
       <div>
@@ -693,11 +752,7 @@ function KeywordsStep({ r, hasText, onSave }: { r: SeoResearchBase; hasText: boo
           icon={<IconChartBar size={16} />}
           color="blue"
           label={hasText ? "Text score" : "Keyword plan score"}
-          value={
-            <Group gap="xs" align="baseline">
-              {planScore(live)}%
-            </Group>
-          }
+          value={`${planScore(live)}%`}
         />
       </SimpleGrid>
       <Progress value={planScore(live)} size="sm" />

@@ -259,8 +259,9 @@ export function SpecWizard({
             </Text>
             <BriefFlow
               target={{ kind: "site", siteId }}
-              ready={form.keywords.length > 0 && form.countries.length > 0}
+              ready={form.keywords.length > 0}
               beforeAnalyze={saveSpec}
+              ensure={saveSpec}
               source={
                 <Stack gap="xs">
                   <KeywordsEditor value={form.keywords} onChange={(k) => set("keywords", k)} />
