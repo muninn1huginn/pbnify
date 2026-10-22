@@ -497,7 +497,8 @@ export default function SitesPage() {
                 {!project && <Table.Th>Project</Table.Th>}
                 <Table.Th>Domain status</Table.Th>
                 <Table.Th>Registrar</Table.Th>
-                <Table.Th ta="center">Server</Table.Th>
+                <Table.Th>Server</Table.Th>
+                <Table.Th ta="center">Files</Table.Th>
                 <Table.Th>Expires</Table.Th>
                 <Table.Th>Live since</Table.Th>
               </Table.Tr>
@@ -539,26 +540,22 @@ export default function SitesPage() {
                     <StatusBadge value={d.status} label={labelOf(meta.data?.domain_statuses, d.status)} />
                   </Table.Td>
                   <Table.Td>{d.registrar_name ?? "—"}</Table.Td>
-                  <Table.Td>
-                    {/* the server's name on top, its files under it: one centred column, the button never squeezed */}
-                    <Stack gap={4} align="center">
-                      <Text size="sm" ta="center" style={{ whiteSpace: "nowrap" }}>
-                        {d.site?.server_name ?? "—"}
-                      </Text>
-                      {d.site?.server_id && d.site.files_path && (
-                        <Button
-                          size="compact-xs"
-                          variant="light"
-                          component={Link}
-                          to={filesLink(d.site.server_id, d.site.files_path)}
-                          leftSection={<IconFolder size={13} />}
-                          aria-label={`Files of ${d.name}`}
-                          style={{ flexShrink: 0 }}
-                        >
-                          Files
-                        </Button>
-                      )}
-                    </Stack>
+                  <Table.Td style={{ whiteSpace: "nowrap" }}>{d.site?.server_name ?? "—"}</Table.Td>
+                  <Table.Td ta="center">
+                    {d.site?.server_id && d.site.files_path ? (
+                      <Button
+                        size="compact-xs"
+                        variant="light"
+                        component={Link}
+                        to={filesLink(d.site.server_id, d.site.files_path)}
+                        leftSection={<IconFolder size={13} />}
+                        aria-label={`Files of ${d.name}`}
+                      >
+                        Files
+                      </Button>
+                    ) : (
+                      "—"
+                    )}
                   </Table.Td>
                   <Table.Td>{d.expires_at ?? "—"}</Table.Td>
                   <Table.Td>{fmtDate(d.site?.went_live_at ?? null)}</Table.Td>
