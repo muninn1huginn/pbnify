@@ -49,6 +49,7 @@ import {
 import { Loading, StatusBadge, fmtDate, labelOf } from "../components/common";
 import { CsvButton } from "../components/Export";
 import { notifyOk } from "../components/notify";
+import { SetForSites } from "./crawler/SetForSites";
 import { SitesMultiSelect } from "./crawler/SiteSelect";
 import SourcesTab from "./crawler/Sources";
 import TemplatesTab from "./crawler/Templates";
@@ -250,6 +251,7 @@ function Rules({ overview }: { overview: CrawlerOverview }) {
   const [category, setCategory] = useState("all");
   const [editing, setEditing] = useState<Partial<CrawlerRule> | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
+  const [settingSites, setSettingSites] = useState(false);
   const update = useMutation({
     mutationFn: ({ id, ...body }: Partial<CrawlerRule> & { id: number }) => patch(`/crawler/rules/${id}/`, body),
     onSuccess: invalidate,
@@ -282,6 +284,9 @@ function Rules({ overview }: { overview: CrawlerOverview }) {
           </Button>
         </Group>
       </Group>
+      {settingSites && (
+        <SetForSites rules={rules.data.filter((r) => picked.includes(r.id))} opened onClose={() => setSettingSites(false)} onDone={() => setPicked([])} />
+      )}
       {picked.length > 0 && (
         <Card withBorder py="xs">
           <Group>
@@ -293,6 +298,9 @@ function Rules({ overview }: { overview: CrawlerOverview }) {
               Disable
             </Button>
             <Select size="xs" placeholder="Set action…" data={ACTIONS} value={null} onChange={(v) => v && bulk.mutate({ action: v as CrawlerAction })} w={220} />
+            <Button size="xs" variant="light" color="violet" onClick={() => setSettingSites(true)}>
+              Set for sites…
+            </Button>
             <Button size="xs" variant="subtle" onClick={() => setPicked([])}>
               Clear
             </Button>

@@ -601,3 +601,41 @@ def test_policies_of_many_sites_take_a_fixed_number_of_queries(make_site, django
     assert policies[sites[2].pk].access_hash() == effective_policy(sites[2]).access_hash()
     with django_assert_max_num_queries(10):
         assert len(pending_sites()) == 40
+
+
+def test_a_rule_set_for_a_project_or_a_seeded_half_of_the_sites(make_site):
+    from apps.domains.models import Domain
+    from apps.projects.models import Project
+    from apps.sites.models import Site
+
+    api = admin_client()
+    sites = [launch(make_site(f"h{i}.test")) for i in range(8)]
+    mj = CrawlerRule.objects.get(name="MJ12bot")
+    project = Project.objects.create(name="Casino", owner=get_user_model().objects.get(username="root"))
+    Domain.objects.filter(site__in=sites[:3]).update(project=project)
+    url = "/api/crawler/overrides/bulk/"
+
+    r = api.post(url, {"project": project.pk, "overrides": {mj.pk: "forbid"}}, format="json").json()
+    assert r["sites"] == r["of"] == 3
+    assert set(SiteCrawlerOverride.objects.filter(rule=mj).values_list("site_id", flat=True)) == {
+        s.pk for s in sites[:3]
+    }
+
+    half = api.post(url, {"all": True, "share": 50, "seed": "s1", "dry_run": True}, format="json").json()
+    assert half["sites"] == 4 and half["of"] == 8 and half["seed"] == "s1"
+    assert SiteCrawlerOverride.objects.count() == 3, "a dry run changes nothing"
+    again = api.post(url, {"all": True, "share": 50, "seed": "s1", "dry_run": True}, format="json").json()
+    assert again["sample"] == half["sample"], "the same seed picks the same half"
+    other = api.post(url, {"all": True, "share": 50, "seed": "s2", "dry_run": True}, format="json").json()
+    assert other["sample"] != half["sample"], "another seed, another half"
+
+    r = api.post(url, {"all": True, "share": 50, "seed": "s1", "overrides": {mj.pk: "throttle"}}, format="json").json()
+    throttled = set(
+        Site.objects.filter(crawler_overrides__rule=mj, crawler_overrides__action="throttle").values_list(
+            "domain__name", flat=True
+        )
+    )
+    assert throttled == set(half["sample"]) and len(pending_sites()) >= 4, "they wait for an apply"
+    r = api.post(url, {"all": True, "overrides": {mj.pk: None}}, format="json").json()
+    assert r["sites"] == 8 and not SiteCrawlerOverride.objects.filter(rule=mj).exists(), "back to the platform default"
+    assert api.post(url, {"overrides": {mj.pk: "forbid"}}, format="json").status_code == 400, "no sites picked"

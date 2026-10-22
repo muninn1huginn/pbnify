@@ -5,6 +5,9 @@ rule or an override only changes what the platform would generate: servers get i
 rollout), which validates, health-checks and rolls back per site.
 """
 
+import hashlib
+import secrets
+
 from django.db import transaction
 from django.db.models import Count, Q
 from rest_framework import mixins, serializers, status, viewsets
@@ -41,6 +44,7 @@ from apps.crawlers.services import (
 from apps.crawlers.signatures import SEARCH_ENGINE_TOKENS
 from apps.crawlers.templates import template_statuses
 from apps.projects.access import sites_for
+from apps.sites.models import Site
 
 from .permissions import IsAdmin, SecondFactorDone
 
@@ -269,15 +273,48 @@ def _set_overrides(sites, overrides: dict, user) -> str | None:
     return None
 
 
+def share_of(site_ids: list[int], percent: int, seed: str) -> list[int]:
+    """`percent` of the sites, picked by a hash of the seed and the site: the same seed picks the same sites, so a
+    "half" can be shown, recorded and repeated; a new seed picks another half."""
+    if percent >= 100:
+        return sorted(site_ids)
+    ranked = sorted(site_ids, key=lambda i: hashlib.sha256(f"{seed}:{i}".encode()).hexdigest())
+    return sorted(ranked[: max(1, round(len(site_ids) * percent / 100))])
+
+
 @api_view(["POST"])
 @permission_classes(ADMIN)
 def bulk_overrides(request):
-    """{"site_ids": [...], "overrides": {rule_id: action|null}}: the same per-site setting on many sites."""
-    sites = list(sites_for(request.user).filter(pk__in=request.data.get("site_ids") or []).select_related("domain"))
-    if not sites:
+    """The same per-site setting on many sites. {"overrides": {rule_id: action|null}} and the sites as one of
+    "site_ids": [...], "project": id, "all": true (deployed sites only), optionally "share": 1-100 percent of them
+    picked by "seed". "dry_run": true only says which sites it would be. → {"sites", "of", "sample", "seed"}."""
+    data = request.data
+    pool = deployed_sites().filter(pk__in=sites_for(request.user).values("pk"))
+    if data.get("all"):
+        pass
+    elif data.get("project"):
+        pool = pool.filter(domain__project_id=data["project"])
+    elif data.get("site_ids"):
+        pool = sites_for(request.user).filter(pk__in=data["site_ids"])  # as before: any site the user sees
+    else:
+        return _bad("Pick the sites: site_ids, project or all")
+    try:
+        percent = min(100, max(1, int(data.get("share") or 100)))
+    except (TypeError, ValueError):
+        return _bad("share: a percent, 1-100")
+    seed = str(data.get("seed") or "")[:40] or secrets.token_hex(4)
+    ids = share_of(list(pool.values_list("pk", flat=True)), percent, seed)
+    if not ids:
         return _bad("No sites")
-    error = _set_overrides(sites, request.data.get("overrides") or {}, request.user)
-    return _bad(error) if error else Response({"sites": len(sites)})
+    sites = list(Site.objects.filter(pk__in=ids).select_related("domain").order_by("domain__name"))
+    out = {"sites": len(sites), "of": pool.count(), "sample": [s.domain.name for s in sites[:30]], "seed": seed}
+    if data.get("dry_run"):
+        return Response(out)
+    overrides = data.get("overrides") or {}
+    if not overrides:
+        return _bad("Pick the rules and what the sites do")
+    error = _set_overrides(sites, overrides, request.user)
+    return _bad(error) if error else Response(out)
 
 
 def site_rollback(request, site) -> Response:
