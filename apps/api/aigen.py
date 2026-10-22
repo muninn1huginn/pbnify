@@ -727,7 +727,6 @@ def site_ai_summary(request):
             {
                 "site": site.pk,
                 "domain": site.domain.name,
-                "site_status": site.status,
                 "has_spec": spec is not None,
                 "topic": spec.topic if spec else "",
                 "page_target": spec.page_target if spec else 0,
@@ -742,21 +741,6 @@ def site_ai_summary(request):
 
 
 # --- many sites -----------------------------------------------------------------------------------------
-
-
-@api_view(["GET"])
-def runs_list(request):
-    """The run queue across the user's sites: filters by status, newest first, paginated by 100."""
-    from apps.aigen.services import claude_month_spend, claude_quota
-
-    qs = GenerationRun.objects.filter(site__in=sites_for(request.user)).select_related("site__domain", "started_by")
-    if request.query_params.get("status"):
-        qs = qs.filter(status__in=request.query_params["status"].split(","))
-    page = max(1, int(request.query_params.get("page") or 1))
-    rows = [{**run_json(r), "domain": r.site.domain.name} for r in qs[(page - 1) * 100 : page * 100]]
-    quota = claude_quota()
-    return Response({"count": qs.count(), "results": rows, "month_spend_usd": str(claude_month_spend()),
-                     "monthly_quota_usd": None if quota is None else str(quota)})  # fmt: skip
 
 
 @api_view(["POST"])
@@ -791,20 +775,6 @@ def bulk_start(request):
     if not key:
         return _bad("idempotency_key: required to start a group")
     return _guarded(lambda: Response({**bulk.start_group(specs, request.user, key), "without_spec": missing}))
-
-
-@api_view(["POST"])
-def bulk_runs(request):
-    """{run_ids, action: pause | resume | cancel} on exactly these runs."""
-    from apps.aigen import bulk
-
-    ids, action = request.data.get("run_ids"), request.data.get("action")
-    if action not in ("pause", "resume", "cancel"):
-        return _bad("action: pause, resume or cancel")
-    if not isinstance(ids, list) or not ids or not all(isinstance(i, int) for i in ids):
-        return _bad("run_ids: a list of run ids")
-    runs = bulk.group_runs(ids, sites_for(request.user))
-    return Response(bulk.act_on_group(runs, action, request.user))
 
 
 # --- media ----------------------------------------------------------------------------------------------

@@ -10,7 +10,6 @@ import { RunBadge, money } from "./shared";
 type AiSite = {
   site: number;
   domain: string;
-  site_status: string;
   has_spec: boolean;
   topic: string;
   page_target: number;

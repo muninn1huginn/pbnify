@@ -280,7 +280,7 @@ def test_a_crash_after_the_call_reuses_the_paid_answer(spec_for, admin, monkeypa
             raise RuntimeError("worker died after the call")
         return real(run, page, data, **kw)
 
-    monkeypatch.setattr(services, "accept", crash_once)
+    monkeypatch.setattr(services.pipeline, "accept", crash_once)
     run = run_for(spec_for(), admin)
     assert run.status == R.FAILED
     calls_before = len(FakeProvider.calls)
@@ -337,7 +337,7 @@ def test_batches_match_results_by_id_and_retry_partial_failures(spec_for, admin,
 def test_the_budget_cap_pauses_and_a_higher_cap_resumes(spec_for, admin, monkeypatch):
     # the estimate is generous on purpose; the guard before each call is what stops spending
     real = services.estimate
-    monkeypatch.setattr(services, "estimate", lambda spec: {**real(spec), "within_budget": True})
+    monkeypatch.setattr(services.runs, "estimate", lambda spec: {**real(spec), "within_budget": True})
     run = run_for(spec_for(budget_cap_usd=Decimal("0.12")), admin)
     assert run.status == R.PAUSED_BUDGET, run.error
     assert run.cost_usd <= Decimal("0.12") and "cap" in run.error
@@ -368,11 +368,11 @@ def test_pause_resume_and_cancel(spec_for, admin, monkeypatch):
         GenerationRun.objects.filter(pk=run.pk).update(pause_requested=True)
         return ok
 
-    monkeypatch.setattr(services, "accept", pause_after_first)
+    monkeypatch.setattr(services.pipeline, "accept", pause_after_first)
     run = run_for(spec_for(), admin)
     assert run.status == R.PAUSED and run.job.status == Job.Status.WAITING
     assert run.pages.filter(current_revision__isnull=False).count() == 1
-    monkeypatch.setattr(services, "accept", real)
+    monkeypatch.setattr(services.pipeline, "accept", real)
     services.resume(run, admin)
     run.refresh_from_db()
     assert run.status == R.DRAFT_READY
@@ -900,9 +900,7 @@ def test_csv_specs_dry_run_then_apply_and_start_a_group(make_site, admin):
     assert len(started["started"]) == 2 and not started["refused"]
     again = bulk.start_group(specs, admin, "g1")
     assert {s["run"] for s in again["started"]} == {s["run"] for s in started["started"]}, "same key, same runs"
-    runs = GenerationRun.objects.all()
-    assert all(r.status == R.DRAFT_READY for r in runs)
-    assert bulk.act_on_group(runs, "cancel", admin)["done"] == [r.pk for r in runs]
+    assert all(r.status == R.DRAFT_READY for r in GenerationRun.objects.all())
 
 
 def test_the_monthly_claude_quota_refuses_and_pauses(spec_for, admin, monkeypatch):
@@ -912,7 +910,7 @@ def test_the_monthly_claude_quota_refuses_and_pauses(spec_for, admin, monkeypatc
     with pytest.raises(ValidationError, match="monthly Claude budget"):
         services.start_run(spec_for(), admin, "k")
     real = services.estimate
-    monkeypatch.setattr(services, "estimate", lambda spec: {**real(spec), "usd": "0.00"})
+    monkeypatch.setattr(services.runs, "estimate", lambda spec: {**real(spec), "usd": "0.00"})
     run = run_for(spec_for("q.test"), admin, key="k2")
     assert run.status == R.PAUSED_BUDGET and "monthly Claude budget" in run.error
 

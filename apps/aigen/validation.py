@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from apps.builder.look import SANS, SERIF
+from apps.seo.keywords import MAX_SITE_KEYWORDS, normalize
 
 from .models import MAX_PAGES, MIN_PAGES
 
@@ -180,23 +181,29 @@ def validate_spec(spec) -> dict[str, str]:
         errors["builder"] = "Only the built-in builder is available yet (Astro/Hugo adapters: next stage)"
     for name in ("facts", "contacts"):
         value = getattr(spec, name)
-        if not isinstance(value, dict) or len(value) > 100 or not all(
-            isinstance(k, str) and isinstance(v, str) and len(k) <= 500 and len(v) <= 500 for k, v in value.items()
+        if (
+            not isinstance(value, dict)
+            or len(value) > 100
+            or not all(
+                isinstance(k, str) and isinstance(v, str) and len(k) <= 500 and len(v) <= 500 for k, v in value.items()
+            )
         ):
             errors[name] = "Up to 100 lines of “label: value”"
     if len(spec.design_brief or "") > 2000:
         errors["design_brief"] = "At most 2000 characters"
     buttons = spec.header_buttons or []
-    if not isinstance(buttons, list) or len(buttons) > BUTTONS_MAX or not all(
-        isinstance(b, dict)
-        and 0 < len(str(b.get("label") or "").strip()) <= 40
-        and BUTTON_HREF.match(str(b.get("href") or "").strip())
-        for b in buttons
+    if (
+        not isinstance(buttons, list)
+        or len(buttons) > BUTTONS_MAX
+        or not all(
+            isinstance(b, dict)
+            and 0 < len(str(b.get("label") or "").strip()) <= 40
+            and BUTTON_HREF.match(str(b.get("href") or "").strip())
+            for b in buttons
+        )
     ):
         errors["header_buttons"] = f"Up to {BUTTONS_MAX} buttons, each with a text (up to 40) and a link https://…"
     if spec.keywords:
-        from apps.seo.keywords import MAX_SITE_KEYWORDS, normalize
-
         try:
             items = spec.keywords if isinstance(spec.keywords, list) else None
             items = [{**k, "primary": False} if isinstance(k, dict) else k for k in items] if items else items

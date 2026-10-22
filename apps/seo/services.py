@@ -25,8 +25,14 @@ from django.core.exceptions import ValidationError
 from django.db.models import F
 from django.utils import timezone
 
-from apps.core.jobs import StepContext, create_job, register_pipeline
+from apps.aigen import prompts
+from apps.aigen import runtime as aigen
+from apps.aigen.models import GenerationRun, PromptPreset, PromptVersion
+from apps.aigen.providers import ProviderError, Request
+from apps.aigen.runtime import Halt, ensure_editable
+from apps.core.jobs import StepContext, StepRetry, create_job, register_pipeline
 from apps.core.models import AuditLog
+from apps.core.ratelimit import RateLimited
 from apps.core.tasks import enqueue_job
 
 from . import dataforseo, fetch, headings, readability, tfidf
@@ -273,9 +279,7 @@ def start(seo: Research, stage: str, user):
     if stage == "structure" and not seo.competitors:
         raise ValidationError("Analyze the selected competitors first")
     if stage == "structure":
-        from apps.aigen.services import _editable
-
-        _editable(seo.page.run)
+        ensure_editable(seo.page.run)
     _save(seo, state=STAGES[stage], error="")
     job = create_job("seo_page" if isinstance(seo, PageSeo) else "seo_site", seo, user=user, params={"stage": stage})
     _save(seo, job=job)
@@ -295,9 +299,6 @@ def work(ctx: StepContext):
         _save(seo, state=S.IDLE, error=message[:2000])
         raise ValueError(message) from exc
     except Exception as exc:
-        from apps.aigen.providers import ProviderError
-        from apps.core.ratelimit import RateLimited
-
         if isinstance(exc, RateLimited) or isinstance(exc, ProviderError) and exc.transient:
             raise  # the job waits and tries again; the page stays busy
         _save(seo, state=S.IDLE, error=f"{stage}: {exc}"[:2000])
@@ -613,7 +614,6 @@ def target_words(seo: PageSeo) -> int:
 
 
 def structure_version(run):
-    from apps.aigen.models import PromptPreset, PromptVersion
 
     pk = run.snapshot.get("prompts", {}).get("structure")
     if pk:
@@ -628,10 +628,6 @@ def structure_version(run):
 def write_structure(seo: PageSeo, ctx: StepContext, *, in_run: bool = False) -> dict:
     """Claude's H1–H4 for the page. Inside the run's own job (in_run) the budget guard pauses the run as for any
     paid step; started from the SEO tab, a budget stop is the operator's message instead."""
-    from apps.aigen import prompts
-    from apps.aigen import services as aigen
-    from apps.aigen.providers import Request
-    from apps.core.jobs import StepRetry
 
     page, run = seo.page, seo.page.run
     try:
@@ -643,7 +639,7 @@ def write_structure(seo: PageSeo, ctx: StepContext, *, in_run: bool = False) -> 
     version = structure_version(run)
     plan = next((p for p in run.blueprint().data["pages"] if p["id"] == page.logical_id), {})
     values = {
-        **aigen._common(run.snapshot),
+        **aigen.common_values(run.snapshot),
         "locale": page.locale,
         "page_type": page.page_type,
         "title": page.title,
@@ -722,8 +718,6 @@ def prepare_run(run, ctx: StepContext) -> dict:
 
     Idempotent (a page with a structure is done) and per page: one page failing is noted on it, the others go on.
     Without a DataForSEO account nothing is done: the pages are written from their keywords alone."""
-    from apps.aigen.models import GenerationRun
-    from apps.aigen.services import Halt
 
     account = DataForSeoAccount.current()
     primary = run.snapshot["spec"]["primary_locale"]

@@ -14,7 +14,7 @@ from django.db import transaction
 from apps.core.models import AuditLog
 
 from . import services
-from .models import GenerationRun, GenerationSpec
+from .models import GenerationSpec
 from .validation import validate_spec
 
 COLUMNS = (
@@ -147,19 +147,3 @@ def start_group(specs, user, key: str) -> dict:
         refused=len(refused),
     )
     return {"started": started, "refused": refused}
-
-
-def act_on_group(runs, action: str, user) -> dict:
-    fn = {"pause": services.pause, "resume": services.resume, "cancel": services.cancel}[action]
-    done, skipped = [], []
-    for run in runs:
-        try:
-            fn(run, user)
-            done.append(run.pk)
-        except ValidationError as exc:
-            skipped.append({"run": run.pk, "reason": " ".join(exc.messages)})
-    return {"done": done, "skipped": skipped}
-
-
-def group_runs(run_ids, sites):
-    return GenerationRun.objects.filter(pk__in=run_ids, site__in=sites).select_related("site__domain")

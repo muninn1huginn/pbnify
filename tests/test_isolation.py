@@ -204,10 +204,8 @@ RULES: dict[str, dict[str, str]] = {
     "api/ai-generator/media/<int:pk>/file/": {"get": THEIRS},
     "api/ai-generator/media/<int:pk>/approve/": {"post": THEIRS},
     "api/ai-generator/media/<int:pk>/reject/": {"post": THEIRS},
-    "api/ai-generator/runs/": {"get": SCOPED},
     "api/ai-generator/bulk/import/": {"post": SCOPED},
     "api/ai-generator/bulk/start/": {"post": SCOPED},
-    "api/ai-generator/bulk/runs/": {"post": SCOPED},
     "api/ai-generator/prompts/": {"get": ADMIN},
     "api/ai-generator/prompts/<int:pk>/versions/": {"get": ADMIN, "post": ADMIN},
     "api/ai-generator/prompts/<int:pk>/versions/<int:version_pk>/publish/": {"post": ADMIN},
@@ -339,11 +337,7 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
         alice_csv, bob_csv = (b"".join(c.get(path).streaming_content).decode().splitlines() for c in (alice, bob))
         assert len(alice_csv) == 1 and len(bob_csv) >= 2, path
 
-    # AI Generator: Bob's runs and specs are invisible and untouchable in lists and group actions
-    assert (
-        alice.get("/api/ai-generator/runs/").json()["count"] == 0
-        and bob.get("/api/ai-generator/runs/").json()["count"] == 1
-    )
+    # AI Generator: Bob's specs are invisible and untouchable in lists and group actions
     assert alice.get("/api/ai-generator/sites/").json() == [] and len(bob.get("/api/ai-generator/sites/").json()) == 1
     r = alice.post(
         "/api/ai-generator/bulk/start/",
@@ -351,10 +345,6 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
         format="json",
     ).json()
     assert r["started"] == [] and r["without_spec"] == [site.pk]
-    r = alice.post(
-        "/api/ai-generator/bulk/runs/", {"run_ids": [world["ai"]["run"].pk], "action": "cancel"}, format="json"
-    )
-    assert r.json() == {"done": [], "skipped": []}
     r = alice.post(
         "/api/ai-generator/bulk/import/",
         {"csv": f"domain,brand_name,topic\n{domain.name},X,Y\n", "dry_run": False},
