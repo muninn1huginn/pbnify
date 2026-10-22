@@ -332,10 +332,9 @@ def test_competitor_pages_off_the_public_internet_are_skipped(run, api, monkeypa
     page = run.pages.filter(page_type="article").first()
     url = f"/api/ai-generator/pages/{page.pk}/seo/"
     api.put(url, {"keywords": [{"keyword": "догляд за волоссям"}]}, format="json")
-    api.post(f"{url}analyze/")
-    seo = api.post(f"{url}competitors/").json()
-    assert all(c["error"] == "the host is not on the public internet" for c in seo["competitors"])
-    assert seo["terms"] == []
+    seo = api.post(f"{url}analyze/").json()
+    assert seo["serp"] and all(c["error"] == "the host is not on the public internet" for c in seo["serp"])
+    assert seo["selected_urls"] == seo["competitors"] == seo["terms"] == [], "nothing unreadable is chosen"
 
 
 def test_a_redirect_into_the_private_network_is_refused(monkeypatch):
@@ -462,6 +461,9 @@ def test_the_sites_research_before_generation_decides_the_pages_competitors(make
 
     r = api.post(f"{url}analyze/").json()
     assert r["state"] == "idle" and not r["error"], r["error"]
+    words = {c["url"]: (c["words"], c["error"]) for c in r["serp"]}
+    assert words["https://comp1.example/guide"][0] > 500, "every result's word count, before anything is chosen"
+    assert words["https://ai.test/own"] == (0, "the host is not on the public internet")
     urls = [c["url"] for c in r["serp"]]
     assert len(urls) == len(set(urls)) == 9 and r["serp"][0]["keywords"][1]["keyword"] == "шампунь для сухого волосся"
     assert r["keywords"][1]["volume"] == 880, "the site's list gets Google Ads volumes"
@@ -473,7 +475,7 @@ def test_the_sites_research_before_generation_decides_the_pages_competitors(make
     assert api.put(url, {"structure": []}, format="json").status_code == 400, "a site has no structure"
     r = api.post(f"{url}competitors/").json()
     assert [c["url"] for c in r["competitors"]] == chosen and r["terms"] and r["terms_info"]["competitors"] == 3
-    assert {c["url"] for c in r["competitors"]} == {c.url for c in CompetitorPage.objects.all()}, "only those are read"
+    assert r["terms_info"]["competitors"] == 3, "only the chosen pages are analysed"
 
     before = len(seo_env)
     run = api.post(f"/api/ai-generator/sites/{site.pk}/runs/", {"idempotency_key": "r1"}, format="json").json()

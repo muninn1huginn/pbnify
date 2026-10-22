@@ -289,7 +289,7 @@ def work(ctx: StepContext):
     seo = ctx.job.content_type.model_class().objects.get(pk=ctx.job.object_id)
     stage = ctx.job.params.get("stage")
     try:
-        result = {"serp": collect_serp, "pages": read_competitors, "structure": write_structure}[stage](seo, ctx)
+        result = {"serp": analyze, "pages": read_competitors, "structure": write_structure}[stage](seo, ctx)
     except (dataforseo.SeoProviderError, ValidationError, ValueError) as exc:
         message = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
         _save(seo, state=S.IDLE, error=message[:2000])
@@ -380,7 +380,9 @@ def serp_of(
     return row, found["cost"]
 
 
-def collect_serp(seo: Research, ctx: StepContext) -> dict:
+def collect_serp(seo: Research, ctx: StepContext, *, words: bool = True) -> dict:
+    """Google's results of the keywords, merged; then (words) every result read for its word count, so the
+    operator picks competitors knowing their length. The run's own SEO step skips the reading."""
     location_code, language = location(seo)
     own = seo.domain.lower()
     keywords = [dict(k) for k in seo.keywords]
@@ -444,7 +446,43 @@ def collect_serp(seo: Research, ctx: StepContext) -> dict:
         selected_questions=[q for q in seo.selected_questions if question_key(q) in questions],
         cost_usd=F("cost_usd") + spent,
     )
+    if words:
+        seo.refresh_from_db()
+        count_words(seo, ctx)
     return {"keywords": len(chosen), "competitors": len(serp), "questions": len(questions), "cost": str(spent)}
+
+
+def count_words(seo: Research, ctx: StepContext) -> None:
+    """Each result's word count (or why it could not be read), saved as it goes so the list fills in."""
+    language = seo.language_code or lang_of(seo.locale)
+    serp = [dict(c) for c in seo.serp]
+    _save(seo, state=S.PAGES)
+    for i, c in enumerate(serp):
+        page = page_of(c["url"], language)
+        c["words"], c["error"] = page.words, page.error
+        if i % 3 == 2 or i == len(serp) - 1:
+            _save(seo, serp=serp)
+        ctx.heartbeat()
+
+
+def analyze(seo: Research, ctx: StepContext) -> dict:
+    """The one "Analyze": Google's results with their word counts, the competitors picked (the operator's
+    earlier choice, else the first 10 that could be read and are real texts), their TF-IDF and the questions most
+    keywords share. The operator only changes what they disagree with."""
+    chosen_before = list(seo.selected_urls) if seo.competitors else []  # a real choice, from an earlier analysis
+    found = collect_serp(seo, ctx)
+    seo.refresh_from_db()
+    readable = [c["url"] for c in seo.serp if not c.get("error") and c.get("words", 0) >= tfidf.MIN_WORDS]
+    kept = [u for u in chosen_before if u in readable]
+    selected = kept or readable[: settings.SEO_MAX_COMPETITORS]
+    questions = seo.selected_questions or [
+        q["question"] for q in sorted(seo.questions, key=lambda q: -len(q["keywords"]))[:AUTO_QUESTIONS]
+    ]
+    _save(seo, selected_urls=selected, selected_questions=questions)
+    seo.refresh_from_db()
+    if selected:
+        found.update(read_competitors(seo, ctx))
+    return found
 
 
 # --- 3. competitors and TF-IDF -------------------------------------------------------------------------
@@ -707,7 +745,7 @@ def prepare_run(run, ctx: StepContext) -> dict:
         try:
             if not seo.serp:
                 inherit_engine(seo, research)
-                collect_serp(seo, ctx)
+                collect_serp(seo, ctx, words=False)
                 seo.refresh_from_db()
                 note = from_research(seo, research)
                 if not research and not seo.selected_questions and seo.questions:
@@ -787,7 +825,7 @@ def brief(page) -> str:
     def wanted(t) -> str:
         if t["key"] in plan:
             return f"about {plan[t['key']]}" if plan[t["key"]] else "avoid"
-        return "–".join(map(str, tfidf.target_range(t, target)))
+        return f"about {tfidf.typical(t, target)}"
 
     if rows:
         lines.append(

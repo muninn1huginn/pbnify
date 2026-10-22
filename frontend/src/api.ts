@@ -1134,6 +1134,8 @@ export type SeoSerpRow = {
   position: number | null;
   keywords: { keyword: string; position: number }[];
   manual?: boolean;
+  words?: number;
+  error?: string;
 };
 export type SeoRange = { median: number; range: [number, number] };
 export type SeoTargets = {

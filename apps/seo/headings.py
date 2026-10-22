@@ -23,7 +23,7 @@ def similar(a: frozenset, b: frozenset) -> bool:
 
 
 def groups(competitors: list[dict], lang: str, limit: int = 40) -> list[dict]:
-    """[{text, level, competitors, also: [other wordings], first}] from the competitors' H1–H4, the most shared
+    """[{text, level, competitors, also: [other wordings], first}] from the competitors' H2–H4, the most shared
     first. `first` is the average place of the section in the competitors' pages (0 = top), to order it."""
     found: list[dict] = []
     readable = [c for c in competitors if not c.get("error") and c.get("headings")]
@@ -31,7 +31,7 @@ def groups(competitors: list[dict], lang: str, limit: int = 40) -> list[dict]:
         total = len(c["headings"])
         for i, h in enumerate(c["headings"]):
             key = stems(h["text"], lang)
-            if not key:
+            if not key or h["level"] == 1:  # a page has its own H1: only the sections are shared
                 continue
             group = next((g for g in found if similar(g["key"], key)), None)
             if group is None:

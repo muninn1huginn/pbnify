@@ -142,6 +142,12 @@ def target_range(term: dict, target_words: int) -> tuple[int, int]:
     return lo, max(lo, math.ceil(high), 1)
 
 
+def typical(term: dict, target_words: int) -> int:
+    """How many times a text of target_words would use the term, by the competitors' median rate."""
+    lo, hi = target_range(term, target_words)
+    return min(hi, max(lo, round(term.get("rate_median", term["rate"][0]) * target_words / 1000)))
+
+
 def status(count: int, lo: int, hi: int) -> str:
     if count == 0:
         return "missing"
@@ -160,8 +166,8 @@ def mentions(terms: list[dict], text: str, lang: str, target_words: int, plan: d
     for t in terms:
         lo, hi = target_range(t, target_words)
         c = tokens.count(t["key"]) if text else (plan or {}).get(t["key"], 0)
-        typical = max(lo, round(t.get("rate_median", t["rate"][0]) * target_words / 1000))
-        out.append({**t, "range": [lo, hi], "typical": min(typical, hi), "count": c, "status": status(c, lo, hi)})
+        row = {"range": [lo, hi], "typical": typical(t, target_words), "count": c, "status": status(c, lo, hi)}
+        out.append({**t, **row})
     return out
 
 

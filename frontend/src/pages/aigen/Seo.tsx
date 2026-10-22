@@ -1,5 +1,5 @@
-import { ActionIcon, Alert, Badge, Button, Card, Group, List, NumberInput, Paper, ScrollArea, Select, SimpleGrid, Stack, Table, Text, TextInput, Title, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconChevronRight, IconHierarchy, IconListNumbers, IconPlus, IconSparkles, IconStar, IconTrash, IconX } from "@tabler/icons-react";
+import { ActionIcon, Badge, Button, Group, List, NumberInput, Paper, Select, SimpleGrid, Stack, Table, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { IconArrowDown, IconArrowUp, IconCheck, IconPlus, IconSparkles, IconTrash, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
 import type { AiKeyword, PageSeo, SeoHeading, SeoQa } from "../../api";
@@ -7,8 +7,7 @@ import { notifyOk } from "../../components/notify";
 import { BriefFlow, useBrief, useBriefActions, type BriefTarget } from "./Brief";
 import { KeywordsEditor } from "./Keywords";
 
-/** The page's SEO: the same brief as the site's (Source → URLs → Analysis → Keywords → FAQ) plus its Structure,
- * then the text written from all of it and the checks of that text. */
+/** The page's SEO: its brief (keywords → Analyze → competitors → structure → terms → FAQ), then its text. */
 export function SeoPanel({ pageId, onRegenerate, regenerating, hasContent }: { pageId: number; onRegenerate: () => void; regenerating: boolean; hasContent: boolean }) {
   const target: BriefTarget = { kind: "page", pageId };
   const { data: s } = useBrief<PageSeo>(target);
@@ -25,51 +24,35 @@ export function SeoPanel({ pageId, onRegenerate, regenerating, hasContent }: { p
       hasText={hasContent}
       ready={keywords.length > 0}
       beforeAnalyze={keywordsChanged ? () => new Promise((ok, fail) => save.mutate({ keywords }, { onSuccess: ok, onError: fail })) : undefined}
-      source={
-        <Stack gap="xs">
-          <KeywordsEditor value={keywords} onChange={setKeywords} primary disabled={s ? s.state !== "idle" : false} />
-          <Button size="xs" variant="default" w="fit-content" disabled={!keywordsChanged} onClick={() => save.mutate({ keywords }, { onSuccess: () => notifyOk("Keywords saved") })}>
-            Save keywords
-          </Button>
-        </Stack>
-      }
+      source={<KeywordsEditor value={keywords} onChange={setKeywords} primary disabled={s ? s.state !== "idle" : false} />}
       structure={(r) => (
         <StructureStep
           r={r}
           onSave={(body) => save.mutate(body, { onSuccess: () => notifyOk("Saved") })}
           onGenerate={() => run.mutate({ stage: "structure" })}
-          generating={run.isPending && run.variables?.stage === "structure"}
+          generating={r.state === "structure" || (run.isPending && run.variables?.stage === "structure")}
         />
       )}
       after={(r) => ({
         label: "Text",
-        description: "Write & check",
-        done: !!r.qa,
         content: (
           <Stack>
             <Group align="flex-end">
               <NumberInput
-                label="Target length, words"
+                label="Length, words"
                 description={`0 = the competitors' median (${r.terms_info.median_words ?? "—"})`}
                 min={0}
                 max={10000}
                 value={words}
                 onChange={setWords}
-                w={240}
+                onBlur={() => Number(words) !== r.target_words && save.mutate({ target_words: Number(words) || 0 })}
+                w={220}
               />
-              <Button variant="default" disabled={Number(words) === r.target_words} onClick={() => save.mutate({ target_words: Number(words) || 0 })}>
-                Save
-              </Button>
-            </Group>
-            <Group>
               <Tooltip label="Approve the structure first" disabled={r.structure_approved}>
                 <Button onClick={onRegenerate} loading={regenerating} disabled={!r.structure_approved || r.state !== "idle"}>
                   Generate text
                 </Button>
               </Tooltip>
-              <Text size="xs" c="dimmed">
-                A new revision from all the keywords, the approved structure, the planned terms, {r.target_words_effective} words and the FAQ. Review and approve it as usual.
-              </Text>
             </Group>
             {r.qa ? <SeoChecks qa={r.qa} /> : <Text c="dimmed">The SEO checks appear once the page has a text.</Text>}
           </Stack>
@@ -79,166 +62,64 @@ export function SeoPanel({ pageId, onRegenerate, regenerating, hasContent }: { p
   );
 }
 
-/** As in Seotica: the competitors' structures and the sections they share on the left, yours on the right. */
+/** Generate it with Claude, or build it from the sections the competitors share; approve it before the text. */
 function StructureStep({ r, onSave, onGenerate, generating }: { r: PageSeo; onSave: (b: Record<string, unknown>) => void; onGenerate: () => void; generating: boolean }) {
   const [structure, setStructure] = useState<SeoHeading[]>(r.structure);
-  const [open, setOpen] = useState<string | null>(null);
   const [custom, setCustom] = useState("");
   const [level, setLevel] = useState("2");
   useEffect(() => setStructure(r.structure), [r.structure]);
   const changed = JSON.stringify(structure) !== JSON.stringify(r.structure);
-  const add = (h: SeoHeading) => {
-    if (!structure.length && h.level !== 1) setStructure([{ level: 1, text: r.primary || h.text }, { ...h, level: Math.max(2, h.level) }]);
-    else setStructure([...structure, { ...h, level: structure.length ? Math.max(2, h.level) : 1 }]);
-  };
-  const ok = r.competitors.filter((c) => !c.error);
+  const missing = new Set(r.missing_sections.map((g) => g.text));
+  const add = (h: SeoHeading) =>
+    setStructure(structure.length ? [...structure, { ...h, level: Math.max(2, h.level) }] : [{ level: 1, text: r.primary || h.text }, { ...h, level: Math.max(2, h.level) }]);
   return (
     <Stack>
-      <div>
-        <Title order={4}>Build the content structure</Title>
+      <Group>
+        <Button size="md" leftSection={<IconSparkles size={18} />} loading={generating} onClick={onGenerate} disabled={r.state !== "idle"}>
+          {r.structure.length ? "Generate the structure again" : "Generate structure"}
+        </Button>
         <Text size="sm" c="dimmed">
-          From the competitors' headings and Claude's plan; approved, it is what the text is written to
+          Claude plans the H1–H4 from all the keywords and the competitors' headings. Edit it below, then approve it.
         </Text>
-      </div>
+      </Group>
       <SimpleGrid cols={{ base: 1, md: 2 }}>
-        <Card withBorder>
-          <Group gap="xs" mb="sm">
-            <IconHierarchy size={18} color="var(--mantine-color-pink-6)" />
-            <Text fw={600}>Competitor structures</Text>
-          </Group>
-          <ScrollArea.Autosize mah={420}>
-            <Stack gap={6}>
-              {ok.map((c) => (
-                <Paper key={c.url} withBorder p={6}>
-                  <UnstyledButton w="100%" onClick={() => setOpen(open === c.url ? null : c.url)}>
-                    <Group justify="space-between">
-                      <Group gap={4}>
-                        {open === c.url ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-                        <Text size="sm">{c.domain}</Text>
-                      </Group>
-                      <Badge variant="light" color="gray">
-                        {c.headings.length} headings
-                      </Badge>
-                    </Group>
-                  </UnstyledButton>
-                  {open === c.url &&
-                    c.headings.map((h, i) => (
-                      <Group key={i} gap={4} pl={(h.level - 1) * 12} wrap="nowrap">
-                        <Badge size="xs" variant="light" color="yellow">
-                          H{h.level}
-                        </Badge>
-                        <Text size="xs" style={{ flex: 1 }}>
-                          {h.text}
-                        </Text>
-                        <ActionIcon size="xs" variant="subtle" onClick={() => add(h)} aria-label="Add">
-                          <IconPlus size={12} />
-                        </ActionIcon>
-                      </Group>
-                    ))}
-                </Paper>
-              ))}
-            </Stack>
-          </ScrollArea.Autosize>
-          {r.groups.length > 0 && (
-            <>
-              <Group gap={4} mt="md" mb={6}>
-                <IconSparkles size={16} color="var(--mantine-color-violet-6)" />
-                <Text size="sm" fw={600} c="dimmed">
-                  SUGGESTED STRUCTURE (sections the competitors share)
-                </Text>
-              </Group>
-              <ScrollArea.Autosize mah={360}>
-                <Stack gap={6}>
-                  {r.groups.map((g) => (
-                    <Group key={g.text} wrap="nowrap" align="flex-start" gap="xs">
-                      <Badge size="sm" variant="light" color="yellow">
-                        H{g.level}
-                      </Badge>
-                      <div style={{ flex: 1 }}>
-                        <Text size="sm">{g.text}</Text>
-                        <Text size="xs" c="dimmed">
-                          {g.competitors} competitors{g.also.length ? ` · also: ${g.also.join("; ")}` : ""}
-                        </Text>
-                      </div>
-                      <ActionIcon size="sm" variant="subtle" onClick={() => add({ level: g.level, text: g.text })} aria-label="Add">
-                        <IconPlus size={14} />
-                      </ActionIcon>
-                    </Group>
-                  ))}
-                </Stack>
-              </ScrollArea.Autosize>
-            </>
-          )}
-        </Card>
-        <Card withBorder>
-          <Group justify="space-between" mb="sm">
-            <Group gap="xs">
-              <IconListNumbers size={18} color="var(--mantine-color-blue-6)" />
-              <Text fw={600}>Your content structure</Text>
-            </Group>
-            <Badge variant="light">{structure.length} sections</Badge>
-          </Group>
+        <div>
+          <Text size="sm" fw={600} mb={6}>
+            Your structure
+          </Text>
           {structure.length ? (
             <StructureEditor value={structure} onChange={setStructure} />
           ) : (
-            <Paper withBorder p="lg" style={{ borderStyle: "dashed" }}>
-              <Text ta="center" c="dimmed" size="sm">
-                Add headings with + on the left, write your own below, or let Claude plan it
+            <Paper withBorder p="md" style={{ borderStyle: "dashed" }}>
+              <Text ta="center" size="sm" c="dimmed">
+                Generate it, or add sections with + on the right
               </Text>
             </Paper>
           )}
-          <Group mt="sm" align="flex-end" gap="xs">
-            <Select w={80} data={["1", "2", "3", "4"].map((l) => ({ value: l, label: `H${l}` }))} value={level} onChange={(v) => v && setLevel(v)} allowDeselect={false} />
+          <Group mt="xs" gap="xs" align="flex-end">
+            <Select w={74} data={["2", "3", "4"].map((l) => ({ value: l, label: `H${l}` }))} value={level} onChange={(v) => v && setLevel(v)} allowDeselect={false} />
             <TextInput style={{ flex: 1 }} placeholder="A heading of your own" value={custom} onChange={(e) => setCustom(e.currentTarget.value)} />
-            <Button
-              leftSection={<IconPlus size={14} />}
+            <ActionIcon
+              size="lg"
+              variant="light"
               disabled={!custom.trim()}
               onClick={() => {
                 add({ level: Number(level), text: custom.trim() });
                 setCustom("");
               }}
+              aria-label="Add the heading"
             >
-              Add custom heading
-            </Button>
+              <IconPlus size={16} />
+            </ActionIcon>
           </Group>
-          <Button mt="sm" variant="light" leftSection={<IconSparkles size={14} />} loading={generating} onClick={onGenerate} disabled={!ok.length || r.state !== "idle"}>
-            {r.structure.length ? "Plan again with Claude" : "Plan with Claude"}
-          </Button>
-          {r.missing_sections.length > 0 && (
-            <>
-              <Group gap={4} mt="md" mb={6}>
-                <IconStar size={16} />
-                <Text size="sm" fw={600} c="dimmed">
-                  RECOMMENDED SECTIONS
-                </Text>
-              </Group>
-              <Stack gap={6}>
-                {r.missing_sections.slice(0, 8).map((g) => (
-                  <Alert key={g.text} color="yellow" variant="light" p="xs">
-                    <Group justify="space-between" wrap="nowrap">
-                      <Text size="sm">
-                        Missing: <b>{g.text}</b> <Text span size="xs" c="dimmed">({g.competitors} competitors)</Text>
-                      </Text>
-                      <Button size="xs" variant="white" onClick={() => add({ level: g.level, text: g.text })}>
-                        Add
-                      </Button>
-                    </Group>
-                  </Alert>
-                ))}
-              </Stack>
-            </>
-          )}
           <Group mt="md">
-            <Button variant="default" disabled={!changed} onClick={() => onSave({ structure })}>
-              Save
-            </Button>
             {r.structure_approved && !changed ? (
               <>
-                <Badge color="teal" leftSection={<IconCheck size={12} />}>
-                  {r.structure_approved_by ? `approved by ${r.structure_approved_by}` : "approved"}
+                <Badge color="teal" size="lg" leftSection={<IconCheck size={12} />}>
+                  approved{r.structure_approved_by ? ` by ${r.structure_approved_by}` : ""}
                 </Badge>
                 <Button size="xs" variant="subtle" color="orange" onClick={() => onSave({ approve_structure: false })}>
-                  Withdraw approval
+                  Withdraw
                 </Button>
               </>
             ) : (
@@ -247,7 +128,30 @@ function StructureStep({ r, onSave, onGenerate, generating }: { r: PageSeo; onSa
               </Button>
             )}
           </Group>
-        </Card>
+        </div>
+        <div>
+          <Text size="sm" fw={600} mb={6}>
+            Sections the competitors share
+          </Text>
+          <Stack gap={4}>
+            {r.groups.slice(0, 15).map((g) => (
+              <Group key={g.text} gap="xs" wrap="nowrap" align="flex-start">
+                <Badge size="sm" variant="light" color={missing.has(g.text) ? "orange" : "gray"}>
+                  H{g.level}
+                </Badge>
+                <Text size="sm" style={{ flex: 1 }}>
+                  {g.text}{" "}
+                  <Text span size="xs" c="dimmed">
+                    · {g.competitors} competitors{missing.has(g.text) ? " · missing in yours" : ""}
+                  </Text>
+                </Text>
+                <ActionIcon size="sm" variant="subtle" onClick={() => add({ level: g.level, text: g.text })} aria-label="Add">
+                  <IconPlus size={14} />
+                </ActionIcon>
+              </Group>
+            ))}
+          </Stack>
+        </div>
       </SimpleGrid>
     </Stack>
   );
