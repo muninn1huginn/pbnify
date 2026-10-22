@@ -18,7 +18,7 @@ export function AiGeneratorTab({ siteId }: { siteId: number }) {
   const run = useRun(runId);
 
   if (!meta.data || !spec.data) return <Loading />;
-  if (spec.data.site_kind !== "generated") return <Alert color="gray">The AI Generator makes generated sites; this is an archive or WordPress site.</Alert>;
+  if (spec.data.site_kind !== "generated") return <Alert color="gray">The AI Generator makes generated sites; this is an archive site.</Alert>;
   if (editing || !spec.data.spec || !runs.length)
     return (
       <Stack>

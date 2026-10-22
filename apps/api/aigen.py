@@ -297,7 +297,7 @@ def site_spec(request, site_id):
             }
         )
     if site.kind != Site.Kind.GENERATED:
-        return _bad("The AI Generator makes generated sites; this one is an archive or WordPress site")
+        return _bad("The AI Generator makes generated sites; this one is an archive site")
     data = {k: v for k, v in (request.data or {}).items() if k in SPEC_FIELDS}
     if "budget_cap_usd" in data:
         try:

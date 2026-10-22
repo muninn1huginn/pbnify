@@ -44,7 +44,6 @@ class Site(TimeStamped):
     class Kind(models.TextChoices):
         GENERATED = "generated", "Generated brand site"
         WAYBACK = "wayback", "Archive migration"
-        WORDPRESS = "wp", "WordPress"
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
