@@ -6,12 +6,13 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CsvLink } from "../components/Export";
+import { BulkCsvModal } from "./aigen/BulkCsv";
 import { api, filesLink, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta } from "../components/common";
 import { useCurrentProject } from "../components/project";
 import { notifyOk } from "../components/notify";
 
-export function NewSiteModal({ opened, onClose, domain: fixed, aiOnly = false }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string }; aiOnly?: boolean }) {
+export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string } }) {
   const meta = useMeta();
   const navigate = useNavigate();
   const [mode, setMode] = useState("new");
@@ -60,7 +61,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed, aiOnly = false }:
   });
   const ready = existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar);
   return (
-    <Modal opened={opened} onClose={onClose} title={fixed ? `New site on ${fixed.name}` : aiOnly ? "New AI site" : "New site"} size="lg">
+    <Modal opened={opened} onClose={onClose} title={fixed ? `New site on ${fixed.name}` : "New site"} size="lg">
       <Stack>
         {!fixed && (
           <SegmentedControl
@@ -122,7 +123,6 @@ export function NewSiteModal({ opened, onClose, domain: fixed, aiOnly = false }:
           clearable
           placeholder="Automatic (random account, spreads the network)"
         />
-{!aiOnly && (
         <Stack gap={4}>
           <Text size="sm" fw={500}>
             How the site is made
@@ -141,7 +141,6 @@ export function NewSiteModal({ opened, onClose, domain: fixed, aiOnly = false }:
               : "Restores an archived copy of the domain from the Wayback Machine."}
           </Text>
         </Stack>
-        )}
         <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />
         <Button onClick={() => create.mutate()} disabled={!ready} loading={create.isPending}>
           Create
@@ -222,6 +221,7 @@ export default function SitesPage() {
   const [selected, setSelected] = useState<Domain[]>([]);
   const [newOpened, newModal] = useDisclosure();
   const [addOpened, addModal] = useDisclosure();
+  const [csvOpened, csvModal] = useDisclosure();
   const [siteFor, setSiteFor] = useState<{ id: number; name: string } | null>(null);
   const [maxPrice, setMaxPrice] = useState<number | string>(15);
   useEffect(() => {
@@ -342,11 +342,15 @@ export default function SitesPage() {
           <Button variant="light" onClick={addModal.open}>
             Add domains
           </Button>
+          <Button variant="light" onClick={csvModal.open}>
+            Import from CSV
+          </Button>
           <Button onClick={newModal.open}>New site</Button>
         </Group>
       </Group>
       <NewSiteModal opened={newOpened} onClose={newModal.close} />
       <AddDomainsModal opened={addOpened} onClose={addModal.close} />
+      <BulkCsvModal opened={csvOpened} onClose={csvModal.close} />
       {siteFor && <NewSiteModal opened onClose={() => setSiteFor(null)} domain={siteFor} />}
       <Group align="end" gap="xs">
         <TextInput placeholder="Search domain or brand" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} />

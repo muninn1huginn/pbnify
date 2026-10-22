@@ -21,7 +21,6 @@ import { useDisclosure, useLocalStorage } from "@mantine/hooks";
 import {
   IconActivity,
   IconAdjustments,
-  IconSparkles,
   IconMessageCode,
   IconCoin,
   IconGauge,
@@ -61,13 +60,11 @@ import ServerFilesPage from "./pages/ServerFiles";
 import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 import PromptsPage from "./pages/aigen/Prompts";
-import AiRunsPage from "./pages/aigen/RunsPage";
 
 // admin: only admins see the item (the API refuses the rest anyway); section: a heading over a group of items
 const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean; section?: string }[] = [
   { to: "/", label: "Dashboard", icon: IconGauge },
   { to: "/sites", label: "Sites", icon: IconWorldWww, section: "Network" },
-  { to: "/ai-generator", label: "AI Generator", icon: IconSparkles, section: "Network" },
   { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Network" },
   { to: "/crawler-access", label: "Crawler Access", icon: IconRobot, admin: true, section: "Network" },
   { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
@@ -205,7 +202,7 @@ function Shell() {
           <Route path="/domains" element={<Navigate to="/sites" replace />} />
           <Route path="/sites" element={<SitesPage />} />
           <Route path="/sites/:id" element={<SiteDetailPage />} />
-          <Route path="/ai-generator" element={<AiRunsPage />} />
+          <Route path="/ai-generator" element={<Navigate to="/sites" replace />} />
           <Route path="/monitoring" element={<MonitoringPage />} />
           {isAdmin && <Route path="/costs" element={<CostsPage />} />}
           <Route path="/jobs" element={<JobsPage />} />

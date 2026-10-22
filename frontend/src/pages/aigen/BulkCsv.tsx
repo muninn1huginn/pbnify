@@ -1,18 +1,12 @@
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Group, MultiSelect, Stack, Table, Tabs, Text, Textarea, Title } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
-import { IconPlus } from "@tabler/icons-react";
+import { Alert, Badge, Button, Card, Checkbox, Group, Modal, Stack, Table, Text, Textarea, Title } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
 
-import { NewSiteModal } from "../Sites";
-import { api, post, qs, type AiRun } from "../../api";
-import { Loading, fmtDate } from "../../components/common";
+import { api, post } from "../../api";
+import { Loading } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
-import { RUN_ACTIVE, RunBadge, human, money } from "./shared";
+import { RunBadge, money } from "./shared";
 
-type QueueRun = AiRun & { domain: string };
-type Queue = { count: number; results: QueueRun[]; month_spend_usd: string; monthly_quota_usd: string | null };
 type AiSite = {
   site: number;
   domain: string;
@@ -29,128 +23,12 @@ type AiSite = {
 type GroupEstimate = { usd: string; monthly_budget_left: string | null; within_monthly_budget: boolean; sites: { site: number; domain: string; usd: string; within_budget: boolean; localized_urls: number }[]; without_spec: number[] };
 type ImportResult = { valid: number; applied: number; dry_run: boolean; errors: { line: number; domain?: string; errors: Record<string, string> }[] };
 
-const STATUSES = ["queued", "planning", "generating", "awaiting_blueprint_review", "awaiting_structure_review", "draft_ready", "awaiting_approval", "ready_to_deploy", "deployed", "paused", "paused_budget", "failed", "cancelled"];
-
-/** Every AI run at once and many sites from a CSV; a site itself is worked on in its AI Generator tab. */
-export default function AiRunsPage() {
-  const [tab, setTab] = useState<string | null>("runs");
-  const [creating, { open, close }] = useDisclosure(false);
+/** Many AI sites at once: their settings from a CSV, then one estimate and one start for all of them. */
+export function BulkCsvModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   return (
-    <Stack>
-      <Group justify="space-between">
-        <Title order={2}>AI Generator</Title>
-        <Button leftSection={<IconPlus size={16} />} onClick={open}>
-          New AI site
-        </Button>
-      </Group>
-      <NewSiteModal opened={creating} onClose={close} aiOnly />
-      <Tabs value={tab} onChange={setTab}>
-        <Tabs.List>
-          <Tabs.Tab value="runs">All runs</Tabs.Tab>
-          <Tabs.Tab value="bulk">Many sites (CSV)</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="runs" pt="md">
-          <RunsQueue />
-        </Tabs.Panel>
-        <Tabs.Panel value="bulk" pt="md">
-          <Bulk />
-        </Tabs.Panel>
-      </Tabs>
-    </Stack>
-  );
-}
-
-function RunsQueue() {
-  const qc = useQueryClient();
-  const [statuses, setStatuses] = useState<string[]>([]);
-  const [picked, setPicked] = useState<number[]>([]);
-  const queue = useQuery({
-    queryKey: ["ai-queue", statuses],
-    queryFn: () => api<Queue>(`/ai-generator/runs/${qs({ status: statuses.join(",") || undefined })}`),
-    refetchInterval: (q) => (q.state.data?.results.some((r) => RUN_ACTIVE.includes(r.status)) ? 4000 : false),
-  });
-  const act = useMutation({
-    mutationFn: (action: string) => post<{ done: number[]; skipped: { run: number; reason: string }[] }>("/ai-generator/bulk/runs/", { run_ids: picked, action }),
-    onSuccess: (r, action) => {
-      notifyOk(`${human(action)}: ${r.done.length} runs${r.skipped.length ? `, ${r.skipped.length} skipped (${r.skipped[0].reason})` : ""}`);
-      qc.invalidateQueries({ queryKey: ["ai-queue"] });
-    },
-    onError: notifyError,
-  });
-  if (!queue.data) return <Loading />;
-  const rows = queue.data.results;
-  return (
-    <Stack>
-      <Group justify="space-between">
-        <MultiSelect placeholder="All statuses" data={STATUSES.map((s) => ({ value: s, label: human(s) }))} value={statuses} onChange={setStatuses} clearable w={420} />
-        <Text size="sm">
-          Claude this month: <b>{money(queue.data.month_spend_usd)}</b>
-          {queue.data.monthly_quota_usd ? ` of ${money(queue.data.monthly_quota_usd)} (Costs → budgets, “claude”)` : " (no monthly cap set)"}
-        </Text>
-      </Group>
-      {picked.length > 0 && (
-        <Group>
-          <Text size="sm">{picked.length} selected:</Text>
-          {["pause", "resume", "cancel"].map((a) => (
-            <Button key={a} size="xs" variant={a === "cancel" ? "light" : "default"} color={a === "cancel" ? "red" : undefined} onClick={() => (a !== "cancel" || confirm(`Cancel ${picked.length} runs?`)) && act.mutate(a)}>
-              {human(a)}
-            </Button>
-          ))}
-        </Group>
-      )}
-      <Table.ScrollContainer minWidth={760}>
-        <Table striped fz="sm">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th w={30}>
-                <Checkbox aria-label="All" checked={rows.length > 0 && picked.length === rows.length} onChange={(e) => setPicked(e.currentTarget.checked ? rows.map((r) => r.id) : [])} />
-              </Table.Th>
-              <Table.Th>Run</Table.Th>
-              <Table.Th>Site</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Pages</Table.Th>
-              <Table.Th>Spent / cap</Table.Th>
-              <Table.Th>Started</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {rows.map((r) => (
-              <Table.Tr key={r.id}>
-                <Table.Td>
-                  <Checkbox aria-label={`Run ${r.id}`} checked={picked.includes(r.id)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, r.id] : picked.filter((x) => x !== r.id))} />
-                </Table.Td>
-                <Table.Td>#{r.id}</Table.Td>
-                <Table.Td>
-                  <Anchor component={Link} to={`/sites/${r.site}?tab=ai`}>
-                    {r.domain}
-                  </Anchor>
-                </Table.Td>
-                <Table.Td>
-                  <RunBadge status={r.status} />
-                  {r.error && (
-                    <Text size="xs" c="dimmed" lineClamp={1} maw={260}>
-                      {r.error}
-                    </Text>
-                  )}
-                </Table.Td>
-                <Table.Td>
-                  {Object.entries(r.pages_by_status)
-                    .map(([s, n]) => `${n} ${human(s)}`)
-                    .join(", ") || "—"}
-                </Table.Td>
-                <Table.Td>
-                  {money(r.cost_usd)} / {money(r.budget_cap_usd)}
-                </Table.Td>
-                <Table.Td>
-                  {fmtDate(r.created_at)} · {r.started_by}
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Table.ScrollContainer>
-      {!rows.length && <Text c="dimmed">No runs yet: start one on a site's AI Generator tab or under Many sites.</Text>}
-    </Stack>
+    <Modal opened={opened} onClose={onClose} title="Many AI sites from a CSV" size="xl">
+      {opened && <Bulk />}
+    </Modal>
   );
 }
 

@@ -48,10 +48,10 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     """Run once per fresh stand (reset.sh): the second deploy of kava.test is a redeploy and takes the same path."""
     page = admin
     page.on("dialog", lambda d: d.accept())
-    page.goto("/ai-generator")
-    page.get_by_role("button", name="New AI site").first.click()
+    page.goto("/sites")
+    page.get_by_role("button", name="New site").click()
     dialog = page.get_by_role("dialog")
-    expect(dialog.get_by_role("radio", name="Web Archive")).to_have_count(0)  # from here a site is always an AI one
+    expect(dialog.get_by_role("radio", name="AI Generator")).to_be_checked()  # the default way to make a site
     dialog.get_by_placeholder("example.com").fill(f"ai{STAMP}.test")
     dialog.get_by_role("textbox", name="Registrar").click()
     page.get_by_role("option", name="fr").click()
@@ -199,8 +199,8 @@ def test_an_operator_without_the_permission_cannot_approve(browser, admin: Page)
 def test_many_sites_from_a_csv_estimate_start_and_cancel_as_a_group(admin: Page):
     page = admin
     page.on("dialog", lambda d: d.accept())
-    page.goto("/ai-generator")
-    page.get_by_role("tab", name="Many sites").click()
+    page.goto("/sites")
+    page.get_by_role("button", name="Import from CSV").click()
     header = "domain,brand_name,topic,primary_locale,extra_locales,page_target,budget_cap_usd\n"
     box = page.locator("textarea").first
     box.fill(header + "chai.test,Chai,чай,uk-UA,en-US,5,10\nsik.test,Sik,соки,uk-UA,,2,10\n")
@@ -220,14 +220,16 @@ def test_many_sites_from_a_csv_estimate_start_and_cancel_as_a_group(admin: Page)
     page.get_by_role("button", name="Generate drafts").click()
     expect(page.get_by_text("2 runs started")).to_be_visible()
 
-    page.get_by_role("tab", name="Runs").click()
-    panel = page.get_by_role("tabpanel")
-    rows = panel.locator("tbody tr").filter(has_text=re.compile("chai.test|sik.test")).filter(has_text="draft ready")
-    expect(rows).to_have_count(2)  # this pass's runs (earlier passes left theirs cancelled)
+    page.keyboard.press("Escape")
+
+    # each draft is on its site; stopped again so the next pass starts clean
     for name in ("chai.test", "sik.test"):
-        rows.filter(has_text=name).get_by_role("checkbox").check()
-    page.get_by_role("button", name="cancel").click()
-    expect(rows).to_have_count(0)
+        site = next(s for s in page.request.get(f"/api/sites/?q={name}").json()["results"] if s["domain_name"] == name)
+        page.goto(f"/sites/{site['id']}?tab=ai&step=content")
+        expect(page.get_by_text("draft ready", exact=True).first).to_be_visible(timeout=30_000)
+        page.get_by_role("button", name="More").click()
+        page.get_by_role("menuitem", name="Stop generating").click()
+        expect(page.get_by_text("cancelled", exact=True).first).to_be_visible()
 
 
 def test_media_library_rights_and_an_image_on_a_page(admin: Page):
@@ -236,7 +238,7 @@ def test_media_library_rights_and_an_image_on_a_page(admin: Page):
     page.on("dialog", lambda d: d.accept())
     found = page.request.get("/api/sites/?q=kava.test").json()["results"]
     site = next(s for s in found if s["domain_name"] == "kava.test")
-    page.goto(f"/sites/{site['id']}?tab=ai")
+    page.goto(f"/sites/{site['id']}?tab=ai&step=media")
     library = page.locator(".mantine-Card-root").filter(has_text="Media library")
     library.get_by_role("textbox", name="Licence", exact=True).click()
     page.get_by_role("option", name="Our own work").click()
