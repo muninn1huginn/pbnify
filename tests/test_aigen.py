@@ -123,8 +123,8 @@ def test_an_ai_sites_brand_profile_needs_no_cosmetic_niche(spec_for, admin):
 # --- 2. spec and blueprint rules ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("pages,ok", [(4, False), (5, True), (100, True), (101, False)])
-def test_page_count_is_5_to_100(spec_for, pages, ok):
+@pytest.mark.parametrize("pages,ok", [(2, False), (3, True), (100, True), (101, False)])
+def test_page_count_is_3_to_100(spec_for, pages, ok):
     spec = spec_for(page_target=pages)
     assert ("page_target" not in validate_spec(spec)) is ok
 
@@ -145,6 +145,9 @@ def test_page_mix_must_add_up_and_keep_legal_pages(spec_for):
     assert "legal" in validate_spec(spec)["page_mix"]
     spec.page_mix = {"home": 1, "about": 1, "legal": 1, "article": 2}
     assert "add up" in validate_spec(spec)["page_mix"]
+    assert default_mix(3, False) == {"home": 1, "about": 1, "legal": 1, "category": 0, "article": 0}
+    spec.page_target, spec.page_mix = 3, default_mix(3, False)
+    assert validate_spec(spec) == {}, "home, about and the privacy policy are a site"
     assert default_mix(5, False) == {"home": 1, "about": 1, "legal": 1, "category": 0, "article": 2}
     assert sum(default_mix(100, True).values()) == 100
 
@@ -430,6 +433,81 @@ def test_bad_tokens_from_claude_are_dropped(spec_for, admin):
     assert run.job.steps.get(name="plan").output["design_rejected"]
 
 
+def test_claude_designs_css_styles_the_operators_buttons_and_says_what_it_could_not(spec_for, admin):
+    from apps.aigen.builder import button_classes
+    from apps.aigen.providers import fake_blueprint, fake_design
+
+    answer = {
+        **fake_design({}),
+        "custom_css": "header{background:linear-gradient(#111,#333)}",
+        "header_buttons": [{"label": "Invented", "href": "/registro/", "variant": "primary"}],
+        "primary_color": "not a colour",
+        "not_done": ["Логотип: немає файлу"],
+    }
+    FakeProvider.script = [lambda r: fake_blueprint(r.context), lambda r: answer]
+    spec = spec_for(
+        design_brief="стиль казино",
+        header_buttons=[
+            {"label": "Реєстрація", "href": "https://casino.example/register"},
+            {"label": "Вхід", "href": "https://casino.example/login"},
+        ],
+    )
+    run = run_for(spec, admin)
+    design = run.look_adaptations.get()
+    assert [b["label"] for b in design.tokens["header_buttons"]] == ["Реєстрація", "Вхід"], "never a made-up button"
+    assert design.tokens["custom_css"] and "radius" not in design.tokens, "a bad colour costs the tokens, not the CSS"
+    assert design.problems and design.not_done == ["Логотип: немає файлу"]
+    prompt = next(r for r in FakeProvider.calls if r.kind == "design").prompt
+    actions, button = button_classes(spec.site.look_seed)
+    assert f".{button}-primary" in prompt and "Top of the search results" in prompt
+    assert "Реєстрація → https://casino.example/register (primary)" in prompt
+
+    release = build(run, admin)
+    home = open(f"{release.build_path}/index.html").read()
+    assert f'<a class="{button} {button}-primary" href="https://casino.example/register">Реєстрація</a>' in home
+    assert f'<a class="{button} {button}-secondary" href="https://casino.example/login">Вхід</a>' in home
+    css = open(f"{release.build_path}/{Look.from_seed(spec.site.look_seed).css_path}").read()
+    assert css.rstrip().endswith("header{background:linear-gradient(#111,#333)}") and f".{actions}{{" in css
+
+
+def test_header_buttons_need_a_text_and_a_real_link(spec_for):
+    spec = spec_for(header_buttons=[{"label": "Go", "href": "javascript:alert(1)"}])
+    assert "header_buttons" in validate_spec(spec)
+    spec.header_buttons = [{"label": "Go", "href": "https://x.example/"}] * 4
+    assert "header_buttons" in validate_spec(spec)
+    spec.header_buttons = [{"label": "Go", "href": "https://x.example/"}]
+    assert "header_buttons" not in validate_spec(spec)
+
+
+def test_design_again_redoes_only_the_design_and_shows_a_preview(spec_for, admin):
+    spec = spec_for(design_brief="calm")
+    run = run_for(spec, admin)
+    release = build(run, admin)
+    spec.design_brief = "казино"
+    spec.header_buttons = [{"label": "Вхід", "href": "https://casino.example/login"}]
+    spec.save()
+    out = services.redesign(run, admin)
+    assert run.look_adaptations.first().revision == 2 and run.pages.count() == 10, "only the design is redone"
+    assert "казино" in [r for r in FakeProvider.calls if r.kind == "design"][-1].prompt
+    release.refresh_from_db()
+    assert release.status == SiteRelease.Status.SUPERSEDED
+    preview = SiteRelease.objects.get(pk=out["preview"])
+    assert preview.status == SiteRelease.Status.BUILT, "the new look, built"
+
+    def css_link(r):
+        return re.search(r'rel="stylesheet" href="([^"]+)"', open(f"{r.build_path}/index.html").read()).group(1)
+
+    assert css_link(preview) != css_link(release), "a new design is a new stylesheet URL: no cache serves the old one"
+
+
+def test_unsafe_css_from_claude_is_left_out():
+    from apps.aigen.validation import validate_design
+
+    for css in ("@import 'x.css';", "body{background:url(https://t.example/p.png)}", "a{}</style><script>", "a{"):
+        design, problems, _ = validate_design({"custom_css": css})
+        assert "custom_css" not in design and problems, css
+
+
 # --- 5. languages ---------------------------------------------------------------------------------------
 
 
@@ -447,6 +525,7 @@ def test_two_locales_paths_hreflang_and_canonical(spec_for, admin):
     assert not release.problems, release.problems
     root = release.build_path
     uk_home = open(f"{root}/index.html").read()
+    assert "</nav>\n</header>" in uk_home, "without header buttons the header is as before: approved builds still match"
     assert '<html lang="uk-UA">' in uk_home
     assert 'hreflang="en-US" href="https://ai.test/en-us/"' in uk_home
     assert 'hreflang="x-default" href="https://ai.test/"' in uk_home
@@ -805,7 +884,7 @@ def test_csv_specs_dry_run_then_apply_and_start_a_group(make_site, admin):
     csv_text = (
         "domain,brand_name,topic,primary_locale,extra_locales,page_target,budget_cap_usd\n"
         "a.test,A,чай,uk-UA,en-US,6,10\nb.test,B,кава,uk-UA,,5,10\nc.test,C,,uk-UA,,5,10\n"
-        "nope.test,N,x,uk-UA,,5,10\nb.test,B2,кава,uk-UA,,4,10\n"
+        "nope.test,N,x,uk-UA,,5,10\nb.test,B2,кава,uk-UA,,2,10\n"
     )
     sites = SiteModel.objects.all()
     r = bulk.import_specs(csv_text, sites, admin, dry_run=True)

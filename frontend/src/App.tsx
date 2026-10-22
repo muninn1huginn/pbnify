@@ -17,7 +17,7 @@ import {
   UnstyledButton,
   useMantineColorScheme,
 } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
+import { useDisclosure, useLocalStorage } from "@mantine/hooks";
 import {
   IconActivity,
   IconAdjustments,
@@ -80,6 +80,8 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
 
 function Shell() {
   const [opened, { toggle, close }] = useDisclosure();
+  // On a wide screen the menu can be hidden for more room; the choice is remembered in this browser.
+  const [desktopOpened, setDesktopOpened] = useLocalStorage({ key: "pb-navbar-open", defaultValue: true, getInitialValueInEffect: false });
   const { pathname } = useLocation();
   const me = useMe();
   const qc = useQueryClient();
@@ -97,11 +99,14 @@ function Shell() {
   });
 
   return (
-    <AppShell header={{ height: 52 }} navbar={{ width: 210, breakpoint: "sm", collapsed: { mobile: !opened } }} padding="md">
+    <AppShell header={{ height: 52 }} navbar={{ width: 210, breakpoint: "sm", collapsed: { mobile: !opened, desktop: !desktopOpened } }} padding="md">
       <AppShell.Header>
         <Group h="100%" px={{ base: "sm", sm: "md" }} justify="space-between" wrap="nowrap" gap="xs">
           <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
+            <Tooltip label={desktopOpened ? "Hide the menu" : "Show the menu"} openDelay={400}>
+              <Burger opened={desktopOpened} onClick={() => setDesktopOpened((o) => !o)} visibleFrom="sm" size="sm" aria-label={desktopOpened ? "Hide the menu" : "Show the menu"} />
+            </Tooltip>
             <Link to="/" className="pb-header-brand" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               <span className="pb-header-mark" style={{ display: "inline-flex" }}>
                 <BrandMark size={30} animated={false} />

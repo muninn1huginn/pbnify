@@ -31,7 +31,7 @@ from apps.projects.access import is_admin
 from apps.seo import technical
 
 from . import prompts, qa
-from .builder import BuilderUnavailable, get_builder, page_paths
+from .builder import BuilderUnavailable, button_classes, get_builder, page_paths
 from .models import (
     EditorialApproval,
     GeneratedPage,
@@ -55,9 +55,9 @@ from .validation import (
     check_blueprint,
     check_content,
     default_mix,
-    tokens_schema,
+    design_schema,
     unique_slugs,
-    validate_tokens,
+    validate_design,
 )
 
 log = logging.getLogger(__name__)
@@ -695,28 +695,97 @@ def seed_page_keywords(run: GenerationRun) -> None:
             PageSeo.objects.get_or_create(page=page, defaults={"keywords": normalize(items)})
 
 
-def adapt_design(run: GenerationRun) -> dict:
-    """With the operator's design instructions, Claude picks allowlisted design tokens (once per run). Without
-    them the site keeps its Look as it is."""
-    brief = (run.snapshot["spec"].get("design_brief") or "").strip()
-    if not brief or run.look_adaptations.exists():
+def adapt_design(run: GenerationRun, *, again: bool = False, user=None) -> dict:
+    """With the operator's design instructions, Claude designs the site: tokens, its own CSS for whatever they do
+    not cover, header buttons, and a list of what it could not do. Without instructions the site keeps its Look.
+    again=True designs anew (the spec's current instructions and the published prompt) and voids the release."""
+    spec = run.snapshot["spec"]
+    if again:
+        current = GenerationSpec.objects.get(site=run.site)
+        spec = {**spec, "design_brief": current.design_brief, "header_buttons": current.header_buttons}
+    buttons = operator_buttons(spec.get("header_buttons"))
+    brief = (spec.get("design_brief") or "").strip()
+    if buttons:  # set by the operator: Claude styles them and never invents a link
+        fixed = "; ".join(f"{b['label']} → {b['href']} ({b['variant']})" for b in buttons)
+        brief = f"{brief or 'A clean design that suits the topic.'}\nHeader buttons (already set; style them): {fixed}"
+    if not brief or (run.look_adaptations.exists() and not again):
         return {}
-    guard(run, next_cost=cost(run.snapshot["model"], 1500, 400))
-    version = _version(run, "design")
+    guard(run, next_cost=cost(run.snapshot["model"], 3000, 4000))
+    version = published_prompts()["design"] if again else _version(run, "design")
+    revision = (run.look_adaptations.aggregate(n=Max("revision"))["n"] or 0) + 1
     req = Request(
         kind="design",
         model=run.snapshot["model"],
         system=version.system,
-        prompt=prompts.fill(version.template, {**_common(run.snapshot), "design_brief": brief}),
-        schema=tokens_schema(),
-        max_tokens=2000,
+        prompt=prompts.fill(
+            version.template,
+            {
+                **_common({**run.snapshot, "spec": spec}),
+                "design_brief": brief,
+                "classes": design_classes(run.snapshot["look_seed"]),
+                "serp": serp_brief(run),
+            },
+        ),
+        schema=design_schema(),
+        max_tokens=8000,
         effort="low",
     )
-    data = call(run, req, key=f"run{run.pk}:design:0", step="design") or {}
-    problems = validate_tokens(data)
-    tokens = {} if problems else data
-    LookAdaptation.objects.create(run=run, revision=1, tokens=tokens)
-    return {"design_tokens": tokens, "design_rejected": problems}
+    data = call(run, req, key=f"run{run.pk}:design:{revision - 1}", step="design") or {}
+    design, problems, not_done = validate_design(data)
+    design.pop("header_buttons", None)
+    if buttons:
+        design["header_buttons"] = buttons
+    LookAdaptation.objects.create(run=run, revision=revision, tokens=design, problems=problems, not_done=not_done)
+    if again:
+        _void_release(run, "design changed", user)
+        AuditLog.record(AuditLog.Kind.CONFIG, run, actor=user, action="aigen_redesign", revision=revision)
+    return {"design_tokens": design, "design_rejected": problems, "design_not_done": not_done}
+
+
+def operator_buttons(items) -> list[dict]:
+    """The operator's header buttons as the builder takes them: the first one is the main action."""
+    return [
+        {"label": str(b["label"]).strip(), "href": str(b["href"]).strip(), "variant": "secondary" if i else "primary"}
+        for i, b in enumerate(items or [])
+    ]
+
+
+def redesign(run: GenerationRun, user) -> dict:
+    """The design again from the site's current design settings: only the design, the pages stay. A preview is
+    built right away when the draft is ready, so the operator sees the result."""
+    _editable(run)
+    spec = GenerationSpec.objects.get(site=run.site)
+    if not (spec.design_brief or "").strip() and not spec.header_buttons:
+        raise ValidationError("Describe the design or add header buttons first")
+    out = adapt_design(run, again=True, user=user)
+    run.refresh_from_db()
+    if run.status == R.DRAFT_READY:
+        try:
+            out["preview"] = build_preview(run, user).pk
+        except ValidationError as exc:
+            out["preview_error"] = exc.messages[0]
+    return out
+
+
+def design_classes(seed: str) -> str:
+    """The site's own class names (they differ per site), for Claude's CSS to target."""
+    from apps.builder.look import Look
+
+    look = Look.from_seed(seed) if seed else Look.neutral()
+    actions, button = button_classes(seed)
+    roles = {**look.cls, "header buttons (wrapper)": actions, "header button": button}
+    return "; ".join(f"{role}: .{name}" for role, name in roles.items()) + (
+        f"; a button also has .{button}-primary or .{button}-secondary"
+    )
+
+
+def serp_brief(run: GenerationRun) -> str:
+    """The top of the search results for the site's keywords: what the operator may want the design to match."""
+    from apps.seo.models import SiteResearch
+
+    research = SiteResearch.objects.filter(spec__site=run.site).first()
+    rows = [r for r in (research.serp if research else []) if r.get("domain")][:10]
+    return "\n".join(f"- {r['domain']}: {r.get('title') or ''}" for r in rows)
 
 
 def pending_pages(run: GenerationRun) -> list[GeneratedPage]:
@@ -1300,6 +1369,7 @@ def build_input(run: GenerationRun, manifest: dict, built_on: str) -> dict:
         "pages": pages,
         "media": media_files(pages),
         "schema": manifest.get("schema", False),
+        "css_hash": manifest.get("css_hash", False),
     }
 
 
@@ -1318,6 +1388,7 @@ def build_preview(run: GenerationRun, user) -> SiteRelease:
     _freeze_slugs(run, manifest)
     manifest["built_on"] = date.today().isoformat()
     manifest["schema"] = True  # JSON-LD from the pages' own data; releases built before it stay byte-identical
+    manifest["css_hash"] = True  # the stylesheet's URL changes with its content: no cache keeps an old design
     with transaction.atomic():
         number = (run.releases.aggregate(n=Max("number"))["n"] or 0) + 1
         out = Path(settings.AIGEN_PREVIEW_ROOT) / f"run{run.pk}" / f"r{number}"

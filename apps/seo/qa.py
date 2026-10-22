@@ -140,7 +140,9 @@ def check(content: dict, seo, *, locale: str, slug: str, target_words: int) -> d
         ratio = words_now / target_words
         add("length", 0.85 <= ratio <= 1.35, f"{words_now} words, target {target_words} ({ratio:.0%})")
 
-    terms = tfidf.mentions((seo.terms or {}).get("terms", []), body + "\n" + faq, lang, target_words or words_now)
+    plan = seo.term_plan or {}
+    briefed = tfidf.brief_terms((seo.terms or {}).get("terms", []), seo.excluded_terms, plan)
+    terms = tfidf.mentions(briefed, body + "\n" + faq, lang, target_words or words_now, plan)
     term_score = tfidf.coverage_score(terms) if terms else None
     if terms:
         must_missing = [t["term"] for t in terms if t["importance"] == "must" and t["status"] == "missing"]

@@ -185,7 +185,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/ai-generator/runs/<int:pk>/usage/": {"get": THEIRS},
     **{
         f"api/ai-generator/runs/<int:pk>/{a}/": {"post": THEIRS}
-        for a in ("pause", "resume", "cancel", "continue", "build-preview", "deploy", "approve-pages")
+        for a in ("pause", "resume", "cancel", "continue", "build-preview", "redesign", "deploy", "approve-pages")
     },
     "api/ai-generator/pages/<int:pk>/": {"get": THEIRS, "patch": THEIRS},
     **{f"api/ai-generator/pages/<int:pk>/{a}/": {"post": THEIRS} for a in ("regenerate", "approve", "reject")},

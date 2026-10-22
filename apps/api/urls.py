@@ -61,6 +61,7 @@ urlpatterns = [
     path("ai-generator/runs/<int:pk>/cancel/", aigen.run_action, {"action": "cancel"}),
     path("ai-generator/runs/<int:pk>/continue/", aigen.run_action, {"action": "continue"}),
     path("ai-generator/runs/<int:pk>/build-preview/", aigen.run_action, {"action": "build-preview"}),
+    path("ai-generator/runs/<int:pk>/redesign/", aigen.run_action, {"action": "redesign"}),
     path("ai-generator/runs/<int:pk>/deploy/", aigen.run_action, {"action": "deploy"}),
     path("ai-generator/runs/<int:pk>/approve-pages/", aigen.run_action, {"action": "approve-pages"}),
     path("ai-generator/pages/<int:pk>/", aigen.page_detail),

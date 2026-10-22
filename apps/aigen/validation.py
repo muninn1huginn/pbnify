@@ -186,6 +186,14 @@ def validate_spec(spec) -> dict[str, str]:
             errors[name] = "Up to 100 lines of “label: value”"
     if len(spec.design_brief or "") > 2000:
         errors["design_brief"] = "At most 2000 characters"
+    buttons = spec.header_buttons or []
+    if not isinstance(buttons, list) or len(buttons) > BUTTONS_MAX or not all(
+        isinstance(b, dict)
+        and 0 < len(str(b.get("label") or "").strip()) <= 40
+        and BUTTON_HREF.match(str(b.get("href") or "").strip())
+        for b in buttons
+    ):
+        errors["header_buttons"] = f"Up to {BUTTONS_MAX} buttons, each with a text (up to 40) and a link https://…"
     if spec.keywords:
         from apps.seo.keywords import MAX_SITE_KEYWORDS, normalize
 
@@ -271,6 +279,74 @@ def tokens_schema() -> dict:
         else:
             props[name] = {"enum": allowed}
     return {"type": "object", "properties": props, "required": list(TOKENS), "additionalProperties": False}
+
+
+# --- the design: tokens + Claude's own CSS + header buttons -------------------------------------------------
+
+CSS_MAX = 20000
+# CSS that could load or run anything: imports, url() (the only way CSS fetches), IE expressions, markup.
+CSS_FORBIDDEN = re.compile(r"@import|@charset|url\s*\(|expression\s*\(|javascript:|behaviou?r\s*:|-moz-binding|<", re.I)
+BUTTONS_MAX = 3
+BUTTON_VARIANTS = ("primary", "secondary")
+BUTTON_HREF = re.compile(r"^(#|/[A-Za-z0-9/._~%-]*|https?://[^\s\"'<>`]+)$")
+DESIGN_EXTRAS = ("custom_css", "header_buttons")
+
+
+def design_schema() -> dict:
+    schema = tokens_schema()
+    schema["properties"] = {
+        **schema["properties"],
+        "custom_css": {"type": "string", "description": "CSS appended after the theme; empty when not needed"},
+        "header_buttons": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "href": {"type": "string", "description": "https://… the operator gave, a /path/, or #"},
+                    "variant": {"enum": list(BUTTON_VARIANTS)},
+                },
+                "required": ["label", "href", "variant"],
+                "additionalProperties": False,
+            },
+        },
+        "not_done": {"type": "array", "items": {"type": "string"}},
+    }
+    schema["required"] = [*schema["required"], *DESIGN_EXTRAS, "not_done"]
+    return schema
+
+
+def validate_design(data: dict) -> tuple[dict, list[str], list[str]]:
+    """(design, problems, not_done): each part that fails its check is dropped and the rest is kept, so a bad
+    colour does not cost the buttons."""
+    if not isinstance(data, dict):
+        return {}, ["The design must be an object"], []
+    tokens = {k: v for k, v in data.items() if k in TOKENS}
+    problems = validate_tokens(tokens)
+    design = {} if problems else tokens
+    css = data.get("custom_css") or ""
+    if not isinstance(css, str):
+        problems.append("custom_css: text")
+    elif len(css) > CSS_MAX:
+        problems.append(f"custom_css: over {CSS_MAX} characters")
+    elif CSS_FORBIDDEN.search(css):
+        problems.append(f"custom_css: {CSS_FORBIDDEN.search(css).group(0)} is not allowed")
+    elif css.count("{") != css.count("}"):
+        problems.append("custom_css: unbalanced braces")
+    elif css.strip():
+        design["custom_css"] = css.strip()
+    buttons = []
+    for b in (data.get("header_buttons") or [])[:BUTTONS_MAX]:
+        label, href = str(b.get("label") or "").strip(), str(b.get("href") or "").strip()
+        if not label or len(label) > 40 or not BUTTON_HREF.match(href):
+            problems.append(f"header button {label[:40]!r}: a label up to 40 characters, a link https://, /path/ or #")
+            continue
+        variant = b.get("variant") if b.get("variant") in BUTTON_VARIANTS else "primary"
+        buttons.append({"label": label, "href": href, "variant": variant})
+    if buttons:
+        design["header_buttons"] = buttons
+    not_done = [str(x)[:300] for x in data.get("not_done") or [] if str(x).strip()][:10]
+    return design, problems, not_done
 
 
 # --- blueprint ------------------------------------------------------------------------------------------

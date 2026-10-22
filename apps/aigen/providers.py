@@ -451,6 +451,9 @@ def fake_design(ctx: dict) -> dict:
         "font_size": 17,
         "line_height": 1.6,
         "heading_weight": 700,
+        "custom_css": "",
+        "header_buttons": [],
+        "not_done": [],
     }
 
 

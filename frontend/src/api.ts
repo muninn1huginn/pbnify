@@ -868,6 +868,7 @@ export type AiContent = {
   claims: { claim: string; basis: "verified_fact" | "general_knowledge" | "needs_source" }[];
   media?: AiMediaRef[];
 };
+export type AiHeaderButton = { label: string; href: string };
 export type AiSpec = {
   site: number;
   brand_name: string;
@@ -887,6 +888,7 @@ export type AiSpec = {
   page_mix: Record<string, number>;
   builder?: string; // always "jinja" for now; the field stays for other engines later
   design_brief: string;
+  header_buttons: AiHeaderButton[];
   model: string;
   tone: string;
   length: string;
@@ -1026,12 +1028,19 @@ export type AiRunDetail = AiRun & {
   blueprint: { version: number; data: AiBlueprint; author_kind: string } | null;
   pages: AiPage[];
   releases: AiRelease[];
-  tokens: Record<string, string | number>;
+  tokens: Record<string, unknown>;
+  design: {
+    revision: number | null;
+    buttons: { label: string; href: string; variant: string }[];
+    has_css: boolean;
+    problems: string[];
+    not_done: string[];
+  };
   usage: { step: string; calls: number }[];
   prompts: Record<string, number>;
   look_seed: string;
 };
-export type AiSiteSpec = { spec: AiSpec | null; default_mix: Record<string, number>; runs: AiRun[]; site_kind: string; look_seed: string };
+export type AiSiteSpec = { spec: AiSpec | null; default_mix: Record<string, number>; runs: AiRun[]; site_kind: string; domain: string; site_status: string; look_seed: string };
 export type AiMeta = {
   models: Choice[];
   default_model: string;

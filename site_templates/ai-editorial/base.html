@@ -29,6 +29,9 @@
     {% for item in nav %}<a href="{{ item.href }}">{{ item.label }}</a>{% endfor %}
     {% if languages|length > 1 %}{% for l in languages %}{% if l.code != lang %} <a href="{{ l.path }}" hreflang="{{ l.code }}" lang="{{ l.code }}">{{ l.label }}</a>{% endif %}{% endfor %}{% endif %}
   </nav>
+{%- if header_buttons %}
+  <div class="{{ buttons_cls.actions }}">{% for b in header_buttons %}<a class="{{ buttons_cls.button }} {{ buttons_cls.button }}-{{ b.variant }}" href="{{ b.href }}">{{ b.label }}</a>{% endfor %}</div>
+{%- endif %}
 </header>
 <main class="{{ c.main }}">{% block content %}{% endblock %}</main>
 <footer class="{{ c.footer }}">

@@ -1,5 +1,6 @@
-"""AI Generator in a real browser: create a site, the wizard, the draft, editing with a diff, approvals, the
-sandboxed preview, release approval and deploy; the prompt admin; an operator without the approve permission.
+"""AI Generator in a real browser: create a site, its settings, keywords and design, the draft, editing with a
+diff, approvals, the sandboxed preview, release approval and deploy; the prompt admin; an operator without the
+approve permission.
 
 Needs a stand with AIGEN_PROVIDER=fake (no Claude calls) and the users below (see the release report for the
 seed): an admin, an editor with aigen.approve_content and a plain operator.
@@ -47,73 +48,69 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     """Run once per fresh stand (reset.sh): the second deploy of kava.test is a redeploy and takes the same path."""
     page = admin
     page.on("dialog", lambda d: d.accept())
-    page.goto("/sites")
-    page.get_by_role("button", name="New site").click()
+    page.goto("/ai-generator")
+    page.get_by_role("button", name="New AI site").first.click()
     dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("radio", name="Web Archive")).to_have_count(0)  # from here a site is always an AI one
     dialog.get_by_placeholder("example.com").fill(f"ai{STAMP}.test")
     dialog.get_by_role("textbox", name="Registrar").click()
     page.get_by_role("option", name="fr").click()
-    expect(dialog.get_by_text("AI Generator", exact=True)).to_be_visible()
-    expect(dialog.get_by_role("radio", name="AI Generator")).to_be_checked()  # the default way to make a site
     dialog.get_by_role("button", name="Create").click()
     page.wait_for_url(re.compile(r"/sites/\d+\?tab=ai"))
-    expect(page.get_by_role("tab", name="AI Generator")).to_have_attribute("aria-selected", "true")
-    expect(page.get_by_role("button", name="Basics")).to_be_visible()
+    expect(page.get_by_text("Describe the site")).to_be_visible()
+    expect(page.get_by_role("tab", name="Content")).to_be_disabled()  # nothing to do before the settings
 
     # the whole cycle on the seeded site, whose domain is in the (fake) registrar account and can launch
     site = next(
         s for s in page.request.get("/api/sites/?q=kava.test").json()["results"] if s["domain_name"] == "kava.test"
     )
-    page.goto(f"/sites/{site['id']}?tab=ai")
-    again = page.get_by_role("button", name="Settings and a new run")
-    expect(again.or_(page.get_by_role("button", name="Basics"))).to_be_visible()
-    if again.is_visible():  # a run from an earlier pass: start a new one with the same wizard
-        again.click()
+    page.goto(f"/sites/{site['id']}?tab=ai&step=settings")
 
-    # 1 Basics
-    field(page, "Site or brand name").fill("Kava Lab")
+    # Settings: the main fields, the rest folded away; saving generates nothing
+    field(page, "Site name").fill("Kava Lab")
     field(page, "Topic").fill("кава вдома")
     page.get_by_label("Audience").fill("дорослі, що варять каву вдома")
-    page.get_by_label("Forbidden claims").fill("лікує тиск")
-    page.get_by_role("button", name="Next").click()
-    # 2 Market: countries and locales
-    tags_c = page.get_by_role("textbox", name=re.compile("^Countries"))
-    tags_c.fill("UA")
-    tags_c.press("Enter")
-    tags = page.get_by_role("textbox", name=re.compile("^More locales"))
-    tags.fill("en-US")
-    tags.press("Enter")
-    expect(page.get_by_text("/en-us/…")).to_be_visible()
-    page.get_by_role("button", name="Next").click()
-    # Keywords (after the market: Google's results are read for its country), pasted as keyword;volume
+    countries = page.get_by_role("textbox", name=re.compile("^Countries"))
+    countries.fill("UA")
+    countries.press("Enter")
+    languages = page.get_by_role("textbox", name=re.compile("^More languages"))
+    languages.fill("en-US")
+    languages.press("Enter")
+    pages = page.get_by_role("textbox", name=re.compile("^Pages"))
+    pages.fill("6")
+    pages.blur()
+    page.get_by_role("button", name="More settings").click()
+    page.get_by_label("Never claim").fill("лікує тиск")
+    page.get_by_role("button", name="Save settings").click()
+    expect(page.get_by_role("button", name="Saved")).to_be_disabled()
+
+    # Keywords, pasted as keyword;volume
+    page.get_by_role("tab", name=re.compile("Keywords")).click()
     page.get_by_label("Paste a list").fill("кава вдома;1300\nяк зварити каву;480")
     page.get_by_role("button", name="Add the pasted keywords").click()
     expect(page.get_by_text("2 keywords")).to_be_visible()
-    page.get_by_role("button", name="Next").click()
-    # 3 Structure: 6 logical pages × 2 locales
-    pages = page.get_by_role("textbox", name=re.compile("^Logical pages"))
-    pages.fill("6")
-    pages.blur()
-    expect(page.get_by_text("12 localized URLs (2 locales)")).to_be_visible()
-    page.get_by_role("button", name="Next").click()
-    # 4 Design: one field of instructions
-    page.get_by_label("Design instructions").fill("Спокійний світлий дизайн, кавово-коричневий основний колір")
-    page.get_by_role("button", name="Next").click()
-    expect(page.get_by_text("Media library")).to_be_visible()
-    page.get_by_role("button", name="Next").click()
-    expect(page.get_by_role("textbox", name=re.compile("^Model"))).to_be_visible()
-    page.get_by_role("button", name="Next").click()
-    # 7 Review & Run: an estimate first, then a draft (never "Publish")
-    expect(page.get_by_role("button", name="Generate draft")).to_be_disabled()
-    page.get_by_role("button", name="Save and estimate").click()
-    expect(page.get_by_text("6 logical pages")).to_be_visible()
-    expect(page.get_by_text(re.compile(r"12 URLs · uk-UA, en-US"))).to_be_visible()
-    page.get_by_role("button", name="Generate draft").click()
 
-    # workbench
-    expect(page.get_by_text(re.compile(r"^Run #\d+$"))).to_be_visible()
+    # Design: the look in words and the header buttons with their own links
+    page.get_by_role("tab", name=re.compile("Design")).click()
+    style = page.get_by_placeholder(re.compile("^Casino style"))
+    style.fill("Спокійний світлий дизайн, кавово-коричневий основний колір")
+    page.get_by_role("button", name="Add").click()
+    page.get_by_placeholder("Sign up").fill("Замовити")
+    page.get_by_placeholder("https://…").fill("https://kava.example/order")
+    page.get_by_role("button", name=re.compile("^(Save|Generate design)$")).click()
+
+    # Content: the estimate, then the draft (a new one when an earlier pass left one)
+    page.get_by_role("tab", name=re.compile("Content")).click()
+    if page.get_by_role("button", name="More").is_visible():
+        page.get_by_role("button", name="More").click()
+        page.get_by_role("menuitem", name=re.compile("Generate a new draft")).click()
+    page.get_by_role("button", name="Estimate the cost").click()
+    expect(page.get_by_text("6 pages", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile(r"12 URLs · uk-UA, en-US"))).to_be_visible()
+    page.get_by_role("button", name=re.compile("^Generate (the site|a new draft)$")).click()
+    expect(page.get_by_text(re.compile(r"^Draft #\d+$"))).to_be_visible()
     expect(page.get_by_text("draft ready", exact=True).first).to_be_visible(timeout=30_000)
-    expect(page.get_by_text("12 / 12")).to_be_visible()
+    expect(page.get_by_text("12 / 12").first).to_be_visible()
 
     # open the about page in Ukrainian, edit it, see the diff
     page.get_by_role("button", name="Open about uk-UA").click()
@@ -128,10 +125,11 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     drawer.get_by_role("button", name=re.compile("Approve revision 2")).click()
     expect(drawer.get_by_text("approved at this revision")).to_be_visible()
     page.keyboard.press("Escape")
+    page.get_by_role("button", name=re.compile(r"Approve \d+ ready pages")).click()
+    expect(page.get_by_role("button", name=re.compile(r"Approve \d+ ready pages"))).to_have_count(0)
 
-    # approve the rest, build the preview, look at it
-    page.get_by_role("button", name=re.compile(r"Approve \d+ pages without blockers")).click()
-    expect(page.get_by_role("button", name=re.compile(r"Approve \d+ pages without blockers"))).to_have_count(0)
+    # the header button is on the site, as the operator set it
+    page.get_by_role("tab", name=re.compile("Publish")).click()
     page.get_by_role("button", name="Build preview").click()
     expect(page.get_by_text("built", exact=True)).to_be_visible()
     with page.context.expect_page() as popup:
@@ -141,14 +139,18 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     expect(preview.locator("html")).to_have_attribute("lang", "uk-UA")
     expect(preview.locator('link[hreflang="en-US"]')).to_have_count(1)
     expect(preview.get_by_role("heading", level=1)).to_be_visible()
+    expect(preview.get_by_role("link", name="Замовити")).to_have_attribute("href", "https://kava.example/order")
     preview.close()
+    page.get_by_role("tab", name=re.compile("Design")).click()
+    expect(page.frame_locator('iframe[title="Site preview"]').get_by_role("heading", level=1)).to_be_visible()
 
     # approve exactly this release, deploy through the platform's own pipeline
+    page.get_by_role("tab", name=re.compile("Publish")).click()
     expect(page.get_by_role("button", name=re.compile("Approve release"))).to_be_disabled()
     page.get_by_label("I opened the preview and checked this exact release").check()
     page.get_by_role("button", name=re.compile("Approve release")).click()
     expect(page.get_by_text("approved", exact=True).first).to_be_visible()
-    page.get_by_role("button", name="Deploy").click()
+    page.get_by_role("button", name="Deploy", exact=True).click()
     expect(page.get_by_text("deployed", exact=True).first).to_be_visible(timeout=30_000)
 
 
@@ -201,7 +203,7 @@ def test_many_sites_from_a_csv_estimate_start_and_cancel_as_a_group(admin: Page)
     page.get_by_role("tab", name="Many sites").click()
     header = "domain,brand_name,topic,primary_locale,extra_locales,page_target,budget_cap_usd\n"
     box = page.locator("textarea").first
-    box.fill(header + "chai.test,Chai,чай,uk-UA,en-US,5,10\nsik.test,Sik,соки,uk-UA,,4,10\n")
+    box.fill(header + "chai.test,Chai,чай,uk-UA,en-US,5,10\nsik.test,Sik,соки,uk-UA,,2,10\n")
     page.get_by_role("button", name="Check").click()
     expect(page.get_by_text("1 rows with errors")).to_be_visible()
     expect(page.get_by_text(re.compile("line 3 sik.test: page_target"))).to_be_visible()

@@ -29,6 +29,7 @@ QUOTA = {4: 15, 3: 25, 2: 25, 1: 15}
 MUST, SHOULD = 0.6, 0.35
 NGRAM_BONUS = {1: 1.0, 2: 1.2, 3: 1.3, 4: 1.4}
 MIN_BACKGROUND = 25
+BRIEF_TERMS = 40  # terms listed in the content brief (and checked by the SEO QA)
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -155,7 +156,21 @@ def typical(term: dict, target_words: int) -> int:
     return min(hi, max(lo, round(term.get("rate_median", term["rate"][0]) * target_words / 1000)))
 
 
+def planned_range(count: int) -> tuple[int, int]:
+    """The operator's planned count, give or take a quarter; 0 means the term is to be avoided."""
+    return (0, 0) if not count else (max(1, math.floor(count * 0.75)), max(count, math.ceil(count * 1.25)))
+
+
+def brief_terms(terms: list[dict], excluded, plan: dict) -> list[dict]:
+    """The terms the content brief asks for: not excluded, LSI only when planned. The SEO QA checks these."""
+    excluded = set(excluded or [])
+    rows = [t for t in terms if t["key"] not in excluded and (t["importance"] != "lsi" or plan.get(t["key"]))]
+    return rows[:BRIEF_TERMS]
+
+
 def status(count: int, lo: int, hi: int) -> str:
+    if hi == 0:
+        return "in_range" if count == 0 else "too_many"
     if count == 0:
         return "missing"
     if count < lo:
@@ -167,11 +182,12 @@ def status(count: int, lo: int, hi: int) -> str:
 
 def mentions(terms: list[dict], text: str, lang: str, target_words: int, plan: dict | None = None) -> list[dict]:
     """Each term with its range and typical count for the target length, its count in our text (or, before
-    there is a text, the operator's planned count) and the status."""
+    there is a text, the operator's planned count) and the status. With a text, a planned count is the range."""
     tokens = Tokens(text, lang)
     out = []
     for t in terms:
-        lo, hi = target_range(t, target_words)
+        planned = text and plan and t["key"] in plan
+        lo, hi = planned_range(plan[t["key"]]) if planned else target_range(t, target_words)
         c = tokens.count(t["key"]) if text else (plan or {}).get(t["key"], 0)
         row = {"range": [lo, hi], "typical": typical(t, target_words), "count": c, "status": status(c, lo, hi)}
         out.append({**t, **row})

@@ -11,7 +11,7 @@ import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, us
 import { useCurrentProject } from "../components/project";
 import { notifyOk } from "../components/notify";
 
-export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string } }) {
+export function NewSiteModal({ opened, onClose, domain: fixed, aiOnly = false }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string }; aiOnly?: boolean }) {
   const meta = useMeta();
   const navigate = useNavigate();
   const [mode, setMode] = useState("new");
@@ -60,7 +60,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   });
   const ready = existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar);
   return (
-    <Modal opened={opened} onClose={onClose} title={fixed ? `New site on ${fixed.name}` : "New site"} size="lg">
+    <Modal opened={opened} onClose={onClose} title={fixed ? `New site on ${fixed.name}` : aiOnly ? "New AI site" : "New site"} size="lg">
       <Stack>
         {!fixed && (
           <SegmentedControl
@@ -122,6 +122,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
           clearable
           placeholder="Automatic (random account, spreads the network)"
         />
+{!aiOnly && (
         <Stack gap={4}>
           <Text size="sm" fw={500}>
             How the site is made
@@ -140,6 +141,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
               : "Restores an archived copy of the domain from the Wayback Machine."}
           </Text>
         </Stack>
+        )}
         <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />
         <Button onClick={() => create.mutate()} disabled={!ready} loading={create.isPending}>
           Create

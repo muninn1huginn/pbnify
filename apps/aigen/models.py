@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from apps.core.models import TimeStamped
 
-MIN_PAGES, MAX_PAGES = 5, 100
+MIN_PAGES, MAX_PAGES = 3, 100  # 3: home, about and the privacy policy
 
 
 def content_hash(data) -> str:
@@ -133,7 +133,10 @@ class GenerationSpec(TimeStamped):
     page_mix = models.JSONField(default=dict, blank=True, help_text='{"article": 6, "category": 2, ...}; empty = auto')
     builder = models.CharField(max_length=8, choices=Builder.choices, default=Builder.JINJA)
     design_brief = models.TextField(
-        blank=True, help_text="How the site should look; Claude picks allowlisted tokens. Empty = the Look as it is"
+        blank=True, help_text="How the site should look; Claude designs it from this. Empty = the Look as it is"
+    )
+    header_buttons = models.JSONField(
+        default=list, blank=True, help_text="[{label, href}]: the operator's header buttons; Claude only styles them"
     )
     model = models.CharField(max_length=64, blank=True, help_text="Empty = the account's default model")
     tone = models.CharField(max_length=200, blank=True)
@@ -382,11 +385,14 @@ class EditorialApproval(models.Model):
 
 
 class LookAdaptation(models.Model):
-    """Site-level override of allowlisted design tokens. The base Look and the theme are never changed."""
+    """Claude's design of the site: allowlisted tokens, its own CSS and header buttons on top of the Look. The
+    base Look and the theme are never changed."""
 
     run = models.ForeignKey(GenerationRun, related_name="look_adaptations", on_delete=models.CASCADE)
     revision = models.PositiveSmallIntegerField()
-    tokens = models.JSONField()
+    tokens = models.JSONField(help_text="Tokens + custom_css + header_buttons, as the builder takes them")
+    problems = models.JSONField(default=list, blank=True, help_text="Parts of Claude's answer that were refused")
+    not_done = models.JSONField(default=list, blank=True, help_text="What Claude says it could not do")
     author_kind = models.CharField(max_length=8, default="ai")
     created_at = models.DateTimeField(default=timezone.now)
 

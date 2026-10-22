@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
@@ -37,7 +37,7 @@ from apps.aigen.validation import (
     BlueprintInvalid,
     check_blueprint,
     default_mix,
-    tokens_schema,
+    design_schema,
 )
 from apps.core.models import AuditLog
 from apps.core.ratelimit import RateLimited
@@ -65,6 +65,7 @@ SPEC_FIELDS = (
     "page_mix",
     "builder",
     "design_brief",
+    "header_buttons",
     "model",
     "tone",
     "length",
@@ -263,6 +264,13 @@ def run_json(run: GenerationRun, *, full=False) -> dict:
         out["releases"] = [release_json(r) for r in run.releases.select_related("approved_by")[:10]]
         adaptation = run.look_adaptations.first()
         out["tokens"] = adaptation.tokens if adaptation else run.snapshot.get("spec", {}).get("design_tokens", {})
+        out["design"] = {
+            "revision": adaptation.revision if adaptation else None,
+            "buttons": (adaptation.tokens if adaptation else {}).get("header_buttons") or [],
+            "has_css": bool((adaptation.tokens if adaptation else {}).get("custom_css")),
+            "problems": adaptation.problems if adaptation else [],
+            "not_done": adaptation.not_done if adaptation else [],
+        }
         out["usage"] = list(run.usage.values("step").annotate(calls=Count("id")).order_by("step"))
         out["prompts"] = run.snapshot.get("prompts", {})
         out["look_seed"] = run.snapshot.get("look_seed")
@@ -309,6 +317,8 @@ def site_spec(request, site_id):
                 "default_mix": mix,
                 "runs": runs,
                 "site_kind": site.kind,
+                "domain": site.domain.name,
+                "site_status": site.status,
                 "look_seed": site.look_seed,
             }
         )
@@ -386,6 +396,8 @@ def run_action(request, pk, action):
             services.continue_run(run, user)
         elif action == "build-preview":
             services.build_preview(run, user)
+        elif action == "redesign":
+            services.redesign(run, user)
         elif action == "deploy":
             job = services.deploy(run, user)
             return Response({"job": job.pk, "job_type": job.job_type, "status": job.status, "error": job.error})
@@ -647,7 +659,7 @@ def prompt_test(request, pk):
     values = {**SAMPLE, **(version.fixture or {}), **(request.data.get("fixture") or {})}
     from apps.seo.services import STRUCTURE_SCHEMA
 
-    schema = {"blueprint": BLUEPRINT_SCHEMA, "design": tokens_schema(), "structure": STRUCTURE_SCHEMA}.get(
+    schema = {"blueprint": BLUEPRINT_SCHEMA, "design": design_schema(), "structure": STRUCTURE_SCHEMA}.get(
         preset.purpose, CONTENT_SCHEMA
     )
     mix = {"home": 1, "about": 1, "legal": 1, "category": 1, "article": 1}
@@ -701,24 +713,26 @@ def prompt_test(request, pk):
 
 @api_view(["GET"])
 def site_ai_summary(request):
-    """The user's sites that have an AI spec, with the spec in brief and the latest run."""
-    ids = sites_for(request.user).values("pk")
+    """The user's generated sites, with the spec in brief (none yet on a new site), the latest run and whether
+    the site is live."""
+    sites = sites_for(request.user).filter(Q(kind=Site.Kind.GENERATED) | Q(ai_spec__isnull=False))
     latest = {}
-    for run in GenerationRun.objects.filter(site__in=ids).order_by("site_id", "-created_at"):
+    for run in GenerationRun.objects.filter(site__in=sites.values("pk")).order_by("site_id", "-created_at"):
         latest.setdefault(run.site_id, run)
     rows = []
-    for spec in (
-        GenerationSpec.objects.filter(site__in=ids).select_related("site__domain").order_by("site__domain__name")
-    ):
-        run = latest.get(spec.site_id)
+    for site in sites.select_related("domain", "ai_spec").order_by("domain__name"):
+        spec = getattr(site, "ai_spec", None)
+        run = latest.get(site.pk)
         rows.append(
             {
-                "site": spec.site_id,
-                "domain": spec.site.domain.name,
-                "topic": spec.topic,
-                "page_target": spec.page_target,
-                "locales": spec.locales,
-                "budget_cap_usd": str(spec.budget_cap_usd),
+                "site": site.pk,
+                "domain": site.domain.name,
+                "site_status": site.status,
+                "has_spec": spec is not None,
+                "topic": spec.topic if spec else "",
+                "page_target": spec.page_target if spec else 0,
+                "locales": spec.locales if spec else [],
+                "budget_cap_usd": str(spec.budget_cap_usd) if spec else None,
                 "run": run.pk if run else None,
                 "status": run.status if run else None,
                 "cost_usd": str(run.cost_usd) if run else None,

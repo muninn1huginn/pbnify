@@ -640,3 +640,6 @@ def test_a_brief_like_seoticas_engine_urls_analysis_structure_and_terms(make_sit
     assert "маска для волосся (about 4)" in prompt and f"{avoided['term']} (avoid)" in prompt
     listed = [x.rsplit(" (", 1)[0] for x in prompt.split("accuracy always comes first: ")[1].split("\n")[0].split("; ")]
     assert dropped["term"] not in listed and "маска для волосся" in listed, "an excluded term is left out"
+    checked = {t["term"]: t for t in PageSeo.objects.get(pk=home.pk).page.qa["seo"]["terms"]}
+    assert dropped["term"] not in checked, "the QA checks the terms the brief asked for"
+    assert checked["маска для волосся"]["range"] == [3, 5] and checked[avoided["term"]]["range"] == [0, 0]

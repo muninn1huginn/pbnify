@@ -784,8 +784,6 @@ def approve_structures(run, user) -> int:
 
 # --- 5. the brief in the content prompt ----------------------------------------------------------------
 
-BRIEF_TERMS = 40
-
 
 def brief(page) -> str:
     """The SEO part of the page's prompt: what was decided, as instructions. Empty without keywords."""
@@ -815,12 +813,8 @@ def brief(page) -> str:
         lines += [f"{'  ' * (h['level'] - 1)}H{h['level']}: {h['text']}" for h in seo.structure]
     target = target_words(seo)
     lines.append(f"Length: about {target} words of body text (the competitors' pages are the reference).")
-    excluded, plan = set(seo.excluded_terms or []), seo.term_plan or {}
-    rows = [
-        t
-        for t in (seo.terms or {}).get("terms", [])
-        if t["key"] not in excluded and (t["importance"] != "lsi" or plan.get(t["key"]))
-    ][:BRIEF_TERMS]
+    plan = seo.term_plan or {}
+    rows = tfidf.brief_terms((seo.terms or {}).get("terms", []), seo.excluded_terms, plan)
 
     def wanted(t) -> str:
         if t["key"] in plan:

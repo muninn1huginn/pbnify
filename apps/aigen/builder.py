@@ -12,6 +12,7 @@ import dataclasses
 import hashlib
 import html
 import json
+import random
 import shutil
 from dataclasses import dataclass, field
 from datetime import date
@@ -26,6 +27,9 @@ from apps.builder.static_builder import MANIFEST, validate_build
 from .validation import FONTS
 
 TEMPLATES = ("ai-editorial", "editorial-classic")
+# Header buttons are newer than the Look's class pools: their names come from their own pick, so adding them
+# changed no existing site's classes.
+BUTTON_POOLS = (["actions", "header-actions", "cta", "auth", "user-links"], ["btn", "button", "action", "cta-btn"])
 
 
 class BuilderUnavailable(Exception):
@@ -170,6 +174,23 @@ def json_ld(p: dict, view: dict, base_url: str, brand_name: str, home, category,
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+def button_classes(seed: str) -> tuple[str, str]:
+    """(wrapper, button) class names of the header buttons on this site."""
+    rnd = random.Random(f"{seed}:buttons")
+    return rnd.choice(BUTTON_POOLS[0]), rnd.choice(BUTTON_POOLS[1])
+
+
+def button_css(actions: str, button: str) -> str:
+    """A plain look for the header buttons; Claude's CSS, which comes after it, restyles them."""
+    return (
+        f".{actions}{{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}}\n"
+        f".{button}{{display:inline-block;padding:.5rem 1.1rem;border-radius:var(--radius,6px);font-weight:600;"
+        f"text-decoration:none;border:2px solid currentColor;line-height:1.2}}\n"
+        f".{button}-primary{{background:var(--accent,#c0392b);border-color:var(--accent,#c0392b);color:#fff}}\n"
+        f".{button}-secondary{{background:transparent}}\n"
+    )
+
+
 def styled_look(seed: str, tokens: dict) -> Look:
     """The site's Look with the allowlisted tokens applied on top; the Look itself is never stored changed."""
     look = Look.from_seed(seed) if seed else Look.neutral()
@@ -213,6 +234,8 @@ class JinjaBuilder:
             loader=ChoiceLoader([FileSystemLoader(root / t) for t in TEMPLATES]), autoescape=select_autoescape(["html"])
         )
         look = styled_look(data["look_seed"], data["tokens"])
+        actions, button = button_classes(data["look_seed"])
+        buttons = data["tokens"].get("header_buttons") or []
         brand = dict(
             data["brand"],
             primary_color=DEFAULT_COLORS[0],
@@ -222,6 +245,13 @@ class JinjaBuilder:
             font_body=DEFAULT_FONTS[1],
         )
         brand_ns = type("Brand", (), brand)
+        style = look.brand_style(brand_ns)
+        css = env.get_template("style.css").render(brand=brand_ns, look=look, s=style)
+        extra = (button_css(actions, button) if buttons else "") + (data["tokens"].get("custom_css") or "")
+        if extra:  # only a site designed this way: every other site's CSS stays byte for byte as approved
+            css += "\n" + extra + "\n"
+        if data.get("css_hash"):  # a new design is a new URL: Cloudflare and browsers never serve the old one
+            look = dataclasses.replace(look, css_version=hashlib.sha256(css.encode()).hexdigest()[:8])
         primary, base_url, built_on = data["primary_locale"], data["base_url"], date.fromisoformat(data["built_on"])
         pages = data["pages"]
         paths = page_paths(pages, primary)
@@ -297,6 +327,8 @@ class JinjaBuilder:
                 "nav": nav,
                 "footer_links": footer,
                 "home_path": paths[(home["logical_id"], locale)] if home else "/",
+                "header_buttons": buttons,
+                "buttons_cls": {"actions": actions, "button": button},
                 "copyright": look.copyright_line(brand["brand_name"], built_on.year, data["since"]),
                 "json_ld": json_ld(p, view, base_url, brand["brand_name"], home, cat_page, paths)
                 if data.get("schema")
@@ -329,8 +361,7 @@ class JinjaBuilder:
                 tpl = "page.html"
             files[path.lstrip("/") + "index.html"] = env.get_template(tpl).render(**ctx)
 
-        style = look.brand_style(brand_ns)
-        files[look.css_path] = env.get_template("style.css").render(brand=brand_ns, look=look, s=style)
+        files[look.css_path] = css
         files[look.favicon_path] = look.favicon_svg(
             (brand["brand_name"] or "?")[0].upper(), style["primary"], style["background"]
         )

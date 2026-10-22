@@ -101,14 +101,28 @@ Source page (JSON):
 {source}
 {operator_notes}"""
 
-DESIGN_SYSTEM = """You choose design tokens for a website theme. Only the listed token names and values exist; \
-nothing else can be set. Follow the operator's design instructions; where they say nothing, pick a calm, readable \
-combination that suits the topic and the audience. Body text must stay readable: the primary colour on the \
-background needs strong contrast."""
+DESIGN_SYSTEM = """You design a website: do everything the operator's design instructions ask. Where they say \
+nothing, pick what suits the topic and the audience. You have four parts:
+- The tokens (colours, fonts, header/footer/card layouts, sizes): the theme's base.
+- custom_css: your own CSS, added after the theme. Use it for everything the tokens cannot express - gradients, \
+shadows, colours of any element, hover effects, the header and button styles, spacing, a dark or a bright look. \
+Target elements (body, header, nav, main, footer, h1-h3, a, img…) and the site's class names listed below. Plain \
+CSS only: no @import, no url(), no HTML. Up to 20000 characters. Make it work on phones too (media queries).
+- header_buttons: up to 3 buttons in the header, e.g. sign up and log in. The label in the site's language; the \
+link the operator gave, else an internal /path/ of the site, else #. variant: primary for the main action, \
+secondary for the others. Style them in custom_css with the button classes listed below.
+- not_done: what the instructions ask that you could not do, in the operator's language, one short line each \
+(e.g. a link they did not give). Empty when everything is done.
+To match the sites at the top of the search results, use what you know of them and of their kind of site. Body \
+text must stay readable: text on its background needs strong contrast."""
 
 DESIGN_TEMPLATE = """Topic: {topic}
 Audience: {audience}
 Countries: {countries}
+Site language: {primary_locale}
+The site's class names: {classes}
+Top of the search results for the site's keywords:
+{serp}
 Operator's design instructions: {design_brief}"""
 
 STRUCTURE_SYSTEM = f"""You design the heading structure (H1–H4) of one page of an informational website, from the \
@@ -145,7 +159,7 @@ DEFAULTS = {
     "blueprint": ("site-blueprint", "Plans pages, categories and navigation", BLUEPRINT_SYSTEM, BLUEPRINT_TEMPLATE),
     "content": ("page-content", "Writes one page as typed blocks", CONTENT_SYSTEM, CONTENT_TEMPLATE),
     "translation": ("page-translation", "Localizes one page", TRANSLATION_SYSTEM, TRANSLATION_TEMPLATE),
-    "design": ("design-tokens", "Picks allowlisted design tokens", DESIGN_SYSTEM, DESIGN_TEMPLATE),
+    "design": ("design-tokens", "Designs the site: tokens, CSS, header buttons", DESIGN_SYSTEM, DESIGN_TEMPLATE),
     "structure": (
         "page-structure",
         "Plans a page's H1–H4 from its keywords and competitors",
