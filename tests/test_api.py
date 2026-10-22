@@ -86,13 +86,13 @@ def test_generated_site_flow(api, fakes):
     # editing an approved brand requires re-approval
     api.put(f"/api/sites/{site['id']}/brand/", {**brand, "tagline": "new"}, format="json")
     assert api.get(f"/api/sites/{site['id']}/brand/").json()["approval_status"] == "proposed"
-    # build preview: site-root links rewritten relative to the page (as in a restored archive), sandboxed
+    # build preview: links relative to the page, the site's stylesheet inlined, sandboxed
     url = detail["preview_urls"]["build"]
     r = APIClient().get(url)  # no session: the signed token is the credential
     html = r.content.decode()
     assert r.status_code == 200 and "sandbox" in r["Content-Security-Policy"]
     css = Look.for_site(Site.objects.get(pk=site["id"])).css_path
-    assert f'href="{css}' in html and 'href="/' not in html
+    assert 'rel="stylesheet"' not in html and "<style>" in html and 'href="/' not in html
     assert APIClient().get(url + css).status_code == 200
     dash = api.get("/api/dashboard/").json()
     assert dash["sites_by_status"] == {"live": 1} and sum(x["sites"] for x in dash["servers"]) == 1

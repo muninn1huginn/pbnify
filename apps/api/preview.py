@@ -39,6 +39,39 @@ def _relative(target: str, page_dir: str) -> str:
     return rel + sep + rest
 
 
+STYLESHEET = re.compile(r"""<link\b[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*>""", re.I)
+HREF = re.compile(r"""\bhref\s*=\s*["']([^"']+)["']""", re.I)
+CSS_URL = re.compile(r"""url\(\s*(["']?)([^"')]+)\1\s*\)""", re.I)
+
+
+def _inline_stylesheets(root: Path, page_dir: str, html: str) -> str:
+    """The site's own stylesheets go into the page as <style>: some browsers (Zen) left the sandboxed preview
+    without its stylesheet while the same file loaded fine on its own. Our builds only; url()s are rebased."""
+
+    def inline(m):
+        href = HREF.search(m.group(0))
+        if not href or re.match(r"[a-z][a-z0-9+.-]*:|//", href.group(1), re.I):
+            return m.group(0)  # another site's stylesheet: left as it is
+        css_path = posixpath.normpath(posixpath.join(page_dir, href.group(1).split("?")[0].split("#")[0]))
+        try:
+            css = _resolve(root, css_path).read_text(encoding="utf-8", errors="replace")
+        except Http404:
+            return m.group(0)
+        css_dir = posixpath.dirname(css_path)
+
+        def rebase(u):
+            url = u.group(2).strip()
+            if re.match(r"[a-z][a-z0-9+.-]*:|//|#", url, re.I):
+                return u.group(0)
+            target = url[1:] if url.startswith("/") else posixpath.normpath(posixpath.join(css_dir, url))
+            return f'url("{_relative(target, page_dir)}")'
+
+        css = CSS_URL.sub(rebase, css).replace("</style", "<\\/style")
+        return f"<style>\n{css}\n</style>"
+
+    return STYLESHEET.sub(inline, html)
+
+
 def _resolve(root: Path, path: str) -> Path:
     root = root.resolve()
     target = (root / path).resolve()
@@ -73,6 +106,8 @@ def _serve(request, root: Path, path: str, rewrite_root: bool = False):
         text = target.read_text(encoding="utf-8", errors="replace")
         text = ROOT_REL.sub(lambda m: m.group(1) + _relative(m.group(2), page_dir), text)
         text = CSS_ROOT_REL.sub(lambda m: m.group(1) + _relative(m.group(2), page_dir), text)
+        if ctype == "text/html":
+            text = _inline_stylesheets(root, page_dir, text)
         response = HttpResponse(text, content_type=f"{ctype}; charset=utf-8")
     else:
         response = FileResponse(target.open("rb"), content_type=ctype)

@@ -721,15 +721,15 @@ def test_create_plan_write_review_preview_approve_and_deploy_through_the_api(mak
     assert preview.status_code == 200
     assert "sandbox" in preview["Content-Security-Policy"] and preview["X-Robots-Tag"] == "noindex, nofollow"
     body = b"".join(preview.streaming_content) if preview.streaming else preview.content
-    css = re.search(rb'<link rel="stylesheet" href="([^"]+)"', body).group(1)
-    assert not css.startswith(b"/") and b'href="/' not in body, "site-root links are relative to the page"
+    assert b'rel="stylesheet"' not in body and b"<style>" in body, "the site's stylesheet is inlined"
+    assert b'href="/' not in body, "site-root links are relative to the page"
     build = Path(SiteRelease.objects.get(pk=release["id"]).build_path)
     page = next(d.name for d in sorted(build.iterdir()) if (d / "index.html").is_file())
     sub = api.get(release["preview_url"] + page)
     assert sub.status_code == 302 and sub["Location"].endswith("/"), "a directory without its slash is redirected"
     sub = api.get(sub["Location"])
     body = b"".join(sub.streaming_content) if sub.streaming else sub.content
-    assert b'href="../' + css + b'"' in body and b'href="/' not in body
+    assert b"<style>" in body and b'href="/' not in body and b'href="../' in body
 
     r = api.post(f"/api/ai-generator/releases/{release['id']}/approve/", {"content_hash": "nope"}, format="json")
     assert r.status_code == 400
