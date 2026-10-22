@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 
 from apps.aigen import services
-from apps.aigen.models import GenerationSpec
+from apps.aigen.models import GenerationRun, GenerationSpec
 from apps.aigen.providers import FakeProvider
 from apps.aigen.validation import BlueprintInvalid, check_blueprint
 from apps.core import http
@@ -665,6 +665,7 @@ def test_a_brief_like_seoticas_engine_urls_analysis_structure_and_terms(make_sit
     assert api.put(url, {"term_plan": {"unknown": 1}}, format="json").status_code == 400
 
     run = api.post(f"/api/ai-generator/sites/{site.pk}/runs/", {"idempotency_key": "b"}, format="json").json()
+    run_obj = GenerationRun.objects.get(pk=run["id"])
     home = PageSeo.objects.select_related("page").get(page__page_type="home")
     assert home.device == "mobile" and home.se_domain == "google.com.ua" and home.excluded_terms == excluded
     assert "https://comp9.example/mine" in home.selected_urls, "the operator's own URL reaches every page"
@@ -672,10 +673,22 @@ def test_a_brief_like_seoticas_engine_urls_analysis_structure_and_terms(make_sit
     assert page["groups"] and isinstance(page["missing_sections"], list)
     PageSeo.objects.filter(pk=home.pk).update(term_plan=plan)
     api.post(f"/api/ai-generator/runs/{run['id']}/continue/")
-    prompt = [c.prompt for c in FakeProvider.calls if c.kind == "content" and "SEO BRIEF" in c.prompt][-1]
+    prompts = {c.context.get("id"): c.prompt for c in FakeProvider.calls if c.kind == "content"}
+    prompt = prompts[home.page.logical_id]
     assert "маска для волосся (about 4)" in prompt and f"{avoided['term']} (avoid)" in prompt
-    listed = [x.rsplit(" (", 1)[0] for x in prompt.split("accuracy always comes first: ")[1].split("\n")[0].split("; ")]
+    terms_lines = [line for line in prompt.split("\n") if line.startswith(("MUST terms", "More terms"))]
+    listed = [x.rsplit(" (", 1)[0] for line in terms_lines for x in line.split(": ", 1)[1].split("; ")]
     assert dropped["term"] not in listed and "маска для волосся" in listed, "an excluded term is left out"
+    article = next(
+        p
+        for p in run_obj.pages.all()
+        if p.page_type == "article" and not PageSeo.objects.filter(page=p).exclude(keywords=[]).exists()
+    )
+    assert "MUST terms" in prompts[article.logical_id], "an article without keywords still gets the site's terms"
+    article.refresh_from_db()
+    assert article.qa["seo"]["terms"], "and is checked against them"
+    legal = next(p for p in run_obj.pages.all() if p.page_type == "legal")
+    assert "SEO BRIEF" not in prompts[legal.logical_id], "no topic terms on a page about the site itself"
     checked = {t["term"]: t for t in PageSeo.objects.get(pk=home.pk).page.qa["seo"]["terms"]}
     assert dropped["term"] not in checked, "the QA checks the terms the brief asked for"
     assert checked["маска для волосся"]["range"] == [3, 5] and checked[avoided["term"]]["range"] == [0, 0]

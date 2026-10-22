@@ -2,12 +2,14 @@
 keywords, the SEO checks.
 """
 
+from types import SimpleNamespace
+
 from django.db import transaction
 from django.db.models import Max
 
 from apps.seo import qa as seo_qa
 from apps.seo.models import PageSeo
-from apps.seo.services import target_words
+from apps.seo.services import site_terms, site_words, target_words
 
 from .. import qa
 from ..builder import page_paths
@@ -85,6 +87,23 @@ def qa_page(page: GeneratedPage, ctx: dict) -> dict:
     if seo is not None and seo.keywords:
         result["seo"] = seo_qa.check(
             page.current_revision.content, seo, locale=page.locale, slug=page.slug, target_words=target_words(seo)
+        )
+    elif research := site_terms(page):  # written to the site's terms: checked against them, without keywords
+        terms_only = SimpleNamespace(
+            keywords=[],
+            terms=research.terms,
+            term_plan=research.term_plan,
+            excluded_terms=research.excluded_terms,
+            structure=[],
+            structure_approved=False,
+            selected_questions=[],
+        )
+        result["seo"] = seo_qa.check(
+            page.current_revision.content,
+            terms_only,
+            locale=page.locale,
+            slug=page.slug,
+            target_words=site_words(page.site),
         )
     status = page.status if page.is_approved else qa.verdict(issues, ctx["spec"]["quality_threshold"])
     GeneratedPage.objects.filter(pk=page.pk).update(qa=result, status=status)

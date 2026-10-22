@@ -793,11 +793,65 @@ def approve_structures(run, user) -> int:
 # --- 5. the brief in the content prompt ----------------------------------------------------------------
 
 
+NO_TERMS_PAGES = {"about", "contact", "legal"}  # pages about the site itself: the topic's terms do not belong there
+
+
+def site_terms(page):
+    """The site's research, for a page with no keywords of its own that still writes about the topic (an
+    article, a category): its terms are what the pages that rank for the site's keywords use. None otherwise."""
+    if page.page_type in NO_TERMS_PAGES:
+        return None
+    research = SiteResearch.objects.filter(spec__site=page.site).first()
+    return research if research is not None and (research.terms or {}).get("terms") else None
+
+
+def terms_lines(source, target: int) -> list[str]:
+    """The TF-IDF terms as instructions: the MUST ones at least as often as the competitors use them, the others
+    where they fit. `source` is a page's SEO or the site's research (terms, term_plan, excluded_terms)."""
+    plan = source.term_plan or {}
+    rows = tfidf.brief_terms((source.terms or {}).get("terms", []), source.excluded_terms, plan)
+
+    def wanted(t) -> str:
+        if t["key"] in plan:
+            return f"about {plan[t['key']]}" if plan[t["key"]] else "avoid"
+        typical = tfidf.typical(t, target)
+        if t["importance"] == "must":
+            return f"at least {tfidf.target_range(t, target)[0]}, about {typical}"
+        return f"about {typical}"
+
+    must = [t for t in rows if t["importance"] == "must" and plan.get(t["key"], 1)]
+    rest = [t for t in rows if t not in must]
+    out = []
+    if must:
+        out.append(
+            "MUST terms — the pages that rank all use them; use each at least as often as given, in a natural "
+            "grammatical form: " + "; ".join(f"{t['term']} ({wanted(t)})" for t in must)
+        )
+    if rest:
+        out.append(
+            "More terms the ranking pages use — use the ones that fit this page, about as often as given: "
+            + "; ".join(f"{t['term']} ({wanted(t)})" for t in rest)
+        )
+    if out:
+        out.append("Accuracy comes first: never state anything untrue to fit a term, and never stuff terms.")
+    return out
+
+
 def brief(page) -> str:
-    """The SEO part of the page's prompt: what was decided, as instructions. Empty without keywords."""
+    """The SEO part of the page's prompt: what was decided, as instructions. A page without keywords of its own
+    gets the site's terms (unless it is about the site itself); empty when there is nothing to follow."""
     seo = PageSeo.objects.filter(page=page).first()
     if seo is None or not seo.keywords:
-        return ""
+        research = site_terms(page)
+        if research is None:
+            return ""
+        return "\n".join(
+            [
+                "SEO BRIEF — this page has no keywords of its own, but it is about the site's topic: it uses the "
+                "terms of the pages that rank for the site's keywords. Keep the text natural.",
+                *terms_lines(research, site_words(page.site)),
+            ]
+        )
     lines = [
         "SEO BRIEF — follow it, and keep the text natural: never stuff keywords or repeat them for their own sake."
     ]
@@ -821,20 +875,7 @@ def brief(page) -> str:
         lines += [f"{'  ' * (h['level'] - 1)}H{h['level']}: {h['text']}" for h in seo.structure]
     target = target_words(seo)
     lines.append(f"Length: about {target} words of body text (the competitors' pages are the reference).")
-    plan = seo.term_plan or {}
-    rows = tfidf.brief_terms((seo.terms or {}).get("terms", []), seo.excluded_terms, plan)
-
-    def wanted(t) -> str:
-        if t["key"] in plan:
-            return f"about {plan[t['key']]}" if plan[t["key"]] else "avoid"
-        return f"about {tfidf.typical(t, target)}"
-
-    if rows:
-        lines.append(
-            "Topic terms the ranking pages use (with how often to use each in this text). Use the ones that fit "
-            "the page naturally; none of them is mandatory and accuracy always comes first: "
-            + "; ".join(f"{t['term']} ({wanted(t)})" for t in rows)
-        )
+    lines += terms_lines(seo, target)
     if seo.selected_questions:
         lines.append(
             'FAQ: end the page with one block of type "faq" (its text is the section heading) that answers exactly '
