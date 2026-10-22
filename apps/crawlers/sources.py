@@ -8,6 +8,7 @@ what a client there would be answered. Networks are kept narrow, so a scope cann
 import csv
 import io
 import ipaddress
+import re
 from collections.abc import Iterable
 
 from django.db import transaction
@@ -49,6 +50,34 @@ def normalize(value: str) -> str:
     if net.is_unspecified or net.is_multicast:
         raise InvalidSource(f"{net} is not a client address")
     return str(net)
+
+
+POOL_MAX = 1024  # networks one paste may add
+SEPARATORS = re.compile(r"[\s,;]+")
+
+
+def expand(text: str) -> tuple[list[str], list[str]]:
+    """A pasted pool of addresses → (normalized networks, the parts that are not one). Separated by lines, commas,
+    semicolons or spaces; "a-b" is a range of addresses, turned into the fewest networks that cover it exactly."""
+    found, bad = [], []
+    for part in SEPARATORS.split(text or ""):
+        if not part:
+            continue
+        try:
+            if "-" in part:
+                first, last = (ipaddress.ip_address(x) for x in part.split("-", 1))
+                if first.version != last.version or first > last:
+                    raise InvalidSource(f"“{part}”: the range has to go from a lower to a higher address")
+                nets = [normalize(str(n)) for n in ipaddress.summarize_address_range(first, last)]
+            else:
+                nets = [normalize(part)]
+        except (InvalidSource, ValueError) as exc:
+            bad.append(str(exc) if isinstance(exc, InvalidSource) else f"“{part}” is not an address, network or range")
+            continue
+        found += [n for n in nets if n not in found]
+    if len(found) > POOL_MAX:
+        bad.append(f"{len(found)} networks: at most {POOL_MAX} at once")
+    return found, bad
 
 
 def networks(cidrs: Iterable[str]) -> list[Network]:

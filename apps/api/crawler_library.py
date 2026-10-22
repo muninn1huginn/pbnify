@@ -20,7 +20,7 @@ from apps.crawlers.models import (
 )
 from apps.crawlers.policy import effective_policy
 from apps.crawlers.services import audit
-from apps.crawlers.sources import ImportErrors, InvalidSource, import_rows, normalize, parse_csv
+from apps.crawlers.sources import ImportErrors, InvalidSource, expand, import_rows, normalize, parse_csv
 from apps.projects.access import sites_for
 
 from .crawlers import ADMIN, _bad
@@ -128,6 +128,31 @@ class SourceViewSet(viewsets.ModelViewSet):
             NetworkSource.objects.filter(pk__in=[s.pk for s in sources]).update(enabled=enabled)
             audit("sources_bulk", None, actor=request.user, sources=[s.cidr for s in sources], enabled=enabled)
         return Response({"updated": len(sources)})
+
+    @action(detail=False, methods=["post"], url_path="add_many")
+    def add_many(self, request):
+        """A pool at once: {"addresses": text (lines, commas, spaces; "a-b" ranges), "name", "group", "notes",
+        "enabled", "dry_run"}. All or nothing on a bad part; networks already listed are skipped and reported."""
+        data = request.data
+        found, bad = expand(str(data.get("addresses") or ""))
+        listed = set(NetworkSource.objects.filter(cidr__in=found).values_list("cidr", flat=True))
+        new = [c for c in found if c not in listed]
+        out = {"new": new, "listed": sorted(listed), "errors": bad}
+        name = str(data.get("name") or "").strip()[:80]
+        if data.get("dry_run"):
+            return Response(out)
+        if bad or not new or not name:
+            detail = "; ".join(bad) or ("Give it a name" if new else "Nothing new to add")
+            return Response({**out, "detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            NetworkSource.objects.bulk_create(
+                NetworkSource(name=name, group=str(data.get("group") or "").strip()[:80], cidr=c,
+                              enabled=data.get("enabled", True) is not False, notes=str(data.get("notes") or ""),
+                              created_by=request.user)
+                for c in new
+            )  # fmt: skip
+            audit("sources_added", None, actor=request.user, name=name, sources=new[:200], count=len(new))
+        return Response({**out, "created": len(new)}, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=["get"])
     def export(self, request):

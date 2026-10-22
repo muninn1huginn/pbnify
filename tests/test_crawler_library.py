@@ -194,8 +194,9 @@ def test_sources_are_normalized_and_kept_narrow():
 
 
 def test_csv_import_is_all_or_nothing_and_reports_every_line():
-    text = ("name,group,purpose,cidr,enabled\nA,lab,lab,10.1.0.1,yes\nB,,nope,10.1.0.2,\nC,,,10.0.0.0/8,\n"
-            "D,,,10.1.0.1,no\n")
+    text = (
+        "name,group,purpose,cidr,enabled\nA,lab,lab,10.1.0.1,yes\nB,,nope,10.1.0.2,\nC,,,10.0.0.0/8,\nD,,,10.1.0.1,no\n"
+    )
     with pytest.raises(ImportErrors) as err:
         parse_csv(text)
     assert [e["line"] for e in err.value.errors] == [3, 4, 5]
@@ -734,11 +735,40 @@ def test_the_overview_never_carries_every_site_and_sites_are_searched_on_the_ser
     assert o["deployed_count"] == 10 and o["pending_count"] == 10 and "deployed_sites" not in o
     assert [s["domain"] for s in o["pending_sample"]] == ["many00.test", "many01.test", "many02.test"]
     r = c.get("/api/crawler/sites/", {"q": "many0"}).json()
-    assert r["count"] == 10 and len(r["results"]) == 4 and r["results"][0] == {"id": r["results"][0]["id"],
-                                                                                "domain": "many00.test", "server": "n1"}
+    assert (
+        r["count"] == 10
+        and len(r["results"]) == 4
+        and r["results"][0] == {"id": r["results"][0]["id"], "domain": "many00.test", "server": "n1"}
+    )
     picked = [r["results"][1]["id"], r["results"][3]["id"]]
     r = c.get("/api/crawler/sites/", {"ids": ",".join(map(str, picked))}).json()
     assert sorted(s["id"] for s in r["results"]) == sorted(picked)
     assert c.get("/api/crawler/sites/", {"pending": "1", "q": "many09"}).json()["count"] == 1
     assert c.get("/api/crawler/sites/", {"ids": "1,x"}).status_code == 400
     assert c.get("/api/crawler/sites/", {"limit": "x"}).status_code == 400
+
+
+def test_a_pool_of_addresses_is_added_at_once():
+    from apps.crawlers.sources import expand
+
+    found, bad = expand("198.51.100.7\n198.51.100.10-198.51.100.13, 2001:db8::1;  198.51.100.7  10.20.0.5/24")
+    assert found == ["198.51.100.7/32", "198.51.100.10/31", "198.51.100.12/31", "2001:db8::1/128", "10.20.0.0/24"]
+    assert bad == [], "lines, commas, semicolons, spaces; a range as the fewest networks; a repeat once"
+    assert expand("1.2.3 198.51.100.9-198.51.100.1 10.0.0.0/8")[1] and len(expand("1.2.3")[1]) == 1
+
+    api = admin_client()
+    url = "/api/crawler/sources/add_many/"
+    NetworkSource.objects.create(name="Old", cidr="203.0.113.5/32")
+    pool = "203.0.113.5\n203.0.113.6\n203.0.113.8-203.0.113.11"
+    preview = api.post(url, {"addresses": pool, "dry_run": True}, format="json").json()
+    assert preview["new"] == ["203.0.113.6/32", "203.0.113.8/30"] and preview["listed"] == ["203.0.113.5/32"]
+    assert NetworkSource.objects.count() == 1, "a dry run adds nothing"
+    assert api.post(url, {"addresses": pool + "\nnope", "name": "Lab"}, format="json").status_code == 400, "all or none"
+    r = api.post(url, {"addresses": pool, "name": "Lab", "group": "QA"}, format="json")
+    assert r.status_code == 201 and r.json()["created"] == 2
+    assert set(NetworkSource.objects.filter(group="QA", name="Lab").values_list("cidr", flat=True)) == {
+        "203.0.113.6/32",
+        "203.0.113.8/30",
+    }
+    assert AuditLog.objects.filter(details__action="crawler_sources_added").exists()
+    assert api.post(url, {"addresses": pool, "name": "Lab"}, format="json").status_code == 400, "nothing new"

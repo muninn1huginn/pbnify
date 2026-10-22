@@ -57,16 +57,16 @@ def test_network_sources_crud_and_csv(page: Page, tmp_path):
     page.goto("/crawler-access?tab=sources")
     page.get_by_role("button", name="Add source").click()
     dialog = page.get_by_role("dialog")
-    dialog.get_by_label("Address or network").fill("10.0.0.0/8")
     dialog.get_by_label("Name").fill(f"wide {STAMP}")
-    dialog.get_by_role("button", name="Save").click()
-    expect(dialog.get_by_text(re.compile("wider than /16"))).to_be_visible()  # the server's refusal, on the field
-    dialog.get_by_label("Address or network").fill("not-an-ip")
-    expect(dialog.get_by_text("Not an IP address or CIDR network")).to_be_visible()
+    dialog.get_by_label("Addresses").fill("10.0.0.0/8\nnot-an-ip")
+    expect(dialog.get_by_text(re.compile("wider than /16"))).to_be_visible()  # the server's refusal, under the pool
+    expect(dialog.get_by_text(re.compile("not-an-ip"))).to_be_visible()
     expect(dialog.get_by_role("button", name="Save")).to_be_disabled()
     octet = int(STAMP) % 250 + 1
-    dialog.get_by_label("Address or network").fill(f"198.51.{octet}.7")
-    dialog.get_by_role("button", name="Save").click()
+    dialog.get_by_label("Addresses").fill(f"198.51.{octet}.7\n198.51.{octet}.20-198.51.{octet}.23")
+    expect(dialog.get_by_text("2 new networks")).to_be_visible()
+    dialog.get_by_role("button", name="Add 2").click()
+    expect(page.get_by_role("row").filter(has_text=f"198.51.{octet}.20/30")).to_be_visible()  # a range as a network
     row = page.get_by_role("row").filter(has_text=f"198.51.{octet}.7/32")
     expect(row).to_be_visible()
     row.get_by_role("button", name=re.compile("^Edit")).click()

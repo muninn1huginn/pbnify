@@ -981,7 +981,7 @@ export default function CrawlerAccessPage() {
           <Experiments overview={o} />
         </Tabs.Panel>
         <Tabs.Panel value="sources">
-          <SourcesTab overview={o} />
+          <SourcesTab />
         </Tabs.Panel>
         <Tabs.Panel value="templates">
           <TemplatesTab overview={o} />

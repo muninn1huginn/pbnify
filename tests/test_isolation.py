@@ -166,6 +166,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/crawler/sites/": {"get": ADMIN},
     "api/^crawler/sources/$": {"get": ADMIN, "post": ADMIN},
     "api/^crawler/sources/bulk/$": {"post": ADMIN},
+    "api/^crawler/sources/add_many/$": {"post": ADMIN},
     "api/^crawler/sources/export/$": {"get": ADMIN},
     "api/^crawler/sources/import/$": {"post": ADMIN},
     "api/^crawler/sources/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "put", "patch", "delete")},

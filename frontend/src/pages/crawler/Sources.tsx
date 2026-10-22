@@ -23,10 +23,11 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { IconFileImport, IconPencil, IconPlayerPlay, IconPlus, IconSearch, IconTrash } from "@tabler/icons-react";
-import { useMutation } from "@tanstack/react-query";
+import { useDebouncedValue } from "@mantine/hooks";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
-import { ApiError, api, patch, post, postForm, type CrawlerOverview, type NetworkSource, type SimulationRow } from "../../api";
+import { ApiError, api, patch, post, postForm, type NetworkSource, type SimulationRow } from "../../api";
 import { CsvButton, CsvLink } from "../../components/Export";
 import { notifyError, notifyOk } from "../../components/notify";
 import type { CsvColumn } from "../../lib/csv";
@@ -39,47 +40,94 @@ const EMPTY: Draft = { name: "", group: "", purpose: "test_client", cidr: "", en
 /** A quick check while typing; the server normalizes and decides (it also refuses networks that are too wide). */
 const looksLikeAddress = (v: string) => /^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(v.trim());
 
-function SourceModal({ draft, groups, overview, onClose }: { draft: Draft; groups: string[]; overview: CrawlerOverview; onClose: () => void }) {
+type Pool = { new: string[]; listed: string[]; errors: string[] };
+
+function SourceModal({ draft, groups, onClose }: { draft: Draft; groups: string[]; onClose: () => void }) {
   const invalidate = useInvalidate();
   const [form, setForm] = useState<Draft>(draft);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const adding = !form.id;
+  const [addresses] = useDebouncedValue(form.cidr, 300);
+  const pool = useQuery({
+    queryKey: ["crawler-source-pool", addresses],
+    queryFn: () => post<Pool>("/crawler/sources/add_many/", { addresses, dry_run: true }),
+    enabled: adding && !!addresses.trim(),
+    placeholderData: keepPreviousData,
+  });
+  const p = adding && form.cidr.trim() ? pool.data : undefined;
   const save = useMutation({
-    mutationFn: () => (form.id ? patch(`/crawler/sources/${form.id}/`, form) : post("/crawler/sources/", form)),
-    onSuccess: () => (notifyOk(form.id ? "Source saved" : "Source added"), invalidate(), onClose()),
+    mutationFn: () =>
+      adding
+        ? post<{ created: number }>("/crawler/sources/add_many/", { addresses: form.cidr, name: form.name, group: form.group, notes: form.notes, enabled: form.enabled })
+        : patch(`/crawler/sources/${form.id}/`, form),
+    onSuccess: (r) => {
+      notifyOk(adding ? `${(r as { created: number }).created} added` : "Source saved");
+      invalidate();
+      onClose();
+    },
     onError: (e) => {
       const body = e instanceof ApiError ? (e.body as Record<string, string[] | string>) : null;
-      if (body && typeof body === "object" && !("detail" in body))
+      if (!adding && body && typeof body === "object" && !("detail" in body))
         setErrors(Object.fromEntries(Object.entries(body).map(([k, v]) => [k, Array.isArray(v) ? v.join(" ") : String(v)])));
       else notifyError(e);
     },
   });
   return (
-    <Modal opened onClose={onClose} title={form.id ? `Edit ${draft.name}` : "Add a network source"}>
+    <Modal opened onClose={onClose} title={adding ? "Add network sources" : `Edit ${draft.name}`}>
       <Stack>
-        <TextInput
-          label="Address or network"
-          description="IPv4, IPv6 or CIDR (e.g. 198.51.100.7, 198.51.100.0/24, 2001:db8::/48); at most /16 for IPv4, /32 for IPv6"
-          value={form.cidr}
-          onChange={(e) => (set("cidr", e.currentTarget.value), setErrors({}))}
-          error={errors.cidr ?? (form.cidr && !looksLikeAddress(form.cidr) ? "Not an IP address or CIDR network" : undefined)}
-          ff="monospace"
-          required
-          data-autofocus
-        />
-        <TextInput label="Name" value={form.name} onChange={(e) => set("name", e.currentTarget.value)} error={errors.name} required />
-        <Group grow>
-          <Autocomplete label="Group" placeholder="e.g. QA lab" data={groups} value={form.group} onChange={(v) => set("group", v)} />
-          <Select label="Purpose" data={overview.purposes} value={form.purpose} allowDeselect={false} onChange={(v) => v && set("purpose", v)} />
-        </Group>
+        {adding ? (
+          <Textarea
+            label="Addresses"
+            description="A pool at once: one per line, or separated by commas or spaces. IPv4, IPv6, CIDR (198.51.100.0/24) or a range (198.51.100.10-198.51.100.40); at most /16 for IPv4, /32 for IPv6"
+            placeholder={"198.51.100.7\n198.51.100.10-198.51.100.40\n2001:db8::/48"}
+            autosize
+            minRows={4}
+            maxRows={14}
+            styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+            value={form.cidr}
+            onChange={(e) => set("cidr", e.currentTarget.value)}
+            data-autofocus
+            required
+          />
+        ) : (
+          <TextInput
+            label="Address or network"
+            description="IPv4, IPv6 or CIDR; at most /16 for IPv4, /32 for IPv6"
+            value={form.cidr}
+            onChange={(e) => (set("cidr", e.currentTarget.value), setErrors({}))}
+            error={errors.cidr ?? (form.cidr && !looksLikeAddress(form.cidr) ? "Not an IP address or CIDR network" : undefined)}
+            ff="monospace"
+            required
+          />
+        )}
+        {p && (
+          <Stack gap={4}>
+            <Text size="sm" c={p.new.length ? "teal" : "dimmed"}>
+              {p.new.length} new {p.new.length === 1 ? "network" : "networks"}
+              {p.listed.length ? ` · ${p.listed.length} already listed, skipped` : ""}
+            </Text>
+            {p.errors.map((err) => (
+              <Text key={err} size="xs" c="red">
+                {err}
+              </Text>
+            ))}
+          </Stack>
+        )}
+        <TextInput label="Name" placeholder="e.g. QA proxies" value={form.name} onChange={(e) => set("name", e.currentTarget.value)} error={errors.name} required />
+        <Autocomplete label="Group" placeholder="e.g. QA lab" data={groups} value={form.group} onChange={(v) => set("group", v)} />
         <Textarea label="Notes" autosize minRows={2} value={form.notes} onChange={(e) => set("notes", e.currentTarget.value)} />
         <Switch label="Enabled: experiments scoped to it answer it" checked={form.enabled} onChange={(e) => set("enabled", e.currentTarget.checked)} />
         <Group justify="end">
           <Button variant="default" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => save.mutate()} loading={save.isPending} disabled={!form.name.trim() || !looksLikeAddress(form.cidr)}>
-            Save
+          <Button
+            onClick={() => save.mutate()}
+            loading={save.isPending}
+            disabled={!form.name.trim() || (adding ? !p || !p.new.length || p.errors.length > 0 : !looksLikeAddress(form.cidr))}
+          >
+            {adding && p?.new.length ? `Add ${p.new.length}` : "Save"}
           </Button>
         </Group>
       </Stack>
@@ -279,14 +327,13 @@ function Simulator({ sources }: { sources: NetworkSource[] }) {
   );
 }
 
-export default function SourcesTab({ overview }: { overview: CrawlerOverview }) {
+export default function SourcesTab() {
   const sources = useSources();
   const invalidate = useInvalidate();
   const [editing, setEditing] = useState<Draft | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const [q, setQ] = useState("");
   const [group, setGroup] = useState<string | null>(null);
-  const [purpose, setPurpose] = useState<string | null>(null);
   const toggleOne = useMutation({
     mutationFn: (s: NetworkSource) => patch(`/crawler/sources/${s.id}/`, { enabled: !s.enabled }),
     onSuccess: invalidate,
@@ -302,10 +349,7 @@ export default function SourcesTab({ overview }: { overview: CrawlerOverview }) 
   const all = sources.data ?? [];
   const groups = useMemo(() => [...new Set(all.map((s) => s.group).filter(Boolean))].sort(), [all]);
   if (!sources.data) return <QueryState query={sources} what="the network sources" />;
-  const purposeLabel = (v: string) => overview.purposes.find((p) => p.value === v)?.label ?? v;
-  const shown = all.filter(
-    (s) => (!group || s.group === group) && (!purpose || s.purpose === purpose) && (!q || `${s.name} ${s.cidr} ${s.group} ${s.notes}`.toLowerCase().includes(q.toLowerCase())),
-  );
+  const shown = all.filter((s) => (!group || s.group === group) && (!q || `${s.name} ${s.cidr} ${s.group} ${s.notes}`.toLowerCase().includes(q.toLowerCase())));
   const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   return (
     <Stack>
@@ -318,7 +362,6 @@ export default function SourcesTab({ overview }: { overview: CrawlerOverview }) 
         <Group gap="xs" align="end">
           <TextInput placeholder="Search name, address, notes" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} w={240} />
           <Select placeholder="All groups" clearable data={groups} value={group} onChange={setGroup} w={170} />
-          <Select placeholder="Any purpose" clearable data={overview.purposes} value={purpose} onChange={setPurpose} w={170} />
         </Group>
         <Group gap="xs">
           <ImportButton />
@@ -359,7 +402,6 @@ export default function SourcesTab({ overview }: { overview: CrawlerOverview }) 
               <Table.Th>Name</Table.Th>
               <Table.Th>Address</Table.Th>
               <Table.Th>Group</Table.Th>
-              <Table.Th>Purpose</Table.Th>
               <Table.Th>On</Table.Th>
               <Table.Th>Experiments</Table.Th>
               <Table.Th />
@@ -383,7 +425,6 @@ export default function SourcesTab({ overview }: { overview: CrawlerOverview }) 
                 </Table.Td>
                 <Table.Td ff="monospace">{s.cidr}</Table.Td>
                 <Table.Td>{s.group || "—"}</Table.Td>
-                <Table.Td>{purposeLabel(s.purpose)}</Table.Td>
                 <Table.Td>
                   <Switch size="xs" checked={s.enabled} onChange={() => toggleOne.mutate(s)} aria-label={`${s.name} enabled`} />
                 </Table.Td>
@@ -413,7 +454,7 @@ export default function SourcesTab({ overview }: { overview: CrawlerOverview }) 
         </Table>
       </Table.ScrollContainer>
       <Simulator sources={all} />
-      {editing && <SourceModal draft={editing} groups={groups} overview={overview} onClose={() => setEditing(null)} />}
+      {editing && <SourceModal draft={editing} groups={groups} onClose={() => setEditing(null)} />}
     </Stack>
   );
 }
