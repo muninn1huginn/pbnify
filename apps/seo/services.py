@@ -805,9 +805,9 @@ def site_terms(page):
     return research if research is not None and (research.terms or {}).get("terms") else None
 
 
-def terms_lines(source, target: int) -> list[str]:
-    """The TF-IDF terms as instructions: the MUST ones at least as often as the competitors use them, the others
-    where they fit. `source` is a page's SEO or the site's research (terms, term_plan, excluded_terms)."""
+def terms_values(source, target: int) -> dict:
+    """{must_terms, more_terms} for the brief: each term with how often (the MUST ones "at least N, about M", N
+    the competitors' lower count). `source` is a page's SEO or the site's research."""
     plan = source.term_plan or {}
     rows = tfidf.brief_terms((source.terms or {}).get("terms", []), source.excluded_terms, plan)
 
@@ -821,67 +821,52 @@ def terms_lines(source, target: int) -> list[str]:
 
     must = [t for t in rows if t["importance"] == "must" and plan.get(t["key"], 1)]
     rest = [t for t in rows if t not in must]
-    out = []
-    if must:
-        out.append(
-            "MUST terms — the pages that rank all use them; use each at least as often as given, in a natural "
-            "grammatical form: " + "; ".join(f"{t['term']} ({wanted(t)})" for t in must)
-        )
-    if rest:
-        out.append(
-            "More terms the ranking pages use — use the ones that fit this page, about as often as given: "
-            + "; ".join(f"{t['term']} ({wanted(t)})" for t in rest)
-        )
-    if out:
-        out.append("Accuracy comes first: never state anything untrue to fit a term, and never stuff terms.")
-    return out
+    return {
+        "must_terms": "; ".join(f"{t['term']} ({wanted(t)})" for t in must),
+        "more_terms": "; ".join(f"{t['term']} ({wanted(t)})" for t in rest),
+    }
+
+
+def brief_texts(run) -> tuple[str, str]:
+    """(brief of a page with keywords, brief of a page written to the site's terms): the run's version of the
+    "SEO brief" prompt, else the published one, else the built-in text."""
+    pk = (run.snapshot.get("prompts") or {}).get("seo_brief") if run else None
+    version = PromptVersion.objects.filter(pk=pk).first() if pk else None
+    if version is None:
+        preset = PromptPreset.objects.filter(purpose="seo_brief", is_active=True).first()
+        version = preset.published() if preset else None
+    if version is None:
+        _, _, with_keywords, site_terms_text = prompts.DEFAULTS["seo_brief"]
+        return with_keywords, site_terms_text
+    return version.system, version.template
 
 
 def brief(page) -> str:
-    """The SEO part of the page's prompt: what was decided, as instructions. A page without keywords of its own
-    gets the site's terms (unless it is about the site itself); empty when there is nothing to follow."""
+    """The SEO part of the page's prompt: what was decided, as instructions (the "SEO brief" prompt). A page
+    without keywords of its own gets the site's terms (unless it is about the site itself); empty when there is
+    nothing to follow."""
+    with_keywords, site_terms_text = brief_texts(page.run)
     seo = PageSeo.objects.filter(page=page).first()
     if seo is None or not seo.keywords:
         research = site_terms(page)
         if research is None:
             return ""
-        return "\n".join(
-            [
-                "SEO BRIEF — this page has no keywords of its own, but it is about the site's topic: it uses the "
-                "terms of the pages that rank for the site's keywords. Keep the text natural.",
-                *terms_lines(research, site_words(page.site)),
-            ]
-        )
-    lines = [
-        "SEO BRIEF — follow it, and keep the text natural: never stuff keywords or repeat them for their own sake."
-    ]
-    primary = seo.primary
-    others = [k["keyword"] for k in seo.keywords if not k["primary"]]
-    lines.append(
-        f"Primary keyword: “{primary}”. Use it in the title (the page's H1), in meta_description, in the first "
-        "paragraph and in the slug, in a natural grammatical form."
-    )
-    if others:
-        lines.append(
-            "Additional keywords — use each where it fits the meaning, in any grammatical form; they do not all need "
-            "a heading: " + "; ".join(others)
-        )
-    if seo.structure_approved:
-        lines.append(
-            "APPROVED STRUCTURE — the editor approved these headings. Keep exactly these headings, with this text, "
-            "at these levels and in this order; do not add, remove, rename or reorder headings. The H1 is the "
-            "page title; H2–H4 are heading blocks of level 2–4. Write the text under each heading."
-        )
-        lines += [f"{'  ' * (h['level'] - 1)}H{h['level']}: {h['text']}" for h in seo.structure]
+        return prompts.fill_blocks(site_terms_text, terms_values(research, site_words(page.site)))
     target = target_words(seo)
-    lines.append(f"Length: about {target} words of body text (the competitors' pages are the reference).")
-    lines += terms_lines(seo, target)
-    if seo.selected_questions:
-        lines.append(
-            'FAQ: end the page with one block of type "faq" (its text is the section heading) that answers exactly '
-            "these questions, in this order, briefly and factually: " + " | ".join(seo.selected_questions)
-        )
-    return "\n".join(lines)
+    structure = (
+        "\n".join(f"{'  ' * (h['level'] - 1)}H{h['level']}: {h['text']}" for h in seo.structure)
+        if seo.structure_approved
+        else ""
+    )
+    values = {
+        "primary": seo.primary,
+        "keywords": "; ".join(k["keyword"] for k in seo.keywords if not k["primary"]),
+        "structure": structure,
+        "words": target,
+        **terms_values(seo, target),
+        "questions": " | ".join(seo.selected_questions or []),
+    }
+    return prompts.fill_blocks(with_keywords, values)
 
 
 def fake_context(page) -> dict:

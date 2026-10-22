@@ -1093,6 +1093,7 @@ export type AiPrompt = {
   default_system: string;
   default_template: string;
   placeholders: string[];
+  placeholders_system: string[];
   updated_at: string | null;
   updated_by: string | null;
 };

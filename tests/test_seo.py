@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 
 from apps.aigen import services
-from apps.aigen.models import GenerationRun, GenerationSpec
+from apps.aigen.models import GenerationRun, GenerationSpec, PromptPreset
 from apps.aigen.providers import FakeProvider
 from apps.aigen.validation import BlueprintInvalid, check_blueprint
 from apps.core import http
@@ -152,6 +152,17 @@ def run(make_site, admin):
 
 
 # --- text and TF-IDF ------------------------------------------------------------------------------------
+
+
+def test_the_seo_brief_is_an_editable_prompt_and_empty_blocks_are_left_out():
+    from apps.aigen import prompts
+
+    text = prompts.fill_blocks(
+        "Head.\n\nKeyword: {primary}\n\nFAQ: {questions}", {"primary": "plinko", "questions": ""}
+    )
+    assert text == "Head.\nKeyword: plinko", "a block with nothing to fill in is left out"
+    preset = PromptPreset.objects.get(purpose="seo_brief")
+    assert preset.published().system == prompts.SEO_BRIEF_KEYWORDS, "version 1 is the text that was built in"
 
 
 def test_a_competitors_headings_are_its_article_without_the_sites_furniture():

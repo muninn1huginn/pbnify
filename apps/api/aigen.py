@@ -540,6 +540,7 @@ def prompt_json(preset: PromptPreset) -> dict:
         "default_system": default_system,
         "default_template": default_template,
         "placeholders": sorted(set(re.findall(r"\{(\w+)\}", default_template))),
+        "placeholders_system": sorted(set(re.findall(r"\{(\w+)\}", default_system))),
         "updated_at": current.published_at if current else None,
         "updated_by": getattr(current.published_by, "username", None) if current else None,
     }

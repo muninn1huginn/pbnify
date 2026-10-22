@@ -37,6 +37,7 @@ class PromptPreset(TimeStamped):
         TRANSLATION = "translation", "Translation"
         DESIGN = "design", "Design tokens"
         STRUCTURE = "structure", "Page structure (SEO)"
+        SEO_BRIEF = "seo_brief", "SEO brief"
 
     slug = models.SlugField(max_length=64, unique=True)
     purpose = models.CharField(max_length=16, choices=Purpose.choices, unique=True)

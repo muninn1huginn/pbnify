@@ -4,6 +4,8 @@ Templates use {name} placeholders; a name the run does not provide stays as it i
 Test output instead of breaking a run. The system prompts hold the stable rules and are cached by the API.
 """
 
+import re
+
 RULES = """Rules that always apply:
 - Write original text. Never copy or closely paraphrase other sites.
 - State facts about the brand, its products, people, prices, numbers, awards, certificates, studies, partners or \
@@ -155,6 +157,45 @@ Competitors' headings (H1–H4, the pages the operator selected; words per page 
 {competitors}
 {operator_notes}"""
 
+# The SEO part of a page's prompt ({seo}). Blocks are separated by a blank line; a block whose placeholder has
+# nothing to say (no approved structure, no FAQ, no MUST terms…) is left out. "system" is the brief of a page with
+# keywords of its own; "template" the brief of a page without (an article written to the site's terms).
+SEO_BRIEF_KEYWORDS = """SEO BRIEF — follow it, and keep the text natural: never stuff keywords or repeat them \
+for their own sake.
+
+Primary keyword: “{primary}”. Use it in the title (the page's H1), in meta_description, in the first paragraph \
+and in the slug, in a natural grammatical form.
+
+Additional keywords — use each where it fits the meaning, in any grammatical form; they do not all need a \
+heading: {keywords}
+
+APPROVED STRUCTURE — the editor approved these headings. Keep exactly these headings, with this text, at these \
+levels and in this order; do not add, remove, rename or reorder headings. The H1 is the page title; H2–H4 are \
+heading blocks of level 2–4. Write the text under each heading.
+{structure}
+
+Length: about {words} words of body text (the competitors' pages are the reference).
+
+MUST terms — the pages that rank all use them; use each at least as often as given, in a natural grammatical \
+form: {must_terms}
+
+More terms the ranking pages use — use the ones that fit this page, about as often as given: {more_terms}
+
+Accuracy comes first: never state anything untrue to fit a term, and never stuff terms.
+
+FAQ: end the page with one block of type "faq" (its text is the section heading) that answers exactly these \
+questions, in this order, briefly and factually: {questions}"""
+
+SEO_BRIEF_SITE_TERMS = """SEO BRIEF — this page has no keywords of its own, but it is about the site's topic: it \
+uses the terms of the pages that rank for the site's keywords. Keep the text natural.
+
+MUST terms — the pages that rank all use them; use each at least as often as given, in a natural grammatical \
+form: {must_terms}
+
+More terms the ranking pages use — use the ones that fit this page, about as often as given: {more_terms}
+
+Accuracy comes first: never state anything untrue to fit a term, and never stuff terms."""
+
 DEFAULTS = {
     "blueprint": ("site-blueprint", "Plans pages, categories and navigation", BLUEPRINT_SYSTEM, BLUEPRINT_TEMPLATE),
     "content": ("page-content", "Writes one page as typed blocks", CONTENT_SYSTEM, CONTENT_TEMPLATE),
@@ -166,6 +207,12 @@ DEFAULTS = {
         STRUCTURE_SYSTEM,
         STRUCTURE_TEMPLATE,
     ),  # fmt: skip
+    "seo_brief": (
+        "seo-brief",
+        "The SEO part of a page's prompt: keywords, structure, length, terms, FAQ",
+        SEO_BRIEF_KEYWORDS,
+        SEO_BRIEF_SITE_TERMS,
+    ),
 }
 
 
@@ -177,6 +224,18 @@ class _Keep(dict):
 # Placeholders of settings that no longer exist: a published version keeps them (versions never change), so the
 # line that carries one is left out when the version is filled.
 RETIRED = ("{site_type}",)
+
+
+def fill_blocks(template: str, values: dict) -> str:
+    """The template's blocks (separated by a blank line) filled in; a block with an empty or unknown placeholder
+    is left out, so the operator writes each instruction once and it appears only when it applies."""
+    out = []
+    for block in re.split(r"\n\s*\n", template.strip()):
+        names = re.findall(r"\{(\w+)\}", block)
+        if any(not values.get(n) for n in names):
+            continue
+        out.append(block.format_map(_Keep({k: v for k, v in values.items()})).strip())
+    return "\n".join(out)
 
 
 def fill(template: str, values: dict) -> str:

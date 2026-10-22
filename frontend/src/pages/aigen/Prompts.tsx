@@ -12,7 +12,24 @@ const LABELS: Record<string, string> = {
   translation: "Translation",
   design: "Design",
   structure: "Page headings (SEO)",
+  seo_brief: "SEO brief",
 };
+
+/** What each of the two texts is, per prompt; the SEO brief uses them for its two kinds of page. */
+const FIELDS: Record<string, [string, string, string, string]> = {
+  seo_brief: [
+    "Page with keywords",
+    "The SEO part of the prompt of a page that has keywords of its own",
+    "Page without keywords",
+    "For an article written to the site's terms (no keywords of its own)",
+  ],
+};
+const DEFAULT_FIELDS: [string, string, string, string] = [
+  "Instructions",
+  "Who Claude is and the rules it follows at this step",
+  "Message",
+  "What Claude gets for each site or page; the {names} are filled in from the site's settings",
+];
 
 /** Admin: the prompts Claude gets, edited in place. A run keeps the text it started with. */
 export default function PromptsPage() {
@@ -58,7 +75,12 @@ function PromptEditor({ prompt }: { prompt: AiPrompt }) {
   });
   const dirty = system !== prompt.system || template !== prompt.template;
   const isDefault = system.trim() === prompt.default_system.trim() && template.trim() === prompt.default_template.trim();
-  const missing = prompt.placeholders.filter((name) => !template.includes(`{${name}}`));
+  const missing = [
+    ...prompt.placeholders_system.filter((name) => !system.includes(`{${name}}`)),
+    ...prompt.placeholders.filter((name) => !template.includes(`{${name}}`)),
+  ];
+  const names = [...new Set([...prompt.placeholders_system, ...prompt.placeholders])];
+  const [systemLabel, systemHint, templateLabel, templateHint] = FIELDS[prompt.purpose] ?? DEFAULT_FIELDS;
 
   return (
     <Stack>
@@ -77,8 +99,8 @@ function PromptEditor({ prompt }: { prompt: AiPrompt }) {
         </Text>
         <Stack>
           <Textarea
-            label="Instructions"
-            description="Who Claude is and the rules it follows at this step"
+            label={systemLabel}
+            description={systemHint}
             autosize
             minRows={6}
             maxRows={24}
@@ -87,8 +109,8 @@ function PromptEditor({ prompt }: { prompt: AiPrompt }) {
             onChange={(e) => setSystem(e.currentTarget.value)}
           />
           <Textarea
-            label="Message"
-            description="What Claude gets for each site or page; the {names} are filled in from the site's settings"
+            label={templateLabel}
+            description={templateHint}
             autosize
             minRows={6}
             maxRows={24}
@@ -96,12 +118,17 @@ function PromptEditor({ prompt }: { prompt: AiPrompt }) {
             value={template}
             onChange={(e) => setTemplate(e.currentTarget.value)}
           />
-          {prompt.placeholders.length > 0 && (
+          {prompt.purpose === "seo_brief" && (
+            <Text size="xs" c="dimmed">
+              A blank line separates the blocks; a block whose {"{name}"} has nothing to fill in (no approved structure, no FAQ…) is left out.
+            </Text>
+          )}
+          {names.length > 0 && (
             <Group gap={6}>
               <Text size="xs" c="dimmed">
                 Filled in:
               </Text>
-              {prompt.placeholders.map((name) => (
+              {names.map((name) => (
                 <Badge key={name} size="sm" variant="light" color={missing.includes(name) ? "red" : "gray"} tt="none">
                   {`{${name}}`}
                 </Badge>
