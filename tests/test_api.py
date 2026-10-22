@@ -261,6 +261,29 @@ def test_delete_site_everywhere_but_keep_the_domain(api, make_site, settings):
     assert domain.status == "configured" and domain.dns_zone_id  # the domain and its zone stay
 
 
+def test_a_new_site_with_a_deleted_sites_id_shows_only_its_own_jobs(api, make_site):
+    from datetime import timedelta
+
+    from apps.core.models import Job
+
+    old = make_site("old.test")
+    old_job = create_job("launch_site", old)
+    old_job.status = "failed"
+    old_job.save()
+    assert api.delete(f"/api/sites/{old.pk}/?confirm=old.test").status_code == 200
+    old_job.refresh_from_db()
+    assert old_job.object_id == "" and old_job.object_repr == "old.test"  # kept as history, no longer on the id
+
+    # An older job still on the new site's id (as after a sequence reset gave a deleted site's id out again).
+    new = make_site("new.test")
+    stale = Job.objects.create(
+        job_type="launch_site", content_type=old_job.content_type, object_id=str(new.pk), status="failed"
+    )
+    Job.objects.filter(pk=stale.pk).update(created_at=new.created_at - timedelta(days=1))
+    own = create_job("launch_site", new)
+    assert [j["id"] for j in api.get(f"/api/sites/{new.pk}/jobs/").json()] == [own.pk]
+
+
 def test_delete_refused_when_the_server_cannot_be_cleaned(api, make_site, monkeypatch):
     from apps.deploy import deployers
     from apps.sites.models import Site

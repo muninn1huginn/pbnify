@@ -215,6 +215,9 @@ def delete_site(site, user, *, everything: bool = False) -> dict:
             resolved_at=timezone.now()
         )
         AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="site_deleted", **summary)
+        # The jobs stay as history (object_repr keeps the name) but no longer point at the id: a later site
+        # given the same id must not show them as its own.
+        Job.objects.filter(content_type__model="site", object_id=str(site.pk)).update(object_id="")
         site.delete()
         if everything:
             AuditLog.record(AuditLog.Kind.CONFIG, domain, actor=user, action="domain_removed", **released)

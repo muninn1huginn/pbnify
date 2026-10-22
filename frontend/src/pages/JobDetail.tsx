@@ -38,7 +38,7 @@ export default function JobDetailPage() {
             <StatusBadge value={job.status} />
           </Group>
           <Text size="sm" c="dimmed">
-            {job.target_model === "site" ? (
+            {job.target_model === "site" && job.object_id ? (
               <Anchor component={Link} to={`/sites/${job.object_id}`}>
                 {job.object_repr}
               </Anchor>

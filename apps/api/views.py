@@ -527,7 +527,9 @@ class SiteViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"])
     def jobs(self, request, pk=None):
         site = self.get_object()
-        jobs = Job.objects.filter(content_type__model="site", object_id=str(site.pk)).order_by("-created_at")[:50]
+        jobs = Job.objects.filter(
+            content_type__model="site", object_id=str(site.pk), created_at__gte=site.created_at
+        ).order_by("-created_at")[:50]  # created_at: never an older site's jobs that had the same id
         return Response(s.JobListSerializer(jobs, many=True).data)
 
     # --- wayback ---

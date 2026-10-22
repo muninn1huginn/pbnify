@@ -193,7 +193,7 @@ export default function JobsPage() {
                       </Text>
                     </Table.Td>
                     <Table.Td>
-                      {j.target_model === "site" ? (
+                      {j.target_model === "site" && j.object_id ? (
                         <Anchor component={Link} to={`/sites/${j.object_id}`} size="sm">
                           {j.object_repr}
                         </Anchor>
