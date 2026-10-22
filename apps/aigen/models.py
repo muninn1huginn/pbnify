@@ -36,6 +36,7 @@ class PromptPreset(TimeStamped):
         CONTENT = "content", "Page content"
         TRANSLATION = "translation", "Translation"
         DESIGN = "design", "Design tokens"
+        STRUCTURE = "structure", "Page structure (SEO)"
 
     slug = models.SlugField(max_length=64, unique=True)
     purpose = models.CharField(max_length=16, choices=Purpose.choices, unique=True)
@@ -101,11 +102,6 @@ class PromptVersion(models.Model):
 class GenerationSpec(TimeStamped):
     """What the operator asked for. Editable between runs; every run keeps its own snapshot."""
 
-    class SiteType(models.TextChoices):
-        CONTENT = "content", "Content site"
-        BRAND = "brand", "Brand site"
-        EDITORIAL = "editorial", "Editorial"
-
     class Builder(models.TextChoices):
         JINJA = "jinja", "Built-in (Jinja)"
         ASTRO = "astro", "Astro"
@@ -116,17 +112,14 @@ class GenerationSpec(TimeStamped):
         MEDIUM = "medium", "Medium (~800 words)"
         LONG = "long", "Long (~1500 words)"
 
-    class Mode(models.TextChoices):
-        AUTO = "auto", "Auto (batch for large sites)"
-        SYNC = "sync", "One request per page"
-        BATCH = "batch", "Message Batches (−50%, slower)"
-
     site = models.OneToOneField("sites.Site", related_name="ai_spec", on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
-    site_type = models.CharField(max_length=16, choices=SiteType.choices, default=SiteType.CONTENT)
     brand_name = models.CharField(max_length=120)
     topic = models.CharField(max_length=200, help_text="Entered by the operator; never derived from the domain")
     subtopics = models.JSONField(default=list, blank=True)
+    keywords = models.JSONField(
+        default=list, blank=True, help_text="[{keyword, volume}]: the plan gives each page its own, one primary"
+    )
     audience = models.TextField(blank=True)
     countries = models.JSONField(default=list, blank=True, help_text="ISO 3166 codes")
     content_policy = models.TextField(blank=True, help_text="House rules for the texts")
@@ -136,15 +129,15 @@ class GenerationSpec(TimeStamped):
     page_target = models.PositiveSmallIntegerField(default=10, help_text=f"Logical pages, {MIN_PAGES}–{MAX_PAGES}")
     page_mix = models.JSONField(default=dict, blank=True, help_text='{"article": 6, "category": 2, ...}; empty = auto')
     builder = models.CharField(max_length=8, choices=Builder.choices, default=Builder.JINJA)
-    allow_ai_design = models.BooleanField(default=False, help_text="Claude may pick allowlisted design tokens")
-    design_tokens = models.JSONField(default=dict, blank=True, help_text="Operator's own token values")
+    design_brief = models.TextField(
+        blank=True, help_text="How the site should look; Claude picks allowlisted tokens. Empty = the Look as it is"
+    )
     model = models.CharField(max_length=64, blank=True, help_text="Empty = the account's default model")
     tone = models.CharField(max_length=200, blank=True)
     length = models.CharField(max_length=8, choices=Length.choices, default=Length.MEDIUM)
     forbidden_claims = models.TextField(blank=True, help_text="One per line: never state these")
     quality_threshold = models.PositiveSmallIntegerField(default=70, help_text="Minimum QA score, 0–100")
     budget_cap_usd = models.DecimalField(max_digits=10, decimal_places=2, default=20)
-    mode = models.CharField(max_length=8, choices=Mode.choices, default=Mode.AUTO)
     review_blueprint = models.BooleanField(default=False, help_text="Stop after the plan for the operator to edit it")
 
     def __str__(self):
@@ -168,11 +161,8 @@ class GenerationRun(TimeStamped):
         PLANNING = "planning", "Planning"
         AWAITING_BLUEPRINT = "awaiting_blueprint_review", "Blueprint review"
         GENERATING = "generating", "Generating"
-        VALIDATING = "validating", "Validating"
         DRAFT_READY = "draft_ready", "Draft ready"
         AWAITING_APPROVAL = "awaiting_approval", "Awaiting approval"
-        APPROVED = "approved", "Approved"
-        BUILDING = "building", "Building"
         READY_TO_DEPLOY = "ready_to_deploy", "Ready to deploy"
         DEPLOYED = "deployed", "Deployed"
         PAUSED = "paused", "Paused"
@@ -181,20 +171,18 @@ class GenerationRun(TimeStamped):
         CANCELLED = "cancelled", "Cancelled"
 
     S = Status
-    ACTIVE = (S.QUEUED, S.PLANNING, S.GENERATING, S.VALIDATING)
+    ACTIVE = (S.QUEUED, S.PLANNING, S.GENERATING)
     FINAL = (S.DEPLOYED, S.FAILED, S.CANCELLED)
+    # plan → (blueprint review) → SEO and pages → draft → preview awaiting approval → ready → deployed
     TRANSITIONS = {
-        S.QUEUED: {S.PLANNING, S.GENERATING, S.VALIDATING, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
+        S.QUEUED: {S.PLANNING, S.GENERATING, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
         S.PLANNING: {S.AWAITING_BLUEPRINT, S.GENERATING, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
         S.AWAITING_BLUEPRINT: {S.GENERATING, S.PLANNING, S.CANCELLED},
-        S.GENERATING: {S.VALIDATING, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
-        S.VALIDATING: {S.DRAFT_READY, S.PAUSED, S.CANCELLED, S.FAILED},
-        S.DRAFT_READY: {S.AWAITING_APPROVAL, S.APPROVED, S.GENERATING, S.VALIDATING, S.CANCELLED},
-        S.AWAITING_APPROVAL: {S.APPROVED, S.DRAFT_READY, S.GENERATING, S.VALIDATING, S.CANCELLED},
-        S.APPROVED: {S.BUILDING, S.DRAFT_READY, S.GENERATING, S.VALIDATING, S.CANCELLED},
-        S.BUILDING: {S.READY_TO_DEPLOY, S.APPROVED, S.DRAFT_READY, S.FAILED},
-        S.READY_TO_DEPLOY: {S.DEPLOYED, S.BUILDING, S.DRAFT_READY, S.GENERATING, S.VALIDATING, S.CANCELLED},
-        S.DEPLOYED: {S.DRAFT_READY, S.GENERATING, S.VALIDATING, S.BUILDING},  # edits after publishing: new revisions
+        S.GENERATING: {S.DRAFT_READY, S.PAUSED, S.PAUSED_BUDGET, S.CANCELLED, S.FAILED},
+        S.DRAFT_READY: {S.AWAITING_APPROVAL, S.GENERATING, S.CANCELLED},
+        S.AWAITING_APPROVAL: {S.READY_TO_DEPLOY, S.DRAFT_READY, S.GENERATING, S.CANCELLED},
+        S.READY_TO_DEPLOY: {S.DEPLOYED, S.DRAFT_READY, S.GENERATING, S.CANCELLED},
+        S.DEPLOYED: {S.DRAFT_READY, S.GENERATING},  # edits after publishing: new revisions
         S.PAUSED: {S.QUEUED, S.CANCELLED},
         S.PAUSED_BUDGET: {S.QUEUED, S.CANCELLED},
         S.FAILED: {S.QUEUED, S.CANCELLED},
@@ -418,6 +406,9 @@ class SiteRelease(TimeStamped):
     build_path = models.CharField(max_length=500, blank=True, help_text="Preview build directory")
     build_files = models.JSONField(default=dict, blank=True, help_text="Built file → sha256")
     problems = models.JSONField(default=list, blank=True)
+    seo_audit = models.JSONField(
+        default=dict, blank=True, help_text="Technical SEO of the build: {pages, errors, warnings}"
+    )
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.BUILT, db_index=True)
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+", on_delete=models.SET_NULL

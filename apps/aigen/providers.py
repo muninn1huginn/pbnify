@@ -41,7 +41,7 @@ class Completion:
 class Request:
     """One structured-output call. `context` is what the fake provider answers from; Claude reads `prompt`."""
 
-    kind: str  # blueprint | content | translation | design | test
+    kind: str  # blueprint | content | translation | design | structure | test
     model: str
     system: str
     prompt: str
@@ -274,6 +274,7 @@ class FakeProvider(Provider):
             "content": fake_content,
             "translation": fake_content,
             "design": fake_design,
+            "structure": fake_structure,
             "test": lambda c: {"ok": True},
         }[r.kind](r.context)
         out = len(json.dumps(data)) // 4
@@ -328,6 +329,7 @@ def fake_blueprint(ctx: dict) -> dict:
         for i in range(mix.get("category", 0))
     ]
     pages = []
+    pool = list(ctx.get("keywords") or [])
     for page_type, n in mix.items():
         for i in range(n):
             pid = page_type if n == 1 and page_type != "article" else f"{page_type}-{i + 1}"
@@ -355,6 +357,7 @@ def fake_blueprint(ctx: dict) -> dict:
                     "brief": f"A {page_type} page about {topic}",
                     "outline": ["Introduction", "Details"],
                     "meta_description": f"{title}.",
+                    "keywords": [pool.pop(0)] if pool and page_type in ("home", "category", "article") else [],
                 }
             )
     return {
@@ -367,15 +370,21 @@ def fake_blueprint(ctx: dict) -> dict:
 
 
 def fake_content(ctx: dict) -> dict:
-    title = ctx.get("title", "Page")
+    structure = ctx.get("seo_structure") or []
+    title = structure[0]["text"] if structure else ctx.get("title", "Page")
+    if ctx.get("seo_primary") and not structure:
+        title = f"{ctx['seo_primary']}: {title}"
     locale = ctx.get("locale", "en")
     words = {"short": 2, "medium": 4, "long": 8}.get(ctx.get("length", "medium"), 4)
     lead = f"[{locale}] {title}."
+    if ctx.get("seo_primary"):
+        lead += f" {ctx['seo_primary']}."
     blocks = [
         {"type": "paragraph", "text": f"{lead} {ctx.get('brief', '')}", "level": 0, "items": [], "qa": [], "href": ""}
     ]
-    for i, heading in enumerate(ctx.get("outline") or ["Overview"]):
-        blocks.append({"type": "heading", "text": heading, "level": 2, "items": [], "qa": [], "href": ""})
+    headings = [(h["level"], h["text"]) for h in structure[1:]] or [(2, h) for h in ctx.get("outline") or ["Overview"]]
+    for i, (level, heading) in enumerate(headings):
+        blocks.append({"type": "heading", "text": heading, "level": level, "items": [], "qa": [], "href": ""})
         blocks.append(
             {
                 "type": "paragraph",
@@ -389,6 +398,17 @@ def fake_content(ctx: dict) -> dict:
                 "href": "",
             }
         )
+    if ctx.get("seo_questions"):
+        blocks.append(
+            {
+                "type": "faq",
+                "text": "FAQ",
+                "level": 0,
+                "items": [],
+                "qa": [{"q": q, "a": f"An answer about {q}"} for q in ctx["seo_questions"]],
+                "href": "",
+            }
+        )
     return {
         "title": title if locale == ctx.get("primary_locale", locale) else f"{title} ({locale})",
         "summary": f"{title}: summary",
@@ -397,6 +417,20 @@ def fake_content(ctx: dict) -> dict:
         "blocks": blocks,
         "claims": [],
     }
+
+
+def fake_structure(ctx: dict) -> dict:
+    """H1 on the primary keyword, then the competitors' H2s (deduplicated) with their H3s."""
+    headings = [{"level": 1, "text": ctx.get("primary") or ctx.get("title", "Page")}]
+    seen = set()
+    for c in ctx.get("competitors") or []:
+        for h in c.get("headings") or []:
+            if h["level"] in (2, 3) and h["text"].lower() not in seen and len(headings) < 12:
+                seen.add(h["text"].lower())
+                headings.append({"level": h["level"] if headings[-1]["level"] >= 2 else 2, "text": h["text"]})
+    if len(headings) == 1:
+        headings.append({"level": 2, "text": "Overview"})
+    return {"headings": headings, "notes": "Built from the competitors' sections."}
 
 
 def fake_design(ctx: dict) -> dict:

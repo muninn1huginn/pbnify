@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "apps.projects",
     "apps.ai",
     "apps.aigen",
+    "apps.seo",
     "apps.crawlers",
     "rest_framework",
     "apps.api",
@@ -240,6 +241,13 @@ AIGEN_MEDIA_ROOT = Path(os.environ.get("AIGEN_MEDIA_ROOT") or DATA_DIR / "aigen-
 AIGEN_STOCK_PROVIDER = os.environ.get("AIGEN_STOCK_PROVIDER", "")  # "" = none configured | fake
 AIGEN_IMAGE_PROVIDER = os.environ.get("AIGEN_IMAGE_PROVIDER", "")  # "" = none configured | fake
 
+# --- SEO for AI pages: DataForSEO SERP, competitors' pages, TF-IDF -----------------------------------------
+SEO_SERP_CACHE_DAYS = int(os.environ.get("SEO_SERP_CACHE_DAYS", "7"))
+SEO_PAGE_CACHE_DAYS = int(os.environ.get("SEO_PAGE_CACHE_DAYS", "30"))
+SEO_MAX_KEYWORDS = int(os.environ.get("SEO_MAX_KEYWORDS", "20"))  # SERPs per analysis (~$0.002 each)
+SEO_MAX_COMPETITORS = int(os.environ.get("SEO_MAX_COMPETITORS", "10"))
+SEO_BACKGROUND_PAGES = int(os.environ.get("SEO_BACKGROUND_PAGES", "200"))  # IDF corpus: cached pages, same language
+
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
 CELERY_BEAT_SCHEDULE = {
@@ -277,6 +285,8 @@ API_RATE_LIMITS = {
     "archive_org": int(os.environ.get("RATE_LIMIT_ARCHIVE_ORG", "60")),
     "claude": int(os.environ.get("RATE_LIMIT_CLAUDE", "50")),
     "metrics": int(os.environ.get("RATE_LIMIT_METRICS", "20")),
+    "dataforseo": int(os.environ.get("RATE_LIMIT_DATAFORSEO", "30")),
+    "competitors": int(os.environ.get("RATE_LIMIT_COMPETITORS", "60")),
 }
 RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "redis")  # redis | memory
 

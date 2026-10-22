@@ -22,7 +22,7 @@ import { IconCheck, IconCopy, IconKey, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { api, patch, post, put, type ClaudeSettings, type Invite, type Page, type UserRow } from "../api";
+import { api, patch, post, put, type ClaudeSettings, type DataForSeoSettings, type Invite, type Page, type UserRow } from "../api";
 import { Loading, fmtDate, useProjects } from "../components/common";
 import { notifyOk } from "../components/notify";
 
@@ -309,6 +309,75 @@ function Claude() {
   );
 }
 
+function DataForSeo() {
+  const qc = useQueryClient();
+  const { data, isLoading } = useQuery({
+    queryKey: ["dataforseo-settings"],
+    queryFn: () => api<DataForSeoSettings>("/settings/dataforseo/"),
+  });
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const set = (d: DataForSeoSettings) => qc.setQueryData(["dataforseo-settings"], d);
+  const save = useMutation({
+    mutationFn: (body: Record<string, unknown>) => put<DataForSeoSettings>("/settings/dataforseo/", body),
+    onSuccess: (d) => (set(d), setPassword(""), notifyOk("Saved")),
+  });
+  const check = useMutation({
+    mutationFn: () => post<DataForSeoSettings>("/settings/dataforseo/check/"),
+    onSuccess: set,
+  });
+  if (isLoading || !data) return <Loading />;
+  const last = data.last_check;
+  return (
+    <Stack maw={620}>
+      <Text size="sm" c="dimmed">
+        DataForSEO reads Google's results for the AI Generator's SEO: the top 10 per keyword, People also ask and search volumes. Use the API login and API password from
+        app.dataforseo.com → API Access (not the account password). The password is stored encrypted and never shown again.
+      </Text>
+      <Card withBorder>
+        <Stack>
+          <Group justify="space-between">
+            <Group gap="xs">
+              <IconKey size={18} />
+              <Text fw={600}>API access</Text>
+            </Group>
+            {data.has_key ? <Badge color="teal">{data.login}</Badge> : <Badge color="gray">not set</Badge>}
+          </Group>
+          <TextInput label="API login" placeholder="you@example.com" value={login} onChange={(e) => setLogin(e.currentTarget.value)} autoComplete="off" />
+          <Group align="end" wrap="nowrap">
+            <PasswordInput
+              label={data.has_key ? "Replace the API password" : "API password"}
+              value={password}
+              onChange={(e) => setPassword(e.currentTarget.value)}
+              style={{ flex: 1 }}
+              autoComplete="off"
+            />
+            <Button onClick={() => save.mutate({ login, password })} disabled={!login.trim() || !password.trim()} loading={save.isPending}>
+              Save
+            </Button>
+          </Group>
+          <Switch label="SEO research enabled" checked={data.is_active} onChange={(e) => save.mutate({ is_active: e.currentTarget.checked })} />
+          <Group>
+            <Button variant="light" onClick={() => check.mutate()} disabled={!data.has_key} loading={check.isPending}>
+              Check
+            </Button>
+            {data.has_key && (
+              <Button variant="subtle" color="red" onClick={() => save.mutate({ remove_key: true })}>
+                Remove
+              </Button>
+            )}
+          </Group>
+          {last.checked_at && (
+            <Alert color={last.ok ? "teal" : "red"} variant="light" icon={last.ok ? <IconCheck size={18} /> : <IconX size={18} />}>
+              {last.ok ? `Works: balance $${last.balance ?? "?"}` : last.error} · {fmtDate(last.checked_at)}
+            </Alert>
+          )}
+        </Stack>
+      </Card>
+    </Stack>
+  );
+}
+
 export default function SettingsPage() {
   return (
     <Stack>
@@ -317,12 +386,16 @@ export default function SettingsPage() {
         <Tabs.List mb="md">
           <Tabs.Tab value="people">People</Tabs.Tab>
           <Tabs.Tab value="claude">Claude API</Tabs.Tab>
+          <Tabs.Tab value="dataforseo">DataForSEO</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="people">
           <People />
         </Tabs.Panel>
         <Tabs.Panel value="claude">
           <Claude />
+        </Tabs.Panel>
+        <Tabs.Panel value="dataforseo">
+          <DataForSeo />
         </Tabs.Panel>
       </Tabs>
     </Stack>

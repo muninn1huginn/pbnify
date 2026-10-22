@@ -1,0 +1,103 @@
+"""Fetch a competitor's page and keep its main text.
+
+The URLs come from Google's results, but the platform sits in a DMZ: every host (and every redirect) must
+resolve to public addresses only, or the page is skipped. Only HTML, at most PAGE_BYTES, a few redirects.
+"""
+
+import ipaddress
+import re
+import socket
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+from selectolax.lexbor import LexborHTMLParser
+
+from apps.core import http
+
+PAGE_BYTES = 3_000_000
+REDIRECTS = 5
+TIMEOUT = 15
+# A browser's request: many sites answer bots with a consent page or nothing.
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/141.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml",
+    "Accept-Language": "*",
+}
+DROP = "script, style, noscript, template, svg, iframe, form, nav, header, footer, aside, button, select"
+NOISE = re.compile(r"cookie|consent|banner|sidebar|share|social|comment|related|breadcrumb|newsletter|popup|menu", re.I)
+
+
+class FetchFailed(Exception):
+    pass
+
+
+def public_host(host: str) -> bool:
+    """Every address the host resolves to is a public one."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, UnicodeError):
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+
+
+def download(url: str) -> tuple[int, str]:
+    """(status, html). Follows redirects itself so each hop is checked."""
+    with httpx.Client(timeout=TIMEOUT, headers=HEADERS, transport=http.TRANSPORT_OVERRIDE) as c:
+        for _ in range(REDIRECTS + 1):
+            parts = urlsplit(url)
+            if parts.scheme not in ("http", "https") or not parts.hostname:
+                raise FetchFailed("not an http(s) address")
+            if not public_host(parts.hostname):
+                raise FetchFailed("the host is not on the public internet")
+            http.ratelimit.acquire("competitors")
+            with c.stream("GET", url) as resp:
+                if resp.is_redirect and resp.headers.get("location"):
+                    url = urljoin(url, resp.headers["location"])
+                    continue
+                if "html" not in resp.headers.get("content-type", "html"):
+                    raise FetchFailed(f"not HTML ({resp.headers.get('content-type')})")
+                body = b""
+                for chunk in resp.iter_bytes():
+                    body += chunk
+                    if len(body) > PAGE_BYTES:
+                        raise FetchFailed("larger than 3 MB")
+                return resp.status_code, body.decode(resp.encoding or "utf-8", errors="replace")
+        raise FetchFailed("too many redirects")
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def extract(html: str) -> dict:
+    """{title, h1, headings [{level, text}] for H1–H4, text, words} of the page's main content."""
+    tree = LexborHTMLParser(html)
+    title = _clean(tree.css_first("title").text()) if tree.css_first("title") else ""
+    first_h1 = tree.css_first("h1")  # before the cleanup: many sites put the H1 in a <header>
+    first_h1 = _clean(first_h1.text()) if first_h1 else ""
+    for node in tree.css(DROP):
+        node.decompose()
+    for node in tree.css("[class], [id]"):
+        marker = f"{node.attributes.get('class') or ''} {node.attributes.get('id') or ''}"
+        if NOISE.search(marker) and node.tag not in ("body", "main", "article", "html"):
+            node.decompose()
+    root = tree.css_first("article") or tree.css_first("main") or tree.css_first("[role=main]") or tree.body
+    if root is None:
+        return {"title": title, "h1": first_h1, "headings": [], "text": "", "words": 0}
+    h1 = root.css_first("h1")
+    h1 = _clean(h1.text()) if h1 else first_h1
+    headings = [
+        {"level": int(h.tag[1]), "text": _clean(h.text())[:300]} for h in root.css("h1, h2, h3, h4") if _clean(h.text())
+    ][:80]
+    if h1 and not any(h["level"] == 1 for h in headings):
+        headings.insert(0, {"level": 1, "text": h1[:300]})
+    # one block per line, so that a phrase is never counted across a heading and the paragraph after it
+    text = "\n".join(line for line in (_clean(x) for x in root.text(separator="\n").split("\n")) if line)
+    return {
+        "title": title[:500],
+        "h1": h1[:500],
+        "headings": headings,
+        "text": text[:200_000],
+        "words": len(re.findall(r"\w+", text)),
+    }

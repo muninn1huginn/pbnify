@@ -178,9 +178,19 @@ def validate_spec(spec) -> dict[str, str]:
             errors["page_mix"] = "; ".join(problems)
     if spec.builder != "jinja":
         errors["builder"] = "Only the built-in builder is available yet (Astro/Hugo adapters: next stage)"
-    token_errors = validate_tokens(spec.design_tokens or {})
-    if token_errors:
-        errors["design_tokens"] = "; ".join(token_errors)
+    if len(spec.design_brief or "") > 2000:
+        errors["design_brief"] = "At most 2000 characters"
+    if spec.keywords:
+        from apps.seo.keywords import MAX_SITE_KEYWORDS, normalize
+
+        try:
+            items = spec.keywords if isinstance(spec.keywords, list) else None
+            items = [{**k, "primary": False} if isinstance(k, dict) else k for k in items] if items else items
+            spec.keywords = normalize(items, MAX_SITE_KEYWORDS)
+            for k in spec.keywords:
+                k.pop("primary")  # a site's list has no primary: each page gets its own in the plan
+        except ValueError as exc:
+            errors["keywords"] = str(exc).removeprefix("keywords: ")
     if spec.budget_cap_usd is not None and spec.budget_cap_usd <= 0:
         errors["budget_cap_usd"] = "The budget must be above zero"
     if not 0 <= (spec.quality_threshold or 0) <= 100:
@@ -295,6 +305,11 @@ BLUEPRINT_SCHEMA = {
                     "brief": {"type": "string"},
                     "outline": {"type": "array", "items": {"type": "string"}},
                     "meta_description": {"type": "string"},
+                    "keywords": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Keywords from the operator's list this page targets; the first is primary",
+                    },
                 },
                 "required": [
                     "id",
@@ -306,6 +321,7 @@ BLUEPRINT_SCHEMA = {
                     "brief",
                     "outline",
                     "meta_description",
+                    "keywords",
                 ],
                 "additionalProperties": False,
             },
@@ -323,8 +339,29 @@ class BlueprintInvalid(Exception):
         self.problems = problems
 
 
-def check_blueprint(data: dict, *, pages: int, mix: dict[str, int]) -> dict:
-    """Business rules on top of the schema. Returns the blueprint with normalised, unique slugs."""
+def assign_keywords(items: list[dict], pool: list[dict]) -> list[str]:
+    """Each page's keywords as the operator wrote them (unknown ones dropped); a primary keyword (the first) on
+    one page only, since two pages for one query compete with each other. → problems."""
+    known = {k["keyword"].lower(): k["keyword"] for k in pool}
+    owner, problems = {}, []
+    for p in items:
+        wanted = p.get("keywords") if isinstance(p.get("keywords"), list) else []
+        found = [known[str(k).strip().lower()] for k in wanted if str(k).strip().lower() in known]
+        p["keywords"] = list(dict.fromkeys(found))
+        if p["keywords"]:
+            primary = p["keywords"][0].lower()
+            if primary in owner:
+                problems.append(
+                    f"Pages {owner[primary]} and {p.get('id')} both target “{p['keywords'][0]}”: "
+                    "one page per primary keyword"
+                )
+            owner.setdefault(primary, p.get("id"))
+    return problems
+
+
+def check_blueprint(data: dict, *, pages: int, mix: dict[str, int], keywords: list[dict] | None = None) -> dict:
+    """Business rules on top of the schema. Returns the blueprint with normalised, unique slugs (from the primary
+    keyword when a page has one)."""
     problems = []
     items = data.get("pages") or []
     cats = data.get("categories") or []
@@ -354,10 +391,12 @@ def check_blueprint(data: dict, *, pages: int, mix: dict[str, int]) -> dict:
     for nav_id in data.get("navigation") or []:
         if nav_id not in ids:
             problems.append(f"Navigation names an unknown page {nav_id!r}")
+    problems += assign_keywords(items, keywords or [])
     if problems:
         raise BlueprintInvalid(problems)
     slugs = unique_slugs(
-        [(p["id"], p["slug"] or p["title"]) for p in items if p["page_type"] != "home"], RESERVED_SLUGS
+        [(p["id"], (p["keywords"] or [None])[0] or p["slug"] or p["title"]) for p in items if p["page_type"] != "home"],
+        RESERVED_SLUGS,
     )
     for p in items:
         p["slug"] = "" if p["page_type"] == "home" else slugs[p["id"]]
@@ -380,7 +419,7 @@ CONTENT_SCHEMA = {
                 "properties": {
                     "type": {"enum": list(BLOCK_TYPES)},
                     "text": {"type": "string"},
-                    "level": {"type": "integer", "description": "Heading level 2 or 3; 0 for other blocks"},
+                    "level": {"type": "integer", "description": "Heading level 2, 3 or 4; 0 for other blocks"},
                     "items": {"type": "array", "items": {"type": "string"}},
                     "qa": {
                         "type": "array",
@@ -440,7 +479,7 @@ def check_content(data: dict) -> list[str]:
             problems.append(f"Block {i + 1}: unknown type {b.get('type')!r}")
         if len(b.get("text") or "") > MAX_TEXT:
             problems.append(f"Block {i + 1}: text longer than {MAX_TEXT}")
-        if b.get("type") == "heading" and b.get("level") not in (2, 3):
+        if b.get("type") == "heading" and b.get("level") not in (2, 3, 4):
             b["level"] = 2
         if b.get("type") == "cta" and not re.match(r"^/[a-z0-9/._-]*$", b.get("href") or ""):
             problems.append(f"Block {i + 1}: a call to action may only link inside the site")

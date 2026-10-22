@@ -27,7 +27,6 @@ COLUMNS = (
     "budget_cap_usd",
     "audience",
     "length",
-    "site_type",
 )
 MAX_ROWS = 500
 MAX_BYTES = 512 * 1024

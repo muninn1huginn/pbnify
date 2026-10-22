@@ -76,6 +76,11 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     page.get_by_label("Audience").fill("дорослі, що варять каву вдома")
     page.get_by_label("Forbidden claims").fill("лікує тиск")
     page.get_by_role("button", name="Next").click()
+    # Keywords: optional, pasted as keyword;volume
+    page.get_by_label("Paste a list").fill("кава вдома;1300\nяк зварити каву;480")
+    page.get_by_role("button", name="Add the pasted keywords").click()
+    expect(page.get_by_text("2 keywords")).to_be_visible()
+    page.get_by_role("button", name="Next").click()
     # 2 Locales
     tags = page.get_by_role("textbox", name=re.compile("^More locales"))
     tags.fill("en-US")
@@ -88,10 +93,8 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     pages.blur()
     expect(page.get_by_text("12 localized URLs (2 locales)")).to_be_visible()
     page.get_by_role("button", name="Next").click()
-    # 4 Design: Astro/Hugo shown as the next stage, one token set by hand
-    expect(page.get_by_role("radio", name="Astro (next stage)")).to_be_disabled()
-    page.get_by_role("textbox", name="radius").click()
-    page.get_by_role("option", name="14", exact=True).click()
+    # 4 Design: one field of instructions
+    page.get_by_label("Design instructions").fill("Спокійний світлий дизайн, кавово-коричневий основний колір")
     page.get_by_role("button", name="Next").click()
     expect(page.get_by_text("Media library")).to_be_visible()
     page.get_by_role("button", name="Next").click()

@@ -20,13 +20,14 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import { api, patch, post, type AiBlock, type AiBlockType, type AiContent, type AiMediaRef, type AiPageDetail } from "../../api";
 import { fmtDate } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { useMedia } from "./Media";
+import { SeoPanel } from "./Seo";
 import { BlocksView, PageBadge, contentText, useAiInvalidate } from "./shared";
 
 const DiffView = lazy(() => import("../../files/editors").then((m) => ({ default: m.DiffView })));
@@ -35,6 +36,7 @@ const EMPTY_BLOCK: AiBlock = { type: "paragraph", text: "", level: 0, items: [],
 
 export function PageDrawer({ pageId, canApprove, onClose }: { pageId: number; canApprove: boolean; onClose: () => void }) {
   const invalidate = useAiInvalidate();
+  const qc = useQueryClient();
   const page = useQuery({
     queryKey: ["ai-page", pageId],
     queryFn: () => api<AiPageDetail>(`/ai-generator/pages/${pageId}/`),
@@ -63,7 +65,10 @@ export function PageDrawer({ pageId, canApprove, onClose }: { pageId: number; ca
   const action = useMutation({
     mutationFn: (a: "approve" | "reject" | "regenerate") =>
       post<AiPageDetail>(`/ai-generator/pages/${pageId}/${a}/`, a === "approve" ? { revision: p?.current_revision, notes } : { notes }),
-    onSuccess: (d, a) => done({ approve: "Approved", reject: "Sent back to review", regenerate: "Written again" }[a])(d),
+    onSuccess: (d, a) => {
+      done({ approve: "Approved", reject: "Sent back to review", regenerate: "Written again" }[a])(d);
+      qc.invalidateQueries({ queryKey: ["ai-seo", pageId] });
+    },
     onError: notifyError,
   });
 
@@ -93,6 +98,7 @@ export function PageDrawer({ pageId, canApprove, onClose }: { pageId: number; ca
                 Edit
               </Tabs.Tab>
               <Tabs.Tab value="history">Revisions ({p.revisions.length})</Tabs.Tab>
+              <Tabs.Tab value="seo">SEO{p.qa.seo && p.qa.revision === p.current_revision ? ` · ${p.qa.seo.score}` : ""}</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="preview" pt="md">
               {current ? <Preview content={current.content} /> : <Text c="dimmed">No content yet.</Text>}
@@ -108,6 +114,16 @@ export function PageDrawer({ pageId, canApprove, onClose }: { pageId: number; ca
             </Tabs.Panel>
             <Tabs.Panel value="history" pt="md">
               <History key={p.revisions.length} page={p} />
+            </Tabs.Panel>
+            <Tabs.Panel value="seo" pt="md">
+              {tab === "seo" && (
+                <SeoPanel
+                  pageId={pageId}
+                  hasContent={!!current}
+                  onRegenerate={() => action.mutate("regenerate")}
+                  regenerating={(action.isPending && action.variables === "regenerate") || p.status === "generating"}
+                />
+              )}
             </Tabs.Panel>
           </Tabs>
           <Paper withBorder p="sm">
@@ -233,7 +249,7 @@ function ContentEditor({ value, onChange, siteId }: { value: AiContent; onChange
         <Paper key={i} withBorder p="xs">
           <Group gap="xs" mb={6}>
             <Select size="xs" w={130} data={BLOCK_TYPES} value={b.type} onChange={(v) => v && setBlock(i, { type: v as AiBlockType, level: v === "heading" ? b.level || 2 : 0 })} allowDeselect={false} />
-            {b.type === "heading" && <NumberInput size="xs" w={70} min={2} max={3} value={b.level} onChange={(v) => setBlock(i, { level: Number(v) || 2 })} />}
+            {b.type === "heading" && <NumberInput size="xs" w={70} min={2} max={4} value={b.level} onChange={(v) => setBlock(i, { level: Number(v) || 2 })} />}
             {b.type === "cta" && <TextInput size="xs" placeholder="/about/" value={b.href} onChange={(e) => setBlock(i, { href: e.currentTarget.value })} />}
             <Group gap={2} ml="auto">
               <ActionIcon variant="subtle" size="sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Up">

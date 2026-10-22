@@ -1,0 +1,162 @@
+"""SEO of AI Generator pages: the DataForSEO account (admins) and each page's keywords → competitors → structure →
+FAQ work. Pages are reached through the sites the user may see, like the rest of the AI Generator API."""
+
+from django.conf import settings
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.response import Response
+
+from apps.aigen.models import GeneratedPage
+from apps.core.models import AuditLog
+from apps.projects.access import sites_for
+from apps.seo import dataforseo, services, tfidf
+from apps.seo import keywords as kw
+from apps.seo.models import DataForSeoAccount, PageSeo
+from apps.seo.text import lang_of
+
+from .aigen import _bad, _guarded
+from .permissions import IsAdmin
+
+# --- Settings → DataForSEO -----------------------------------------------------------------------------
+
+
+def _account(account: DataForSeoAccount) -> dict:
+    return {
+        "has_key": account.has_key,
+        "login": account.login_hint(),
+        "is_active": account.is_active,
+        "last_check": account.last_check,
+        "updated_at": account.updated_at,
+    }
+
+
+@api_view(["GET", "PUT"])
+@permission_classes([IsAdmin])
+def dataforseo_settings(request):
+    """The API password is write-only; the login is shown so admins know which account it is."""
+    account = DataForSeoAccount.current()
+    if request.method == "PUT":
+        changed = []
+        login = str(request.data.get("login") or "").strip()
+        password = str(request.data.get("password") or "").strip()
+        if login or password:
+            if not (login and password):
+                return _bad({"password": ["Both the API login and the API password"]})
+            account.credentials, account.last_check = {"login": login, "password": password}, {}
+            changed.append("credentials")
+        if request.data.get("remove_key"):
+            account.credentials, account.last_check = {}, {}
+            changed.append("credentials_removed")
+        if "is_active" in request.data:
+            account.is_active = bool(request.data["is_active"])
+            changed.append("is_active")
+        account.save()
+        AuditLog.record(AuditLog.Kind.CONFIG, account, actor=request.user, action="dataforseo_updated", fields=changed)
+    return Response(_account(account))
+
+
+@api_view(["POST"])
+@permission_classes([IsAdmin])
+def dataforseo_check(request):
+    """A free call (the account's balance) that proves the login and password work."""
+    account = DataForSeoAccount.current()
+    result = {"checked_at": timezone.now().isoformat()}
+    try:
+        info = dataforseo.balance()
+        result.update(ok=True, balance=info["balance"], login=info["login"])
+    except dataforseo.SeoProviderError as exc:
+        result.update(ok=False, error=str(exc)[:300])
+    account.last_check = result
+    account.save(update_fields=["last_check", "updated_at"])
+    return Response(_account(account))
+
+
+# --- a page's SEO ---------------------------------------------------------------------------------------
+
+
+def _page(request, pk) -> GeneratedPage:
+    return get_object_or_404(
+        GeneratedPage.objects.filter(site__in=sites_for(request.user)).select_related(
+            "run__site__domain", "current_revision"
+        ),
+        pk=pk,
+    )
+
+
+def seo_json(seo: PageSeo) -> dict:
+    page = seo.page
+    target = services.target_words(seo)
+    terms = (seo.terms or {}).get("terms", [])
+    text = ""
+    if page.current_revision_id:
+        from apps.seo.qa import text_parts
+
+        body, _, faq = text_parts(page.current_revision.content)
+        text = f"{body}\n{faq}"
+    rows = tfidf.mentions(terms, text, seo.language_code or lang_of(page.locale), target)
+    return {
+        "page": page.pk,
+        "state": seo.state,
+        "error": seo.error,
+        "job": seo.job_id,
+        "keywords": seo.keywords,
+        "primary": seo.primary,
+        "location_code": seo.location_code,
+        "language_code": seo.language_code,
+        "serp": seo.serp,
+        "selected_urls": seo.selected_urls,
+        "competitors": seo.competitors,
+        "terms": rows,
+        "terms_info": {k: v for k, v in (seo.terms or {}).items() if k != "terms"},
+        "term_score": tfidf.coverage_score(rows) if rows and text else None,
+        "structure": seo.structure,
+        "structure_approved": seo.structure_approved,
+        "structure_approved_at": seo.structure_approved_at,
+        "structure_approved_by": getattr(seo.structure_approved_by, "username", None),
+        "questions": seo.questions,
+        "selected_questions": seo.selected_questions,
+        "target_words": seo.target_words,
+        "target_words_effective": target,
+        "cost_usd": str(seo.cost_usd),
+        "qa": page.qa.get("seo") if page.qa.get("revision") == page.current_revision_id else None,
+        "max_competitors": settings.SEO_MAX_COMPETITORS,
+        "dataforseo": DataForSeoAccount.current().has_key,
+    }
+
+
+@api_view(["GET", "PUT"])
+def page_seo(request, pk):
+    page = _page(request, pk)
+    seo = services.of(page)
+    if request.method == "GET":
+        return Response(seo_json(seo))
+    data = request.data if isinstance(request.data, dict) else {}
+    return _guarded(lambda: Response(seo_json(services.update(seo, data, request.user))))
+
+
+@api_view(["POST"])
+def page_seo_start(request, pk, stage):
+    page = _page(request, pk)
+    seo = services.of(page)
+
+    def do():
+        services.start(seo, stage, request.user)
+        seo.refresh_from_db()
+        return Response(seo_json(seo))
+
+    return _guarded(do)
+
+
+@api_view(["POST"])
+def parse_keywords(request):
+    """{text} (pasted lines, a CSV's content) or a CSV upload → [{keyword, volume}]; nothing is stored.
+    The wizard (the site's list) and a page's SEO tab both use it."""
+    upload = request.FILES.get("file")
+    if upload is not None and upload.size > 1_000_000:
+        return _bad("The file is over 1 MB")
+    try:
+        text = upload.read().decode("utf-8-sig") if upload else str(request.data.get("text") or "")
+    except UnicodeDecodeError:
+        return _bad("The file must be UTF-8 CSV")
+    return Response(kw.parse(text)[: kw.MAX_SITE_KEYWORDS])

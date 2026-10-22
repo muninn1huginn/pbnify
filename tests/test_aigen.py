@@ -335,9 +335,9 @@ def test_the_budget_cap_pauses_and_a_higher_cap_resumes(spec_for, admin, monkeyp
     # the estimate is generous on purpose; the guard before each call is what stops spending
     real = services.estimate
     monkeypatch.setattr(services, "estimate", lambda spec: {**real(spec), "within_budget": True})
-    run = run_for(spec_for(budget_cap_usd=Decimal("0.10")), admin)
+    run = run_for(spec_for(budget_cap_usd=Decimal("0.12")), admin)
     assert run.status == R.PAUSED_BUDGET, run.error
-    assert run.cost_usd <= Decimal("0.10") and "cap" in run.error
+    assert run.cost_usd <= Decimal("0.12") and "cap" in run.error
     written = run.pages.filter(current_revision__isnull=False).count()
     assert 0 < written < 10
     with pytest.raises(ValidationError, match="above what is spent"):
@@ -403,23 +403,31 @@ def test_only_allowlisted_design_tokens(spec_for, admin):
     assert validate_tokens({"primary_color": "red; background:url(x)"})
     assert validate_tokens({"primary_color": "#eeeeee", "background_color": "#ffffff"})  # unreadable
     FakeProvider.script = []
-    spec = spec_for(allow_ai_design=True, design_tokens={"radius": 14})
+    spec = spec_for(design_brief="Calm, deep green, serif headings, rounded corners")
     seed = spec.site.look_seed
     before = Look.from_seed(seed)
     run = run_for(spec, admin)
     tokens = run.look_adaptations.get().tokens
-    assert tokens["radius"] == 14 and tokens["primary_color"] == "#1f5f4a"
+    assert tokens["radius"] == 6 and tokens["primary_color"] == "#1f5f4a"
     assert Look.from_seed(seed) == before, "the base Look never changes"
-    assert styled_look(seed, tokens).radius == 14
+    assert styled_look(seed, tokens).radius == 6
+    design = next(r for r in FakeProvider.calls if r.kind == "design")
+    assert "deep green, serif headings" in design.prompt, "Claude gets the operator's instructions"
+
+
+def test_without_design_instructions_the_site_keeps_its_look(spec_for, admin):
+    run = run_for(spec_for(), admin)
+    assert not run.look_adaptations.exists() and not [r for r in FakeProvider.calls if r.kind == "design"]
+    assert next(s for s in run.estimate["steps"] if s["step"] == "design")["calls"] == 0
 
 
 def test_bad_tokens_from_claude_are_dropped(spec_for, admin):
     from apps.aigen.providers import fake_blueprint
 
     FakeProvider.script = [lambda r: fake_blueprint(r.context), lambda r: {"primary_color": "</style><script>"}]
-    run = run_for(spec_for(allow_ai_design=True), admin)
+    run = run_for(spec_for(design_brief="anything"), admin)
     assert run.look_adaptations.get().tokens == {}
-    assert run.job.steps.get(name="design").output["rejected"]
+    assert run.job.steps.get(name="plan").output["design_rejected"]
 
 
 # --- 5. languages ---------------------------------------------------------------------------------------
@@ -684,7 +692,7 @@ def test_create_plan_write_review_preview_approve_and_deploy_through_the_api(mak
         "extra_locales": ["en-US"],
         "page_target": 6,
         "budget_cap_usd": "15",
-        "allow_ai_design": True,
+        "design_brief": "calm and light",
     }
     r = api.put(f"/api/ai-generator/sites/{site.pk}/spec/", spec, format="json")
     assert r.status_code == 201, r.json()
@@ -1178,3 +1186,11 @@ def test_claude_provider_batches_round_trip(db, claude_http, monkeypatch):
     got = dict(ClaudeProvider().batch_results("msgbatch_1"))
     assert got["p1-a0-r0"].data == {"title": "One"} and got["p1-a0-r0"].usage.cache_read_tokens == 900
     assert got["p2-a0-r0"].transient and got["p3-a0-r0"].transient
+
+
+def test_a_published_prompt_with_a_retired_setting_drops_its_line():
+    from apps.aigen.prompts import fill
+
+    template = "Site name: {brand_name}\nSite type: {site_type}\nTopic: {topic}"
+    out = fill(template, {"brand_name": "B", "topic": "t"})
+    assert out == "Site name: B\nTopic: t", "the line of a retired setting goes"

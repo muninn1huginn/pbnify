@@ -3,18 +3,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, type AiBlock, type AiContent, type AiMediaRef, type AiMeta, type AiRunDetail, type AiSiteSpec } from "../../api";
 
-export const RUN_ACTIVE = ["queued", "planning", "generating", "validating"];
+export const RUN_ACTIVE = ["queued", "planning", "generating"];
 
 const RUN_COLORS: Record<string, string> = {
   queued: "gray",
   planning: "blue",
   generating: "blue",
-  validating: "blue",
   awaiting_blueprint_review: "yellow",
   draft_ready: "teal",
   awaiting_approval: "yellow",
-  approved: "teal",
-  building: "blue",
   ready_to_deploy: "teal",
   deployed: "green",
   paused: "orange",
@@ -130,7 +127,7 @@ function Figure({ m }: { m: AiMediaRef }) {
 function BlockView({ block: b }: { block: AiBlock }) {
   switch (b.type) {
     case "heading":
-      return b.level === 3 ? <h3>{b.text}</h3> : <h2>{b.text}</h2>;
+      return b.level === 4 ? <h4>{b.text}</h4> : b.level === 3 ? <h3>{b.text}</h3> : <h2>{b.text}</h2>;
     case "list":
       return (
         <>

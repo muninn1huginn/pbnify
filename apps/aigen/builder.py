@@ -66,7 +66,7 @@ def render_blocks(blocks: list[dict], look: Look) -> str:
     for b in blocks:
         t, text = b.get("type"), e(b.get("text") or "")
         if t == "heading":
-            level = 3 if b.get("level") == 3 else 2
+            level = b.get("level") if b.get("level") in (3, 4) else 2
             out.append(f"<h{level}>{text}</h{level}>")
         elif t == "paragraph":
             out += [f"<p>{e(p)}</p>" for p in (b.get("text") or "").split("\n\n") if p.strip()]
@@ -102,6 +102,72 @@ def render_media(content: dict, assets: dict, placement: str) -> str:
             + "</figure>"
         )
     return "\n".join(out)
+
+
+def json_ld(p: dict, view: dict, base_url: str, brand_name: str, home, category, paths) -> str:
+    """Schema.org from what the page itself says - its title, its place in the site, its FAQ - nothing invented:
+    no ratings, authors, dates or contacts. Escaped for a <script> element."""
+    url = base_url + view["path"]
+    org = {"@type": "Organization", "@id": f"{base_url}/#organization", "name": brand_name, "url": f"{base_url}/"}
+    graph = [org]
+    if p["page_type"] == "home":
+        graph.append(
+            {
+                "@type": "WebSite",
+                "name": brand_name,
+                "url": url,
+                "inLanguage": p["locale"],
+                "publisher": {"@id": org["@id"]},
+            }
+        )
+    elif p["page_type"] == "article":
+        graph.append(
+            {
+                "@type": "Article",
+                "headline": view["title"][:110],
+                "description": view["meta_description"],
+                "inLanguage": p["locale"],
+                "mainEntityOfPage": url,
+                "publisher": {"@id": org["@id"]},
+            }
+        )
+    if home is not None and p["page_type"] != "home":
+        trail = [(home["content"]["title"], paths[(home["logical_id"], home["locale"])])]
+        if category is not None:
+            trail.append((category["content"]["title"], paths[(category["logical_id"], category["locale"])]))
+        trail.append((view["title"], view["path"]))
+        graph.append(
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": i + 1, "name": name, "item": base_url + path}
+                    for i, (name, path) in enumerate(trail)
+                ],
+            }
+        )
+    questions = [
+        qa
+        for b in p["content"].get("blocks") or []
+        if b.get("type") == "faq"
+        for qa in b.get("qa") or []
+        if qa.get("q")
+    ]
+    if questions:
+        graph.append(
+            {
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {
+                        "@type": "Question",
+                        "name": qa["q"],
+                        "acceptedAnswer": {"@type": "Answer", "text": qa.get("a", "")},
+                    }
+                    for qa in questions
+                ],
+            }
+        )
+    text = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False, separators=(",", ":"))
+    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 def styled_look(seed: str, tokens: dict) -> Look:
@@ -209,6 +275,16 @@ class JinjaBuilder:
                 if q["page_type"] in ("about", "contact", "legal")
             ]
             home = next((q for q in here if q["page_type"] == "home"), None)
+            cat_page = next(
+                (
+                    q
+                    for q in here
+                    if p["page_type"] == "article"
+                    and q["page_type"] == "category"
+                    and q["category_id"] == p["category_id"]
+                ),
+                None,
+            )
             ctx = {
                 "brand": brand_ns,
                 "look": look,
@@ -222,6 +298,9 @@ class JinjaBuilder:
                 "footer_links": footer,
                 "home_path": paths[(home["logical_id"], locale)] if home else "/",
                 "copyright": look.copyright_line(brand["brand_name"], built_on.year, data["since"]),
+                "json_ld": json_ld(p, view, base_url, brand["brand_name"], home, cat_page, paths)
+                if data.get("schema")
+                else "",
                 "body_html": render_media(content, data.get("media") or {}, "hero")
                 + render_blocks(content.get("blocks") or [], look)
                 + render_media(content, data.get("media") or {}, "inline"),

@@ -34,7 +34,6 @@ from apps.aigen.validation import (
     BLUEPRINT_SCHEMA,
     CONTENT_SCHEMA,
     PAGE_TYPES,
-    TOKENS,
     BlueprintInvalid,
     check_blueprint,
     default_mix,
@@ -49,10 +48,10 @@ from .permissions import IsAdmin, SecondFactorDone
 from .preview import aigen_preview_url
 
 SPEC_FIELDS = (
-    "site_type",
     "brand_name",
     "topic",
     "subtopics",
+    "keywords",
     "audience",
     "countries",
     "content_policy",
@@ -62,15 +61,13 @@ SPEC_FIELDS = (
     "page_target",
     "page_mix",
     "builder",
-    "allow_ai_design",
-    "design_tokens",
+    "design_brief",
     "model",
     "tone",
     "length",
     "forbidden_claims",
     "quality_threshold",
     "budget_cap_usd",
-    "mode",
     "review_blueprint",
 )
 MAX_BODY = 200_000  # characters of JSON in one page edit
@@ -197,6 +194,7 @@ def release_json(release: SiteRelease) -> dict:
         "excluded": release.manifest.get("excluded", []),
         "locales": release.manifest.get("locales", []),
         "problems": release.problems,
+        "seo_audit": release.seo_audit,
         "files": len(release.build_files),
         "approved_by": getattr(release.approved_by, "username", None),
         "approved_at": release.approved_at,
@@ -258,15 +256,9 @@ def meta(request):
             "models": [{"value": v, "label": label} for v, label in MODELS],
             "default_model": ClaudeAccount.current().model,
             "priced_models": sorted(k for k in settings.AIGEN_MODEL_PRICES if k != "default"),
-            "tokens": {name: {"kind": kind, "values": allowed} for name, (kind, allowed) in TOKENS.items()},
             "page_types": PAGE_TYPES,
             "block_types": BLOCK_TYPES,
-            "site_types": [{"value": v, "label": label} for v, label in GenerationSpec.SiteType.choices],
             "lengths": [{"value": v, "label": label} for v, label in GenerationSpec.Length.choices],
-            "modes": [{"value": v, "label": label} for v, label in GenerationSpec.Mode.choices],
-            "builders": [
-                {"value": v, "label": label, "available": v == "jinja"} for v, label in GenerationSpec.Builder.choices
-            ],
             "can_approve": services.can_approve(request.user),
             "provider": settings.AIGEN_PROVIDER,
             "stock": bool(settings.AIGEN_STOCK_PROVIDER),
@@ -608,7 +600,6 @@ def prompt_publish(request, pk, version_pk):
 
 SAMPLE = {
     "brand_name": "Sample site",
-    "site_type": "content",
     "topic": "hair care",
     "audience": "adults",
     "primary_locale": "en",
@@ -630,7 +621,11 @@ def prompt_test(request, pk):
     preset = get_object_or_404(PromptPreset, pk=pk)
     version = get_object_or_404(PromptVersion, preset=preset, pk=request.data.get("version"))
     values = {**SAMPLE, **(version.fixture or {}), **(request.data.get("fixture") or {})}
-    schema = {"blueprint": BLUEPRINT_SCHEMA, "design": tokens_schema()}.get(preset.purpose, CONTENT_SCHEMA)
+    from apps.seo.services import STRUCTURE_SCHEMA
+
+    schema = {"blueprint": BLUEPRINT_SCHEMA, "design": tokens_schema(), "structure": STRUCTURE_SCHEMA}.get(
+        preset.purpose, CONTENT_SCHEMA
+    )
     mix = {"home": 1, "about": 1, "legal": 1, "category": 1, "article": 1}
     req = Request(
         kind=preset.purpose,

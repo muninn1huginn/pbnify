@@ -1,0 +1,170 @@
+"""What the competitors' texts have in common: the terms a page on the topic is expected to use, and how often.
+
+For each 1–3-word term (counted by stems, so word forms are one term):
+
+- WDF (within-document frequency, Harman 1992; the SEO "WDF*IDF"): log2(count + 1) / log2(words + 1), so one
+  long competitor cannot dominate and a term's weight grows slower than its count;
+- IDF against a background, not against the competitors themselves: IDF over the competitors only gives the
+  terms every competitor uses (the topic's core) a weight of zero. The background is the other pages fetched for
+  other keywords and sites in the same language; with too few of them, IDF is left out (1.0) rather than guessed;
+- coverage: the share of competitors that use the term, which decides MUST / SHOULD / LSI;
+- the recommended range: the 25th–75th percentile of the term's rate among the competitors that use it, scaled to
+  the page's target length, so a 1500-word page and a 600-word page get different numbers for the same term.
+
+A shorter term that almost only occurs inside a longer one ("online" inside "online casino") is folded into it,
+and the page's own keywords are left out (they have their own checks).
+"""
+
+import math
+from statistics import median
+
+from .text import Tokens, counts, phrase_key
+
+MIN_WORDS = 120  # a page shorter than this (a consent wall, a listing) is not a text to learn from
+MAX_TERMS = 80
+MUST, SHOULD = 0.6, 0.35
+NGRAM_BONUS = {1: 1.0, 2: 1.2, 3: 1.3}
+MIN_BACKGROUND = 25
+
+
+def percentile(values: list[float], p: float) -> float:
+    values = sorted(values)
+    if not values:
+        return 0.0
+    k = (len(values) - 1) * p
+    lo, hi = math.floor(k), math.ceil(k)
+    return values[lo] + (values[hi] - values[lo]) * (k - lo)
+
+
+def background_df(texts: list[str], lang: str, keys: set[str]) -> tuple[int, dict[str, int]]:
+    """How many background documents contain each candidate key."""
+    df = dict.fromkeys(keys, 0)
+    for text in texts:
+        found, _ = counts(Tokens(text, lang))
+        for key in keys & found.keys():
+            df[key] += 1
+    return len(texts), df
+
+
+def analyze(docs: list[dict], lang: str, *, keywords=(), background: list[str] | None = None) -> dict:
+    """docs: [{url, text}] of the selected competitors. → {"terms": [...], "competitors": n, "median_words": n}.
+
+    Each term: key, term, n (words), df, coverage, weight, avg (mean count where used), rate (per 1000 words:
+    [p25, p75]) and importance (must | should | lsi)."""
+    parsed = []
+    for d in docs:
+        tokens = Tokens(d.get("text") or "", lang)
+        if len(tokens) >= MIN_WORDS:
+            found, forms = counts(tokens)
+            parsed.append((len(tokens), found, forms))
+    n_docs = len(parsed)
+    if not n_docs:
+        return {"terms": [], "competitors": 0, "median_words": 0}
+
+    df, total, forms = {}, {}, {}
+    for _, found, doc_forms in parsed:
+        for key, c in found.items():
+            df[key] = df.get(key, 0) + 1
+            total[key] = total.get(key, 0) + c
+            forms.setdefault(key, {})
+            for surface, k in doc_forms[key].items():
+                forms[key][surface] = forms[key].get(surface, 0) + k
+    min_df = 1 if n_docs < 3 else max(2, math.ceil(n_docs * 0.2))
+    own = {phrase_key(k, lang) for k in keywords}
+    candidates = {k for k, v in df.items() if v >= min_df and total[k] >= 2 and k not in own}
+
+    bg_n, bg = background_df(background or [], lang, candidates) if background else (0, {})
+
+    def idf(key: str) -> float:
+        if bg_n < MIN_BACKGROUND:
+            return 1.0
+        return math.log((bg_n + 1) / (bg.get(key, 0) + 1)) + 1
+
+    terms = []
+    for key in candidates:
+        wdf = [math.log2(found.get(key, 0) + 1) / math.log2(words + 1) for words, found, _ in parsed]
+        rates = [found[key] / words * 1000 for words, found, _ in parsed if key in found]
+        n = len(key.split())
+        terms.append(
+            {
+                "key": key,
+                "term": max(forms[key].items(), key=lambda kv: kv[1])[0],
+                "n": n,
+                "df": df[key],
+                "coverage": round(df[key] / n_docs, 3),
+                "weight": round(sum(wdf) / n_docs * idf(key) * NGRAM_BONUS.get(n, 1.3) * 1000, 2),
+                "avg": round(total[key] / df[key], 1),
+                "rate": [round(percentile(rates, 0.25), 3), round(percentile(rates, 0.75), 3)],
+                "importance": "lsi",
+            }
+        )
+    terms = fold(terms, total)
+    terms.sort(key=lambda t: (-t["weight"], t["key"]))
+    terms = terms[:MAX_TERMS]
+    for t in terms:
+        if n_docs >= 3 and t["coverage"] >= MUST:
+            t["importance"] = "must"
+        elif t["coverage"] >= SHOULD:
+            t["importance"] = "should"
+    return {
+        "terms": terms,
+        "competitors": n_docs,
+        "median_words": int(median(words for words, _, _ in parsed)),
+        "background": bg_n,
+    }
+
+
+def fold(terms: list[dict], total: dict[str, int]) -> list[dict]:
+    """Drop a term that occurs mostly (80%+) inside one longer term that is kept."""
+    keys = {t["key"] for t in terms}
+    out = []
+    for t in terms:
+        longer = [k for k in keys if len(k) > len(t["key"]) and f" {t['key']} " in f" {k} "]
+        if any(total[k] >= 0.8 * total[t["key"]] for k in longer):
+            continue
+        out.append(t)
+    return out
+
+
+def target_range(term: dict, target_words: int) -> tuple[int, int]:
+    """The term's recommended count for a text of target_words."""
+    low = term["rate"][0] * target_words / 1000
+    high = term["rate"][1] * target_words / 1000
+    lo = max(1, math.floor(low)) if term["importance"] != "lsi" else max(0, math.floor(low))
+    return lo, max(lo, math.ceil(high), 1)
+
+
+def status(count: int, lo: int, hi: int) -> str:
+    if count == 0:
+        return "missing"
+    if count < lo:
+        return "too_few"
+    if count > hi:
+        return "too_many"
+    return "in_range"
+
+
+def mentions(terms: list[dict], text: str, lang: str, target_words: int) -> list[dict]:
+    """Each term with its range for the target length, its count in our text and the status."""
+    tokens = Tokens(text, lang)
+    out = []
+    for t in terms:
+        lo, hi = target_range(t, target_words)
+        c = tokens.count(t["key"])
+        out.append({**t, "range": [lo, hi], "count": c, "status": status(c, lo, hi)})
+    return out
+
+
+def coverage_score(rows: list[dict]) -> int:
+    """0–100: weighted share of the terms used in range (MUST counts double, too many counts as 60%)."""
+    total = got = 0.0
+    for r in rows:
+        w = r["weight"] * (2 if r["importance"] == "must" else 1)
+        total += w
+        if r["status"] == "in_range":
+            got += w
+        elif r["status"] == "too_few":
+            got += w * r["count"] / max(r["range"][0], 1)
+        elif r["status"] == "too_many":
+            got += w * 0.6
+    return round(100 * got / total) if total else 100

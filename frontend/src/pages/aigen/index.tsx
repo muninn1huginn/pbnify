@@ -33,7 +33,6 @@ export function AiGeneratorTab({ siteId }: { siteId: number }) {
           defaultMix={spec.data.default_mix}
           hasBrand={spec.data.has_brand}
           meta={meta.data}
-          lookSeed={spec.data.look_seed}
           onStarted={(r) => {
             setPicked(r.id);
             setEditing(false);

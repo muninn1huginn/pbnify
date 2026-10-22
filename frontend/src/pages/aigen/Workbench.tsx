@@ -381,6 +381,11 @@ function ReleaseRow({ release, canApprove }: { release: AiRelease; canApprove: b
           </List>
         </Alert>
       )}
+      {(release.seo_audit?.warnings?.length ?? 0) > 0 && (
+        <Alert color="yellow" variant="light" title={`Technical SEO: ${release.seo_audit.warnings!.length} warnings on ${release.seo_audit.pages} pages`}>
+          <Text size="sm">{release.seo_audit.warnings!.slice(0, 12).join("; ")}</Text>
+        </Alert>
+      )}
       {release.excluded.length > 0 && (
         <Alert color="yellow" variant="light" title={`${release.excluded.length} pages left out`}>
           <Text size="sm">{release.excluded.map((e) => `${e.logical_id} [${e.locale}]: ${e.why}`).join("; ")}</Text>

@@ -1,0 +1,579 @@
+"""SEO work on an AI Generator page, step by step, each step started by the operator:
+
+1. keywords (typed, pasted, CSV) with their volumes, one of them primary;
+2. "Analyze competitors": Google's top 10 of every keyword (DataForSEO), merged into one list without repeated
+   URLs, each with the keywords it was found for; People also ask, without repeats;
+3. the operator picks up to 10 competitors; only those are read: H1–H4, main text, words, then TF-IDF;
+4. "Generate structure": Claude plans the page's H1–H4 from all the keywords and the competitors' headings;
+   the operator edits and approves it;
+5. the operator picks FAQ questions; "Generate text" is the page's regenerate, with the SEO brief in the prompt.
+
+Steps 2–4 run as one job type ("seo_page", queue "generation") with the stage in its params. Nothing here
+publishes or changes a page revision.
+"""
+
+import logging
+import re
+from datetime import timedelta
+from decimal import Decimal
+from urllib.parse import urlsplit, urlunsplit
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db.models import F
+from django.utils import timezone
+
+from apps.core.jobs import StepContext, create_job, register_pipeline
+from apps.core.models import AuditLog
+from apps.core.tasks import enqueue_job
+
+from . import dataforseo, fetch, tfidf
+from . import keywords as kw
+from .models import CompetitorPage, DataForSeoAccount, PageSeo, SerpResult
+from .text import lang_of, words
+
+log = logging.getLogger(__name__)
+S = PageSeo.State
+MAX_HEADINGS = 80
+STRUCTURE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "headings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "level": {"type": "integer", "description": "1 for the H1, else 2, 3 or 4"},
+                    "text": {"type": "string"},
+                },
+                "required": ["level", "text"],
+                "additionalProperties": False,
+            },
+        },
+        "notes": {"type": "string"},
+    },
+    "required": ["headings", "notes"],
+    "additionalProperties": False,
+}
+
+
+def of(page) -> PageSeo:
+    """The page's SEO state. A stage whose job ended without saying so (a lost worker, a cancelled job) frees the
+    page again instead of leaving it busy for ever."""
+    from apps.core.models import Job
+
+    seo = PageSeo.objects.select_related("job").get_or_create(page=page)[0]
+    ended = (Job.Status.SUCCEEDED, Job.Status.FAILED, Job.Status.CANCELLED)
+    if seo.state != S.IDLE and (seo.job is None or seo.job.status in ended):
+        error = seo.error or (f"Interrupted: {seo.job.error}" if seo.job and seo.job.error else "Interrupted")
+        PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error=error[:2000])
+        seo.state, seo.error = S.IDLE, error
+    return seo
+
+
+# --- what the operator changes --------------------------------------------------------------------------
+
+
+def clean_structure(items) -> list[dict]:
+    """[{level, text}]: levels 1–4, exactly one H1 and it comes first, no level skipped."""
+    if not isinstance(items, list) or len(items) > MAX_HEADINGS:
+        raise ValidationError(f"structure: a list of up to {MAX_HEADINGS} headings {{level, text}}")
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("level") not in (1, 2, 3, 4):
+            raise ValidationError("structure: every heading has a level 1–4 and a text")
+        text = re.sub(r"\s+", " ", str(item.get("text") or "")).strip()[:300]
+        if text:
+            out.append({"level": item["level"], "text": text})
+    if out and (out[0]["level"] != 1 or sum(h["level"] == 1 for h in out) != 1):
+        raise ValidationError("structure: exactly one H1, and it comes first")
+    for a, b in zip(out, out[1:], strict=False):
+        if b["level"] - a["level"] > 1:
+            raise ValidationError(f"structure: “{b['text']}” skips a level after “{a['text']}”")
+    return out
+
+
+def repair_structure(items: list[dict], title: str) -> list[dict]:
+    """Claude's structure made valid instead of refused: one H1 first, extra H1s become H2, no skipped level."""
+    out = []
+    for h in items:
+        level = h.get("level") if h.get("level") in (1, 2, 3, 4) else 2
+        text = re.sub(r"\s+", " ", str(h.get("text") or "")).strip()[:300]
+        if not text:
+            continue
+        if level == 1 and out:
+            level = 2
+        if out and level - out[-1]["level"] > 1:
+            level = out[-1]["level"] + 1
+        if not out and level != 1:
+            out.append({"level": 1, "text": title})
+            level = 2
+        out.append({"level": level, "text": text})
+    return out[:MAX_HEADINGS]
+
+
+def update(seo: PageSeo, data: dict, user) -> PageSeo:
+    """Keywords, chosen competitors, structure (and its approval), chosen questions, target length."""
+    if seo.state != S.IDLE:
+        raise ValidationError(f"Wait: {seo.get_state_display().lower()}")
+    changed = []
+    if "keywords" in data:
+        try:
+            seo.keywords = kw.normalize(data["keywords"])
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        changed.append("keywords")
+    if "selected_urls" in data:
+        urls = data["selected_urls"]
+        known = {c["url"] for c in seo.serp}
+        if not isinstance(urls, list) or not all(isinstance(u, str) and u in known for u in urls):
+            raise ValidationError("selected_urls: URLs from the competitors' list")
+        if len(urls) > settings.SEO_MAX_COMPETITORS:
+            raise ValidationError(f"selected_urls: at most {settings.SEO_MAX_COMPETITORS} competitors")
+        seo.selected_urls = list(dict.fromkeys(urls))
+        changed.append("selected_urls")
+    if "structure" in data:
+        structure = clean_structure(data["structure"])
+        if structure != seo.structure:
+            seo.structure, seo.structure_approved_at, seo.structure_approved_by = structure, None, None
+            changed.append("structure")
+    if data.get("approve_structure") is not None:
+        if data["approve_structure"]:
+            if not seo.structure:
+                raise ValidationError("There is no structure to approve")
+            seo.structure_approved_at, seo.structure_approved_by = timezone.now(), user
+        else:
+            seo.structure_approved_at = seo.structure_approved_by = None
+        changed.append("structure_approval")
+    if "selected_questions" in data:
+        questions = data["selected_questions"]
+        known = {q["question"] for q in seo.questions}
+        if not isinstance(questions, list) or not all(isinstance(q, str) and q in known for q in questions):
+            raise ValidationError("selected_questions: questions from the People also ask list")
+        seo.selected_questions = list(dict.fromkeys(questions))[:20]
+        changed.append("selected_questions")
+    if "target_words" in data:
+        try:
+            target = int(data["target_words"] or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("target_words: a number of words") from exc
+        if target and not 100 <= target <= 10000:
+            raise ValidationError("target_words: 100–10000, or 0 for the competitors' median")
+        seo.target_words = target
+        changed.append("target_words")
+    seo.error = ""
+    seo.save()
+    AuditLog.record(AuditLog.Kind.CONFIG, seo.page, actor=user, action="seo_page_updated", fields=changed)
+    return seo
+
+
+# --- jobs -----------------------------------------------------------------------------------------------
+
+STAGES = {"serp": S.SERP, "pages": S.PAGES, "structure": S.STRUCTURE}
+
+
+def start(seo: PageSeo, stage: str, user):
+    """Start one stage as a job. A stage needs what the one before it produced."""
+    if stage not in STAGES:
+        raise ValidationError("Unknown stage")
+    if seo.state != S.IDLE:
+        raise ValidationError(f"Wait: {seo.get_state_display().lower()}")
+    if not seo.keywords:
+        raise ValidationError("Add the page's keywords first")
+    if stage == "pages" and not seo.selected_urls:
+        raise ValidationError("Select the competitors to analyze (up to 10)")
+    if stage == "structure" and not seo.competitors:
+        raise ValidationError("Analyze the selected competitors first")
+    if stage == "structure":
+        from apps.aigen.services import _editable
+
+        _editable(seo.page.run)
+    PageSeo.objects.filter(pk=seo.pk).update(state=STAGES[stage], error="")
+    job = create_job("seo_page", seo, user=user, params={"stage": stage})
+    PageSeo.objects.filter(pk=seo.pk).update(job=job)
+    AuditLog.record(AuditLog.Kind.CONFIG, seo.page, actor=user, action=f"seo_{stage}_started", job=job.pk)
+    enqueue_job(job, queue="generation")
+    seo.refresh_from_db()
+    return job
+
+
+def work(ctx: StepContext):
+    seo = PageSeo.objects.select_related("page__run__site__domain").get(pk=ctx.job.object_id)
+    stage = ctx.job.params.get("stage")
+    try:
+        result = {"serp": collect_serp, "pages": read_competitors, "structure": write_structure}[stage](seo, ctx)
+    except (dataforseo.SeoProviderError, ValidationError, ValueError) as exc:
+        message = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error=message[:2000])
+        raise ValueError(message) from exc
+    except Exception as exc:
+        from apps.aigen.providers import ProviderError
+        from apps.core.ratelimit import RateLimited
+
+        if isinstance(exc, RateLimited) or isinstance(exc, ProviderError) and exc.transient:
+            raise  # the job waits and tries again; the page stays busy
+        PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error=f"{stage}: {exc}"[:2000])
+        raise
+    PageSeo.objects.filter(pk=seo.pk).update(state=S.IDLE, error="")
+    return result
+
+
+@register_pipeline("seo_page")
+def seo_page_steps():
+    return [("work", work)]
+
+
+# --- 2. SERP -------------------------------------------------------------------------------------------
+
+
+def canonical_url(url: str) -> str:
+    parts = urlsplit(url.strip())
+    path = parts.path or "/"
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
+
+
+def question_key(q: str) -> str:
+    return " ".join(words(q))
+
+
+def location(seo: PageSeo) -> tuple[int, str]:
+    spec = seo.page.run.snapshot["spec"]
+    codes = dataforseo.countries()
+    country = next((c.upper() for c in spec.get("countries") or [] if c.upper() in codes), None)
+    if country is None:
+        locale = seo.page.locale.split("-")
+        country = locale[-1].upper() if len(locale) > 1 and locale[-1].upper() in codes else None
+    if country is None:
+        raise ValidationError("Set the site's country in the spec (Basics → Countries) to read Google's results")
+    return codes[country], lang_of(seo.page.locale)
+
+
+def serp_of(keyword: str, location_code: int, language: str) -> tuple[SerpResult, Decimal]:
+    since = timezone.now() - timedelta(days=settings.SEO_SERP_CACHE_DAYS)
+    cached = (
+        SerpResult.objects.filter(
+            keyword__iexact=keyword, location_code=location_code, language_code=language, fetched_at__gte=since
+        )
+        .order_by("-fetched_at")
+        .first()
+    )
+    if cached:
+        return cached, Decimal(0)
+    found = dataforseo.serp(keyword, location_code, language)
+    row = SerpResult.objects.create(
+        keyword=keyword.lower(),
+        location_code=location_code,
+        language_code=language,
+        organic=found["organic"],
+        questions=found["questions"],
+        related=found["related"],
+        cost_usd=found["cost"],
+    )
+    return row, found["cost"]
+
+
+def collect_serp(seo: PageSeo, ctx: StepContext) -> dict:
+    location_code, language = location(seo)
+    own = seo.page.site.domain.name.lower()
+    chosen = sorted(seo.keywords, key=lambda k: (not k["primary"], -(k["volume"] or 0)))[: settings.SEO_MAX_KEYWORDS]
+    spent = Decimal(0)
+    merged: dict[str, dict] = {}
+    questions: dict[str, dict] = {}
+    for item in chosen:
+        row, cost = serp_of(item["keyword"], location_code, language)
+        spent += cost
+        for r in row.organic:
+            url = canonical_url(r["url"])
+            host = urlsplit(url).hostname or ""
+            if host == own or host.endswith(f".{own}"):
+                continue
+            entry = merged.setdefault(
+                url,
+                {"url": url, "domain": r["domain"], "title": r["title"], "position": r["position"], "keywords": []},
+            )
+            entry["position"] = min(entry["position"] or 99, r["position"] or 99)
+            entry["keywords"].append({"keyword": item["keyword"], "position": r["position"]})
+        for q in row.questions:
+            entry = questions.setdefault(question_key(q), {"question": q, "keywords": []})
+            if item["keyword"] not in entry["keywords"]:
+                entry["keywords"].append(item["keyword"])
+        ctx.heartbeat()
+    missing = [k["keyword"] for k in seo.keywords if k["volume"] is None]
+    if missing:
+        volumes, cost = dataforseo.search_volume(missing, location_code, language)
+        spent += cost
+        lowered = {k.lower(): v for k, v in volumes.items()}
+        for k in seo.keywords:
+            if k["volume"] is None and lowered.get(k["keyword"].lower()) is not None:
+                k["volume"] = lowered[k["keyword"].lower()]
+    # most keywords first, then the best position: a page ranking for many of our keywords is the best model
+    serp = sorted(merged.values(), key=lambda c: (-len(c["keywords"]), c["position"], c["url"]))
+    selected = [u for u in seo.selected_urls if u in merged] or [c["url"] for c in serp[: settings.SEO_MAX_COMPETITORS]]
+    PageSeo.objects.filter(pk=seo.pk).update(
+        location_code=location_code,
+        language_code=language,
+        keywords=seo.keywords,
+        serp=serp,
+        questions=list(questions.values()),
+        selected_urls=selected,
+        selected_questions=[q for q in seo.selected_questions if question_key(q) in questions],
+        cost_usd=F("cost_usd") + spent,
+    )
+    return {"keywords": len(chosen), "competitors": len(serp), "questions": len(questions), "cost": str(spent)}
+
+
+# --- 3. competitors and TF-IDF -------------------------------------------------------------------------
+
+
+def page_of(url: str, language: str) -> CompetitorPage:
+    since = timezone.now() - timedelta(days=settings.SEO_PAGE_CACHE_DAYS)
+    cached = CompetitorPage.objects.filter(url_hash=CompetitorPage.hash_of(url)).first()
+    if cached and cached.fetched_at >= since:
+        return cached
+    row = cached or CompetitorPage(url_hash=CompetitorPage.hash_of(url), url=url)
+    row.fetched_at, row.language = timezone.now(), language
+    try:
+        status, html = fetch.download(url)
+        row.status_code = status
+        if status >= 400:
+            raise fetch.FetchFailed(f"HTTP {status}")
+        found = fetch.extract(html)
+        row.error = ""
+        row.title, row.h1, row.headings = found["title"], found["h1"], found["headings"]
+        row.text, row.words = found["text"], found["words"]
+    except (fetch.FetchFailed, fetch.httpx.HTTPError) as exc:
+        row.error = str(exc)[:300] or exc.__class__.__name__
+        row.title = row.h1 = row.text = ""
+        row.headings, row.words = [], 0
+    row.save()
+    return row
+
+
+def background(language: str, exclude: list[str]) -> list[str]:
+    """Other pages read before, in the same language: what is merely common in the language, not the topic."""
+    rows = (
+        CompetitorPage.objects.filter(language=language, words__gte=tfidf.MIN_WORDS, error="")
+        .exclude(url_hash__in=[CompetitorPage.hash_of(u) for u in exclude])
+        .order_by("-fetched_at")
+        .values_list("text", flat=True)[: settings.SEO_BACKGROUND_PAGES]
+    )
+    return [t[:40_000] for t in rows]
+
+
+def read_competitors(seo: PageSeo, ctx: StepContext) -> dict:
+    language = seo.language_code or lang_of(seo.page.locale)
+    pages = []
+    for url in seo.selected_urls:
+        pages.append(page_of(url, language))
+        ctx.heartbeat()
+    competitors = [
+        {"url": p.url, "title": p.title, "h1": p.h1, "headings": p.headings, "words": p.words, "error": p.error}
+        for p in pages
+    ]
+    docs = [{"url": p.url, "text": p.text} for p in pages if not p.error]
+    terms = tfidf.analyze(
+        docs,
+        language,
+        keywords=[k["keyword"] for k in seo.keywords],
+        background=background(language, seo.selected_urls),
+    )
+    PageSeo.objects.filter(pk=seo.pk).update(competitors=competitors, terms=terms)
+    return {"read": len(docs), "failed": len(pages) - len(docs), "terms": len(terms["terms"])}
+
+
+# --- 4. structure by Claude ----------------------------------------------------------------------------
+
+
+def keywords_text(seo: PageSeo) -> str:
+    return "\n".join(
+        f"- {k['keyword']} ({k['volume'] if k['volume'] is not None else '?'})" + (" — PRIMARY" if k["primary"] else "")
+        for k in seo.keywords
+    )
+
+
+def competitors_text(seo: PageSeo) -> str:
+    out = []
+    for c in seo.competitors:
+        if c["error"]:
+            continue
+        out.append(f"{c['url']} ({c['words']} words)")
+        out += [f"{'  ' * (h['level'] - 1)}H{h['level']} {h['text']}" for h in c["headings"][:60]]
+    return "\n".join(out) or "none could be read"
+
+
+LENGTH_WORDS = {"short": 400, "medium": 800, "long": 1500}  # the spec's length choices
+
+
+def target_words(seo: PageSeo) -> int:
+    """The operator's number, else the competitors' median, else the spec's length."""
+    return seo.words_target(LENGTH_WORDS[seo.page.run.snapshot["spec"]["length"]])
+
+
+def structure_version(run):
+    from apps.aigen.models import PromptPreset, PromptVersion
+
+    pk = run.snapshot.get("prompts", {}).get("structure")
+    if pk:
+        return PromptVersion.objects.get(pk=pk)
+    preset = PromptPreset.objects.filter(purpose="structure", is_active=True).first()
+    version = preset.published() if preset else None
+    if version is None:
+        raise ValidationError("No published prompt for the page structure")
+    return version
+
+
+def write_structure(seo: PageSeo, ctx: StepContext, *, in_run: bool = False) -> dict:
+    """Claude's H1–H4 for the page. Inside the run's own job (in_run) the budget guard pauses the run as for any
+    paid step; started from the SEO tab, a budget stop is the operator's message instead."""
+    from apps.aigen import prompts
+    from apps.aigen import services as aigen
+    from apps.aigen.providers import Request
+    from apps.core.jobs import StepRetry
+
+    page, run = seo.page, seo.page.run
+    try:
+        aigen.guard(run, next_cost=aigen.cost(run.snapshot["model"], 6000, 1500))
+    except (StepRetry, aigen.Halt) as exc:
+        if in_run:
+            raise
+        raise ValidationError(f"Not written: {exc}") from exc
+    version = structure_version(run)
+    plan = next((p for p in run.blueprint().data["pages"] if p["id"] == page.logical_id), {})
+    values = {
+        **aigen._common(run.snapshot),
+        "locale": page.locale,
+        "page_type": page.page_type,
+        "title": page.title,
+        "brief": plan.get("brief", page.brief),
+        "target_words": target_words(seo),
+        "keywords": keywords_text(seo),
+        "competitors": competitors_text(seo),
+    }
+    req = Request(
+        kind="structure",
+        model=run.snapshot["model"],
+        system=version.system,
+        prompt=prompts.fill(version.template, values),
+        schema=STRUCTURE_SCHEMA,
+        max_tokens=4000,
+        context={"title": page.title, "primary": seo.primary, "competitors": seo.competitors, "locale": page.locale},
+    )
+    data = aigen.call(run, req, key=f"seo{seo.pk}:structure:job{ctx.job.pk}", step="seo_structure", page=page)
+    if not data or not data.get("headings"):
+        raise ValidationError("Claude's answer had no headings")
+    structure = repair_structure(data["headings"], page.title)
+    PageSeo.objects.filter(pk=seo.pk).update(
+        structure=structure, structure_approved_at=None, structure_approved_by=None
+    )
+    return {"headings": len(structure), "notes": str(data.get("notes") or "")[:1000]}
+
+
+# --- the run's own SEO step ------------------------------------------------------------------------------
+
+AUTO_QUESTIONS = 5
+
+
+def prepare_run(run, ctx: StepContext) -> dict:
+    """Steps 2–5 for every primary-locale page the plan gave keywords, before any text is written: the SERP, the
+    top competitors, their terms, Claude's structure and the most shared questions. The first draft follows
+    them; the operator reviews them on the SEO tab and regenerates a page after any change.
+
+    Idempotent (a page with a structure is done) and per page: one page failing is noted on it, the others go on.
+    Without a DataForSEO account nothing is done: the pages are written from their keywords alone."""
+    account = DataForSeoAccount.current()
+    primary = run.snapshot["spec"]["primary_locale"]
+    pages = list(
+        PageSeo.objects.filter(page__run=run, page__locale=primary)
+        .exclude(keywords=[])
+        .select_related("page__run__site__domain")
+        .order_by("page__position")
+    )
+    if not pages:
+        return {"skipped": "no page has keywords"}
+    if not (account.has_key and account.is_active):
+        return {"skipped": "DataForSEO is not set up"}
+    done, failed = 0, 0
+    for seo in pages:
+        if seo.structure:
+            continue
+        try:
+            if not seo.serp:
+                collect_serp(seo, ctx)
+                seo.refresh_from_db()
+            if not seo.competitors and seo.selected_urls:
+                read_competitors(seo, ctx)
+                seo.refresh_from_db()
+            if not seo.selected_questions and seo.questions:
+                shared = sorted(seo.questions, key=lambda q: -len(q["keywords"]))[:AUTO_QUESTIONS]
+                PageSeo.objects.filter(pk=seo.pk).update(selected_questions=[q["question"] for q in shared])
+            if any(not c["error"] for c in seo.competitors):
+                write_structure(seo, ctx, in_run=True)
+                PageSeo.objects.filter(pk=seo.pk).update(structure_approved_at=timezone.now(), error="")
+                done += 1
+        except (dataforseo.SeoProviderError, ValidationError, ValueError) as exc:
+            message = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+            PageSeo.objects.filter(pk=seo.pk).update(error=f"Automatic SEO: {message}"[:2000])
+            ctx.log(f"SEO of {seo.page}: {message}")
+            failed += 1
+        ctx.heartbeat()
+    return {"structures": done, "failed": failed}
+
+
+# --- 5. the brief in the content prompt ----------------------------------------------------------------
+
+BRIEF_TERMS = 40
+
+
+def brief(page) -> str:
+    """The SEO part of the page's prompt: what was decided, as instructions. Empty without keywords."""
+    seo = PageSeo.objects.filter(page=page).first()
+    if seo is None or not seo.keywords:
+        return ""
+    lines = [
+        "SEO BRIEF — follow it, and keep the text natural: never stuff keywords or repeat them for their own sake."
+    ]
+    primary = seo.primary
+    others = [k["keyword"] for k in seo.keywords if not k["primary"]]
+    lines.append(
+        f"Primary keyword: “{primary}”. Use it in the title (the page's H1), in meta_description, in the first "
+        "paragraph and in the slug, in a natural grammatical form."
+    )
+    if others:
+        lines.append(
+            "Additional keywords — use each where it fits the meaning, in any grammatical form; they do not all need "
+            "a heading: " + "; ".join(others)
+        )
+    if seo.structure_approved:
+        lines.append(
+            "APPROVED STRUCTURE — the editor approved these headings. Keep exactly these headings, with this text, "
+            "at these levels and in this order; do not add, remove, rename or reorder headings. The H1 is the "
+            "page title; H2–H4 are heading blocks of level 2–4. Write the text under each heading."
+        )
+        lines += [f"{'  ' * (h['level'] - 1)}H{h['level']}: {h['text']}" for h in seo.structure]
+    target = target_words(seo)
+    lines.append(f"Length: about {target} words of body text (the competitors' pages are the reference).")
+    rows = [t for t in (seo.terms or {}).get("terms", []) if t["importance"] != "lsi"][:BRIEF_TERMS]
+    if rows:
+        lines.append(
+            "Topic terms the ranking pages use (with a typical count for this length). Use the ones that fit the "
+            "page naturally; none of them is mandatory and accuracy always comes first: "
+            + "; ".join(f"{t['term']} ({'–'.join(map(str, tfidf.target_range(t, target)))})" for t in rows)
+        )
+    if seo.selected_questions:
+        lines.append(
+            'FAQ: end the page with one block of type "faq" (its text is the section heading) that answers exactly '
+            "these questions, in this order, briefly and factually: " + " | ".join(seo.selected_questions)
+        )
+    return "\n".join(lines)
+
+
+def fake_context(page) -> dict:
+    """What the fake provider needs to write a page that follows the brief (tests and the test stand)."""
+    seo = PageSeo.objects.filter(page=page).first()
+    if seo is None or not seo.keywords:
+        return {}
+    return {
+        "seo_primary": seo.primary,
+        "seo_structure": seo.structure if seo.structure_approved else [],
+        "seo_questions": seo.selected_questions,
+    }

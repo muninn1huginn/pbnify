@@ -30,7 +30,6 @@ one of the categories (category_id). Other page types have an empty category_id.
 - Navigation lists the ids of the pages for the main menu (usually the category pages, then about)."""
 
 BLUEPRINT_TEMPLATE = """Site name: {brand_name}
-Site type: {site_type}
 Topic (entered by the operator): {topic}
 Subtopics: {subtopics}
 Audience: {audience}
@@ -45,6 +44,7 @@ Content policy: {content_policy}
 Forbidden claims: {forbidden_claims}
 VERIFIED FACTS: {facts}
 Verified contacts: {contacts}
+{seo}
 {operator_notes}"""
 
 CONTENT_SYSTEM = f"""You write one page of an informational website. The page is reviewed and approved by a human \
@@ -54,7 +54,8 @@ editor before publishing.
 
 Writing rules:
 - Write in the page's language ({{locale}} is given in the request) with that market's conventions.
-- Return typed blocks only: no HTML, no Markdown, no code. Headings are level 2 or 3, starting with 2.
+- Return typed blocks only: no HTML, no Markdown, no code. The title is the page's H1; heading blocks are \
+level 2, 3 or 4, starting with 2, never skipping a level.
 - A "cta" block links only inside the site (href like /about/), otherwise leave href empty.
 - List every factual statement about the brand, products, health or numbers in "claims", with its basis: \
 "verified_fact" (from VERIFIED FACTS), "general_knowledge" (widely accepted, non-numeric) or "needs_source".
@@ -79,6 +80,7 @@ Content policy: {content_policy}
 Forbidden claims: {forbidden_claims}
 VERIFIED FACTS: {facts}
 Verified contacts: {contacts}
+{seo}
 {operator_notes}"""
 
 TRANSLATION_SYSTEM = f"""You localize one page of an informational website into another language for a human \
@@ -100,19 +102,56 @@ Source page (JSON):
 {operator_notes}"""
 
 DESIGN_SYSTEM = """You choose design tokens for a website theme. Only the listed token names and values exist; \
-nothing else can be set. Pick a calm, readable combination that suits the topic and the audience. Body text must \
-stay readable: the primary colour on the background needs strong contrast."""
+nothing else can be set. Follow the operator's design instructions; where they say nothing, pick a calm, readable \
+combination that suits the topic and the audience. Body text must stay readable: the primary colour on the \
+background needs strong contrast."""
 
 DESIGN_TEMPLATE = """Topic: {topic}
 Audience: {audience}
-Site type: {site_type}
-Countries: {countries}"""
+Countries: {countries}
+Operator's design instructions: {design_brief}"""
+
+STRUCTURE_SYSTEM = f"""You design the heading structure (H1–H4) of one page of an informational website, from the \
+keywords the page must rank for and the headings of the pages that rank for them now. A human editor reviews and \
+edits your structure before any text is written.
+
+{RULES}
+
+Structure rules:
+- Exactly one H1 (level 1), first. It contains the primary keyword in a natural form.
+- Then H2 sections with H3 (and, only where it really helps, H4) inside them; never skip a level.
+- Cover what the competitors cover that matters to the reader, in a better order, and add what they miss. \
+Never copy a competitor's heading word for word.
+- Work the additional keywords in where they fit naturally; not every keyword needs a heading, and a heading \
+never lists keywords.
+- Write in the page's language. No FAQ section: questions are added separately.
+- In "notes", say in two or three sentences why this structure (for the editor, not for the page)."""
+
+STRUCTURE_TEMPLATE = """Site: {brand_name} — {topic}
+Page language: {locale}
+Page type: {page_type}
+Title (from the plan): {title}
+Brief: {brief}
+Target length: about {target_words} words
+
+Keywords (search volume per month; the primary one goes into the H1):
+{keywords}
+
+Competitors' headings (H1–H4, the pages the operator selected; words per page in brackets):
+{competitors}
+{operator_notes}"""
 
 DEFAULTS = {
     "blueprint": ("site-blueprint", "Plans pages, categories and navigation", BLUEPRINT_SYSTEM, BLUEPRINT_TEMPLATE),
     "content": ("page-content", "Writes one page as typed blocks", CONTENT_SYSTEM, CONTENT_TEMPLATE),
     "translation": ("page-translation", "Localizes one page", TRANSLATION_SYSTEM, TRANSLATION_TEMPLATE),
     "design": ("design-tokens", "Picks allowlisted design tokens", DESIGN_SYSTEM, DESIGN_TEMPLATE),
+    "structure": (
+        "page-structure",
+        "Plans a page's H1–H4 from its keywords and competitors",
+        STRUCTURE_SYSTEM,
+        STRUCTURE_TEMPLATE,
+    ),  # fmt: skip
 }
 
 
@@ -121,5 +160,21 @@ class _Keep(dict):
         return "{" + key + "}"
 
 
+# Placeholders of settings that no longer exist: a published version keeps them (versions never change), so the
+# line that carries one is left out when the version is filled.
+RETIRED = ("{site_type}",)
+
+
 def fill(template: str, values: dict) -> str:
-    return template.format_map(_Keep({k: "—" if v in (None, "", [], {}) else v for k, v in values.items()}))
+    """Fill the placeholders. A published version older than the SEO brief has no {seo}: the brief is added at
+    the end instead (versions never change), and only when there is one."""
+    template = "\n".join(line for line in template.split("\n") if not any(r in line for r in RETIRED))
+    if values.get("design_brief") and "{design_brief}" not in template:  # a design version older than the field
+        template = f"{template}\nOperator's design instructions (follow them): {{design_brief}}"
+    if values.get("seo") and "{seo}" not in template:
+        template = f"{template}\n{{seo}}"
+    values = {**values, "seo": values.get("seo") or ""}
+    out = template.format_map(
+        _Keep({k: "—" if v in (None, "", [], {}) and k != "seo" else v for k, v in values.items()})
+    )
+    return out.replace("\n\n\n", "\n\n")

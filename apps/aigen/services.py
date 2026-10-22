@@ -1,10 +1,11 @@
 """AI Generator pipeline and editorial actions.
 
-A run is driven by the platform's job engine (job type "aigen_run", queue "generation"): plan → design →
-content → validate. Every step first checks the run: cancel and pause requests, and the budget before each
-paid call. Every external call is recorded in the ledger under a key made of the run, the page, the attempt
-and the revision count, with the validated answer, so a step re-run after a crash reuses what was already paid
-for instead of calling again.
+A run is driven by the platform's job engine (job type "aigen_run", queue "generation") in three steps:
+plan (the blueprint, then the design tokens if Claude may pick them), seo (for pages with keywords: Google's
+results, the competitors, a heading structure) and content (every page, then the QA). Every step first checks
+the run: cancel and pause requests, and the budget before each paid call. Every external call is recorded in
+the ledger under a key made of the run, the page, the attempt and the revision count, with the validated
+answer, so a step re-run after a crash reuses what was already paid for instead of calling again.
 
 Nothing here publishes. A release is built for preview, approved against the exact revisions it contains, and
 handed to the platform's own launch/redeploy jobs, whose build step rebuilds it and checks it file by file.
@@ -27,6 +28,7 @@ from apps.core.models import AuditLog
 from apps.core.ratelimit import RateLimited
 from apps.core.tasks import enqueue_job
 from apps.projects.access import is_admin
+from apps.seo import technical
 
 from . import prompts, qa
 from .builder import BuilderUnavailable, get_builder, page_paths
@@ -154,8 +156,8 @@ def snapshot(spec: GenerationSpec) -> dict:
 
 
 def batch_mode(snap: dict, pages: int) -> bool:
-    mode = snap["spec"]["mode"]
-    return mode == "batch" or (mode == "auto" and pages >= settings.AIGEN_BATCH_MIN_PAGES)
+    """Message Batches (half the price, slower) once a run is large enough for the wait to pay off."""
+    return pages >= settings.AIGEN_BATCH_MIN_PAGES
 
 
 def estimate(spec: GenerationSpec) -> dict:
@@ -183,9 +185,14 @@ def estimate(spec: GenerationSpec) -> dict:
         plan_in, page_in, counted = len(plan_req.system + plan_req.prompt) // 4, len(page_req.system) // 4 + 600, False
     page_out = OUTPUT_TOKENS[s["length"]]
     batch = batch_mode(snap, pages * len(locales))
+    from apps.seo.models import DataForSeoAccount
+
+    seo_account = DataForSeoAccount.current()
+    seo_pages = min(pages, len(s.get("keywords") or [])) if seo_account.has_key and seo_account.is_active else 0
     lines = [
         ("blueprint", 1, plan_in, 350 * pages + 600, False),
-        ("design", 1 if s["allow_ai_design"] else 0, 600, 300, False),
+        ("design", 1 if (s.get("design_brief") or "").strip() else 0, 600, 300, False),
+        ("seo_structure", seo_pages, 6000, 1500, False),  # DataForSEO itself is billed apart (~$0.002 a SERP)
         ("content", pages, page_in, page_out, batch),
         ("translation", pages * (len(locales) - 1), page_in + page_out, page_out, batch),
     ]
@@ -230,7 +237,7 @@ def start_run(spec: GenerationSpec, user, idempotency_key: str) -> GenerationRun
         return existing
     spec.full_clean()
     active = spec.site.ai_runs.exclude(
-        status__in=[*GenerationRun.FINAL, R.DRAFT_READY, R.AWAITING_APPROVAL, R.APPROVED, R.READY_TO_DEPLOY]
+        status__in=[*GenerationRun.FINAL, R.DRAFT_READY, R.AWAITING_APPROVAL, R.READY_TO_DEPLOY]
     ).first()
     if active:
         raise ValidationError(f"Run #{active.pk} is still {active.get_status_display().lower()}")
@@ -343,7 +350,6 @@ def _common(snap: dict) -> dict:
     s, b = snap["spec"], snap["brand"]
     return {
         "brand_name": s["brand_name"],
-        "site_type": s["site_type"],
         "topic": s["topic"],
         "subtopics": ", ".join(s["subtopics"]),
         "audience": s["audience"],
@@ -360,14 +366,39 @@ def _common(snap: dict) -> dict:
     }
 
 
+def keywords_brief(keywords: list[dict]) -> str:
+    """The blueprint's part of the SEO work: share the operator's keywords out between the pages."""
+    if not keywords:
+        return ""
+    listed = "\n".join(f"- {k['keyword']} ({k['volume'] if k.get('volume') is not None else '?'})" for k in keywords)
+    return (
+        "KEYWORDS (the operator's list, monthly search volume in brackets). In each page's \"keywords\" list the "
+        "ones that page should rank for, written exactly as here; the first one is the page's primary keyword "
+        "(its title, H1 and URL are built on it). A primary keyword belongs to one page only: two pages for one "
+        "query compete with each other. Group close variants of one query on the same page; give the broad, "
+        "high-volume keywords to the home and category pages and the specific ones to articles. About, contact "
+        "and legal pages get no keywords. A keyword that fits no page may stay unused.\n" + listed
+    )
+
+
 def blueprint_request(snap: dict, version: PromptVersion, problems: list[str] | None = None) -> Request:
     s = snap["spec"]
-    values = {**_common(snap), "mix": json.dumps(s["page_mix"]), "pages": s["page_target"]}
+    values = {
+        **_common(snap),
+        "mix": json.dumps(s["page_mix"]),
+        "pages": s["page_target"],
+        "seo": keywords_brief(s.get("keywords") or []),
+    }
     if problems:
         values["operator_notes"] = (
             "Your previous plan was rejected by validation. Fix exactly these problems:\n- " + "\n- ".join(problems)
         )
-    ctx = {"mix": s["page_mix"], "topic": s["topic"], "brand_name": s["brand_name"]}
+    ctx = {
+        "mix": s["page_mix"],
+        "topic": s["topic"],
+        "brand_name": s["brand_name"],
+        "keywords": [k["keyword"] for k in s.get("keywords") or []],
+    }
     return Request(
         kind="blueprint",
         model=snap["model"],
@@ -394,13 +425,15 @@ def page_values(snap: dict, plan: dict, locale: str, links: str = "", notes: str
 
 
 def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") -> Request | None:
+    from apps.seo.services import brief, fake_context
+
     snap = run.snapshot
     primary = snap["spec"]["primary_locale"]
     plan = next((p for p in run.blueprint().data["pages"] if p["id"] == page.logical_id), {})
     if page.locale == primary:
         version = _version(run, "content")
         links = ", ".join(f"{q.title} ({q.path})" for q in run.pages.filter(locale=primary).exclude(pk=page.pk))
-        values = page_values(snap, plan, page.locale, links, notes)
+        values = {**page_values(snap, plan, page.locale, links, notes), "seo": brief(page)}
         ctx = {
             **plan,
             "locale": page.locale,
@@ -409,6 +442,7 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
             "audience": snap["spec"]["audience"],
             "length": snap["spec"]["length"],
             "slug": page.slug,
+            **fake_context(page),
         }
         return Request(
             kind="content",
@@ -429,6 +463,7 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
         "source_locale": primary,
         "operator_notes": notes,
         "source": json.dumps(source.current_revision.content, ensure_ascii=False),
+        "seo": brief(page),
     }
     ctx = {
         **plan,
@@ -438,6 +473,7 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
         "topic": snap["spec"]["topic"],
         "length": snap["spec"]["length"],
         "slug": source.slug,
+        **fake_context(page),
     }
     return Request(
         kind="translation",
@@ -557,7 +593,7 @@ def step(status: str | None):
 
 def wait_for_a_slot(run: GenerationRun) -> None:
     """At most AIGEN_MAX_ACTIVE_RUNS write at once; the others wait their turn, oldest first."""
-    busy = GenerationRun.objects.filter(status__in=[R.PLANNING, R.GENERATING, R.VALIDATING]).exclude(pk=run.pk)
+    busy = GenerationRun.objects.filter(status__in=[R.PLANNING, R.GENERATING]).exclude(pk=run.pk)
     ahead = GenerationRun.objects.filter(status=R.QUEUED, created_at__lt=run.created_at).exclude(pk=run.pk)
     if busy.count() + ahead.count() >= settings.AIGEN_MAX_ACTIVE_RUNS:
         raise StepRetry(f"queued: {busy.count()} running, {ahead.count()} ahead", countdown=settings.AIGEN_QUEUE_POLL)
@@ -569,7 +605,7 @@ def plan(ctx, run: GenerationRun):
         wait_for_a_slot(run)
     latest = run.blueprint()
     if latest and not latest.data.get("_problems"):
-        return {"blueprint": latest.version, "reused": True}
+        return {"blueprint": latest.version, "reused": True, **adapt_design(run)}
     _enter(run, R.PLANNING)
     version = _version(run, "blueprint")
     problems = None
@@ -581,7 +617,10 @@ def plan(ctx, run: GenerationRun):
             if data is None:
                 raise BlueprintInvalid(["The answer was not valid JSON"])
             data = check_blueprint(
-                data, pages=run.snapshot["spec"]["page_target"], mix=run.snapshot["spec"]["page_mix"]
+                data,
+                pages=run.snapshot["spec"]["page_target"],
+                mix=run.snapshot["spec"]["page_mix"],
+                keywords=run.snapshot["spec"].get("keywords"),
             )
             reserve_locales(data, run.locales)
             break
@@ -599,7 +638,7 @@ def plan(ctx, run: GenerationRun):
         run.transition(R.AWAITING_BLUEPRINT)
         raise Halt("waiting for the blueprint review")
     materialize_pages(run)
-    return {"pages": len(data["pages"])}
+    return {"pages": len(data["pages"]), **adapt_design(run)}
 
 
 def _next_blueprint(run) -> int:
@@ -640,21 +679,37 @@ def materialize_pages(run: GenerationRun) -> None:
                 )
             )
     GeneratedPage.objects.bulk_create(rows)
+    seed_page_keywords(run)
 
 
-@step(None)
-def design(ctx, run: GenerationRun):
-    spec = run.snapshot["spec"]
-    if not spec["allow_ai_design"] or run.look_adaptations.exists():
-        return {"skipped": True}
-    _enter(run, R.GENERATING)
+def seed_page_keywords(run: GenerationRun) -> None:
+    """The plan's keywords become each primary-locale page's SEO keywords (volumes from the site's list)."""
+    from apps.seo.keywords import normalize
+    from apps.seo.models import PageSeo
+
+    volumes = {k["keyword"].lower(): k.get("volume") for k in run.snapshot["spec"].get("keywords") or []}
+    primary = run.snapshot["spec"]["primary_locale"]
+    plan = {p["id"]: p.get("keywords") or [] for p in run.blueprint().data["pages"]}
+    for page in run.pages.filter(locale=primary):
+        wanted = plan.get(page.logical_id)
+        if wanted:
+            items = [{"keyword": k, "volume": volumes.get(k.lower()), "primary": i == 0} for i, k in enumerate(wanted)]
+            PageSeo.objects.get_or_create(page=page, defaults={"keywords": normalize(items)})
+
+
+def adapt_design(run: GenerationRun) -> dict:
+    """With the operator's design instructions, Claude picks allowlisted design tokens (once per run). Without
+    them the site keeps its Look as it is."""
+    brief = (run.snapshot["spec"].get("design_brief") or "").strip()
+    if not brief or run.look_adaptations.exists():
+        return {}
     guard(run, next_cost=cost(run.snapshot["model"], 1500, 400))
     version = _version(run, "design")
     req = Request(
         kind="design",
         model=run.snapshot["model"],
         system=version.system,
-        prompt=prompts.fill(version.template, _common(run.snapshot)),
+        prompt=prompts.fill(version.template, {**_common(run.snapshot), "design_brief": brief}),
         schema=tokens_schema(),
         max_tokens=2000,
         effort="low",
@@ -662,9 +717,8 @@ def design(ctx, run: GenerationRun):
     data = call(run, req, key=f"run{run.pk}:design:0", step="design") or {}
     problems = validate_tokens(data)
     tokens = {} if problems else data
-    tokens.update(spec["design_tokens"] or {})  # the operator's own choices win
     LookAdaptation.objects.create(run=run, revision=1, tokens=tokens)
-    return {"tokens": tokens, "rejected": problems}
+    return {"design_tokens": tokens, "design_rejected": problems}
 
 
 def pending_pages(run: GenerationRun) -> list[GeneratedPage]:
@@ -698,10 +752,28 @@ def accept(
 
 
 @step(R.GENERATING)
+def seo(ctx, run: GenerationRun):
+    """For every page the plan gave keywords: SERP, competitors, structure (approved for the first draft)."""
+    from apps.seo.services import prepare_run
+
+    return prepare_run(run, ctx)
+
+
+@step(R.GENERATING)
 def content(ctx, run: GenerationRun):
+    """Write every page (Message Batches for large runs), then check them all: the draft is ready."""
     materialize_pages(run)
     if batch_mode(run.snapshot, run.pages.count()) or run.batch_id:
-        return content_batch(ctx, run)
+        out = content_batch(ctx, run)
+    else:
+        out = {"written": write_pages(ctx, run)}
+    counts = qa_run(run)
+    run.transition(R.DRAFT_READY)
+    return {**out, **counts}
+
+
+def write_pages(ctx, run: GenerationRun) -> int:
+    """One request per page, the primary locale first; a page Claude refuses fails alone."""
     written = 0
     while True:
         todo = pending_pages(run)
@@ -728,7 +800,7 @@ def content(ctx, run: GenerationRun):
                 continue
             written += accept(run, page, data, model=run.snapshot["model"])
             ctx.heartbeat()
-    return {"written": written}
+    return written
 
 
 def content_batch(ctx, run: GenerationRun):
@@ -793,16 +865,9 @@ def _parse_custom_id(custom_id: str, run) -> tuple[int, str]:
     return int(page_part), f"run{run.pk}:page{page_part}:a{attempt[1:]}:r{revisions[1:]}"
 
 
-@step(R.VALIDATING)
-def validate(ctx, run: GenerationRun):
-    counts = qa_run(run)
-    run.transition(R.DRAFT_READY)
-    return counts
-
-
 @register_pipeline("aigen_run")
 def aigen_run_steps():
-    return [("plan", plan), ("design", design), ("content", content), ("validate", validate)]
+    return [("plan", plan), ("seo", seo), ("content", content)]
 
 
 # --- revisions and QA -----------------------------------------------------------------------------------
@@ -860,9 +925,19 @@ def qa_context(run: GenerationRun) -> dict:
 
 
 def qa_page(page: GeneratedPage, ctx: dict) -> dict:
+    from apps.seo.models import PageSeo
+
     others = {k: v for k, v in ctx["others"].items() if ctx["by_locale"].get(k) == page.locale}
     issues = qa.check_page(page, page.current_revision.content, {**ctx, "others": others})
     result = {"score": qa.score(issues), "issues": [i.as_dict() for i in issues], "revision": page.current_revision_id}
+    seo = PageSeo.objects.filter(page=page).first()
+    if seo is not None and seo.keywords:
+        from apps.seo import qa as seo_qa
+        from apps.seo.services import target_words
+
+        result["seo"] = seo_qa.check(
+            page.current_revision.content, seo, locale=page.locale, slug=page.slug, target_words=target_words(seo)
+        )
     status = page.status if page.is_approved else qa.verdict(issues, ctx["spec"]["quality_threshold"])
     GeneratedPage.objects.filter(pk=page.pk).update(qa=result, status=status)
     return result
@@ -889,7 +964,7 @@ def _void_release(run: GenerationRun, reason: str, user=None) -> None:
         voided.update(status=SiteRelease.Status.SUPERSEDED)
         AuditLog.record(AuditLog.Kind.APPROVAL, run, actor=user, action="aigen_release_voided", reason=reason)
     run.refresh_from_db()
-    if run.status in (R.AWAITING_APPROVAL, R.APPROVED, R.READY_TO_DEPLOY, R.DEPLOYED):
+    if run.status in (R.AWAITING_APPROVAL, R.READY_TO_DEPLOY, R.DEPLOYED):
         run.transition(R.DRAFT_READY)
 
 
@@ -1025,7 +1100,12 @@ def save_blueprint(run: GenerationRun, data: dict, user) -> SiteBlueprint:
         raise ValidationError("The plan can be edited only while the run waits for its review")
     data = {k: v for k, v in data.items() if not k.startswith("_")}
     try:
-        data = check_blueprint(data, pages=run.snapshot["spec"]["page_target"], mix=run.snapshot["spec"]["page_mix"])
+        data = check_blueprint(
+            data,
+            pages=run.snapshot["spec"]["page_target"],
+            mix=run.snapshot["spec"]["page_mix"],
+            keywords=run.snapshot["spec"].get("keywords"),
+        )
     except BlueprintInvalid as exc:
         raise ValidationError(exc.problems) from exc
     reserve_locales(data, run.locales)
@@ -1139,7 +1219,7 @@ def release_manifest(run: GenerationRun) -> dict:
         excluded.append({"logical_id": r["logical_id"], "locale": r["locale"], "why": "the locale has no home page"})
     rows = [r for r in rows if r["locale"] in homes]
     adaptation = run.look_adaptations.first()
-    tokens = adaptation.tokens if adaptation else (run.snapshot["spec"]["design_tokens"] or {})
+    tokens = adaptation.tokens if adaptation else (run.snapshot["spec"].get("design_tokens") or {})
     blueprint = run.blueprint().data
     return {
         "builder": run.snapshot["spec"]["builder"],
@@ -1212,6 +1292,7 @@ def build_input(run: GenerationRun, manifest: dict, built_on: str) -> dict:
         "navigation": manifest["navigation"],
         "pages": pages,
         "media": media_files(pages),
+        "schema": manifest.get("schema", False),
     }
 
 
@@ -1222,13 +1303,14 @@ def _freeze_slugs(run: GenerationRun, manifest: dict) -> None:
 
 
 def build_preview(run: GenerationRun, user) -> SiteRelease:
-    if run.status not in (R.DRAFT_READY, R.AWAITING_APPROVAL, R.APPROVED, R.READY_TO_DEPLOY, R.DEPLOYED):
+    if run.status not in (R.DRAFT_READY, R.AWAITING_APPROVAL, R.READY_TO_DEPLOY, R.DEPLOYED):
         raise ValidationError("Build a preview once the draft is ready")
     manifest = release_manifest(run)
     if not manifest["pages"] or manifest["primary_locale"] not in manifest["locales"]:
         raise ValidationError("Nothing to build: the primary locale's home page has no checked content")
     _freeze_slugs(run, manifest)
     manifest["built_on"] = date.today().isoformat()
+    manifest["schema"] = True  # JSON-LD from the pages' own data; releases built before it stay byte-identical
     with transaction.atomic():
         number = (run.releases.aggregate(n=Max("number"))["n"] or 0) + 1
         out = Path(settings.AIGEN_PREVIEW_ROOT) / f"run{run.pk}" / f"r{number}"
@@ -1236,6 +1318,7 @@ def build_preview(run: GenerationRun, user) -> SiteRelease:
             artifact = get_builder(manifest["builder"]).build(build_input(run, manifest, manifest["built_on"]), out)
         except BuilderUnavailable as exc:
             raise ValidationError(str(exc)) from exc
+        audit = technical.audit(out, run.snapshot["base_url"])
         run.releases.filter(status__in=[SiteRelease.Status.BUILT, SiteRelease.Status.APPROVED]).update(
             status=SiteRelease.Status.SUPERSEDED
         )
@@ -1246,9 +1329,10 @@ def build_preview(run: GenerationRun, user) -> SiteRelease:
             content_hash=content_hash(manifest["pages"]),
             build_path=str(out),
             build_files=artifact.files,
-            problems=artifact.problems,
+            problems=artifact.problems + [f"SEO: {e}" for e in audit["errors"]],
+            seo_audit=audit,
         )
-    if run.status in (R.APPROVED, R.READY_TO_DEPLOY, R.DEPLOYED):
+    if run.status in (R.READY_TO_DEPLOY, R.DEPLOYED):
         run.transition(R.DRAFT_READY)
     if run.status == R.DRAFT_READY:
         run.transition(R.AWAITING_APPROVAL)
@@ -1291,10 +1375,9 @@ def approve_release(release: SiteRelease, user, content_hash_seen: str, notes: s
         EditorialApproval.objects.create(
             release=release, decision="approve", approver=user, notes=notes, content_hash=release.content_hash
         )
-    for to in (R.APPROVED, R.BUILDING, R.READY_TO_DEPLOY):
-        run.refresh_from_db()
-        if run.status != to:
-            run.transition(to)
+    run.refresh_from_db()
+    if run.status != R.READY_TO_DEPLOY:
+        run.transition(R.READY_TO_DEPLOY)
     AuditLog.record(
         AuditLog.Kind.APPROVAL,
         run,

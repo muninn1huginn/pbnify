@@ -1,0 +1,502 @@
+"""SEO of AI pages: keywords, DataForSEO SERP (MockTransport), competitors (SSRF-safe fetch), TF-IDF, structure,
+the brief in the prompt, SEO QA per keyword, the technical audit of a build, and the blueprint's keyword split."""
+
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+from django.contrib.auth.models import User
+from rest_framework.test import APIClient
+
+from apps.aigen import services
+from apps.aigen.models import GenerationSpec
+from apps.aigen.providers import FakeProvider
+from apps.aigen.validation import BlueprintInvalid, check_blueprint
+from apps.core import http
+from apps.seo import fetch, technical, tfidf
+from apps.seo import keywords as kw
+from apps.seo.models import CompetitorPage, DataForSeoAccount, PageSeo, SerpResult
+from apps.seo.text import Tokens, phrase_key
+
+pytestmark = pytest.mark.django_db
+
+TOPIC_WORDS = (
+    "шампунь для сухого волосся зволоження кінчиків маска для волосся олія для волосся бальзам кондиціонер "
+    "миття голови шкіра голови термозахист ламкість волосся"
+).split()
+FILLER = "сьогодні ми поговоримо про те що варто знати кожному хто дбає про себе щодня і має звички".split()
+
+
+def article(n: int, extra: str = "") -> str:
+    """A competitor's text: the topic's phrases in every one, plus something of its own."""
+    sentences = []
+    for i in range(40):
+        sentences.append(
+            f"Догляд за волоссям {i} починається з шампуню для сухого волосся. Маска для волосся і олія для волосся "
+            f"дають зволоження кінчиків. {' '.join(FILLER)} {extra} {n}."
+        )
+    return " ".join(sentences)
+
+
+def html_page(n: int, extra: str = "") -> str:
+    return (
+        f"<html><head><title>Конкурент {n}</title></head><body><nav>Меню Головна Контакти</nav>"
+        f"<header><h1>Догляд за волоссям: гід {n}</h1></header><main>"
+        f"<h2>Як вибрати шампунь</h2><p>{article(n, extra)}</p><h3>Для сухого волосся</h3><p>Текст {n}.</p>"
+        f"<h2>Маски та олії</h2><h4>Як часто</h4><p>Ще текст.</p></main><footer>© {n}</footer></body></html>"
+    )
+
+
+SERP = {
+    "догляд за волоссям": [f"https://comp{i}.example/guide" for i in range(1, 8)],
+    "шампунь для сухого волосся": ["https://comp1.example/guide", "https://comp8.example/a#x", "https://ai.test/own"],
+}
+PAA = {
+    "догляд за волоссям": ["Як часто мити волосся?", "Яка маска найкраща?"],
+    "шампунь для сухого волосся": ["Як часто мити волосся", "Чи шкодить фен?"],
+}
+
+
+def dataforseo_handler(calls: list):
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.host != "api.dataforseo.com":
+            n = int(request.url.host.removeprefix("comp").split(".")[0])
+            return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=html_page(n))
+        path = request.url.path
+        if path.endswith("/appendix/user_data"):
+            result = [{"login": "seo@x", "money": {"balance": 42.5}}]
+        elif path.endswith("/serp/google/locations"):
+            result = [
+                {"location_code": 2804, "country_iso_code": "UA", "location_type": "Country"},
+                {"location_code": 1012, "country_iso_code": "UA", "location_type": "City"},
+            ]
+        elif path.endswith("/organic/live/advanced"):
+            task = json.loads(request.content)[0]
+            urls = SERP.get(task["keyword"], [])
+            items = [
+                {"type": "organic", "rank_group": i + 1, "url": u, "domain": httpx.URL(u).host, "title": f"T{i}"}
+                for i, u in enumerate(urls)
+            ]
+            items.append({"type": "people_also_ask", "items": [{"title": q} for q in PAA.get(task["keyword"], [])]})
+            items.append({"type": "related_searches", "items": ["догляд за волоссям вдома"]})
+            task_result = [{"status_code": 20000, "result": [{"items": items}]}]
+            return httpx.Response(200, json={"status_code": 20000, "cost": 0.002, "tasks": task_result})
+        elif path.endswith("/search_volume/live"):
+            task = json.loads(request.content)[0]
+            result = [{"keyword": k, "search_volume": 880} for k in task["keywords"]]
+        else:
+            return httpx.Response(404)
+        return httpx.Response(200, json={"status_code": 20000, "cost": 0.0001,
+                                         "tasks": [{"status_code": 20000, "result": result}]})  # fmt: skip
+
+    return handle
+
+
+@pytest.fixture(autouse=True)
+def seo_env(settings, tmp_path, monkeypatch):
+    settings.AIGEN_PROVIDER = "fake"
+    settings.AIGEN_PREVIEW_ROOT = tmp_path / "previews"
+    settings.AIGEN_BATCH_MIN_PAGES = 1000
+    FakeProvider.reset()
+    calls = []
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", httpx.MockTransport(dataforseo_handler(calls)))
+    monkeypatch.setattr(fetch, "public_host", lambda host: host.endswith(".example"))
+    account = DataForSeoAccount.current()
+    account.credentials = {"login": "seo@x", "password": "secret"}
+    account.save()
+    yield calls
+    FakeProvider.reset()
+
+
+@pytest.fixture
+def admin(db):
+    return User.objects.create_superuser("boss", password="x")
+
+
+@pytest.fixture
+def api(admin):
+    client = APIClient()
+    client.force_authenticate(admin)
+    return client
+
+
+@pytest.fixture
+def run(make_site, admin):
+    site = make_site("ai.test")
+    spec = GenerationSpec.objects.create(
+        site=site, owner=admin, brand_name="Hair Notes", topic="догляд за волоссям", page_target=6,
+        primary_locale="uk-UA", countries=["UA"], budget_cap_usd=Decimal("20"),
+        keywords=[
+            {"keyword": "догляд за волоссям", "volume": 2400},
+            {"keyword": "шампунь для сухого волосся", "volume": 900},
+        ],
+    )  # fmt: skip
+    r = services.start_run(spec, admin, "k1")
+    r.refresh_from_db()
+    return r
+
+
+# --- text and TF-IDF ------------------------------------------------------------------------------------
+
+
+def test_word_forms_are_one_term_and_phrases_do_not_cross_punctuation():
+    t = Tokens("Догляд за волоссям. Догляду за волоссям вдома, волосся", "uk")
+    assert t.count(phrase_key("догляд за волоссям", "uk")) == 2
+    assert t.count(phrase_key("волосся", "uk")) == 3
+    assert t.count(phrase_key("волоссям вдома волосся", "uk")) == 0, "a comma ends a phrase"
+
+
+def test_tfidf_finds_the_topic_scales_ranges_and_uses_a_background():
+    docs = [{"url": f"u{i}", "text": article(i, extra=f"унікальнеслово{i}")} for i in range(5)]
+    found = tfidf.analyze(docs, "uk", keywords=["догляд за волоссям"])
+    terms = {t["term"]: t for t in found["terms"]}
+    assert found["competitors"] == 5 and found["median_words"] > 500
+    assert "маска для волосся" in terms and terms["маска для волосся"]["importance"] == "must"
+    assert not any("унікальнеслово" in t for t in terms), "a word one competitor uses is not a topic term"
+    assert "догляд за волоссям" not in terms, "the page's own keywords have their own checks"
+    assert "маска" not in terms, "a word that only occurs inside a longer term is folded into it"
+    mask = terms["маска для волосся"]
+    assert tfidf.target_range(mask, 2000)[1] > tfidf.target_range(mask, 500)[1], "ranges follow the target length"
+
+    # the background: a phrase every text in the language uses is pushed below the topic's own terms
+    background = [" ".join(FILLER * 20) + f" тема{i}" for i in range(30)]
+    weighted = tfidf.analyze(docs, "uk", background=background)
+    order = [t["term"] for t in weighted["terms"]]
+    assert (
+        order.index("маска для волосся") < order.index("поговоримо про те що")
+        if "поговоримо про те що" in order
+        else True
+    )
+    assert weighted["background"] == 30
+
+    rows = tfidf.mentions(found["terms"], "Маска для волосся. " * 3, "uk", 800)
+    mask_row = next(r for r in rows if r["term"] == "маска для волосся")
+    assert mask_row["count"] == 3 and mask_row["status"] in ("too_few", "in_range", "too_many")
+    assert next(r for r in rows if r["term"] == "олія для волосся")["status"] == "missing"
+    assert 0 < tfidf.coverage_score(rows) < 100
+
+
+def test_keyword_lists_from_paste_and_csv():
+    assert kw.parse("догляд за волоссям;2400\nшампунь\nДОГЛЯД ЗА ВОЛОССЯМ;1") == [
+        {"keyword": "догляд за волоссям", "volume": 2400},
+        {"keyword": "шампунь", "volume": None},
+    ]
+    csv_text = '﻿Keyword,Search Volume,KD\n"маска для волосся","1 200",30\nолія для волосся,90,10\n'
+    assert kw.parse(csv_text) == [
+        {"keyword": "маска для волосся", "volume": 1200},
+        {"keyword": "олія для волосся", "volume": 90},
+    ]
+    out = kw.normalize([{"keyword": "a", "volume": 10}, {"keyword": "b", "volume": 300}])
+    assert [k["primary"] for k in out] == [False, True], "without a primary, the most searched one is"
+    with pytest.raises(ValueError, match="only one primary"):
+        kw.normalize([{"keyword": "a", "primary": True}, {"keyword": "b", "primary": True}])
+
+
+# --- the blueprint shares the site's keywords out --------------------------------------------------------
+
+
+def test_the_plan_gives_pages_their_keywords_and_one_primary_per_query(run):
+    seeded = {p.page.logical_id: p.keywords for p in PageSeo.objects.select_related("page")}
+    assert seeded, "the plan's keywords become the pages' SEO keywords"
+    primaries = [k["keyword"] for ks in seeded.values() for k in ks if k["primary"]]
+    assert len(primaries) == len(set(primaries)) == 2
+    home = run.pages.get(page_type="home")
+    assert PageSeo.objects.get(page=home).keywords[0]["volume"] == 2400
+    category = run.pages.get(logical_id=next(i for i, ks in seeded.items() if ks[0]["keyword"].startswith("шампунь")))
+    assert category.slug == "shampun-dlia-sukhoho-volossia", "the slug is built on the primary keyword"
+
+    data = run.blueprint().data
+    pages = json.loads(json.dumps(data["pages"]))
+    pages[-1]["keywords"] = list(pages[0]["keywords"])
+    with pytest.raises(BlueprintInvalid, match="one page per primary keyword"):
+        check_blueprint({**data, "pages": pages}, pages=6, mix=run.snapshot["spec"]["page_mix"],
+                        keywords=run.snapshot["spec"]["keywords"])  # fmt: skip
+    prompt = next(r for r in FakeProvider.calls if r.kind == "blueprint").prompt
+    assert "KEYWORDS" in prompt and "догляд за волоссям (2400)" in prompt
+
+
+# --- the page's SEO, end to end through the API ----------------------------------------------------------
+
+
+def test_keywords_competitors_structure_faq_text_and_qa(run, api, seo_env, settings):
+    page = run.pages.filter(page_type="article").first()
+    url = f"/api/ai-generator/pages/{page.pk}/seo/"
+    assert api.post(f"{url}analyze/").status_code == 400, "no keywords yet"
+
+    parsed = api.post(
+        "/api/ai-generator/keywords/parse/",
+        {"text": "догляд за волоссям;2400\nшампунь для сухого волосся"},
+        format="json",
+    ).json()
+    r = api.put(url, {"keywords": [{**parsed[0], "primary": True}, parsed[1]]}, format="json")
+    assert r.status_code == 200 and r.json()["primary"] == "догляд за волоссям"
+
+    r = api.post(f"{url}analyze/")
+    assert r.status_code == 200, r.json()
+    seo = r.json()
+    assert seo["state"] == "idle" and not seo["error"], seo["error"]
+    urls = [c["url"] for c in seo["serp"]]
+    assert len(urls) == len(set(urls)) == 8, "one row per URL, the fragment dropped, our own site left out"
+    first = seo["serp"][0]
+    assert first["url"] == "https://comp1.example/guide" and len(first["keywords"]) == 2
+    assert [q["question"] for q in seo["questions"]] == [
+        "Як часто мити волосся?",
+        "Яка маска найкраща?",
+        "Чи шкодить фен?",
+    ]
+    assert seo["keywords"][1]["volume"] == 880, "a missing volume comes from Google Ads"
+    assert SerpResult.objects.count() == 2 and Decimal(seo["cost_usd"]) > 0
+
+    before = len(seo_env)
+    api.post(f"{url}analyze/")
+    assert not [c for c in seo_env[before:] if "organic" in c], "SERPs are reused for a week"
+
+    settings.SEO_MAX_COMPETITORS = 4
+    assert api.put(url, {"selected_urls": urls[:5]}, format="json").status_code == 400, "up to 10 (here 4)"
+    settings.SEO_MAX_COMPETITORS = 10
+    assert api.put(url, {"selected_urls": ["https://elsewhere.example/"]}, format="json").status_code == 400
+    api.put(url, {"selected_urls": urls[:5]}, format="json")
+    seo = api.post(f"{url}competitors/").json()
+    assert seo["state"] == "idle" and not seo["error"], seo["error"]
+    assert [c["url"] for c in seo["competitors"]] == urls[:5], "only the selected pages are read"
+    assert CompetitorPage.objects.count() <= 8
+    comp = seo["competitors"][0]
+    assert comp["h1"].startswith("Догляд за волоссям") and comp["words"] > 500
+    assert [h["level"] for h in comp["headings"]] == [1, 2, 3, 2, 4]
+    assert any(t["term"] == "маска для волосся" and t["importance"] == "must" for t in seo["terms"])
+
+    seo = api.post(f"{url}structure/").json()
+    assert not seo["error"], seo["error"]
+    structure = seo["structure"]
+    assert structure[0] == {"level": 1, "text": "догляд за волоссям"} and not seo["structure_approved"]
+    request = [r for r in FakeProvider.calls if r.kind == "structure"][-1]
+    assert (
+        "PRIMARY" in request.prompt
+        and "H4 Як часто" in request.prompt
+        and "шампунь для сухого волосся" in request.prompt
+    )
+
+    edited = [*structure, {"level": 3, "text": "Мій розділ"}]
+    assert api.put(url, {"structure": [{"level": 2, "text": "x"}]}, format="json").status_code == 400, "H1 first"
+    assert api.put(url, {"structure": [structure[0], {"level": 3, "text": "x"}]}, format="json").status_code == 400
+    seo = api.put(url, {"structure": edited, "approve_structure": True, "selected_questions": ["Чи шкодить фен?"],
+                        "target_words": 900}, format="json").json()  # fmt: skip
+    assert seo["structure_approved"] and seo["structure_approved_by"] == "boss"
+
+    r = api.post(f"/api/ai-generator/pages/{page.pk}/regenerate/", {}, format="json")
+    assert r.status_code == 200, r.json()
+    prompt = [c for c in FakeProvider.calls if c.kind == "content"][-1].prompt
+    assert "SEO BRIEF" in prompt and "APPROVED STRUCTURE" in prompt and "H3: Мій розділ" in prompt
+    assert "Чи шкодить фен?" in prompt and "about 900 words" in prompt and "маска для волосся (" in prompt
+
+    seo = api.get(url).json()
+    checks = {c["code"]: c for c in seo["qa"]["checks"]}
+    assert checks["structure"]["ok"], checks["structure"]
+    assert checks["primary_title"]["ok"] and checks["faq"]["ok"]
+    assert not checks["length"]["ok"], "the fake text is far shorter than 900 words"
+    rows = {k["keyword"]: k for k in seo["qa"]["keywords"]}
+    assert rows["догляд за волоссям"]["title"] and rows["догляд за волоссям"]["primary"]
+    assert 0 <= seo["qa"]["score"] <= 100 and seo["terms"][0]["count"] >= 0
+
+    # an edit that drops an approved heading is caught, and changing the structure voids its approval
+    detail = api.get(f"/api/ai-generator/pages/{page.pk}/").json()
+    content = detail["revisions"][0]["content"]
+    content["blocks"] = [b for b in content["blocks"] if b["text"] != "Мій розділ"]
+    api.patch(
+        f"/api/ai-generator/pages/{page.pk}/",
+        {"content": content, "base_revision": detail["current_revision"]},
+        format="json",
+    )
+    checks = {c["code"]: c for c in api.get(url).json()["qa"]["checks"]}
+    assert not checks["structure"]["ok"] and "Мій розділ" in checks["structure"]["message"]
+    assert not api.put(url, {"structure": structure}, format="json").json()["structure_approved"]
+
+
+def test_competitor_pages_off_the_public_internet_are_skipped(run, api, monkeypatch):
+    CompetitorPage.objects.all().delete()  # the run's own SEO step read them while they were "public"
+    monkeypatch.setattr(fetch, "public_host", lambda host: False)
+    page = run.pages.filter(page_type="article").first()
+    url = f"/api/ai-generator/pages/{page.pk}/seo/"
+    api.put(url, {"keywords": [{"keyword": "догляд за волоссям"}]}, format="json")
+    api.post(f"{url}analyze/")
+    seo = api.post(f"{url}competitors/").json()
+    assert all(c["error"] == "the host is not on the public internet" for c in seo["competitors"])
+    assert seo["terms"] == []
+
+
+def test_a_redirect_into_the_private_network_is_refused(monkeypatch):
+    monkeypatch.setattr(fetch, "public_host", lambda host: host == "public.example")
+    transport = httpx.MockTransport(lambda r: httpx.Response(302, headers={"location": "http://10.0.0.5/admin"}))
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", transport)
+    with pytest.raises(fetch.FetchFailed, match="not on the public internet"):
+        fetch.download("https://public.example/page")
+
+
+def test_public_host_refuses_private_and_loopback_addresses():
+    from apps.seo.fetch import public_host
+
+    assert not public_host("127.0.0.1") and not public_host("10.0.60.10") and not public_host("localhost")
+
+
+# --- technical SEO of a build ----------------------------------------------------------------------------
+
+
+def test_a_preview_is_audited_and_carries_schema_org(run, admin):
+    from apps.aigen.services import approve_pages, build_preview
+
+    approve_pages([(p, p.current_revision_id) for p in run.pages.filter(current_revision__isnull=False)], admin)
+    release = build_preview(run, admin)
+    assert release.seo_audit["pages"] == 6 and release.seo_audit["errors"] == [], release.seo_audit
+    home = release.build_path and open(f"{release.build_path}/index.html", encoding="utf-8").read()
+    data = json.loads(home.split('<script type="application/ld+json">')[1].split("</script>")[0])
+    assert {"Organization", "WebSite"} <= {n["@type"] for n in data["@graph"]}
+
+
+def test_the_audit_finds_broken_links_noindex_and_missing_hreflang_targets(tmp_path):
+    base = "https://site.test"
+    (tmp_path / "a").mkdir()
+    (tmp_path / "robots.txt").write_text("User-agent: *\nDisallow: /\n")
+    (tmp_path / "sitemap.xml").write_text(
+        f"<urlset><url><loc>{base}/</loc></url><url><loc>{base}/gone/</loc></url></urlset>"
+    )
+    (tmp_path / "index.html").write_text(
+        f'<html><head><title>Home</title><meta name="description" content="{"x" * 80}">'
+        f'<link rel="canonical" href="{base}/"><link rel="alternate" hreflang="en" href="{base}/a/">'
+        '<script type="application/ld+json">{oops</script></head>'
+        '<body><h1>Home</h1><h3>skip</h3><a href="/missing/">x</a><img src="/i.png"></body></html>'
+    )
+    (tmp_path / "a" / "index.html").write_text(
+        '<html><head><title>A</title><meta name="robots" content="noindex"></head><body></body></html>'
+    )
+    found = technical.audit(tmp_path, base)
+    errors = " | ".join(found["errors"])
+    for expected in ("closes the whole site", "/gone/, which does not exist", "/: broken link to /missing/",
+                     "/a/: noindex", "/a/: no H1", "/a/: no canonical", "/a/: not in the sitemap",
+                     "/: invalid JSON-LD", "hreflang en → /a/ has no link back",
+                     "/a/: no meta description"):  # fmt: skip
+        assert expected in errors, (expected, found["errors"])
+    warnings = " | ".join(found["warnings"])
+    assert "skip a level" in warnings and "without alt text" in warnings and "does not name the sitemap" in warnings
+
+
+# --- settings ---------------------------------------------------------------------------------------------
+
+
+def test_dataforseo_settings_keep_the_password_and_check_the_balance(api):
+    r = api.put("/api/settings/dataforseo/", {"login": "me@x", "password": "p4ss"}, format="json")
+    assert r.status_code == 200 and r.json()["login"] == "me@x" and "p4ss" not in json.dumps(r.json())
+    assert api.put("/api/settings/dataforseo/", {"login": "only"}, format="json").status_code == 400
+    check = api.post("/api/settings/dataforseo/check/").json()["last_check"]
+    assert check["ok"] and check["balance"] == 42.5
+    staff = User.objects.create_user("ed", password="x", is_staff=True)
+    other = APIClient()
+    other.force_authenticate(staff)
+    assert other.get("/api/settings/dataforseo/").status_code == 403
+
+
+def test_a_stage_whose_job_died_frees_the_page(run, api):
+    from apps.core.jobs import create_job
+    from apps.core.models import Job
+    from apps.seo.services import of
+
+    page = run.pages.first()
+    seo = of(page)
+    job = create_job("seo_page", seo, params={"stage": "pages"})
+    Job.objects.filter(pk=job.pk).update(status=Job.Status.FAILED, error="interrupted: no heartbeat")
+    PageSeo.objects.filter(pk=seo.pk).update(state=PageSeo.State.PAGES, job=job)
+    r = api.get(f"/api/ai-generator/pages/{page.pk}/seo/").json()
+    assert r["state"] == "idle" and "no heartbeat" in r["error"]
+
+
+def test_the_run_prepares_seo_before_writing_and_the_draft_follows_it(run):
+    steps = list(run.job.steps.order_by("order").values_list("name", "status"))
+    assert steps == [("plan", "done"), ("seo", "done"), ("content", "done")]
+    assert run.job.steps.get(name="seo").output == {"structures": 2, "failed": 0}
+    home = run.pages.get(page_type="home")
+    seo = PageSeo.objects.get(page=home)
+    assert seo.structure_approved and seo.structure_approved_by is None, "approved for the first draft"
+    assert seo.competitors and seo.terms["terms"] and 0 < len(seo.selected_questions) <= 5
+    content = home.current_revision.content
+    assert content["title"] == seo.structure[0]["text"] == "догляд за волоссям"
+    assert any(b["type"] == "faq" for b in content["blocks"])
+    assert home.qa["seo"]["score"] > 0 and run.status == "draft_ready"
+    prompt = next(r.prompt for r in FakeProvider.calls if r.kind == "content" and "догляд за волоссям" in r.prompt)
+    assert "APPROVED STRUCTURE" in prompt
+    assert any(row["step"] == "seo_structure" and row["calls"] == 2 for row in run.estimate["steps"])
+
+
+def test_without_dataforseo_the_run_writes_from_keywords_alone(make_site, admin):
+    DataForSeoAccount.current().delete()
+    site = make_site("plain.test")
+    spec = GenerationSpec.objects.create(
+        site=site, owner=admin, brand_name="B", topic="кава", page_target=5, primary_locale="uk-UA",
+        countries=["UA"], keywords=[{"keyword": "кава вдома", "volume": 10}],
+    )  # fmt: skip
+    run = services.start_run(spec, admin, "k")
+    run.refresh_from_db()
+    assert run.status == "draft_ready"
+    assert run.job.steps.get(name="seo").output == {"skipped": "DataForSEO is not set up"}
+    prompt = next(r.prompt for r in FakeProvider.calls if r.kind == "content" and "кава вдома" in r.prompt)
+    assert "Primary keyword: “кава вдома”" in prompt and "APPROVED STRUCTURE" not in prompt
+
+
+def test_the_builtin_builder_renders_every_feature_and_other_engines_stay_pluggable(make_site, admin):
+    """Jinja is the one engine: Look + design instructions, two locales, the SEO structure down to H4, FAQ,
+    Schema.org, a clean technical audit; Astro/Hugo stay registered but refuse to build or to be chosen."""
+    from django.core.exceptions import ValidationError
+
+    from apps.aigen.builder import BUILDERS, BuilderUnavailable, get_builder
+    from apps.aigen.services import approve_pages, build_preview, regenerate
+    from apps.aigen.validation import validate_spec
+    from apps.seo.services import of, update
+
+    site = make_site("full.test")
+    spec = GenerationSpec.objects.create(
+        site=site, owner=admin, brand_name="Kava", topic="кава вдома", page_target=5, primary_locale="uk-UA",
+        extra_locales=["en-US"], countries=["UA"], design_brief="deep green, serif headings",
+        keywords=[{"keyword": "кава вдома", "volume": 1300}],
+    )  # fmt: skip
+    run = services.start_run(spec, admin, "full")
+    run.refresh_from_db()
+    home = run.pages.get(page_type="home", locale="uk-UA")
+    seo = of(home)
+    structure = [
+        {"level": 1, "text": "кава вдома"},
+        {"level": 2, "text": "Як обрати зерно"},
+        {"level": 3, "text": "Помел"},
+        {"level": 4, "text": "Для турки"},
+    ]
+    PageSeo.objects.filter(pk=seo.pk).update(questions=[{"question": "Скільки кави на чашку?", "keywords": []}])
+    seo.refresh_from_db()
+    update(
+        seo,
+        {"structure": structure, "approve_structure": True, "selected_questions": ["Скільки кави на чашку?"]},
+        admin,
+    )
+    regenerate(home, admin)
+    for page in run.pages.filter(locale="en-US"):
+        regenerate(page, admin)  # translations follow the new source
+    approve_pages([(p, p.current_revision_id) for p in run.pages.filter(current_revision__isnull=False)], admin)
+    release = build_preview(run, admin)
+
+    assert release.manifest["builder"] == "jinja" and release.manifest["locales"] == ["uk-UA", "en-US"]
+    assert release.problems == [] and release.seo_audit["errors"] == [], release.seo_audit
+    html = open(f"{release.build_path}/index.html", encoding="utf-8").read()
+    assert "<h1>кава вдома</h1>" in html and "<h3>Помел</h3>" in html and "<h4>Для турки</h4>" in html
+    assert 'hreflang="en-US"' in html and 'hreflang="x-default"' in html and 'rel="canonical"' in html
+    assert '"FAQPage"' in html, "the selected questions became a FAQ block and its Schema.org"
+    assert run.look_adaptations.get().tokens["primary_color"] == "#1f5f4a"
+    css = "".join(p.read_text(encoding="utf-8") for p in Path(release.build_path).rglob("*.css"))
+    assert "#1f5f4a" in css, "the design instructions reached the theme"
+
+    assert set(BUILDERS) == {"jinja", "astro", "hugo"}
+    for engine in ("astro", "hugo"):
+        with pytest.raises(BuilderUnavailable):
+            get_builder(engine).build({}, release.build_path)
+        spec.builder = engine
+        assert "builder" in validate_spec(spec)
+    with pytest.raises(ValidationError):
+        spec.full_clean()

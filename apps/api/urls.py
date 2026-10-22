@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import accounts, aigen, costs, crawler_library, crawlers, files, monitoring, providers, views
+from . import accounts, aigen, costs, crawler_library, crawlers, files, monitoring, providers, seo, views
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
@@ -28,6 +28,8 @@ urlpatterns = [
     path("auth/invite/<str:token>/", accounts.accept_invite),
     path("settings/claude/", accounts.claude_settings),
     path("settings/claude/check/", accounts.claude_check),
+    path("settings/dataforseo/", seo.dataforseo_settings),
+    path("settings/dataforseo/check/", seo.dataforseo_check),
     path("meta/", views.meta),
     path("dashboard/", views.dashboard),
     path("monitoring/", monitoring.monitoring),
@@ -65,6 +67,11 @@ urlpatterns = [
     path("ai-generator/pages/<int:pk>/regenerate/", aigen.page_action, {"action": "regenerate"}),
     path("ai-generator/pages/<int:pk>/approve/", aigen.page_action, {"action": "approve"}),
     path("ai-generator/pages/<int:pk>/reject/", aigen.page_action, {"action": "reject"}),
+    path("ai-generator/pages/<int:pk>/seo/", seo.page_seo),
+    path("ai-generator/pages/<int:pk>/seo/analyze/", seo.page_seo_start, {"stage": "serp"}),
+    path("ai-generator/pages/<int:pk>/seo/competitors/", seo.page_seo_start, {"stage": "pages"}),
+    path("ai-generator/pages/<int:pk>/seo/structure/", seo.page_seo_start, {"stage": "structure"}),
+    path("ai-generator/keywords/parse/", seo.parse_keywords),
     path("ai-generator/releases/<int:pk>/", aigen.release_detail),
     path("ai-generator/releases/<int:pk>/approve/", aigen.release_approve),
     path("ai-generator/sites/<int:site_id>/media/", aigen.site_media),

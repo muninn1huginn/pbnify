@@ -600,6 +600,14 @@ export interface Invite {
   url?: string;
 }
 
+export interface DataForSeoSettings {
+  has_key: boolean;
+  login: string;
+  is_active: boolean;
+  last_check: { ok?: boolean; error?: string; balance?: number; login?: string; checked_at?: string };
+  updated_at: string;
+}
+
 export interface ClaudeSettings {
   has_key: boolean;
   key_hint: string;
@@ -862,10 +870,10 @@ export type AiContent = {
 };
 export type AiSpec = {
   site: number;
-  site_type: string;
   brand_name: string;
   topic: string;
   subtopics: string[];
+  keywords: AiKeyword[];
   audience: string;
   countries: string[];
   content_policy: string;
@@ -874,16 +882,14 @@ export type AiSpec = {
   x_default: boolean;
   page_target: number;
   page_mix: Record<string, number>;
-  builder: string;
-  allow_ai_design: boolean;
-  design_tokens: Record<string, string | number>;
+  builder?: string; // always "jinja" for now; the field stays for other engines later
+  design_brief: string;
   model: string;
   tone: string;
   length: string;
   forbidden_claims: string;
   quality_threshold: number;
   budget_cap_usd: string;
-  mode: string;
   review_blueprint: boolean;
   updated_at?: string;
 };
@@ -905,7 +911,7 @@ export type AiPage = {
   current_revision: number | null;
   approved_revision: number | null;
   is_approved: boolean;
-  qa: { score?: number; issues?: AiIssue[]; revision?: number };
+  qa: { score?: number; issues?: AiIssue[]; revision?: number; seo?: SeoQa };
 };
 export type AiRevision = {
   id: number;
@@ -933,6 +939,7 @@ export type AiRelease = {
   excluded: { logical_id: string; locale: string; why: string }[];
   locales: string[];
   problems: string[];
+  seo_audit: { pages?: number; errors?: string[]; warnings?: string[] };
   files: number;
   approved_by: string | null;
   approved_at: string | null;
@@ -959,7 +966,18 @@ export type AiBlueprint = {
   tagline: string;
   description: string;
   categories: { id: string; title: string; slug: string; description: string }[];
-  pages: { id: string; page_type: string; category_id: string; title: string; slug: string; intent: string; brief: string; outline: string[]; meta_description: string }[];
+  pages: {
+    id: string;
+    page_type: string;
+    category_id: string;
+    title: string;
+    slug: string;
+    intent: string;
+    brief: string;
+    outline: string[];
+    meta_description: string;
+    keywords?: string[];
+  }[];
   navigation: string[];
   _problems?: string[];
 };
@@ -1002,13 +1020,9 @@ export type AiMeta = {
   models: Choice[];
   default_model: string;
   priced_models: string[];
-  tokens: Record<string, { kind: "color" | "choice"; values: (string | number)[] | null }>;
   page_types: string[];
   block_types: AiBlockType[];
-  site_types: Choice[];
   lengths: Choice[];
-  modes: Choice[];
-  builders: (Choice & { available: boolean })[];
   can_approve: boolean;
   provider: string;
   stock: boolean;
@@ -1059,4 +1073,68 @@ export type AiPromptVersion = {
   published_by: string | null;
   published_at: string | null;
   runs: number;
+};
+
+// --- SEO of AI pages ----------------------------------------------------------------------------------------
+export type AiKeyword = { keyword: string; volume: number | null; primary?: boolean };
+export type SeoHeading = { level: number; text: string };
+export type SeoTermStatus = "missing" | "too_few" | "in_range" | "too_many";
+export type SeoTerm = {
+  key: string;
+  term: string;
+  n: number;
+  df: number;
+  coverage: number;
+  weight: number;
+  avg: number;
+  importance: "must" | "should" | "lsi";
+  range: [number, number];
+  count: number;
+  status: SeoTermStatus;
+};
+export type SeoCheck = { code: string; ok: boolean; level: "error" | "warning" | "info"; message: string };
+export type SeoQa = {
+  score: number;
+  checks: SeoCheck[];
+  keywords: {
+    keyword: string;
+    volume: number | null;
+    primary: boolean;
+    title: boolean;
+    meta: boolean;
+    first_100: boolean;
+    headings: number;
+    slug: boolean | null;
+    count: number;
+    density: number;
+    status: "missing" | "ok" | "too_many";
+  }[];
+  words: number;
+  target_words: number;
+};
+export type PageSeo = {
+  page: number;
+  state: "idle" | "serp" | "pages" | "structure";
+  error: string;
+  job: number | null;
+  keywords: AiKeyword[];
+  primary: string;
+  serp: { url: string; domain: string; title: string; position: number; keywords: { keyword: string; position: number }[] }[];
+  selected_urls: string[];
+  competitors: { url: string; title: string; h1: string; headings: SeoHeading[]; words: number; error: string }[];
+  terms: SeoTerm[];
+  terms_info: { competitors?: number; median_words?: number; background?: number };
+  term_score: number | null;
+  structure: SeoHeading[];
+  structure_approved: boolean;
+  structure_approved_at: string | null;
+  structure_approved_by: string | null;
+  questions: { question: string; keywords: string[] }[];
+  selected_questions: string[];
+  target_words: number;
+  target_words_effective: number;
+  cost_usd: string;
+  qa: SeoQa | null;
+  max_competitors: number;
+  dataforseo: boolean;
 };

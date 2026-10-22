@@ -19,6 +19,8 @@
 {% elif tag == "css" %}<link rel="stylesheet" href="{{ look.css_href() }}">
 {% endif %}
 {%- endfor %}
+{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>
+{% endif -%}
 </head>
 <body>
 <header class="{{ c.header }}">

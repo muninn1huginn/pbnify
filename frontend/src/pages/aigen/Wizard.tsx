@@ -2,9 +2,7 @@ import {
   Alert,
   Anchor,
   Badge,
-  Box,
   Button,
-  ColorInput,
   Group,
   NumberInput,
   Paper,
@@ -21,18 +19,19 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useMutation } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { ApiError, post, put, type AiEstimate, type AiMeta, type AiRunDetail, type AiSpec } from "../../api";
 import { notifyError } from "../../components/notify";
+import { KeywordsEditor } from "./Keywords";
 import { MediaLibrary } from "./Media";
 import { money, useAiInvalidate } from "./shared";
 
 const DEFAULTS: Omit<AiSpec, "site"> = {
-  site_type: "content",
   brand_name: "",
   topic: "",
   subtopics: [],
+  keywords: [],
   audience: "",
   countries: [],
   content_policy: "",
@@ -41,24 +40,22 @@ const DEFAULTS: Omit<AiSpec, "site"> = {
   x_default: true,
   page_target: 10,
   page_mix: {},
-  builder: "jinja",
-  allow_ai_design: false,
-  design_tokens: {},
+  design_brief: "",
   model: "",
   tone: "",
   length: "medium",
   forbidden_claims: "",
   quality_threshold: 70,
   budget_cap_usd: "20",
-  mode: "auto",
   review_blueprint: false,
 };
 const STEP_OF: Record<string, number> = {
-  brand_name: 0, topic: 0, site_type: 0,
-  primary_locale: 1, extra_locales: 1,
-  page_target: 2, page_mix: 2,
-  builder: 3, design_tokens: 3,
-  model: 5, budget_cap_usd: 5, quality_threshold: 5,
+  brand_name: 0, topic: 0,
+  keywords: 1,
+  primary_locale: 2, extra_locales: 2,
+  page_target: 3, page_mix: 3,
+  design_brief: 4,
+  model: 6, budget_cap_usd: 6, quality_threshold: 6,
 };
 const MIX_ORDER = ["home", "category", "article", "about", "contact", "legal", "custom"];
 
@@ -80,7 +77,6 @@ export function SpecWizard({
   defaultMix,
   hasBrand,
   meta,
-  lookSeed,
   onStarted,
   onCancel,
 }: {
@@ -89,7 +85,6 @@ export function SpecWizard({
   defaultMix: Record<string, number>;
   hasBrand: boolean;
   meta: AiMeta;
-  lookSeed: string;
   onStarted: (run: AiRunDetail) => void;
   onCancel?: () => void;
 }) {
@@ -135,8 +130,6 @@ export function SpecWizard({
     onError: notifyError,
   });
 
-  const tokenInputs = useMemo(() => Object.entries(meta.tokens), [meta.tokens]);
-
   return (
     <Paper withBorder p="md">
       <Stepper active={active} onStepClick={setActive} allowNextStepsSelect size="sm" wrap>
@@ -148,7 +141,6 @@ export function SpecWizard({
                 Brand profile tab.
               </Alert>
             )}
-            <SegmentedControl value={form.site_type} onChange={(v) => set("site_type", v)} data={meta.site_types} />
             <TextInput label="Site or brand name" required value={form.brand_name} onChange={(e) => set("brand_name", e.currentTarget.value)} error={msg(errors.brand_name)} />
             <TextInput
               label="Topic"
@@ -170,6 +162,21 @@ export function SpecWizard({
               value={form.forbidden_claims}
               onChange={(e) => set("forbidden_claims", e.currentTarget.value)}
             />
+          </Stack>
+        </Stepper.Step>
+
+        <Stepper.Step label="Keywords">
+          <Stack mt="md">
+            <Text size="sm" c="dimmed">
+              Optional. The site's keywords with their monthly search volume. The plan gives each page its own keywords, one of them primary (the page's title, H1 and URL
+              are built on it), and never the same primary keyword to two pages. Each page's keywords can be changed later on its SEO tab, where competitors are analyzed.
+            </Text>
+            <KeywordsEditor value={form.keywords} onChange={(k) => set("keywords", k)} />
+            {errors.keywords && (
+              <Text size="sm" c="red">
+                {msg(errors.keywords)}
+              </Text>
+            )}
           </Stack>
         </Stepper.Step>
 
@@ -247,43 +254,17 @@ export function SpecWizard({
 
         <Stepper.Step label="Design">
           <Stack mt="md">
-            <SegmentedControl
-              value={form.builder}
-              onChange={(v) => set("builder", v)}
-              data={meta.builders.map((b) => ({ value: b.value, label: b.available ? b.label : `${b.label} (next stage)`, disabled: !b.available }))}
+            <Textarea
+              label="Design instructions"
+              description="Optional. How the site should look: mood, colours (exact ones as #hex), fonts, density. Claude picks the theme's settings from them; empty keeps the site's own look."
+              placeholder="Calm and light, deep green as the main colour, serif headings, generous spacing"
+              autosize
+              minRows={3}
+              maxLength={2000}
+              value={form.design_brief}
+              onChange={(e) => set("design_brief", e.currentTarget.value)}
+              error={msg(errors.design_brief)}
             />
-            <Text size="sm" c="dimmed">
-              The site keeps its Look (seed <code>{lookSeed}</code>): layout, markup and theme. Only the tokens below can be changed, for this site only.
-            </Text>
-            <Switch label="Allow AI adaptation: Claude picks the tokens you leave empty" checked={form.allow_ai_design} onChange={(e) => set("allow_ai_design", e.currentTarget.checked)} />
-            <SimpleGrid cols={{ base: 1, sm: 3 }}>
-              {tokenInputs.map(([name, t]) =>
-                t.kind === "color" ? (
-                  <ColorInput
-                    key={name}
-                    label={name}
-                    format="hex"
-                    value={String(form.design_tokens[name] ?? "")}
-                    onChange={(v) => set("design_tokens", v ? { ...form.design_tokens, [name]: v } : omit(form.design_tokens, name))}
-                    placeholder="from the Look"
-                  />
-                ) : (
-                  <Select
-                    key={name}
-                    label={name}
-                    clearable
-                    placeholder="from the Look"
-                    data={(t.values ?? []).map(String)}
-                    value={form.design_tokens[name] !== undefined ? String(form.design_tokens[name]) : null}
-                    onChange={(v) =>
-                      set("design_tokens", v === null ? omit(form.design_tokens, name) : { ...form.design_tokens, [name]: typeof t.values?.[0] === "number" ? Number(v) : v })
-                    }
-                  />
-                ),
-              )}
-            </SimpleGrid>
-            {errors.design_tokens && <Text c="red" size="sm">{msg(errors.design_tokens)}</Text>}
-            <TokenPreview tokens={form.design_tokens} />
           </Stack>
         </Stepper.Step>
 
@@ -308,7 +289,6 @@ export function SpecWizard({
               onChange={(v) => set("model", v ?? "")}
               error={msg(errors.model)}
             />
-            <SegmentedControl value={form.mode} onChange={(v) => set("mode", v)} data={meta.modes} />
             <SegmentedControl value={form.length} onChange={(v) => set("length", v)} data={meta.lengths} />
             <TextInput label="Tone" placeholder="calm, expert, plain language" value={form.tone} onChange={(e) => set("tone", e.currentTarget.value)} />
             <Group grow>
@@ -358,47 +338,12 @@ export function SpecWizard({
           <Button variant="default" disabled={active === 0} onClick={() => setActive((a) => a - 1)}>
             Back
           </Button>
-          <Button variant="default" disabled={active === 6} onClick={() => setActive((a) => a + 1)}>
+          <Button variant="default" disabled={active === 7} onClick={() => setActive((a) => a + 1)}>
             Next
           </Button>
         </Group>
       </Group>
     </Paper>
-  );
-}
-
-function omit<T extends Record<string, unknown>>(obj: T, key: string): T {
-  const copy = { ...obj };
-  delete copy[key];
-  return copy;
-}
-
-function TokenPreview({ tokens }: { tokens: Record<string, string | number> }) {
-  const bg = String(tokens.background_color ?? "#ffffff");
-  const fg = String(tokens.primary_color ?? "#333333");
-  const accent = String(tokens.accent_color ?? "#c58b6b");
-  const radius = Number(tokens.radius ?? 8);
-  const sample = (width: number, label: string) => (
-    <Box>
-      <Text size="xs" c="dimmed">
-        {label}
-      </Text>
-      <Box style={{ width, maxWidth: "100%", background: bg, color: fg, border: "1px solid var(--mantine-color-default-border)", borderRadius: radius, padding: 12 }}>
-        <Text fw={Number(tokens.heading_weight ?? 700)} size="lg">
-          Heading
-        </Text>
-        <Text size="sm">Body text on the background.</Text>
-        <Box mt={6} style={{ display: "inline-block", background: accent, color: "#fff", padding: "2px 8px", borderRadius: radius }}>
-          Accent
-        </Box>
-      </Box>
-    </Box>
-  );
-  return (
-    <Group align="flex-start">
-      {sample(340, "Desktop")}
-      {sample(180, "Mobile")}
-    </Group>
   );
 }
 
