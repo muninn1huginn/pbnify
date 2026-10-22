@@ -596,12 +596,20 @@ def keywords_text(seo: PageSeo) -> str:
 
 
 def competitors_text(seo: PageSeo) -> str:
+    """Each competitor's headings, then the sections several of them share: what a page on the query covers."""
     out = []
-    for c in seo.competitors:
-        if c["error"]:
-            continue
+    readable = [c for c in seo.competitors if not c["error"]]
+    for c in readable:
         out.append(f"{c['url']} ({c['words']} words)")
         out += [f"{'  ' * (h['level'] - 1)}H{h['level']} {h['text']}" for h in c["headings"][:60]]
+    lang = seo.language_code or lang_of(seo.page.locale)
+    shared = [g for g in headings.groups(readable, lang) if g["competitors"] > 1]
+    if shared:
+        out.append(f"\nSections several of them share (how many of the {len(readable)} have it, other wordings):")
+        out += [
+            f"- {g['text']} ({g['competitors']})" + (f" — also: {'; '.join(g['also'])}" if g["also"] else "")
+            for g in shared
+        ]
     return "\n".join(out) or "none could be read"
 
 

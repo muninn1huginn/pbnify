@@ -79,6 +79,9 @@ def extract(html: str) -> dict:
     first_h1 = tree.css_first("h1")  # before the cleanup: many sites put the H1 in a <header>
     first_h1 = _clean(first_h1.text()) if first_h1 else ""
     for node in tree.css(DROP):
+        if node.tag == "button" and node.css_first("h1, h2, h3, h4"):
+            node.unwrap()  # an FAQ accordion's question: a heading inside the button that opens its answer
+            continue
         node.decompose()
     for node in tree.css("[class], [id]"):
         marker = f"{node.attributes.get('class') or ''} {node.attributes.get('id') or ''}"

@@ -154,6 +154,35 @@ def run(make_site, admin):
 # --- text and TF-IDF ------------------------------------------------------------------------------------
 
 
+def test_a_competitors_headings_are_its_article_without_the_sites_furniture():
+    html = (
+        "<html><body><header><nav><h2>Menú</h2></nav><h1>Plinko: guía</h1></header><main>"
+        "<h2>Cómo jugar</h2><p>Texto.</p><button>Jugar ahora</button>"
+        "<div class='faq-accordion'><button class='faq-question'><h3>¿Es seguro jugar?</h3></button>"
+        "<div>Sí.</div></div>"
+        "<div class='related-games'><h2>Juegos relacionados</h2></div><aside><h3>Lo más popular</h3></aside>"
+        "</main><footer><h4>Contacto</h4></footer></body></html>"
+    )
+    found = fetch.extract(html)
+    assert [(h["level"], h["text"]) for h in found["headings"]] == [
+        (1, "Plinko: guía"),
+        (2, "Cómo jugar"),
+        (3, "¿Es seguro jugar?"),
+    ], "the H1 from the header, an FAQ question inside its accordion button; no menu, related, sidebar, footer"
+    assert "Jugar ahora" not in found["text"] and found["stats"]["questions"] == 1
+
+
+def test_how_to_play_and_where_to_play_are_different_sections():
+    from apps.seo import headings
+
+    def page(*texts):
+        return {"error": "", "headings": [{"level": 2, "text": t} for t in texts]}
+
+    found = headings.groups([page("CÓMO JUGAR", "Dónde jugar a Plinko"), page("Cómo jugar a Plinko")], "es")
+    how = next(g for g in found if g["text"] in ("CÓMO JUGAR", "Cómo jugar a Plinko"))
+    assert how["competitors"] == 2 and "Dónde jugar a Plinko" not in how["also"], "a question word is the meaning"
+
+
 def test_word_forms_are_one_term_and_phrases_do_not_cross_punctuation():
     t = Tokens("Догляд за волоссям. Догляду за волоссям вдома, волосся", "uk")
     assert t.count(phrase_key("догляд за волоссям", "uk")) == 2
@@ -294,6 +323,8 @@ def test_keywords_competitors_structure_faq_text_and_qa(run, api, seo_env, setti
     assert (
         "PRIMARY" in request.prompt
         and "H4 Як часто" in request.prompt
+        and "Sections several of them share" in request.prompt
+        and "- Як вибрати шампунь (" in request.prompt
         and "шампунь для сухого волосся" in request.prompt
     )
 

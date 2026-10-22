@@ -11,11 +11,29 @@ from .text import Tokens
 
 SIMILAR = 0.5  # Jaccard of the headings' content stems
 NUMBERING = re.compile(r"^\s*(?:\d+[.)]|[ivx]+\.)\s*", re.I)
+# Question words are stop words for the terms, but in a heading they are its meaning: "How to play" and "Where to
+# play" are different sections even though both are about playing.
+QUESTION_WORDS = {
+    "es": {"cómo", "dónde", "qué", "cuándo", "cuál", "cuáles", "cuánto", "cuánta", "cuántos", "cuántas", "quién"},
+    "en": {"how", "where", "what", "when", "why", "which", "who"},
+    "uk": {"як", "де", "що", "коли", "чому", "який", "яка", "які", "скільки", "куди", "навіщо"},
+    "ru": {"как", "где", "что", "когда", "почему", "какой", "какая", "какие", "сколько", "куда", "зачем"},
+    "pl": {"jak", "gdzie", "co", "kiedy", "dlaczego", "ile", "który", "która", "które"},
+    "de": {"wie", "wo", "was", "wann", "warum", "welche", "welcher", "wer"},
+    "fr": {"comment", "où", "quoi", "quand", "pourquoi", "quel", "quelle", "quels", "quelles", "combien"},
+    "pt": {"como", "onde", "quando", "porque", "qual", "quais", "quanto"},
+    "it": {"come", "dove", "cosa", "quando", "perché", "quale", "quali", "quanto"},
+}
 
 
 def stems(text: str, lang: str) -> frozenset[str]:
     tokens = Tokens(NUMBERING.sub("", text), lang)
-    return frozenset(s for s, stop in zip(tokens.stems, tokens.stop, strict=True) if not stop)
+    asks = QUESTION_WORDS.get(lang, set())
+    return frozenset(
+        word if word in asks else s
+        for word, s, stop in zip(tokens.words, tokens.stems, tokens.stop, strict=True)
+        if not stop or word in asks
+    )
 
 
 def similar(a: frozenset, b: frozenset) -> bool:
