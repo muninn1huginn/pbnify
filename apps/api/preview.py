@@ -11,12 +11,13 @@ the authenticated API (preview_urls on the site detail), instead of by the sessi
 """
 
 import mimetypes
+import posixpath
 import re
 from pathlib import Path
 
 from django.conf import settings
 from django.core import signing
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from apps.domains.models import domain_dir
@@ -25,8 +26,17 @@ from apps.sites.models import Site
 SANDBOX_CSP = (
     "sandbox allow-scripts allow-popups allow-forms; default-src 'self' data: 'unsafe-inline'; img-src * data:"
 )
-ROOT_REL = re.compile(r"""((?:href|src|action)\s*=\s*["'])/(?!/)""", re.I)
-CSS_ROOT_REL = re.compile(r"""(url\(\s*["']?)/(?!/)""", re.I)
+ROOT_REL = re.compile(r"""((?:href|src|action)\s*=\s*["'])/(?!/)([^"']*)""", re.I)
+CSS_ROOT_REL = re.compile(r"""(url\(\s*["']?)/(?!/)([^"')]*)""", re.I)
+
+
+def _relative(target: str, page_dir: str) -> str:
+    """A site-root path ("css/a.css", "" for the home page) as seen from page_dir ("blog/post/", "" at the root)."""
+    path, sep, rest = target.partition("?") if "?" in target else target.partition("#")
+    rel = posixpath.relpath(path or ".", page_dir.rstrip("/") or ".")
+    if path.endswith("/") or not path:
+        rel = rel.rstrip("/") + "/" if rel != "." else "./"
+    return rel + sep + rest
 
 
 def _resolve(root: Path, path: str) -> Path:
@@ -50,13 +60,19 @@ def preview_url(site_id: int, source: str) -> str:
     return f"/preview/{token}/"
 
 
-def _serve(request, root: Path, path: str, rewrite_prefix: str | None = None):
+def _serve(request, root: Path, path: str, rewrite_root: bool = False):
     target = _resolve(root, path)
+    is_dir = target.name == "index.html" and not path.endswith(("/", "index.html"))
+    if rewrite_root and path and is_dir:
+        return HttpResponseRedirect(request.path + "/")  # a directory: its relative links start from the slash
     ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    if rewrite_prefix and ctype in ("text/html", "text/css"):
+    if rewrite_root and ctype in ("text/html", "text/css"):
+        # Site-root links ("/styles.css") become relative to this file, as in a restored archive: the preview
+        # lives under /preview/<token>/, and relative URLs load in the sandboxed page in every browser.
+        page_dir = path if path.endswith("/") else posixpath.dirname(path)
         text = target.read_text(encoding="utf-8", errors="replace")
-        text = ROOT_REL.sub(lambda m: m.group(1) + rewrite_prefix, text)
-        text = CSS_ROOT_REL.sub(lambda m: m.group(1) + rewrite_prefix, text)
+        text = ROOT_REL.sub(lambda m: m.group(1) + _relative(m.group(2), page_dir), text)
+        text = CSS_ROOT_REL.sub(lambda m: m.group(1) + _relative(m.group(2), page_dir), text)
         response = HttpResponse(text, content_type=f"{ctype}; charset=utf-8")
     else:
         response = FileResponse(target.open("rb"), content_type=ctype)
@@ -111,7 +127,7 @@ def preview(request, token: str, path: str = ""):
     if data["k"] == "wayback":
         return _serve(request, _wayback_root(data["s"]), path)
     if data["k"] == "build":
-        return _serve(request, _build_root(data["s"]), path, rewrite_prefix=f"/preview/{token}/")
+        return _serve(request, _build_root(data["s"]), path, rewrite_root=True)
     if data["k"] == "aigen":
-        return _serve(request, _aigen_root(data["s"]), path, rewrite_prefix=f"/preview/{token}/")
+        return _serve(request, _aigen_root(data["s"]), path, rewrite_root=True)
     raise Http404
