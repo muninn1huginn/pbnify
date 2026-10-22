@@ -60,10 +60,9 @@ class DomainSerializer(serializers.ModelSerializer):
         site = getattr(domain, "site", None)
         if site is None:
             return None
-        brand = getattr(site, "brand", None)
         row = {"id": site.id, "kind": site.kind, "status": site.status, "locale": site.locale,
                "server_name": site.server.name if site.server_id else None,
-               "brand_name": brand.brand_name if brand else None,
+               "brand_name": site_name(site),
                "went_live_at": site.went_live_at}  # fmt: skip
         request = self.context.get("request")
         if request is not None and request.user.is_superuser:  # the file manager is for admins only
@@ -172,10 +171,19 @@ class WaybackPlanSerializer(serializers.ModelSerializer):
         return data
 
 
+def site_name(site) -> str | None:
+    """An AI site is named in its generator spec; a site from before the generator, in its brand profile."""
+    spec = getattr(site, "ai_spec", None)
+    if spec is not None and spec.brand_name:
+        return spec.brand_name
+    brand = getattr(site, "brand", None)
+    return brand.brand_name if brand else None
+
+
 class SiteListSerializer(serializers.ModelSerializer):
     domain_name = serializers.CharField(source="domain.name", read_only=True)
     server_name = serializers.CharField(source="server.name", read_only=True, default=None)
-    brand_name = serializers.CharField(source="brand.brand_name", read_only=True, default=None)
+    brand_name = serializers.SerializerMethodField()
     project = serializers.IntegerField(source="domain.project_id", read_only=True, default=None)
     project_name = serializers.CharField(source="domain.project.name", read_only=True, default=None)
 
@@ -184,6 +192,9 @@ class SiteListSerializer(serializers.ModelSerializer):
         fields = ["id", "domain", "domain_name", "kind", "status", "locale", "server", "server_name", "brand_name",
                   "project", "project_name", "current_release", "went_live_at", "created_at"]  # fmt: skip
         read_only_fields = ["status", "server", "current_release", "went_live_at", "created_at"]
+
+    def get_brand_name(self, site) -> str | None:
+        return site_name(site)
 
 
 class SiteCreateSerializer(SiteListSerializer):

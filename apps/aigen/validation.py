@@ -178,6 +178,12 @@ def validate_spec(spec) -> dict[str, str]:
             errors["page_mix"] = "; ".join(problems)
     if spec.builder != "jinja":
         errors["builder"] = "Only the built-in builder is available yet (Astro/Hugo adapters: next stage)"
+    for name in ("facts", "contacts"):
+        value = getattr(spec, name)
+        if not isinstance(value, dict) or len(value) > 100 or not all(
+            isinstance(k, str) and isinstance(v, str) and len(k) <= 500 and len(v) <= 500 for k, v in value.items()
+        ):
+            errors[name] = "Up to 100 lines of “label: value”"
     if len(spec.design_brief or "") > 2000:
         errors["design_brief"] = "At most 2000 characters"
     if spec.keywords:

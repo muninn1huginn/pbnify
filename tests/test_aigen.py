@@ -1194,3 +1194,28 @@ def test_a_published_prompt_with_a_retired_setting_drops_its_line():
     template = "Site name: {brand_name}\nSite type: {site_type}\nTopic: {topic}"
     out = fill(template, {"brand_name": "B", "topic": "t"})
     assert out == "Site name: B\nTopic: t", "the line of a retired setting goes"
+
+
+def test_an_ai_site_keeps_its_facts_contacts_and_name_in_the_spec(spec_for, admin):
+    from rest_framework.test import APIClient
+
+    spec = spec_for(
+        page_target=6,
+        page_mix={"home": 1, "about": 1, "legal": 1, "contact": 1, "article": 2},
+        facts={"Founded in 2021": "state register"},
+        contacts={"Email": "hello@hair.test"},
+        legal_disclosures="Hair Notes LLC",
+    )
+    spec.site.brand.delete()  # nothing comes from a brand profile any more
+    run = run_for(spec, admin)
+    contact = run.pages.get(page_type="contact")
+    assert not any(i["code"] == "no_contacts" for i in contact.qa["issues"])
+    prompt = next(r.prompt for r in FakeProvider.calls if r.kind == "content")
+    assert "Founded in 2021" in prompt and "hello@hair.test" in prompt
+    assert run.snapshot["brand"]["legal_disclosures"] == "Hair Notes LLC"
+    api = APIClient()
+    api.force_authenticate(admin)
+    site = api.get(f"/api/sites/{spec.site_id}/").json()
+    assert site["brand_name"] == "Hair Notes" and site["brand"] is None
+    bad = api.put(f"/api/ai-generator/sites/{spec.site_id}/spec/", {"contacts": ["not", "a", "dict"]}, format="json")
+    assert bad.status_code == 400 and "contacts" in bad.json()["errors"]

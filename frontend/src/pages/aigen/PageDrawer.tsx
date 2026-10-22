@@ -34,7 +34,7 @@ const DiffView = lazy(() => import("../../files/editors").then((m) => ({ default
 
 const EMPTY_BLOCK: AiBlock = { type: "paragraph", text: "", level: 0, items: [], qa: [], href: "" };
 
-export function PageDrawer({ pageId, canApprove, onClose }: { pageId: number; canApprove: boolean; onClose: () => void }) {
+export function PageDrawer({ pageId, canApprove, onClose, tab: firstTab = "preview" }: { pageId: number; canApprove: boolean; onClose: () => void; tab?: string }) {
   const invalidate = useAiInvalidate();
   const qc = useQueryClient();
   const page = useQuery({
@@ -42,7 +42,7 @@ export function PageDrawer({ pageId, canApprove, onClose }: { pageId: number; ca
     queryFn: () => api<AiPageDetail>(`/ai-generator/pages/${pageId}/`),
     refetchInterval: (q) => (q.state.data?.status === "generating" ? 2500 : false),
   });
-  const [tab, setTab] = useState<string | null>("preview");
+  const [tab, setTab] = useState<string | null>(firstTab);
   const [draft, setDraft] = useState<AiContent | null>(null);
   const [notes, setNotes] = useState("");
   const p = page.data;

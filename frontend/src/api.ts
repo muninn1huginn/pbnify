@@ -877,6 +877,9 @@ export type AiSpec = {
   audience: string;
   countries: string[];
   content_policy: string;
+  facts: Record<string, string>;
+  contacts: Record<string, string>;
+  legal_disclosures: string;
   primary_locale: string;
   extra_locales: string[];
   x_default: boolean;
@@ -912,6 +915,19 @@ export type AiPage = {
   approved_revision: number | null;
   is_approved: boolean;
   qa: { score?: number; issues?: AiIssue[]; revision?: number; seo?: SeoQa };
+  seo: AiPageSeoSummary | null;
+};
+export type AiPageSeoSummary = {
+  primary: string;
+  keywords: number;
+  serp: number;
+  competitors: number;
+  terms: number;
+  structure: "approved" | "auto" | "draft" | null;
+  questions: number;
+  state: string;
+  error: string;
+  score: number | null;
 };
 export type AiRevision = {
   id: number;
@@ -1015,7 +1031,7 @@ export type AiRunDetail = AiRun & {
   prompts: Record<string, number>;
   look_seed: string;
 };
-export type AiSiteSpec = { spec: AiSpec | null; default_mix: Record<string, number>; runs: AiRun[]; site_kind: string; look_seed: string; has_brand: boolean };
+export type AiSiteSpec = { spec: AiSpec | null; default_mix: Record<string, number>; runs: AiRun[]; site_kind: string; look_seed: string };
 export type AiMeta = {
   models: Choice[];
   default_model: string;

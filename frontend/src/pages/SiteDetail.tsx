@@ -607,6 +607,10 @@ function ReleasesCard({ siteId, releases }: { siteId: number; releases: SiteOver
   );
 }
 
+/** A site from before the AI Generator: its starter pages still come from the brand profile. An AI site keeps its
+ * name, facts, contacts and legal text in the generator. */
+const legacyBrand = (site: SiteDetail) => site.kind === "generated" && !site.has_ai && !!site.brand;
+
 function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) => void }) {
   const plan = site.wayback_plan;
   const q = plan?.quality_report.summary;
@@ -625,11 +629,18 @@ function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string)
             ["", <Anchor component="button" size="sm" onClick={() => onOpen("wayback")}>Open Wayback tab</Anchor>],
           ]}
         />
-      ) : (
+      ) : legacyBrand(site) ? (
         <Rows
           rows={[
             ["Brand", site.brand?.brand_name ?? "no brand profile yet"],
             ["", <Anchor component="button" size="sm" onClick={() => onOpen("brand")}>Open brand profile</Anchor>],
+          ]}
+        />
+      ) : (
+        <Rows
+          rows={[
+            ["Site", site.brand_name ?? "not set up yet"],
+            ["", <Anchor component="button" size="sm" onClick={() => onOpen("ai")}>Open the AI Generator</Anchor>],
           ]}
         />
       )}
@@ -1642,7 +1653,7 @@ export default function SiteDetailPage() {
             {busy && <Badge variant="dot">job running</Badge>}
           </Group>
           <Text c="dimmed" size="sm" mb={6}>
-            {s.brand?.brand_name ?? (s.kind === "wayback" ? "Archive migration" : "No brand profile yet")}
+            {s.brand_name ?? (s.kind === "wayback" ? "Archive migration" : "Set up in the AI Generator")}
           </Text>
           <LaunchPath path={s.overview.launch_path} />
         </div>
@@ -1653,7 +1664,7 @@ export default function SiteDetailPage() {
       <Tabs value={tab ?? defaultTab} onChange={setTab} keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
-          {s.kind !== "wayback" && <Tabs.Tab value="brand">Brand profile</Tabs.Tab>}
+          {legacyBrand(s) && <Tabs.Tab value="brand">Brand profile</Tabs.Tab>}
           {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
           {s.kind === "generated" && <Tabs.Tab value="ai">AI Generator</Tabs.Tab>}
           <Tabs.Tab value="preview">Preview</Tabs.Tab>

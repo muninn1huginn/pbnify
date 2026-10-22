@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   Group,
+  List,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -35,6 +36,9 @@ const DEFAULTS: Omit<AiSpec, "site"> = {
   audience: "",
   countries: [],
   content_policy: "",
+  facts: {},
+  contacts: {},
+  legal_disclosures: "",
   primary_locale: "uk-UA",
   extra_locales: [],
   x_default: true,
@@ -50,9 +54,9 @@ const DEFAULTS: Omit<AiSpec, "site"> = {
   review_blueprint: false,
 };
 const STEP_OF: Record<string, number> = {
-  brand_name: 0, topic: 0,
-  keywords: 1,
-  primary_locale: 2, extra_locales: 2,
+  brand_name: 0, topic: 0, facts: 0, contacts: 0,
+  primary_locale: 1, extra_locales: 1, countries: 1,
+  keywords: 2,
   page_target: 3, page_mix: 3,
   design_brief: 4,
   model: 6, budget_cap_usd: 6, quality_threshold: 6,
@@ -69,13 +73,24 @@ function errorsOf(e: unknown): Errors {
   return {};
 }
 
+const kvToText = (o: Record<string, string>) =>
+  Object.entries(o ?? {})
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n");
+const textToKv = (t: string): Record<string, string> =>
+  Object.fromEntries(
+    t
+      .split("\n")
+      .map((l) => l.split(/:(.*)/s).map((x) => x.trim()))
+      .filter(([k, v]) => k && v),
+  );
+
 const msg = (v: string[] | string | undefined) => (Array.isArray(v) ? v.join(" ") : v);
 
 export function SpecWizard({
   siteId,
   spec,
   defaultMix,
-  hasBrand,
   meta,
   onStarted,
   onCancel,
@@ -83,7 +98,6 @@ export function SpecWizard({
   siteId: number;
   spec: AiSpec | null;
   defaultMix: Record<string, number>;
-  hasBrand: boolean;
   meta: AiMeta;
   onStarted: (run: AiRunDetail) => void;
   onCancel?: () => void;
@@ -91,6 +105,8 @@ export function SpecWizard({
   const invalidate = useAiInvalidate();
   const [form, setForm] = useState<Omit<AiSpec, "site">>(() => ({ ...DEFAULTS, ...(spec ?? {}) }));
   const [active, setActive] = useState(0);
+  const [facts, setFacts] = useState(() => kvToText(form.facts));
+  const [contacts, setContacts] = useState(() => kvToText(form.contacts));
   const [errors, setErrors] = useState<Errors>({});
   const [estimate, setEstimate] = useState<AiEstimate | null>(null);
   const [key] = useState(() => `wizard-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -105,7 +121,7 @@ export function SpecWizard({
 
   const save = useMutation({
     mutationFn: async () => {
-      await put(`/ai-generator/sites/${siteId}/spec/`, form);
+      await put(`/ai-generator/sites/${siteId}/spec/`, { ...form, facts: textToKv(facts), contacts: textToKv(contacts) });
       return post<AiEstimate>(`/ai-generator/sites/${siteId}/estimate/`);
     },
     onSuccess: (est) => {
@@ -135,12 +151,6 @@ export function SpecWizard({
       <Stepper active={active} onStepClick={setActive} allowNextStepsSelect size="sm" wrap>
         <Stepper.Step label="Basics">
           <Stack mt="md">
-            {!hasBrand && (
-              <Alert color="yellow" variant="light">
-                This site has no brand profile: Claude gets no verified facts or contacts, so the texts stay neutral and a contact page cannot be published. Add them on the
-                Brand profile tab.
-              </Alert>
-            )}
             <TextInput label="Site or brand name" required value={form.brand_name} onChange={(e) => set("brand_name", e.currentTarget.value)} error={msg(errors.brand_name)} />
             <TextInput
               label="Topic"
@@ -152,7 +162,6 @@ export function SpecWizard({
             />
             <TagsInput label="Subtopics" value={form.subtopics} onChange={(v) => set("subtopics", v)} placeholder="Enter to add" />
             <Textarea label="Audience" autosize minRows={2} value={form.audience} onChange={(e) => set("audience", e.currentTarget.value)} />
-            <TagsInput label="Countries" description="ISO codes, e.g. UA, PL" value={form.countries} onChange={(v) => set("countries", v.map((c) => c.toUpperCase()))} />
             <Textarea label="Content policy" description="House rules for every text" autosize minRows={2} value={form.content_policy} onChange={(e) => set("content_policy", e.currentTarget.value)} />
             <Textarea
               label="Forbidden claims"
@@ -162,26 +171,47 @@ export function SpecWizard({
               value={form.forbidden_claims}
               onChange={(e) => set("forbidden_claims", e.currentTarget.value)}
             />
+            <SimpleGrid cols={{ base: 1, md: 2 }}>
+              <Textarea
+                label="Verified facts"
+                description="“Fact: source” per line. Claude states facts about the brand only from here; empty = neutral texts."
+                autosize
+                minRows={3}
+                value={facts}
+                onChange={(e) => setFacts(e.currentTarget.value)}
+                onBlur={() => set("facts", textToKv(facts))}
+                error={msg(errors.facts)}
+              />
+              <Textarea
+                label="Contacts"
+                description="Real contacts only, “Label: value” per line. Empty = no contact page."
+                autosize
+                minRows={3}
+                value={contacts}
+                onChange={(e) => setContacts(e.currentTarget.value)}
+                onBlur={() => set("contacts", textToKv(contacts))}
+                error={msg(errors.contacts)}
+              />
+            </SimpleGrid>
+            <Textarea
+              label="Legal disclosures"
+              description="Shown in the footer of every page"
+              autosize
+              minRows={1}
+              value={form.legal_disclosures}
+              onChange={(e) => set("legal_disclosures", e.currentTarget.value)}
+            />
           </Stack>
         </Stepper.Step>
 
-        <Stepper.Step label="Keywords">
+        <Stepper.Step label="Market">
           <Stack mt="md">
-            <Text size="sm" c="dimmed">
-              Optional. The site's keywords with their monthly search volume. The plan gives each page its own keywords, one of them primary (the page's title, H1 and URL
-              are built on it), and never the same primary keyword to two pages. Each page's keywords can be changed later on its SEO tab, where competitors are analyzed.
-            </Text>
-            <KeywordsEditor value={form.keywords} onChange={(k) => set("keywords", k)} />
-            {errors.keywords && (
-              <Text size="sm" c="red">
-                {msg(errors.keywords)}
-              </Text>
-            )}
-          </Stack>
-        </Stepper.Step>
-
-        <Stepper.Step label="Locales">
-          <Stack mt="md">
+            <TagsInput
+              label="Countries"
+              description="ISO codes, e.g. UA, PL. The first one is where Google's results for the keywords are read."
+              value={form.countries}
+              onChange={(v) => set("countries", v.map((c) => c.toUpperCase()))}
+            />
             <TextInput label="Primary locale" description="BCP 47, e.g. uk-UA, en, pl-PL" value={form.primary_locale} onChange={(e) => set("primary_locale", e.currentTarget.value.trim())} error={msg(errors.primary_locale)} />
             <TagsInput label="More locales" description="Translated from the primary one; each page is reviewed per locale" value={form.extra_locales} onChange={(v) => set("extra_locales", v)} error={msg(errors.extra_locales)} />
             <Switch label="x-default hreflang points at the primary locale" checked={form.x_default} onChange={(e) => set("x_default", e.currentTarget.checked)} />
@@ -206,6 +236,28 @@ export function SpecWizard({
             <Text size="sm" c="dimmed">
               hreflang links only to translations that are actually published; an untranslated or rejected page has none.
             </Text>
+          </Stack>
+        </Stepper.Step>
+
+        <Stepper.Step label="Keywords">
+          <Stack mt="md">
+            <Text size="sm" c="dimmed">
+              The site's keywords with their monthly search volume, in the primary language ({form.primary_locale}). What happens with them:
+            </Text>
+            <List size="sm" type="ordered">
+              <List.Item>The plan gives each page its own keywords; the primary one (title, H1, URL) belongs to one page only.</List.Item>
+              <List.Item>
+                For every such page: Google's top 10 in {form.countries[0] ?? "the first country"} for each keyword (DataForSEO), the competitors' pages, their H1–H4 and texts.
+              </List.Item>
+              <List.Item>TF-IDF of those texts: the terms and how often to use them; then Claude's H1–H4 structure and the FAQ from People also ask.</List.Item>
+              <List.Item>The pages are written from all of it. The run's SEO panel shows every page's research; change it there and write a page again.</List.Item>
+            </List>
+            <KeywordsEditor value={form.keywords} onChange={(k) => set("keywords", k)} />
+            {errors.keywords && (
+              <Text size="sm" c="red">
+                {msg(errors.keywords)}
+              </Text>
+            )}
           </Stack>
         </Stepper.Step>
 

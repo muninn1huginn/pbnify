@@ -31,7 +31,7 @@ type DeployJob = { job: number; job_type: string; status: string; error: string 
 
 export function Workbench({ run, canApprove }: { run: AiRunDetail; canApprove: boolean }) {
   const invalidate = useAiInvalidate();
-  const [openPage, setOpenPage] = useState<number | null>(null);
+  const [openPage, setOpenPage] = useState<{ id: number; tab?: string } | null>(null);
   const [deployJob, setDeployJob] = useState<DeployJob | null>(null);
   const act = useMutation({
     mutationFn: ({ action, body }: { action: string; body?: unknown }) => post<AiRunDetail & DeployJob>(`/ai-generator/runs/${run.id}/${action}/`, body ?? {}),
@@ -138,9 +138,11 @@ export function Workbench({ run, canApprove }: { run: AiRunDetail; canApprove: b
               </Button>
             )}
           </Group>
-          <PagesTable pages={run.pages} locales={run.locales} onOpen={setOpenPage} />
+          <PagesTable pages={run.pages} locales={run.locales} onOpen={(id) => setOpenPage({ id })} />
         </Card>
       )}
+
+      {run.pages.some((p) => p.seo) && <SeoOverview pages={run.pages.filter((p) => p.seo)} onOpen={(id) => setOpenPage({ id, tab: "seo" })} />}
 
       <ReleaseCard run={run} canApprove={canApprove} onBuild={() => act.mutate({ action: "build-preview" })} onDeploy={() => act.mutate({ action: "deploy" })} busy={act.isPending} />
       {deployJob && deployJob.status !== "succeeded" && (
@@ -151,8 +153,85 @@ export function Workbench({ run, canApprove }: { run: AiRunDetail; canApprove: b
           </Anchor>
         </Alert>
       )}
-      {openPage !== null && <PageDrawer pageId={openPage} canApprove={canApprove} onClose={() => setOpenPage(null)} />}
+      {openPage !== null && <PageDrawer key={`${openPage.id}-${openPage.tab}`} pageId={openPage.id} tab={openPage.tab} canApprove={canApprove} onClose={() => setOpenPage(null)} />}
     </Stack>
+  );
+}
+
+const STRUCTURE_LABEL: Record<string, [string, string]> = {
+  approved: ["approved", "teal"],
+  auto: ["auto-approved", "blue"],
+  draft: ["to approve", "yellow"],
+};
+
+/** Every page with keywords: how far its SEO got. Keywords → Google's top 10 → competitors read → TF-IDF →
+ * structure → FAQ → text and its SEO score. "Open" goes to the page's SEO tab. */
+function SeoOverview({ pages, onOpen }: { pages: AiPage[]; onOpen: (id: number) => void }) {
+  const step = (n: number, label: string) => (n ? <Badge size="sm" variant="light" color="teal">{n} {label}</Badge> : <Badge size="sm" variant="light" color="gray">—</Badge>);
+  return (
+    <Card withBorder>
+      <Title order={5} mb={4}>
+        SEO
+      </Title>
+      <Text size="xs" c="dimmed" mb="sm">
+        Keywords → Google's top 10 (DataForSEO) → competitors' pages → TF-IDF terms → H1–H4 structure → FAQ → text. Open a page to see and change each step, then write it
+        again.
+      </Text>
+      <Table striped withTableBorder verticalSpacing={4} fz="sm">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Page</Table.Th>
+            <Table.Th>Primary keyword</Table.Th>
+            <Table.Th>Keywords</Table.Th>
+            <Table.Th>SERP</Table.Th>
+            <Table.Th>Competitors</Table.Th>
+            <Table.Th>TF-IDF</Table.Th>
+            <Table.Th>Structure</Table.Th>
+            <Table.Th>FAQ</Table.Th>
+            <Table.Th>SEO score</Table.Th>
+            <Table.Th />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {pages.map((p) => {
+            const s = p.seo!;
+            const [label, color] = s.structure ? STRUCTURE_LABEL[s.structure] : ["—", "gray"];
+            return (
+              <Table.Tr key={p.id}>
+                <Table.Td>
+                  {p.title}
+                  <Text size="xs" c="dimmed">
+                    /{p.slug} · {p.locale}
+                  </Text>
+                  {s.error && (
+                    <Text size="xs" c="red" lineClamp={2}>
+                      {s.error}
+                    </Text>
+                  )}
+                </Table.Td>
+                <Table.Td>{s.primary}</Table.Td>
+                <Table.Td>{s.keywords}</Table.Td>
+                <Table.Td>{step(s.serp, "URLs")}</Table.Td>
+                <Table.Td>{step(s.competitors, "read")}</Table.Td>
+                <Table.Td>{step(s.terms, "terms")}</Table.Td>
+                <Table.Td>
+                  <Badge size="sm" variant="light" color={color}>
+                    {label}
+                  </Badge>
+                </Table.Td>
+                <Table.Td>{step(s.questions, "Q")}</Table.Td>
+                <Table.Td>{s.score === null ? "—" : <Badge color={s.score >= 80 ? "teal" : s.score >= 60 ? "yellow" : "red"}>{s.score}</Badge>}</Table.Td>
+                <Table.Td>
+                  <Button size="xs" variant="light" onClick={() => onOpen(p.id)}>
+                    Open SEO
+                  </Button>
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
+        </Table.Tbody>
+      </Table>
+    </Card>
   );
 }
 

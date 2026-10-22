@@ -55,6 +55,9 @@ SPEC_FIELDS = (
     "audience",
     "countries",
     "content_policy",
+    "facts",
+    "contacts",
+    "legal_disclosures",
     "primary_locale",
     "extra_locales",
     "x_default",
@@ -148,6 +151,27 @@ def revision_json(rev: PageRevision, full=True) -> dict:
     return out
 
 
+def seo_summary(page: GeneratedPage) -> dict | None:
+    """Where the page's SEO stands, for the run's overview (the SEO tab has the details)."""
+    seo = getattr(page, "seo", None)
+    if seo is None or not seo.keywords:
+        return None
+    current = page.qa.get("seo") if page.qa.get("revision") == page.current_revision_id else None
+    return {
+        "primary": seo.primary,
+        "keywords": len(seo.keywords),
+        "serp": len(seo.serp),
+        "competitors": sum(1 for c in seo.competitors if not c.get("error")),
+        "terms": len((seo.terms or {}).get("terms", [])),
+        "structure": "approved" if seo.structure_approved_by_id else "auto" if seo.structure_approved else
+                     "draft" if seo.structure else None,  # fmt: skip
+        "questions": len(seo.selected_questions),
+        "state": seo.state,
+        "error": seo.error,
+        "score": current["score"] if current else None,
+    }
+
+
 def page_json(page: GeneratedPage, *, full=False) -> dict:
     out = {
         "id": page.pk,
@@ -167,6 +191,7 @@ def page_json(page: GeneratedPage, *, full=False) -> dict:
         "approved_revision": page.approved_revision_id,
         "is_approved": page.is_approved,
         "qa": page.qa,
+        "seo": seo_summary(page),
     }
     if full:
         out["brief"] = page.brief
@@ -234,7 +259,7 @@ def run_json(run: GenerationRun, *, full=False) -> dict:
     if full:
         bp = run.blueprint()
         out["blueprint"] = {"version": bp.version, "data": bp.data, "author_kind": bp.author_kind} if bp else None
-        out["pages"] = [page_json(p) for p in run.pages.order_by("position", "locale")]
+        out["pages"] = [page_json(p) for p in run.pages.select_related("seo").order_by("position", "locale")]
         out["releases"] = [release_json(r) for r in run.releases.select_related("approved_by")[:10]]
         adaptation = run.look_adaptations.first()
         out["tokens"] = adaptation.tokens if adaptation else run.snapshot.get("spec", {}).get("design_tokens", {})
@@ -276,7 +301,7 @@ def site_spec(request, site_id):
     site = _site(request, site_id)
     spec = GenerationSpec.objects.filter(site=site).first()
     if request.method == "GET":
-        mix = default_mix(spec.page_target if spec else 10, bool(services.brand_data(site)["contacts"]))
+        mix = default_mix(spec.page_target if spec else 10, bool(spec and spec.contacts))
         runs = [run_json(r) for r in site.ai_runs.select_related("started_by")[:20]]
         return Response(
             {
@@ -285,7 +310,6 @@ def site_spec(request, site_id):
                 "runs": runs,
                 "site_kind": site.kind,
                 "look_seed": site.look_seed,
-                "has_brand": hasattr(site, "brand"),
             }
         )
     if site.kind != Site.Kind.GENERATED:

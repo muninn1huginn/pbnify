@@ -121,21 +121,17 @@ def published_prompts() -> dict[str, PromptVersion]:
     return out
 
 
-def brand_data(site) -> dict:
-    brand = getattr(site, "brand", None)
-    if brand is None:
-        return {"facts": {}, "contacts": {}, "legal_disclosures": ""}
-    facts = brand.verified_business_facts
-    if isinstance(facts, list):
-        facts = {str(f): "" for f in facts}
-    return {"facts": facts or {}, "contacts": brand.contacts or {}, "legal_disclosures": brand.legal_disclosures}
+def brand_data(spec: GenerationSpec) -> dict:
+    """What Claude may state about the brand and what the footer shows: the spec's own facts, contacts and legal
+    text (an AI site has no separate brand profile)."""
+    return {"facts": spec.facts or {}, "contacts": spec.contacts or {}, "legal_disclosures": spec.legal_disclosures}
 
 
 def snapshot(spec: GenerationSpec) -> dict:
     from apps.ai.models import ClaudeAccount
 
     site = spec.site
-    has_contacts = bool(brand_data(site)["contacts"])
+    has_contacts = bool(spec.contacts)
     fields = {
         f.name: getattr(spec, f.name)
         for f in GenerationSpec._meta.fields
@@ -150,7 +146,7 @@ def snapshot(spec: GenerationSpec) -> dict:
         "look_seed": site.look_seed,
         "base_url": site.base_url,
         "since": site.created_at.year,
-        "brand": brand_data(site),
+        "brand": brand_data(spec),
         "provider": settings.AIGEN_PROVIDER,
     }
 

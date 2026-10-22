@@ -76,16 +76,19 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     page.get_by_label("Audience").fill("дорослі, що варять каву вдома")
     page.get_by_label("Forbidden claims").fill("лікує тиск")
     page.get_by_role("button", name="Next").click()
-    # Keywords: optional, pasted as keyword;volume
-    page.get_by_label("Paste a list").fill("кава вдома;1300\nяк зварити каву;480")
-    page.get_by_role("button", name="Add the pasted keywords").click()
-    expect(page.get_by_text("2 keywords")).to_be_visible()
-    page.get_by_role("button", name="Next").click()
-    # 2 Locales
+    # 2 Market: countries and locales
+    tags_c = page.get_by_role("textbox", name=re.compile("^Countries"))
+    tags_c.fill("UA")
+    tags_c.press("Enter")
     tags = page.get_by_role("textbox", name=re.compile("^More locales"))
     tags.fill("en-US")
     tags.press("Enter")
     expect(page.get_by_text("/en-us/…")).to_be_visible()
+    page.get_by_role("button", name="Next").click()
+    # Keywords (after the market: Google's results are read for its country), pasted as keyword;volume
+    page.get_by_label("Paste a list").fill("кава вдома;1300\nяк зварити каву;480")
+    page.get_by_role("button", name="Add the pasted keywords").click()
+    expect(page.get_by_text("2 keywords")).to_be_visible()
     page.get_by_role("button", name="Next").click()
     # 3 Structure: 6 logical pages × 2 locales
     pages = page.get_by_role("textbox", name=re.compile("^Logical pages"))
