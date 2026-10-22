@@ -173,6 +173,37 @@ RULES: dict[str, dict[str, str]] = {
     "api/^crawler/templates/(?P<pk>[^/.]+)/default/$": {"post": ADMIN},
     "api/^crawler/templates/(?P<pk>[^/.]+)/rollback/$": {"post": ADMIN},
     "api/^crawler/templates/(?P<pk>[^/.]+)/versions/$": {"get": ADMIN},
+    "api/ai-generator/meta/": {"get": OPEN},
+    "api/ai-generator/sites/": {"get": SCOPED},
+    "api/ai-generator/sites/<int:site_id>/spec/": {"get": THEIRS, "put": THEIRS},
+    "api/ai-generator/sites/<int:site_id>/estimate/": {"post": THEIRS},
+    "api/ai-generator/sites/<int:site_id>/runs/": {"post": THEIRS},
+    "api/ai-generator/runs/<int:pk>/": {"get": THEIRS},
+    "api/ai-generator/runs/<int:pk>/blueprint/": {"put": THEIRS},
+    "api/ai-generator/runs/<int:pk>/usage/": {"get": THEIRS},
+    **{
+        f"api/ai-generator/runs/<int:pk>/{a}/": {"post": THEIRS}
+        for a in ("pause", "resume", "cancel", "continue", "build-preview", "deploy", "approve-pages")
+    },
+    "api/ai-generator/pages/<int:pk>/": {"get": THEIRS, "patch": THEIRS},
+    **{f"api/ai-generator/pages/<int:pk>/{a}/": {"post": THEIRS} for a in ("regenerate", "approve", "reject")},
+    "api/ai-generator/releases/<int:pk>/": {"get": THEIRS},
+    "api/ai-generator/releases/<int:pk>/approve/": {"post": THEIRS},
+    "api/ai-generator/sites/<int:site_id>/media/": {"get": THEIRS, "post": THEIRS},
+    "api/ai-generator/sites/<int:site_id>/media/stock/": {"post": THEIRS},
+    "api/ai-generator/sites/<int:site_id>/media/generate/": {"post": THEIRS},
+    "api/ai-generator/media/<int:pk>/": {"get": THEIRS, "patch": THEIRS},
+    "api/ai-generator/media/<int:pk>/file/": {"get": THEIRS},
+    "api/ai-generator/media/<int:pk>/approve/": {"post": THEIRS},
+    "api/ai-generator/media/<int:pk>/reject/": {"post": THEIRS},
+    "api/ai-generator/runs/": {"get": SCOPED},
+    "api/ai-generator/bulk/import/": {"post": SCOPED},
+    "api/ai-generator/bulk/start/": {"post": SCOPED},
+    "api/ai-generator/bulk/runs/": {"post": SCOPED},
+    "api/ai-generator/prompts/": {"get": ADMIN},
+    "api/ai-generator/prompts/<int:pk>/versions/": {"get": ADMIN, "post": ADMIN},
+    "api/ai-generator/prompts/<int:pk>/versions/<int:version_pk>/publish/": {"post": ADMIN},
+    "api/ai-generator/prompts/<int:pk>/test/": {"post": ADMIN},
 }
 
 
@@ -201,14 +232,47 @@ def world(fakes):
     site = Site.objects.get(pk=r.json()["id"])
     own = HostingProvider.objects.create(name="own", api_type="manual")
     server = Server.objects.create(provider=own, name="node-x", ipv4="203.0.113.7", status=Server.Status.ACTIVE)
+    ai = bobs_ai(site, bob)
     return {
+        "ai": ai,
         "alice": alice, "bob": bob, "site": site, "domain": site.domain, "server": server,
         "project": Project.objects.get(owner=bob), "job": create_job("redeploy_site", site),
         "registrar": fakes["registrar"],
     }  # fmt: skip
 
 
+def bobs_ai(site, bob) -> dict:
+    """An AI spec, run, page, revision and release on Bob's site, so the ai-generator routes have real targets."""
+    from apps.aigen.models import GeneratedPage, GenerationRun, GenerationSpec, PageRevision, SiteRelease
+
+    spec = GenerationSpec.objects.create(site=site, owner=bob, brand_name="B", topic="t")
+    run = GenerationRun.objects.create(
+        site=site,
+        spec=spec,
+        idempotency_key="bob",
+        status="draft_ready",
+        snapshot={"spec": {"primary_locale": "en", "extra_locales": []}},
+    )
+    page = GeneratedPage.objects.create(
+        run=run, site=site, logical_id="home", locale="en", page_type="home", title="Home"
+    )
+    rev = PageRevision.objects.create(page=page, number=1, content={"title": "Home"}, author_kind="ai")
+    GeneratedPage.objects.filter(pk=page.pk).update(current_revision=rev)
+    release = SiteRelease.objects.create(run=run, number=1, manifest={"pages": []}, content_hash="x")
+    from apps.aigen.models import MediaAsset
+
+    media = MediaAsset.objects.create(site=site, source_kind="upload", filename="a.png", path="/nonexistent",
+                                      sha256="0" * 64, mime="image/png", license="own")
+    return {"run": run, "page": page, "release": release, "media": media}
+
+
 def url_for(route: str, w) -> str:
+    if route.startswith("api/ai-generator/"):
+        kind = route.split("/")[2]
+        target = {"runs": w["ai"]["run"], "pages": w["ai"]["page"], "releases": w["ai"]["release"],
+                  "media": w["ai"]["media"]}.get(kind)
+        path = "/" + route.replace("<int:site_id>", str(w["site"].pk)).replace("<int:version_pk>", "1")
+        return path.replace("<int:pk>", str(target.pk if target else 1))
     target = {"sites": w["site"], "domains": w["domain"], "jobs": w["job"], "projects": w["project"],
               "servers": w["server"], "users": w["bob"], "invites": None, "crawler": None}  # fmt: skip
     kind = route.replace("^", "").split("/")[1]
@@ -221,7 +285,8 @@ def url_for(route: str, w) -> str:
 def snapshot(w) -> tuple:
     site = Site.objects.filter(pk=w["site"].pk).values().first()
     domain = Domain.objects.filter(pk=w["domain"].pk).values().first()
-    return site, domain, Project.objects.filter(pk=w["project"].pk).values().first(), w["job"].steps.count()
+    ai = tuple(type(o).objects.filter(pk=o.pk).values().first() for o in w["ai"].values())
+    return site, domain, Project.objects.filter(pk=w["project"].pk).values().first(), w["job"].steps.count(), ai
 
 
 @pytest.mark.parametrize("access", [THEIRS, ADMIN])
@@ -265,6 +330,29 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     for path in ("/api/domains/export/", "/api/jobs/export/"):  # CSV: the same rows as the list, no more
         alice_csv, bob_csv = (b"".join(c.get(path).streaming_content).decode().splitlines() for c in (alice, bob))
         assert len(alice_csv) == 1 and len(bob_csv) >= 2, path
+
+    # AI Generator: Bob's runs and specs are invisible and untouchable in lists and group actions
+    assert (
+        alice.get("/api/ai-generator/runs/").json()["count"] == 0
+        and bob.get("/api/ai-generator/runs/").json()["count"] == 1
+    )
+    assert alice.get("/api/ai-generator/sites/").json() == [] and len(bob.get("/api/ai-generator/sites/").json()) == 1
+    r = alice.post(
+        "/api/ai-generator/bulk/start/",
+        {"site_ids": [site.pk], "dry_run": False, "idempotency_key": "x"},
+        format="json",
+    ).json()
+    assert r["started"] == [] and r["without_spec"] == [site.pk]
+    r = alice.post(
+        "/api/ai-generator/bulk/runs/", {"run_ids": [world["ai"]["run"].pk], "action": "cancel"}, format="json"
+    )
+    assert r.json() == {"done": [], "skipped": []}
+    r = alice.post(
+        "/api/ai-generator/bulk/import/",
+        {"csv": f"domain,brand_name,topic\n{domain.name},X,Y\n", "dry_run": False},
+        format="json",
+    ).json()
+    assert r["applied"] == 0 and r["errors"][0]["errors"]["domain"] == "No such site of yours"
 
     ids = {"ids": [site.pk]}
     assert alice.post("/api/sites/launch/", ids, format="json").json() == []

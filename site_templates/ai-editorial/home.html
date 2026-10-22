@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% set c = look.cls %}
+{% block title %}{{ brand.brand_name }}{% if brand.tagline %}{{ look.title_sep }}{{ brand.tagline }}{% endif %}{% endblock %}
+{% macro cards() %}
+{% if categories %}
+<section class="{{ c.cards }}">
+  {% for cat in categories %}
+  <a class="{{ c.card }}" href="{{ cat.path }}"><h2>{{ cat.title }}</h2>{% if cat.summary %}<p>{{ cat.summary }}</p>{% endif %}</a>
+  {% endfor %}
+</section>
+{% endif %}
+{% endmacro %}
+{% macro latest() %}
+{% if articles %}
+<section class="{{ c.latest }}">
+  <ul class="{{ c.list }}">
+  {% for a in articles[:12] %}
+    <li><a href="{{ a.path }}">{{ a.title }}</a>{% if a.summary %}<p>{{ a.summary }}</p>{% endif %}</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endmacro %}
+{% block content %}
+<section class="{{ c.hero }}">
+  <h1>{{ page.title }}</h1>
+  {% if page.summary %}<p class="{{ c.lead }}">{{ page.summary }}</p>{% endif %}
+</section>
+{% if look.home_order == "latest-first" %}{{ latest() }}{{ cards() }}{% else %}{{ cards() }}{{ latest() }}{% endif %}
+<div class="{{ c.body }}">{{ body_html | safe }}</div>
+{% endblock %}

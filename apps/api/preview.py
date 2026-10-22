@@ -62,8 +62,24 @@ def _serve(request, root: Path, path: str, rewrite_prefix: str | None = None):
         response = FileResponse(target.open("rb"), content_type=ctype)
     response["Content-Security-Policy"] = SANDBOX_CSP
     response["X-Content-Type-Options"] = "nosniff"
+    response["X-Robots-Tag"] = "noindex, nofollow"
     response["Cache-Control"] = "no-store"
     return response
+
+
+def aigen_preview_url(release_id: int) -> str:
+    """A preview of one AI Generator release build: exactly the files an approver approves."""
+    token = signing.dumps({"s": release_id, "k": "aigen"}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
+def _aigen_root(release_id: int) -> Path:
+    from apps.aigen.models import SiteRelease
+
+    release = SiteRelease.objects.filter(pk=release_id).first()
+    if release is None or not release.build_path or not Path(release.build_path).is_dir():
+        raise Http404
+    return Path(release.build_path)
 
 
 def _wayback_root(site_id: int) -> Path:
@@ -96,4 +112,6 @@ def preview(request, token: str, path: str = ""):
         return _serve(request, _wayback_root(data["s"]), path)
     if data["k"] == "build":
         return _serve(request, _build_root(data["s"]), path, rewrite_prefix=f"/preview/{token}/")
+    if data["k"] == "aigen":
+        return _serve(request, _aigen_root(data["s"]), path, rewrite_prefix=f"/preview/{token}/")
     raise Http404

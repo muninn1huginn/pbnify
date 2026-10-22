@@ -3,6 +3,7 @@
 All environment-specific values come from environment variables; see .env.example.
 """
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -52,6 +53,7 @@ INSTALLED_APPS = [
     "apps.wayback",
     "apps.projects",
     "apps.ai",
+    "apps.aigen",
     "apps.crawlers",
     "rest_framework",
     "apps.api",
@@ -203,10 +205,41 @@ CELERY_TASK_ROUTES = {
     "apps.pipeline.tasks.*": {"queue": "provisioning"},
     "apps.deploy.tasks.*": {"queue": "deploy"},
     "apps.builder.tasks.*": {"queue": "generation"},
+    "apps.aigen.tasks.*": {"queue": "generation"},
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
     "apps.wayback.tasks.*": {"queue": "wayback"},
     "apps.crawlers.tasks.*": {"queue": "deploy"},  # applies and log reads need the deploy key
 }
+# AI Generator (apps.aigen). Prices are USD per million tokens and only feed estimates and the ledger; the
+# provider's invoice is the truth. AIGEN_MODEL_PRICES_JSON replaces the table without a code change.
+AIGEN_PROVIDER = os.environ.get("AIGEN_PROVIDER", "claude")  # claude | fake (CI, test stands)
+AIGEN_MODEL_PRICES = {
+    "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_read": 0.2, "cache_write": 5.0},
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.2, "cache_write": 2.5},
+    "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125},
+    "claude-fable-5-1": {"input": 10.0, "output": 50.0, "cache_read": 0.25, "cache_write": 12.5},
+    "default": {"input": 4.0, "output": 20.0, "cache_read": 0.2, "cache_write": 5.0},
+}
+if os.environ.get("AIGEN_MODEL_PRICES_JSON"):
+    AIGEN_MODEL_PRICES = {**AIGEN_MODEL_PRICES, **json.loads(os.environ["AIGEN_MODEL_PRICES_JSON"])}
+AIGEN_BATCH_DISCOUNT = float(os.environ.get("AIGEN_BATCH_DISCOUNT", "0.5"))
+AIGEN_BATCH_MIN_PAGES = int(os.environ.get("AIGEN_BATCH_MIN_PAGES", "40"))  # auto mode: batch from this many URLs
+AIGEN_BATCH_POLL = int(os.environ.get("AIGEN_BATCH_POLL", "120"))
+AIGEN_PAUSE_POLL = int(os.environ.get("AIGEN_PAUSE_POLL", "60"))
+AIGEN_REQUEST_TIMEOUT = float(os.environ.get("AIGEN_REQUEST_TIMEOUT", "300"))
+AIGEN_MAX_TOKENS = int(os.environ.get("AIGEN_MAX_TOKENS", "16000"))
+AIGEN_SDK_RETRIES = int(os.environ.get("AIGEN_SDK_RETRIES", "2"))  # the SDK's own quick retries (honours Retry-After)
+AIGEN_MAX_RETRIES = int(os.environ.get("AIGEN_MAX_RETRIES", "8"))  # transient failures in a row before failing
+AIGEN_REPAIR_ATTEMPTS = int(os.environ.get("AIGEN_REPAIR_ATTEMPTS", "2"))
+AIGEN_PAGE_ATTEMPTS = int(os.environ.get("AIGEN_PAGE_ATTEMPTS", "3"))
+AIGEN_MAX_ACTIVE_RUNS = int(os.environ.get("AIGEN_MAX_ACTIVE_RUNS", "4"))  # runs writing at once; the rest queue
+AIGEN_QUEUE_POLL = int(os.environ.get("AIGEN_QUEUE_POLL", "30"))
+AIGEN_RUNS_PER_SITE_PER_DAY = int(os.environ.get("AIGEN_RUNS_PER_SITE_PER_DAY", "10"))
+AIGEN_PREVIEW_ROOT = Path(os.environ.get("AIGEN_PREVIEW_ROOT") or DATA_DIR / "aigen-previews")
+AIGEN_MEDIA_ROOT = Path(os.environ.get("AIGEN_MEDIA_ROOT") or DATA_DIR / "aigen-media")
+AIGEN_STOCK_PROVIDER = os.environ.get("AIGEN_STOCK_PROVIDER", "")  # "" = none configured | fake
+AIGEN_IMAGE_PROVIDER = os.environ.get("AIGEN_IMAGE_PROVIDER", "")  # "" = none configured | fake
+
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
 CELERY_BEAT_SCHEDULE = {

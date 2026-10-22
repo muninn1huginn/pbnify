@@ -19,7 +19,14 @@ class BuildFailed(Exception):
 
 
 def build_and_upload(site) -> str:
-    result = build_wayback(site) if site.kind == Site.Kind.WAYBACK else build_site(site)
+    from apps.aigen.services import build_for_deploy, has_generator
+
+    if site.kind == Site.Kind.WAYBACK:
+        result = build_wayback(site)
+    elif has_generator(site):  # only the approved release, rebuilt and checked against its preview
+        result = build_for_deploy(site, timezone.now().strftime("%Y%m%d%H%M%S%f"))
+    else:
+        result = build_site(site)
     if result.problems:
         raise BuildFailed("; ".join(result.problems[:20]))
     deployer = get_deployer(site.server)
@@ -73,6 +80,10 @@ def activate_release(site, release: str) -> None:
     site.remote_path = str(deployer.site_root(site.domain.name))
     site.save(update_fields=["previous_release", "current_release", "remote_path", "updated_at"])
     _mark_active(site, release)
+    from apps.aigen.services import has_generator, on_activated
+
+    if has_generator(site):
+        on_activated(site, release)
 
 
 def probe(site, *, read_cert: bool = True) -> dict:

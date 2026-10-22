@@ -1,0 +1,38 @@
+{%- set c = look.cls -%}
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ page.title }}{{ look.title_sep }}{{ brand.brand_name }}{% endblock %}</title>
+{% for tag in look.head_order -%}
+{% if tag == "description" %}<meta name="description" content="{{ page.meta_description or brand.tagline or brand.brand_name }}">
+{% elif tag == "canonical" %}<link rel="canonical" href="{{ base_url }}{{ page.path }}">
+{% for alt in alternates %}<link rel="alternate" hreflang="{{ alt.hreflang }}" href="{{ base_url }}{{ alt.path }}">
+{% endfor %}
+{% elif tag == "og" %}<meta property="og:site_name" content="{{ brand.brand_name }}">
+<meta property="og:title" content="{{ page.title }}">
+<meta property="og:url" content="{{ base_url }}{{ page.path }}">
+<meta property="og:locale" content="{{ og_locale }}">
+<meta property="og:type" content="{{ 'article' if page.page_type == 'article' else 'website' }}">
+{% elif tag == "icon" %}<link rel="icon" href="/{{ look.favicon_path }}" type="image/svg+xml">
+{% elif tag == "css" %}<link rel="stylesheet" href="{{ look.css_href() }}">
+{% endif %}
+{%- endfor %}
+</head>
+<body>
+<header class="{{ c.header }}">
+  <a class="{{ c.brand }}" href="{{ home_path }}">{{ brand.brand_name }}</a>
+  <nav class="{{ c.nav }}">
+    {% for item in nav %}<a href="{{ item.href }}">{{ item.label }}</a>{% endfor %}
+    {% if languages|length > 1 %}{% for l in languages %}{% if l.code != lang %} <a href="{{ l.path }}" hreflang="{{ l.code }}" lang="{{ l.code }}">{{ l.label }}</a>{% endif %}{% endfor %}{% endif %}
+  </nav>
+</header>
+<main class="{{ c.main }}">{% block content %}{% endblock %}</main>
+<footer class="{{ c.footer }}">
+  <p>{{ copyright }}</p>
+  <p>{% for item in footer_links %}{% if not loop.first %} · {% endif %}<a href="{{ item.href }}">{{ item.label }}</a>{% endfor %}</p>
+  {% if brand.legal_disclosures %}<p class="{{ c.disclosure }}">{{ brand.legal_disclosures }}</p>{% endif %}
+</footer>
+</body>
+</html>

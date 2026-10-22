@@ -23,7 +23,8 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [dns, setDns] = useState<string | null>(null);
   const [server, setServer] = useState<string | null>(null);
   const servers = useQuery({ queryKey: ["servers", "for-new-site"], queryFn: () => api<Page<Server>>("/servers/"), enabled: opened });
-  const [kind, setKind] = useState<string | null>("generated");
+  const [method, setMethod] = useState("ai"); // a site kind, or "ai": a generated site written by the AI Generator
+  const kind = method === "ai" ? "generated" : method;
   const [locale, setLocale] = useState("en");
   const [template, setTemplate] = useState<string | null>(null);
   const current = useCurrentProject().id;
@@ -56,7 +57,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
       }),
     onSuccess: (site) => {
       onClose();
-      navigate(`/sites/${site.id}`);
+      navigate(method === "ai" ? `/sites/${site.id}?tab=ai` : `/sites/${site.id}`);
     },
   });
   const ready = existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar);
@@ -123,8 +124,27 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
           clearable
           placeholder="Automatic (random account, spreads the network)"
         />
+        <Stack gap={4}>
+          <Text size="sm" fw={500}>
+            How the site is made
+          </Text>
+          <SegmentedControl
+            value={method}
+            onChange={setMethod}
+            data={[
+              { value: "ai", label: "AI Generator" },
+              ...(meta.data?.site_kinds ?? []).map((k) => ({ value: k.value, label: k.value === "generated" ? "Starter pages" : k.value === "wayback" ? "Web Archive" : k.label })),
+            ]}
+          />
+          <Text size="xs" c="dimmed">
+            {method === "ai"
+              ? "Claude writes a draft from your topic; you review, approve and deploy it on the AI Generator tab."
+              : method === "wayback"
+                ? "Restores an archived copy of the domain from the Wayback Machine."
+                : "A starter site from the brand profile."}
+          </Text>
+        </Stack>
         <Group grow>
-          <Select label="Type" data={meta.data?.site_kinds ?? []} value={kind} onChange={setKind} allowDeselect={false} />
           <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />
           <Select
             label="Template"

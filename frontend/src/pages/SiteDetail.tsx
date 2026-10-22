@@ -46,6 +46,7 @@ import {
   type SiteOverview,
   type WaybackPlan,
 } from "../api";
+import { AiGeneratorTab } from "./aigen";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from "../components/common";
 import CrawlerCard from "../components/CrawlerCard";
 import { notifyOk } from "../components/notify";
@@ -1655,6 +1656,7 @@ export default function SiteDetailPage() {
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           {s.kind !== "wayback" && <Tabs.Tab value="brand">Brand profile</Tabs.Tab>}
           {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
+          {s.kind === "generated" && <Tabs.Tab value="ai">AI Generator</Tabs.Tab>}
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
           <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
         </Tabs.List>
@@ -1666,6 +1668,9 @@ export default function SiteDetailPage() {
         </Tabs.Panel>
         <Tabs.Panel value="wayback" pt="md">
           <WaybackTab site={s} running={busy} />
+        </Tabs.Panel>
+        <Tabs.Panel value="ai" pt="md">
+          <AiGeneratorTab siteId={s.id} />
         </Tabs.Panel>
         <Tabs.Panel value="preview" pt="md">
           <PreviewTab site={s} />

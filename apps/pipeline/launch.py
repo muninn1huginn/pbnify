@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 
+from apps.aigen.services import approved_release, has_generator
 from apps.core.jobs import StepContext, StepRetry, register_pipeline
 from apps.core.models import AuditLog
 from apps.core.paid import ensure_budget, ensure_paid_allowed
@@ -39,6 +40,9 @@ def validate(ctx):
             raise ValueError("No restore plan — run wayback_restore first") from exc
         if not plan.quality_ok:
             raise ValueError("Restored site has not passed quality review (manual review required)")
+    elif has_generator(site):
+        if approved_release(site) is None:
+            raise ValueError("The AI site has no approved release: approve one in the AI Generator first")
     else:
         try:
             brand = site.brand

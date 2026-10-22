@@ -1,0 +1,292 @@
+"""SiteBuilder facade: one normalized input (pages + revisions + tokens) → a static artifact with a manifest.
+
+Every engine takes the same input and returns the same kind of artifact, so a preview and a release are built
+the same way and can be compared file by file: the release deployed is the one approved, byte for byte.
+The built-in engine renders the ai-editorial templates with the site's Look (the theme's style.css is shared
+with editorial-classic). Astro and Hugo adapters are declared but not available yet.
+
+Nothing in the input is trusted as markup: blocks are typed data and every string is escaped here.
+"""
+
+import dataclasses
+import hashlib
+import html
+import json
+import shutil
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+from django.conf import settings
+from jinja2 import ChoiceLoader, Environment, FileSystemLoader, select_autoescape
+
+from apps.builder.look import DEFAULT_COLORS, DEFAULT_FONTS, Look
+from apps.builder.static_builder import MANIFEST, validate_build
+
+from .validation import FONTS
+
+TEMPLATES = ("ai-editorial", "editorial-classic")
+
+
+class BuilderUnavailable(Exception):
+    pass
+
+
+@dataclass
+class Artifact:
+    path: Path
+    files: dict[str, str] = field(default_factory=dict)  # relative path → sha256
+    problems: list[str] = field(default_factory=list)
+
+
+def locale_prefix(locale: str, primary: str) -> str:
+    return "" if locale == primary else f"/{locale.lower()}"
+
+
+def page_paths(pages: list[dict], primary: str) -> dict[tuple[str, str], str]:
+    """(logical_id, locale) → URL path. Articles live under their category's slug in the same locale."""
+    slug = {(p["logical_id"], p["locale"]): p["slug"] for p in pages}
+    cat_page = {(p["category_id"], p["locale"]): p["logical_id"] for p in pages if p["page_type"] == "category"}
+    out = {}
+    for p in pages:
+        prefix = locale_prefix(p["locale"], primary)
+        if p["page_type"] == "home":
+            out[(p["logical_id"], p["locale"])] = f"{prefix}/"
+            continue
+        parent = cat_page.get((p["category_id"], p["locale"])) if p["page_type"] == "article" else None
+        if parent:
+            out[(p["logical_id"], p["locale"])] = f"{prefix}/{slug[(parent, p['locale'])]}/{p['slug']}/"
+        else:
+            out[(p["logical_id"], p["locale"])] = f"{prefix}/{p['slug']}/"
+    return out
+
+
+def render_blocks(blocks: list[dict], look: Look) -> str:
+    c, out, e = look.cls, [], html.escape
+    for b in blocks:
+        t, text = b.get("type"), e(b.get("text") or "")
+        if t == "heading":
+            level = 3 if b.get("level") == 3 else 2
+            out.append(f"<h{level}>{text}</h{level}>")
+        elif t == "paragraph":
+            out += [f"<p>{e(p)}</p>" for p in (b.get("text") or "").split("\n\n") if p.strip()]
+        elif t == "list":
+            if text:
+                out.append(f"<p>{text}</p>")
+            out.append("<ul>" + "".join(f"<li>{e(i)}</li>" for i in b.get("items") or []) + "</ul>")
+        elif t == "faq":
+            if text:
+                out.append(f"<h2>{text}</h2>")
+            out += [f"<h3>{e(qa.get('q', ''))}</h3><p>{e(qa.get('a', ''))}</p>" for qa in b.get("qa") or []]
+        elif t == "callout":
+            out.append(f'<p class="{c["lead"]}">{text}</p>')
+        elif t == "quote":
+            out.append(f"<blockquote><p>{text}</p></blockquote>")
+        elif t == "cta" and b.get("href"):
+            out.append(f'<p><a href="{e(b["href"])}">{text}</a></p>')
+    return "\n".join(out)
+
+
+def render_media(content: dict, assets: dict, placement: str) -> str:
+    """Figures for the page's images in this placement: alt and caption escaped, credit when the licence asks."""
+    e, out = html.escape, []
+    for m in content.get("media") or []:
+        asset = assets.get(m.get("asset")) or assets.get(str(m.get("asset")))
+        if not asset or m.get("placement") != placement:
+            continue
+        caption = " ".join(x for x in (m.get("caption") or "", asset["attribution"]) if x)
+        out.append(
+            f'<figure><img src="{e(asset["src"])}" alt="{e(m.get("alt") or "")}" width="{asset["width"]}" '
+            f'height="{asset["height"]}" loading="{"eager" if placement == "hero" else "lazy"}">'
+            + (f"<figcaption>{e(caption)}</figcaption>" if caption else "")
+            + "</figure>"
+        )
+    return "\n".join(out)
+
+
+def styled_look(seed: str, tokens: dict) -> Look:
+    """The site's Look with the allowlisted tokens applied on top; the Look itself is never stored changed."""
+    look = Look.from_seed(seed) if seed else Look.neutral()
+    changes = {
+        k: tokens[k]
+        for k in (
+            "header",
+            "home_order",
+            "hero_align",
+            "card_style",
+            "footer",
+            "footer_tone",
+            "radius",
+            "max_width",
+            "font_size",
+            "line_height",
+            "heading_weight",
+        )
+        if k in tokens
+    }
+    colors = list(look.colors)
+    for i, name in enumerate(("primary_color", "background_color", "accent_color")):
+        if name in tokens:
+            colors[i] = tokens[name]
+    changes["colors"] = tuple(colors)
+    for name in ("font_heading", "font_body"):
+        if name in tokens:
+            changes[name] = FONTS[tokens[name]]
+    return dataclasses.replace(look, **changes)
+
+
+class JinjaBuilder:
+    engine = "jinja"
+
+    def build(self, data: dict, out: Path) -> Artifact:
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        root = settings.SITE_TEMPLATES_DIR
+        env = Environment(
+            loader=ChoiceLoader([FileSystemLoader(root / t) for t in TEMPLATES]), autoescape=select_autoescape(["html"])
+        )
+        look = styled_look(data["look_seed"], data["tokens"])
+        brand = dict(
+            data["brand"],
+            primary_color=DEFAULT_COLORS[0],
+            secondary_color=DEFAULT_COLORS[1],
+            accent_color=DEFAULT_COLORS[2],
+            font_heading=DEFAULT_FONTS[0],
+            font_body=DEFAULT_FONTS[1],
+        )
+        brand_ns = type("Brand", (), brand)
+        primary, base_url, built_on = data["primary_locale"], data["base_url"], date.fromisoformat(data["built_on"])
+        pages = data["pages"]
+        paths = page_paths(pages, primary)
+        by_key = {(p["logical_id"], p["locale"]): p for p in pages}
+        files: dict[str, str] = {}
+
+        for p in pages:
+            locale = p["locale"]
+            here = [q for q in pages if q["locale"] == locale]
+            path = paths[(p["logical_id"], locale)]
+            content = p["content"]
+            view = {
+                "title": content["title"],
+                "summary": content.get("summary", ""),
+                "path": path,
+                "meta_description": content.get("meta_description", ""),
+                "page_type": p["page_type"],
+            }
+            counterparts = [q for q in pages if q["logical_id"] == p["logical_id"]]
+            alternates = (
+                [{"hreflang": q["locale"], "path": paths[(q["logical_id"], q["locale"])]} for q in counterparts]
+                if len(counterparts) > 1
+                else []
+            )
+            if alternates and data["x_default"] and (p["logical_id"], primary) in paths:
+                alternates.append({"hreflang": "x-default", "path": paths[(p["logical_id"], primary)]})
+            languages = [
+                {
+                    "code": q["locale"],
+                    "label": q["locale"].split("-")[0].upper(),
+                    "path": paths[(q["logical_id"], q["locale"])],
+                }
+                for q in counterparts
+            ]
+
+            def item(q):
+                return {
+                    "title": q["content"]["title"],
+                    "summary": q["content"].get("summary", ""),
+                    "path": paths[(q["logical_id"], q["locale"])],
+                }
+
+            nav = [
+                {"label": by_key[(i, locale)]["content"]["title"], "href": paths[(i, locale)]}
+                for i in data["navigation"]
+                if (i, locale) in by_key
+            ]
+            footer = [
+                {"label": q["content"]["title"], "href": paths[(q["logical_id"], locale)]}
+                for q in here
+                if q["page_type"] in ("about", "contact", "legal")
+            ]
+            home = next((q for q in here if q["page_type"] == "home"), None)
+            ctx = {
+                "brand": brand_ns,
+                "look": look,
+                "lang": locale,
+                "og_locale": locale.replace("-", "_"),
+                "page": view,
+                "base_url": base_url,
+                "alternates": alternates,
+                "languages": languages,
+                "nav": nav,
+                "footer_links": footer,
+                "home_path": paths[(home["logical_id"], locale)] if home else "/",
+                "copyright": look.copyright_line(brand["brand_name"], built_on.year, data["since"]),
+                "body_html": render_media(content, data.get("media") or {}, "hero")
+                + render_blocks(content.get("blocks") or [], look)
+                + render_media(content, data.get("media") or {}, "inline"),
+            }
+            if p["page_type"] == "home":
+                ctx["categories"] = [item(q) for q in here if q["page_type"] == "category"]
+                ctx["articles"] = [item(q) for q in here if q["page_type"] == "article"]
+                tpl = "home.html"
+            elif p["page_type"] == "category":
+                ctx["items"] = [
+                    item(q) for q in here if q["page_type"] == "article" and q["category_id"] == p["category_id"]
+                ]
+                tpl = "category.html"
+            else:
+                cat = next(
+                    (
+                        q
+                        for q in here
+                        if q["page_type"] == "category"
+                        and q["category_id"] == p["category_id"]
+                        and p["page_type"] == "article"
+                    ),
+                    None,
+                )
+                ctx["category"] = item(cat) if cat else None
+                tpl = "page.html"
+            files[path.lstrip("/") + "index.html"] = env.get_template(tpl).render(**ctx)
+
+        style = look.brand_style(brand_ns)
+        files[look.css_path] = env.get_template("style.css").render(brand=brand_ns, look=look, s=style)
+        files[look.favicon_path] = look.favicon_svg(
+            (brand["brand_name"] or "?")[0].upper(), style["primary"], style["background"]
+        )
+        files["404.html"] = look.plain_page("404", look.not_found_body())
+        files["robots.txt"] = look.robots_txt(base_url)
+        urls = sorted(paths.values())
+        files[look.sitemap_path] = look.sitemap_xml(base_url, [(u.lstrip("/"), data["built_on"]) for u in urls])
+
+        for rel, text in files.items():
+            target = out / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        hashes = {rel: hashlib.sha256(text.encode()).hexdigest() for rel, text in files.items()}
+        for asset in (data.get("media") or {}).values():  # only the images the pages use
+            blob = Path(asset["path"]).read_bytes()
+            target = out / asset["src"].lstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(blob)
+            hashes[asset["src"].lstrip("/")] = hashlib.sha256(blob).hexdigest()
+        hashes = dict(sorted(hashes.items()))
+        (out / MANIFEST).write_text(json.dumps(hashes, indent=1))
+        required = ("index.html", "robots.txt", look.sitemap_path, "404.html")
+        return Artifact(path=out, files=hashes, problems=validate_build(out, required))
+
+
+class UnavailableBuilder:
+    def __init__(self, engine: str):
+        self.engine = engine
+
+    def build(self, data: dict, out: Path) -> Artifact:
+        raise BuilderUnavailable(f"The {self.engine} builder is not available yet: use the built-in one")
+
+
+BUILDERS = {"jinja": JinjaBuilder(), "astro": UnavailableBuilder("astro"), "hugo": UnavailableBuilder("hugo")}
+
+
+def get_builder(engine: str):
+    return BUILDERS[engine]

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% set c = look.cls %}
+{% block content %}
+<article>
+  {% if category %}<p class="{{ c.crumbs }}"><a href="{{ category.path }}">{{ category.title }}</a></p>{% endif %}
+  <h1>{{ page.title }}</h1>
+  <div class="{{ c.body }}">{{ body_html | safe }}</div>
+</article>
+{% endblock %}
