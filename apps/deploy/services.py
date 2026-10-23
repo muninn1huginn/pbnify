@@ -1,4 +1,8 @@
+import hashlib
+import os
 import shutil
+import time
+from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
@@ -42,10 +46,31 @@ def build(site, release: str | None = None, *, exclude_placement: int | None = N
     return result
 
 
+def settle_mtimes(build_path: Path, previous: Path | None) -> int:
+    """Each file's time is when its content last changed, not the deploy's: a file the live release has byte for
+    byte keeps that release's time, a new or changed one takes now, minus up to 15 minutes by its content (files
+    written one by one, not all in one second). The node serves it as Last-Modified; rsync's --link-dest then
+    shares the unchanged files with the live release. Returns how many files kept their time."""
+    now, kept = time.time(), 0
+    for path in build_path.rglob("*"):
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        old = previous / path.relative_to(build_path) if previous else None
+        if old is not None and old.is_file() and old.stat().st_size == len(data) and old.read_bytes() == data:
+            when, kept = old.stat().st_mtime, kept + 1
+        else:
+            when = now - int.from_bytes(hashlib.sha256(data).digest()[:4]) % 900
+        os.utime(path, (when, when))
+    return kept
+
+
 def build_and_upload(site) -> str:
     result = build(site)
     if result.problems:
         raise BuildFailed("; ".join(result.problems[:20]))
+    live = domain_dir(settings.BUILD_ROOT, site.domain.name) / site.current_release if site.current_release else None
+    settle_mtimes(result.path, live if live is not None and live != result.path and live.is_dir() else None)
     deployer = get_deployer(site.server)
     deployer.upload(site.domain.name, result.release, result.path)
     size = sum(p.stat().st_size for p in result.path.rglob("*") if p.is_file())

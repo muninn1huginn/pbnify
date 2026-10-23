@@ -7,6 +7,7 @@ looks the same and a new seed gives the site a new look. `Look.neutral()` is the
 """
 
 import colorsys
+import hashlib
 import html
 import random
 from dataclasses import dataclass, field
@@ -247,11 +248,19 @@ class Look:
         )
 
     # ------------------------------------------------------------------ service files
-    def robots_txt(self, base_url: str) -> str:
+    # The comment a robots.txt may open with: one form on every site would be a search away from all of them.
+    ROBOTS_COMMENTS = ("# robots.txt for {host}", "# {host}", "# robots.txt", "# Robots exclusion file for {host}",
+                       "# All crawlers welcome", "# See https://www.robotstxt.org/robotstxt.html", "# {host} robots")
+
+    def robots_txt(self, base_url: str, *, varied_comment: bool = True) -> str:
+        """varied_comment=False: the one form every site had before (AI releases approved with it)."""
         r = self.robots or {"style": "allow", "blank_line": True}
+        host = base_url.split("://", 1)[-1]
         lines = []
         if r.get("comment"):
-            lines += [f"# robots.txt for {base_url.split('://', 1)[-1]}", ""]
+            forms = self.ROBOTS_COMMENTS if varied_comment else self.ROBOTS_COMMENTS[:1]
+            pick = int(hashlib.sha256(f"{self.seed}:{host}".encode()).hexdigest()[:8], 16) % len(forms)
+            lines += [forms[pick].format(host=host), ""]
         sitemap = f"Sitemap: {base_url}/{self.sitemap_path}"
         if r.get("sitemap_first"):
             lines += [sitemap, ""]

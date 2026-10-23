@@ -131,6 +131,24 @@ def test_redeploy_and_rollback(make_site):
     assert rollback(site) == first
 
 
+def test_a_redeploy_keeps_the_time_of_files_that_did_not_change(make_site, settings):
+    """Last-Modified is when a file last changed, not the deploy's time, and not one second for every file."""
+    import os
+
+    site = make_site()
+    launch(site)
+    live = settings.LOCAL_DEPLOY_ROOT / site.server.name / "sites" / site.domain.name / "current"
+    files = [p for p in live.rglob("*") if p.is_file()]
+    assert len({int(p.stat().st_mtime) for p in files}) > 1, "written one by one"
+    page = next(p for p in files if p.name == "index.html")
+    os.utime(page, (1_600_000_000, 1_600_000_000))  # as if it had been there since 2020
+    build = settings.BUILD_ROOT / site.domain.name / site.current_release / page.relative_to(live)
+    os.utime(build, (1_600_000_000, 1_600_000_000))
+    assert run_job(create_job("redeploy_site", site).pk).status == Job.Status.SUCCEEDED
+    site.refresh_from_db()
+    assert (live / page.relative_to(live)).stat().st_mtime == 1_600_000_000
+
+
 def test_stale_running_job_is_reaped_and_resumable(make_site):
     from datetime import timedelta
 

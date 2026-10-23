@@ -422,7 +422,7 @@ def test_the_connection_goes_to_the_checked_address_not_a_rebound_one(monkeypatc
     assert opened == [], "no socket to the private address"
 
     monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *a, **k: [(2, 1, 6, "", ("93.184.215.14", port))])
-    with pytest.raises(Exception):  # the fake socket is not a stream: the address is what matters
+    with pytest.raises(AttributeError):  # the fake socket is not a stream: the address is what matters
         httpx.Client(transport=fetch.public_transport()).get("https://public.example/")
     assert opened == ["93.184.215.14"]
 

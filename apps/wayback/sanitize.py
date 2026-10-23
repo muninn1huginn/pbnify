@@ -58,10 +58,12 @@ DROP_LINK_RELS = {
     "dns-prefetch", "preconnect", "prefetch", "prerender", "pingback", "edituri", "wlwmanifest", "shortlink",
     "canonical", "amphtml", "manifest", "publisher", "author", "me", "openid.server", "openid.delegate",
 }  # fmt: skip
-# Ownership verification and app ids of the previous owner must never be republished.
+# Ownership verification, app ids and the name of the previous owner must never be republished: the author meta
+# tags name the person who wrote the old site, the same on every page and searchable.
 VERIFICATION_META = re.compile(
     r"google-site-verification|msvalidate|yandex-verification|p:domain_verify|facebook-domain-verification"
-    r"|fb:app_id|fb:admins|alexaverifyid|norton-safeweb|baidu-site-verification|wot-verification",
+    r"|fb:app_id|fb:admins|alexaverifyid|norton-safeweb|baidu-site-verification|wot-verification"
+    r"|^author$|article:author|twitter:creator|dc\.creator|^copyright$",
     re.I,
 )
 

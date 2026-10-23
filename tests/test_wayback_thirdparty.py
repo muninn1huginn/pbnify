@@ -13,6 +13,9 @@ DIRTY = """<html><head>
 <meta name="google-site-verification" content="OLDOWNER">
 <meta name="yandex-verification" content="OLD">
 <meta property="fb:app_id" content="123">
+<meta name="author" content="Olena Former-Owner">
+<meta property="article:author" content="https://facebook.com/olena.former">
+<meta name="twitter:creator" content="@olenaformer">
 <meta http-equiv="refresh" content="30;url=http://spam.example/">
 <base href="http://glow.test/">
 <link rel="dns-prefetch" href="//www.google-analytics.com">
@@ -76,7 +79,7 @@ def test_everything_third_party_is_gone(raw, tmp_path):
                    "_gaq", "pagetracker", "pixel.example", "facebook.com/tr", "youtube.com", "movie.swf",
                    "someads", "tracker.example", "ads.example", "other-cdn", "feedburner", "spam.example",
                    "site-verification", "yandex-verification", "fb:app_id", "dns-prefetch", "preconnect", "pingback",
-                   "<base", "<form", "fb-root", "ua-12345", "fonts.googleapis"]:  # fmt: skip
+                   "<base", "<form", "fb-root", "ua-12345", "fonts.googleapis", "former"]:  # fmt: skip
         assert needle not in lowered, needle
     assert audit_html(html, "http://glow.test/", {"glow.test"}) == []
     assert report.external_leftovers == []
@@ -90,7 +93,7 @@ def test_what_the_site_needs_survives(raw, tmp_path):
     assert 'href="about/"' in html and "onclick" not in html  # tracking handler stripped, link kept
     assert "Partner" in html  # outbound link removed, anchor text kept
     assert report.outbound_domains == {"other.example": 1}
-    assert report.outbound_links_removed == 1 and report.verification_meta_removed == 3
+    assert report.outbound_links_removed == 1 and report.verification_meta_removed == 6
 
 
 def test_tracking_js_files_are_neutralized(raw, tmp_path):

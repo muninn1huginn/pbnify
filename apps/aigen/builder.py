@@ -378,7 +378,7 @@ class JinjaBuilder:
             (brand["brand_name"] or "?")[0].upper(), style["primary"], style["background"]
         )
         files["404.html"] = look.plain_page("404", look.not_found_body())
-        files["robots.txt"] = look.robots_txt(base_url)
+        files["robots.txt"] = look.robots_txt(base_url, varied_comment=bool(data.get("robots_comment")))
         urls = sorted(paths.values())
         files[look.sitemap_path] = look.sitemap_xml(base_url, [(u.lstrip("/"), data["built_on"]) for u in urls])
 

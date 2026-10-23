@@ -114,3 +114,14 @@ def test_restored_site_takes_a_new_look_at_build(tmp_path):
     assert not (tmp_path / old.sitemap_path).exists(), "the previous generated sitemap is replaced"
     assert "https://old.test/" in (tmp_path / new.sitemap_path).read_text()
     assert new.sitemap_path in (tmp_path / "robots.txt").read_text()
+
+
+def test_robots_comments_differ_between_sites_and_approved_ai_builds_keep_theirs():
+    looks = [Look.from_seed(f"seed-{i}") for i in range(400)]
+    commented = [lk for lk in looks if lk.robots["comment"]]
+    firsts = {lk.robots_txt(f"https://s{i}.test").splitlines()[0].replace(f"s{i}.test", "HOST") for i, lk in
+              enumerate(commented)}  # fmt: skip
+    assert len(firsts) >= 5, firsts
+    lk = commented[0]
+    assert lk.robots_txt("https://a.test") == lk.robots_txt("https://a.test"), "the same site, the same file"
+    assert lk.robots_txt("https://a.test", varied_comment=False).startswith("# robots.txt for a.test\n")

@@ -142,6 +142,7 @@ def build_input(run: GenerationRun, manifest: dict, built_on: str) -> dict:
         "media": media_files(pages),
         "schema": manifest.get("schema", False),
         "css_hash": manifest.get("css_hash", False),
+        "robots_comment": manifest.get("robots_comment", False),
     }
 
 
@@ -161,6 +162,7 @@ def build_preview(run: GenerationRun, user) -> SiteRelease:
     manifest["built_on"] = date.today().isoformat()
     manifest["schema"] = True  # JSON-LD from the pages' own data; releases built before it stay byte-identical
     manifest["css_hash"] = True  # the stylesheet's URL changes with its content: no cache keeps an old design
+    manifest["robots_comment"] = True  # robots.txt opens with a comment of the site's own, not one form for all
     with transaction.atomic():
         number = (run.releases.aggregate(n=Max("number"))["n"] or 0) + 1
         out = Path(settings.AIGEN_PREVIEW_ROOT) / f"run{run.pk}" / f"r{number}"
