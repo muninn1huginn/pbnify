@@ -112,6 +112,7 @@
 .pb-header-mark { transition: transform .6s cubic-bezier(.2, .8, .2, 1); }
 .pb-header-brand:hover .pb-header-mark { transform: rotate(-25deg) scale(1.08); }
 .pb-header-divider { width: 1px; height: 22px; margin: 0 6px; background: var(--mantine-color-default-border); }
+.pb-account-button:hover { background: var(--mantine-color-default-hover); }
 .pb-project-switch {
   display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--mantine-radius-md);
   border: 1px solid var(--mantine-color-default-border); color: var(--mantine-color-text);
