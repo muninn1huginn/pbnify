@@ -85,13 +85,15 @@ def admins():
 def audience(obj):
     """Everyone who may see the object: admins, and for a project's object its owner, members and the person who
     added the domain."""
-    users = get_user_model().objects.filter(is_active=True)
     domain = _domain_of(obj) if obj is not None else None
-    if domain is None:
-        return admins()
-    who = Q(is_superuser=True)
-    if domain.created_by_id:
-        who |= Q(pk=domain.created_by_id)
-    if domain.project_id:
-        who |= Q(owned_projects=domain.project_id) | Q(project_memberships__project=domain.project_id)
-    return users.filter(who).distinct()
+    return admins() if domain is None else audience_of_domains([domain])
+
+
+def audience_of_domains(domains):
+    """Everyone who may see any of these domains (and their sites), in one query."""
+    projects = {d.project_id for d in domains if d.project_id}
+    creators = {d.created_by_id for d in domains if d.created_by_id}
+    who = Q(is_superuser=True) | Q(pk__in=creators)
+    if projects:
+        who |= Q(owned_projects__in=projects) | Q(project_memberships__project__in=projects)
+    return get_user_model().objects.filter(is_active=True).filter(who).distinct()

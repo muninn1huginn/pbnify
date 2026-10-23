@@ -50,7 +50,8 @@ def acknowledge(notification: Notification, user) -> None:
         now = timezone.now()
         notification.acknowledged_at = now
         notification.read_at = notification.read_at or now
-        notification.save(update_fields=["acknowledged_at", "read_at"])
+        notification.awaiting_ack = False
+        notification.save(update_fields=["acknowledged_at", "read_at", "awaiting_ack"])
         AuditLog.record(AuditLog.Kind.CONFIG, notification.event, actor=user, action="notification_acknowledged",
                         event_type=notification.event.event_type)  # fmt: skip
 

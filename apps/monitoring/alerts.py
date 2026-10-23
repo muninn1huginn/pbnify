@@ -12,7 +12,7 @@ from .models import Alert
 
 
 def open_alert(key: str, message: str, affected: list[str], severity: str = "warning", *, event_type: str,
-               obj=None) -> Alert:  # fmt: skip
+               obj=None, recipients=None, target_url: str = "") -> Alert:  # fmt: skip
     alert = Alert.objects.filter(key=key, resolved_at__isnull=True).first()
     if alert:
         if set(affected) != set(alert.affected):
@@ -22,9 +22,10 @@ def open_alert(key: str, message: str, affected: list[str], severity: str = "war
         alert = Alert.objects.create(key=key, event_type=event_type, message=message, affected=sorted(affected),
                                      severity=severity)  # fmt: skip
     # A repeat is counted on the open incident (no new message), so the notification can say "repeated 5×".
+    link = target_url or ("" if obj is not None else "/monitoring")  # "": the object's own page
     event = emit(event_type, obj=obj, dedup_key=key, severity=severity, title=message,
                  message=_summary(affected), metadata={"alert": alert.pk, "affected": affected[:50]},
-                 target_url="" if obj is not None else "/monitoring")  # fmt: skip
+                 target_url=link, recipients=recipients)  # fmt: skip
     if not alert.notified and event is not None:
         alert.notified = True
         alert.save(update_fields=["notified"])
@@ -32,10 +33,10 @@ def open_alert(key: str, message: str, affected: list[str], severity: str = "war
 
 
 def resolve_alert(key: str, *, event_type: str) -> None:
-    for alert in Alert.objects.filter(key=key, resolved_at__isnull=True):
-        alert.resolved_at = timezone.now()
-        alert.save(update_fields=["resolved_at"])
-    if event_type:
+    """Called for every healthy site on every check: one UPDATE when nothing is open (an incident is only ever
+    opened together with its alert, so no open alert means nothing to resolve in the Notification Center)."""
+    closed = Alert.objects.filter(key=key, resolved_at__isnull=True).update(resolved_at=timezone.now())
+    if closed and event_type:
         resolve(event_type, dedup_key=key)
 
 

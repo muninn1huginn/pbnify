@@ -56,7 +56,8 @@ def build(user, days: int, project: int | None) -> dict:
     if project is not None:
         sites = sites.filter(domain__project_id=project)
         domains = domains.filter(project_id=project)
-    watched = list(sites.filter(server__isnull=False).select_related("domain", "server").order_by("domain__name"))
+    watched = list(sites.filter(server__isnull=False).select_related("domain", "server")
+                   .only("status", "last_health", "domain__name", "server__name").order_by("domain__name"))  # fmt: skip
     ids = [s.pk for s in watched]
     # Whole days, from the daily sums: a page reads days × sites rows, never the raw checks.
     start = timezone.localdate(now) - timedelta(days=days - 1)

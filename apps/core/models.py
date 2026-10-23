@@ -90,7 +90,11 @@ class Job(TimeStamped):
 
     class Meta:
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["content_type", "object_id"])]
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+            models.Index(fields=["-created_at"], name="job_newest"),  # every Jobs list
+            models.Index(fields=["finished_at"], name="job_finished"),  # the Dashboard's periods
+        ]
 
     def __str__(self):
         return f"{self.job_type} #{self.pk} [{self.object_repr}]"

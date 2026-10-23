@@ -652,3 +652,25 @@ def test_each_connected_module_reports_its_own_events(site, fakes, admin, owner,
         monkeypatch.setattr(resources, "snapshot", lambda s: {"ok": True, "warnings": []})
         resources.collect(server)
     assert NotificationEvent.objects.filter(event_type="monitoring.server_resources_ok").exists()
+
+
+def test_a_dead_server_reaches_everyone_whose_site_is_on_it(site, fakes, admin, owner, stranger, commit, monkeypatch):
+    from apps.monitoring import tasks as monitoring
+
+    server = Server.objects.create(provider=fakes["hosting"], name="node-1", status=Server.Status.ACTIVE)
+    Site.objects.filter(pk=site.pk).update(server=server, status=Site.Status.LIVE)
+    monkeypatch.setattr(
+        monitoring,
+        "probe",
+        lambda s, read_cert=True: {
+            "ok": False,
+            "status_code": 502,
+            "problems": ["HTTP 502"],
+            "checked_at": timezone.now().isoformat(),
+        },
+    )
+    with commit():
+        monitoring.check_all_sites()
+    event = NotificationEvent.objects.get(event_type="monitoring.server_down")
+    assert set(event.notifications.values_list("recipient", flat=True)) == {admin.pk, owner.pk}
+    assert event.target_url == "/monitoring", "a page operators can open too (Servers is for admins)"

@@ -58,7 +58,11 @@ def server_rows() -> list[dict]:
 def domain_rows(today: date | None = None) -> list[dict]:
     today = today or timezone.localdate()
     rows = []
-    for d in Domain.objects.select_related("registrar", "project", "site__server").order_by("name"):
+    # Only what a row shows: a few thousand domains with every column (JSON included) cost more than the page.
+    fields = ("name", "status", "source", "project__name", "registrar__name", "site__status", "site__server__name",
+              "expires_at", "auto_renew", "renewal_price", "renewal_years", "purchase_price", "purchased_at",
+              "registrar_synced_at")  # fmt: skip
+    for d in Domain.objects.select_related("registrar", "project", "site__server").only(*fields).order_by("name"):
         site = getattr(d, "site", None)
         per_year = yearly(d)
         registered = d.status in REGISTERED

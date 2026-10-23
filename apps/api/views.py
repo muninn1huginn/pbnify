@@ -206,7 +206,9 @@ class DomainViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "patch", "delete"]
 
     def get_queryset(self):
-        qs = domains_for(self.request.user).select_related("registrar", "site__server", "site__brand", "project")
+        qs = domains_for(self.request.user).select_related(
+            "registrar", "site__server", "site__brand", "site__ai_spec", "project"
+        )
         qs = qs.order_by("name")
         p = self.request.query_params
         if p.get("status"):
@@ -329,7 +331,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         return {"list": s.SiteListSerializer, "create": s.SiteCreateSerializer}.get(self.action, s.SiteDetailSerializer)
 
     def get_queryset(self):
-        qs = sites_for(self.request.user).select_related("domain__project", "server", "brand", "template")
+        qs = sites_for(self.request.user).select_related("domain__project", "server", "brand", "ai_spec", "template")
         qs = qs.order_by("domain__name")
         p = self.request.query_params
         if p.get("status"):

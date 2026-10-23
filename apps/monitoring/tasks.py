@@ -5,11 +5,13 @@ from datetime import datetime, timedelta
 
 from celery import shared_task
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from apps.deploy.services import probe, record_health
 from apps.domains.models import Domain
 from apps.infra.models import Server
+from apps.notifications.targets import audience_of_domains
 from apps.sites.models import Site
 
 from .alerts import open_alert, resolve_alert
@@ -18,6 +20,7 @@ from .models import SiteCheck
 log = logging.getLogger(__name__)
 CERT_EVERY = timedelta(hours=20)  # a certificate's expiry moves by days: read it about once a day
 SSL_WARN_DAYS, SSL_CRITICAL_DAYS = 14, 3  # Caddy renews at 30 days left: below 14 the renewal is failing
+WRITE_BATCH = 200  # sites written per transaction by the hourly check
 
 
 def _record(site, result: dict) -> dict:
@@ -66,25 +69,34 @@ def check_all_sites():
         results = list(pool.map(lambda s: _probe(s, _cert_due(s, now)), sites))
     failed_by_server = defaultdict(list)
     totals = defaultdict(int)
-    for site, result in zip(sites, results, strict=True):
-        try:
-            _record(site, result)
-        except Exception:  # noqa: BLE001 - one site's bad write must not stop the others' results and alerts
-            log.exception("recording the check of %s failed", site)
-        totals[site.server_id] += 1
-        if result["ok"]:
-            resolve_alert(f"site:{site.pk}:down", event_type="monitoring.site_down")
-        else:
-            failed_by_server[site.server_id].append(site)
-        _check_certificate(site, result)
+    pairs = list(zip(sites, results, strict=True))
+    # One transaction per WRITE_BATCH sites, not one per write (five per site): the commits, not the queries, were
+    # what an hourly run of thousands of sites spent its time on. A savepoint per site keeps one bad write from
+    # losing the others.
+    for start in range(0, len(pairs), WRITE_BATCH):
+        with transaction.atomic():
+            for site, result in pairs[start : start + WRITE_BATCH]:
+                try:
+                    with transaction.atomic():
+                        _record(site, result)
+                except Exception:  # noqa: BLE001 - one site's bad write must not stop the others' results and alerts
+                    log.exception("recording the check of %s failed", site)
+                totals[site.server_id] += 1
+                if result["ok"]:
+                    resolve_alert(f"site:{site.pk}:down", event_type="monitoring.site_down")
+                else:
+                    failed_by_server[site.server_id].append(site)
+                _check_certificate(site, result)
     servers = Server.objects.in_bulk([pk for pk in totals if pk])
     for server_id, total in totals.items():
         failed = failed_by_server.get(server_id, [])
         server_key = f"server:{server_id}:down"
         if failed and len(failed) == total:
+            # Admins (the server is theirs) and everyone whose site is on it: a dead server is their outage too.
+            people = list(audience_of_domains([s.domain for s in failed]).values_list("pk", flat=True))
             open_alert(server_key, f"Server #{server_id}: all {total} sites are down",
                        [s.domain.name for s in failed], "critical", event_type="monitoring.server_down",
-                       obj=servers.get(server_id))  # fmt: skip
+                       obj=servers.get(server_id), recipients=people, target_url="/monitoring")  # fmt: skip
         else:
             resolve_alert(server_key, event_type="monitoring.server_down")
             for site in failed:

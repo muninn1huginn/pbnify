@@ -18,7 +18,6 @@ from apps.notifications.models import (
     Notification,
     NotificationChannelConfig,
     NotificationDelivery,
-    Severity,
 )
 from apps.notifications.targets import safe_path
 from apps.notifications.tasks import deliver_task, run_now
@@ -55,7 +54,7 @@ def _notification(n: Notification) -> dict:
         "target_url": safe_path(n.target_url or e.target_url), "occurrences": e.occurrences,
         "created_at": n.created_at, "last_seen_at": e.last_seen_at, "read_at": n.read_at,
         "acknowledged_at": n.acknowledged_at, "is_incident": e.is_incident, "resolved_at": e.resolved_at,
-        "needs_ack": e.severity == Severity.CRITICAL and n.acknowledged_at is None,
+        "needs_ack": n.awaiting_ack,
     }  # fmt: skip
 
 
@@ -75,7 +74,7 @@ def notifications(request):
     elif state == "read":
         qs = qs.filter(read_at__isnull=False)
     elif state == "unacknowledged":
-        qs = qs.filter(event__severity=Severity.CRITICAL, acknowledged_at__isnull=True)
+        qs = qs.filter(awaiting_ack=True)
     if p.get("severity"):
         qs = qs.filter(event__severity__in=_csv(p["severity"]))
     if p.get("module"):
@@ -89,12 +88,13 @@ def notifications(request):
 
 @api_view(["GET"])
 def unread_count(request):
-    qs = services.mine(request.user).filter(read_at__isnull=True)
-    return Response({"unread": qs.count(),
-                     "critical": services.mine(request.user).filter(
-                         event__severity=Severity.CRITICAL, acknowledged_at__isnull=True,
-                         event__resolved_at__isnull=True).count(),
-                     "latest": [_notification(n) for n in services.mine(request.user)[:8]]})  # fmt: skip
+    """What the bell shows; every open console asks every 30 s, so each part is one indexed lookup."""
+    mine = services.mine(request.user)
+    return Response({
+        "unread": mine.filter(read_at__isnull=True).count(),
+        "critical": mine.filter(awaiting_ack=True).count(),
+        "latest": [_notification(n) for n in mine[:8]],
+    })
 
 
 @api_view(["POST"])

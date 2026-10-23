@@ -1,6 +1,6 @@
 """Data for the operator dashboard: KPIs against the previous period, daily series, what needs attention."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -22,6 +22,12 @@ PERIODS = (7, 30, 90)
 
 def _days(start: date, n: int) -> list[date]:
     return [start + timedelta(days=i) for i in range(n)]
+
+
+def _midnight(day: date) -> datetime:
+    """The local day's start as an aware datetime: compared with a column as is, so its index is used (a
+    `__date` lookup wraps the column in a function and scans the table)."""
+    return timezone.make_aware(datetime.combine(day, time.min))
 
 
 def _uptime(stats) -> dict:
@@ -73,10 +79,11 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     start = today - timedelta(days=days - 1)
     prev_start = start - timedelta(days=days)
     dates = _days(start, days)
+    since, since_prev = _midnight(start), _midnight(prev_start)
 
     # --- daily series ---------------------------------------------------------------------------
     jobs_rows = (
-        all_jobs.filter(finished_at__date__gte=start, status__in=[Job.Status.SUCCEEDED, Job.Status.FAILED])
+        all_jobs.filter(finished_at__gte=since, status__in=[Job.Status.SUCCEEDED, Job.Status.FAILED])
         .annotate(d=TruncDate("finished_at")).values("d", "status").annotate(n=Count("id"))
     )  # fmt: skip
     jobs_by_day = {(r["d"], r["status"]): r["n"] for r in jobs_rows}
@@ -101,14 +108,14 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     # --- KPIs, this period vs the one before ------------------------------------------------------
     period = Q(day__gte=start)
     before = Q(day__gte=prev_start, day__lt=start)
-    jobs_now = all_jobs.filter(finished_at__date__gte=start)
-    jobs_before = all_jobs.filter(finished_at__date__gte=prev_start, finished_at__date__lt=start)
+    jobs_now = all_jobs.filter(finished_at__gte=since)
+    jobs_before = all_jobs.filter(finished_at__gte=since_prev, finished_at__lt=since)
     sites_live = all_sites.filter(status=Site.Status.LIVE)
     kpis = {
         "sites_live": sites_live.count(),
         "sites_total": all_sites.count(),
-        "went_live": sites_live.filter(went_live_at__date__gte=start).count(),
-        "went_live_before": sites_live.filter(went_live_at__date__gte=prev_start, went_live_at__date__lt=start).count(),
+        "went_live": sites_live.filter(went_live_at__gte=since).count(),
+        "went_live_before": sites_live.filter(went_live_at__gte=since_prev, went_live_at__lt=since).count(),
         "uptime": _uptime(stats.filter(period)),
         "uptime_before": _uptime(stats.filter(before)),
         "jobs": _jobs(jobs_now),

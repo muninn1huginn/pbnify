@@ -64,7 +64,8 @@ services:
     <<: *app
     # Threads: a request waiting for a worker (an audit, a delete over SSH) does not hold up the console.
     # The timeout outlasts the longest such wait (removing a server: 300 s in ServerViewSet.destroy).
-    command: gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3 --worker-class gthread --threads 8 --timeout 330
+    # Processes, because the API is CPU-bound Python (one GIL each): under load 6×4 served 40% more than 3×8.
+    command: gunicorn config.wsgi:application -b 0.0.0.0:8000 -w ${WEB_WORKERS:-6} --worker-class gthread --threads ${WEB_THREADS:-4} --timeout 330
     # No port of its own: reached through the proxy only.
   # Separate workers so mass generation never starves monitoring.
   worker-provisioning:

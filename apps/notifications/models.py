@@ -87,13 +87,20 @@ class Notification(models.Model):
     target_url = models.CharField(max_length=500, blank=True)
     read_at = models.DateTimeField(null=True, blank=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)
+    # Critical, not acknowledged, its incident (if any) still open. Kept on the row, not derived with a join, because
+    # every open console asks for this count every 30 s (the bell).
+    awaiting_ack = models.BooleanField(default=False)
     created_at = models.DateTimeField(default=timezone.now)
-    bumped_at = models.DateTimeField(default=timezone.now, db_index=True, help_text="Last repeat of the event")
+    bumped_at = models.DateTimeField(default=timezone.now, help_text="Last repeat of the event")
 
     class Meta:
         ordering = ["-bumped_at", "-pk"]
         constraints = [models.UniqueConstraint(fields=["event", "recipient"], name="one_notification_per_recipient")]
-        indexes = [models.Index(fields=["recipient", "in_app", "read_at"])]
+        indexes = [
+            models.Index(fields=["recipient", "in_app", "read_at"]),
+            models.Index(fields=["recipient", "in_app", "-bumped_at"], name="notification_latest"),
+            models.Index(fields=["recipient"], condition=Q(awaiting_ack=True), name="notification_awaiting_ack"),
+        ]
 
     def __str__(self):
         return f"{self.recipient_id}: {self.event}"

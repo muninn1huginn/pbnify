@@ -14,7 +14,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from . import catalog, redact
-from .models import RANK, Notification, NotificationEvent, NotificationSettings
+from .models import RANK, Notification, NotificationEvent, NotificationSettings, Severity
 from .targets import object_type, safe_path, url_for
 
 log = logging.getLogger(__name__)
@@ -58,6 +58,7 @@ def resolve(event_type: str, *, obj=None, dedup_key: str = "", message: str = ""
                 return None
             incident.resolved_at = timezone.now()
             incident.save(update_fields=["resolved_at"])
+            incident.notifications.update(awaiting_ack=False)  # nothing left to acknowledge
             recovery = catalog.get(kind.recovery)
             people = list(incident.notifications.values_list("recipient_id", flat=True)) or incident.audience
             return _create(
@@ -122,6 +123,8 @@ def _repeat(event: NotificationEvent, *, severity, message, metadata, now) -> No
     if metadata:
         fields["metadata"] = {**event.metadata, **redact.data(metadata)}
     NotificationEvent.objects.filter(pk=event.pk).update(**fields)
+    if fields.get("severity") == Severity.CRITICAL:
+        Notification.objects.filter(event=event, acknowledged_at__isnull=True).update(awaiting_ack=True)
     if not event.is_incident:
         Notification.objects.filter(event=event).update(read_at=None, bumped_at=now)
     event.refresh_from_db()

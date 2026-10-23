@@ -96,7 +96,7 @@ def _fan_out(event, user, channels, forced: set | None, now) -> list[int]:
         return []
     notification, _ = Notification.objects.get_or_create(
         event=event, recipient=user, defaults={"in_app": in_app, "target_url": event.target_url, "created_at": now,
-                                               "bumped_at": now})  # fmt: skip
+                                               "bumped_at": now, "awaiting_ack": critical})  # fmt: skip
     ready = []
     for channel, (status, at) in plan.items():
         delivery, created = NotificationDelivery.objects.get_or_create(
@@ -121,7 +121,8 @@ def escalate(event_id: int) -> list[int]:
             profile = NotificationProfile.of(admin)
             notification, _ = Notification.objects.get_or_create(
                 event=event, recipient=admin,
-                defaults={"target_url": event.target_url, "created_at": now, "bumped_at": now})  # fmt: skip
+                defaults={"target_url": event.target_url, "created_at": now, "bumped_at": now,
+                          "awaiting_ack": True})  # fmt: skip
             if not notification.in_app:
                 notification.in_app = True
                 notification.save(update_fields=["in_app"])
