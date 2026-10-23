@@ -98,7 +98,8 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     page.get_by_role("button", name="More settings").click()
     page.get_by_label("Never claim").fill("лікує тиск")
     page.get_by_role("button", name="Save settings").click()
-    expect(page.get_by_role("button", name="Saved")).to_be_disabled()
+    # the first save of a site's settings moves on to its keywords (an edit later stays and shows "Saved")
+    expect(page).to_have_url(re.compile(r"step=seo"))
 
     # Keywords, pasted as keyword;volume
     page.get_by_role("tab", name=re.compile("Keywords")).click()
