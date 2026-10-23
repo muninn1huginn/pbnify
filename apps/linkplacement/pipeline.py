@@ -25,6 +25,7 @@ from django.utils import timezone
 from apps.aigen.providers import ProviderError, backoff
 from apps.builder import regions
 from apps.builder.dom import parse
+from apps.builder.files import html_files, link_tree, read, refresh_manifest
 from apps.builder.look import Look
 from apps.core.jobs import StepContext, StepRetry, register_pipeline
 from apps.core.models import AuditLog
@@ -35,7 +36,7 @@ from apps.sites.models import Site
 from . import donors, markup, writing
 from .checks import preview_checks
 from .models import LinkPlacementSettings, Placement, PlacementRevision
-from .overlay import apply_change, html_files, link_tree, placement_pages, read, refresh_manifest
+from .overlay import apply_change, placement_pages
 from .safety import donor_path, page_file
 from .verify import verify
 

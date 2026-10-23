@@ -16,10 +16,10 @@ from selectolax.lexbor import LexborHTMLParser
 
 from apps.builder import regions
 from apps.builder.dom import Node, parse
+from apps.builder.files import read
 from apps.core.links import broken_links
 
 from . import markup
-from .overlay import read
 from .pages import normal_url
 
 MAX_FILES = 200

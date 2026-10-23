@@ -10,17 +10,14 @@ that the node never serves (like the build's manifest).
 Files are replaced, never written in place: a preview's build hard-links the files it did not change.
 """
 
-import hashlib
 import json
-import os
-import shutil
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
 from django.db.models import F
 
-from apps.builder.static_builder import MANIFEST
+from apps.builder.files import OutsideSite, html_files, inside, read, refresh_manifest, write
 
 from . import markup
 from .safety import UnsafeUrl
@@ -48,42 +45,6 @@ class Applied:
     problems: list[str] = field(default_factory=list)  # why it could not be applied
 
 
-def inside(root: Path, rel: str) -> Path:
-    target = (root / rel).resolve()
-    if root.resolve() not in target.parents:
-        raise UnsafeUrl(f"{rel} is outside the site")
-    return target
-
-
-def read(root: Path, rel: str) -> str:
-    return inside(root, rel).read_text(encoding="utf-8", errors="replace")
-
-
-def write(root: Path, rel: str, text: str) -> None:
-    """Replace the file (a new inode): a hard-linked copy of the build keeps its own."""
-    target = inside(root, rel)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.lp-tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, target)
-
-
-def link_tree(src: Path, dst: Path) -> None:
-    """A copy of a build that shares the unchanged files' data (hard links, or copies across file systems)."""
-
-    def link(s, d):
-        try:
-            os.link(s, d)
-        except OSError:
-            shutil.copy2(s, d)
-
-    shutil.copytree(src, dst, copy_function=link)
-
-
-def html_files(root: Path) -> list[str]:
-    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*.html") if p.is_file())
-
-
 def apply_change(root: Path, change: dict, pid: int, *, base_url: str, host: str) -> Applied:
     try:
         if change["kind"] == "insert":
@@ -91,7 +52,7 @@ def apply_change(root: Path, change: dict, pid: int, *, base_url: str, host: str
         if change["kind"] == "new_page":
             return _new_page(root, change, pid, base_url=base_url, host=host)
         return Applied(problems=[f"unknown change {change['kind']}"])
-    except (OSError, UnsafeUrl, ValueError) as exc:
+    except (OSError, UnsafeUrl, OutsideSite, ValueError) as exc:
         return Applied(problems=[str(exc)])
 
 
@@ -153,7 +114,7 @@ def _page_sitemap(root: Path, host: str) -> str | None:
     for rel in [*named, *SITEMAP_GUESSES]:
         try:
             path = inside(root, rel)
-        except UnsafeUrl:
+        except OutsideSite:
             continue
         if not path.is_file():
             continue
@@ -165,20 +126,9 @@ def _page_sitemap(root: Path, host: str) -> str | None:
                 try:
                     if inside(root, child).is_file():
                         return child
-                except UnsafeUrl:
+                except OutsideSite:
                     continue
     return None
-
-
-def refresh_manifest(root: Path, changed: list[str]) -> None:
-    """The build's manifest (file → sha256) after the overlay changed files."""
-    path = root / MANIFEST
-    if not path.is_file() or not changed:
-        return
-    manifest = json.loads(path.read_text())
-    for rel in set(changed):
-        manifest[rel] = hashlib.sha256((root / rel).read_bytes()).hexdigest()
-    write(root, MANIFEST, json.dumps(dict(sorted(manifest.items())), indent=1))
 
 
 def apply_live(site, root: Path, *, exclude: int | None = None) -> Applied:

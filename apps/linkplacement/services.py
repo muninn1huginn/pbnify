@@ -15,6 +15,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.builder.files import read
 from apps.core import remote
 from apps.core.jobs import create_job
 from apps.core.models import AuditLog, Job
@@ -23,7 +24,6 @@ from apps.projects.access import is_admin, sites_for
 
 from . import donors
 from .models import Acceptor, AnchorPlan, Placement, PlacementRevision
-from .overlay import read
 from .pages import PATH as PAGE_PATH
 from .pages import Pages, duplicates, page_check
 from .pipeline import PREPARE, PUBLISH, VERIFY
