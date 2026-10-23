@@ -16,6 +16,7 @@ to half the indexed pages or less since the last check.
 
 import logging
 import math
+import time
 from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import unquote, urlsplit
@@ -100,8 +101,7 @@ def check(site: Site) -> IndexCheck:
             charges.ensure_budget("dataforseo", cost_estimate(depth))
         except PaidOperationBlocked as exc:
             raise dataforseo.SeoProviderError(f"{exc}; raise it in Costs or wait for the next month") from None
-        found = dataforseo.site_search(domain, depth=depth, location_code=settings.INDEXING_LOCATION_CODE,
-                                       language_code=settings.INDEXING_LANGUAGE)  # fmt: skip
+        found = _site_search(domain, depth)
     except dataforseo.SeoProviderError as exc:
         return IndexCheck.objects.create(site=site, state=S.FAILED, depth=depth, error=str(exc)[:2000])
     charges.charge("dataforseo", "index_check", found["cost"], ref=charges.new_ref("dataforseo:index"), site=site,
@@ -131,6 +131,23 @@ def check(site: Site) -> IndexCheck:
         _record_pages(site, ours, google, row.checked_at)
     _notify(site, row, previous, ever_indexed)
     return row
+
+
+RETRY_PAUSES = (3, 10)  # seconds before the second and the third try of a call DataForSEO failed on its side
+
+
+def _site_search(domain: str, depth: int) -> dict:
+    """site: through DataForSEO, tried again after a pause when the failure is DataForSEO's own."""
+    for pause in (*RETRY_PAUSES, None):
+        try:
+            return dataforseo.site_search(domain, depth=depth, location_code=settings.INDEXING_LOCATION_CODE,
+                                          language_code=settings.INDEXING_LANGUAGE)  # fmt: skip
+        except dataforseo.SeoProviderError as exc:
+            if not exc.transient or pause is None:
+                raise
+            log.warning("index check of %s: %s; again in %ss", domain, exc, pause)
+            time.sleep(pause)
+    raise AssertionError("unreachable")
 
 
 def _record_pages(site: Site, ours: set[str] | None, google: set[str], now) -> None:

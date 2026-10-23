@@ -203,3 +203,25 @@ def test_the_api_lists_shows_checks_and_edits_the_schedule(live, google):
     api.force_authenticate(operator)
     assert api.put("/api/indexing/schedule/", {"hour": 5}, format="json").status_code == 403
     assert api.get("/api/indexing/").json()["count"] == 0, "only the sites they may see"
+
+
+def test_a_failure_on_dataforseos_side_is_tried_again_one_of_the_request_is_not(live, google, monkeypatch):
+    monkeypatch.setattr(checks.time, "sleep", lambda s: None)
+    answer = google.__call__
+    failures = iter([50000, 40000])  # 5xxxx, or any code with "Internal" in its message: DataForSEO's side
+
+    def flaky(request):
+        code = next(failures, None)
+        if code is None:
+            return answer(request)
+        message = "Internal SE Server Error." if code != 40501 else "Invalid Field: 'keyword'."
+        task = {"status_code": code, "status_message": message}
+        return httpx.Response(200, json={"status_code": 20000, "cost": 0, "tasks": [task]})
+
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", httpx.MockTransport(flaky))
+    google.urls = ["https://glow.test/"]
+    assert checks.check(live).state == S.PARTIAL, "the third try answered"
+
+    failures = iter([40501])  # the request's own fault: not repeated
+    row = checks.check(live)
+    assert row.state == S.FAILED and len(google.sent) == 1

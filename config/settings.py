@@ -266,7 +266,7 @@ SEO_BACKGROUND_PAGES = int(os.environ.get("SEO_BACKGROUND_PAGES", "200"))  # IDF
 # Index checks (apps.indexing): Google's site:<domain> through DataForSEO, billed per hundred results read.
 # When runs happen and how often a site is checked are the admins' (IndexingSettings, on the Indexing page).
 INDEXING_MAX_DEPTH = int(os.environ.get("INDEXING_MAX_DEPTH", "700"))  # results read at most (DataForSEO's limit)
-INDEXING_COST_PER_100 = Decimal(os.environ.get("INDEXING_COST_PER_100", "0.002"))  # budget estimate per hundred
+INDEXING_COST_PER_100 = Decimal(os.environ.get("INDEXING_COST_PER_100", "0.01"))  # USD a call (≤100 results)
 INDEXING_KEEP_NOT_ON_SITE = 500  # paths Google has that the site has not, kept per check
 INDEXING_GRACE_DAYS = int(os.environ.get("INDEXING_GRACE_DAYS", "14"))  # live this long and not indexed: an alert
 INDEXING_LOCATION_CODE = int(os.environ.get("INDEXING_LOCATION_CODE", "2840"))  # site: barely depends on it

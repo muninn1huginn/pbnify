@@ -18,7 +18,18 @@ OK = 20000
 
 
 class SeoProviderError(Exception):
-    """DataForSEO refused the call or answered with something unexpected."""
+    """DataForSEO refused the call or answered with something unexpected. `transient`: its side failed (a 5xx, a
+    timeout, "Internal SE Server Error"): the same call may well work a moment later."""
+
+    def __init__(self, message: str, *, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
+
+
+def _server_side(code, message: str = "") -> bool:
+    """DataForSEO's own failure: a 5xxxx status (40xxx are the request's), or a message that says it is internal
+    ("Internal SE Server Error": Google's side, whatever code it comes with)."""
+    return (isinstance(code, int) and 50000 <= code < 60000) or "internal" in (message or "").lower()
 
 
 def _auth() -> tuple[str, str]:
@@ -35,18 +46,22 @@ def _call(method: str, path: str, payload=None) -> tuple[list, Decimal]:
     try:
         resp = http.request("dataforseo", method, f"{BASE}{path}", auth=_auth(), json=payload, timeout=90)
     except http.httpx.HTTPError as exc:
-        raise SeoProviderError(f"Cannot reach DataForSEO: {exc}") from exc
+        raise SeoProviderError(f"Cannot reach DataForSEO: {exc}", transient=True) from exc
     if resp.status_code == 401:
         raise SeoProviderError("DataForSEO rejected the login or API password")
     try:
         data = resp.json()
     except ValueError as exc:
-        raise SeoProviderError(f"DataForSEO {path}: HTTP {resp.status_code}") from exc
+        raise SeoProviderError(
+            f"DataForSEO {path}: HTTP {resp.status_code}", transient=resp.status_code >= 500
+        ) from exc
     if data.get("status_code") != OK:
-        raise SeoProviderError(f"DataForSEO: {data.get('status_message') or resp.status_code}")
+        transient = _server_side(data.get("status_code"), data.get("status_message")) or resp.status_code >= 500
+        raise SeoProviderError(f"DataForSEO: {data.get('status_message') or resp.status_code}", transient=transient)
     task = (data.get("tasks") or [{}])[0]
     if task.get("status_code") != OK:
-        raise SeoProviderError(f"DataForSEO {path}: {task.get('status_message')}")
+        transient = _server_side(task.get("status_code"), task.get("status_message"))
+        raise SeoProviderError(f"DataForSEO {path}: {task.get('status_message')}", transient=transient)
     return task.get("result") or [], Decimal(str(data.get("cost") or 0))
 
 
