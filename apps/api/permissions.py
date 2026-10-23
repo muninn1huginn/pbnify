@@ -1,5 +1,6 @@
 from django.conf import settings
 from rest_framework.permissions import BasePermission
+from rest_framework.throttling import UserRateThrottle
 
 from apps.core.twofactor import enabled
 
@@ -48,3 +49,10 @@ class AdminWrites(IsAdmin):
 
     def has_permission(self, request, view):
         return request.method in ("GET", "HEAD", "OPTIONS") or super().has_permission(request, view)
+
+
+class Heavy(UserRateThrottle):
+    """CSV exports of whole lists and checks that call a provider: a few per user a minute (API_HEAVY_RATE), so a
+    stuck script or a stolen session cannot hammer the database or burn the providers' own limits."""
+
+    scope = "heavy"

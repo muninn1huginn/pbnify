@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.response import Response
 
 from apps.core.http import ProviderError
@@ -18,6 +18,8 @@ from apps.dns.models import DnsProvider
 from apps.domains.models import Registrar
 from apps.infra.egress import PURPOSES, scrub
 from apps.infra.models import EgressProxy, HostingProvider
+
+from .permissions import Heavy
 
 KINDS = {"registrar": Registrar, "dns": DnsProvider, "hosting": HostingProvider, "proxy": EgressProxy}
 OPERATOR_KINDS = ("registrar", "dns", "hosting")  # what operators pick for their sites (names only)
@@ -284,6 +286,7 @@ def _delete(request, obj):
 
 
 @api_view(["POST"])
+@throttle_classes([Heavy])
 def provider_check(request, kind: str, pk: int):
     """Free, read-only call proving the credentials work. Hosting also refreshes the cheapest plan/price."""
     if not request.user.is_superuser:

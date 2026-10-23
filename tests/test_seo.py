@@ -401,6 +401,32 @@ def test_public_host_refuses_private_and_loopback_addresses():
     assert not public_host("127.0.0.1") and not public_host("10.0.60.10") and not public_host("localhost")
 
 
+def test_the_connection_goes_to_the_checked_address_not_a_rebound_one(monkeypatch):
+    """DNS rebinding: public when checked, private a moment later. The socket opens to a checked address only."""
+    import socket
+
+    import httpcore
+
+    answers = iter(["93.184.215.14", "10.0.0.5"])
+
+    def resolve(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (next(answers), port))]
+
+    opened = []
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", None)
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", lambda self, host, port, *a, **k: opened.append(host))
+    assert fetch.public_address("rebind.example", 80) == "93.184.215.14", "the check sees a public address"
+    with pytest.raises(httpx.ConnectError, match="not on the public internet"):
+        httpx.Client(transport=fetch.public_transport()).get("http://rebind.example/")
+    assert opened == [], "no socket to the private address"
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *a, **k: [(2, 1, 6, "", ("93.184.215.14", port))])
+    with pytest.raises(Exception):  # the fake socket is not a stream: the address is what matters
+        httpx.Client(transport=fetch.public_transport()).get("https://public.example/")
+    assert opened == ["93.184.215.14"]
+
+
 # --- technical SEO of a build ----------------------------------------------------------------------------
 
 

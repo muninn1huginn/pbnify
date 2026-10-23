@@ -107,6 +107,9 @@ if [ -z "$(get_env POSTGRES_PASSWORD)" ]; then
 	if [ "$FIRST" = 1 ]; then set_env POSTGRES_PASSWORD "$(secret)"; else set_env POSTGRES_PASSWORD pbnify; fi
 fi
 set_env DATABASE_URL "postgres://pbnify:$(get_env POSTGRES_PASSWORD)@db:5432/pbnify"
+# Redis keeps no data of its own worth a migration: every install gets a password, older ones too.
+[ -n "$(get_env REDIS_PASSWORD)" ] || set_env REDIS_PASSWORD "$(secret)"
+set_env REDIS_URL "redis://:$(get_env REDIS_PASSWORD)@redis:6379/0"
 
 # Address: a domain, an IP, or (re-run without either) the one from the last deploy.
 PREVIOUS="$(get_env SITE_ADDRESS)"

@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import fromstring as parse_xml
+
 from apps.core import http
 
 
@@ -188,8 +191,8 @@ class NamecheapRegistrar(RegistrarAdapter):
         if resp.status_code >= 400:
             raise RegistrarError(f"Namecheap {command}: HTTP {resp.status_code}")
         try:
-            root = ET.fromstring(resp.content)
-        except ET.ParseError as exc:
+            root = parse_xml(resp.content)  # no DTDs, entities or external references
+        except (ET.ParseError, DefusedXmlException) as exc:
             raise RegistrarError(f"Namecheap {command}: unreadable response") from exc
         if root.get("Status") != "OK":
             errors = "; ".join(f"{e.get('Number')}: {e.text}" for e in root.iterfind("nc:Errors/nc:Error", self.NS))

@@ -15,7 +15,7 @@ from django.db import transaction
 from django.db.models import Count
 from django.utils import timezone
 from rest_framework import serializers, status, viewsets
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -25,7 +25,7 @@ from apps.core.models import AuditLog, Invite
 from apps.projects.access import can_manage, projects_for
 from apps.projects.models import Project, ProjectMember
 
-from .permissions import IsAdmin, SecondFactorDone, enforce_csrf
+from .permissions import Heavy, IsAdmin, SecondFactorDone, enforce_csrf
 
 User = get_user_model()
 INVITE_DAYS = 7
@@ -302,6 +302,7 @@ def claude_settings(request):
 
 @api_view(["POST"])
 @permission_classes([IsAdmin])
+@throttle_classes([Heavy])
 def claude_check(request):
     """A free call (look up the chosen model) that proves the key works and the model is available to it."""
     import anthropic

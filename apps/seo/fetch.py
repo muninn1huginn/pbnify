@@ -2,6 +2,8 @@
 
 The URLs come from Google's results, but the platform sits in a DMZ: every host (and every redirect) must
 resolve to public addresses only, or the page is skipped. Only HTML, at most PAGE_BYTES, a few redirects.
+The connection goes to the very address that was checked (public_transport), so a name that resolves to a
+public address for the check and to a private one a moment later (DNS rebinding) gets nowhere.
 """
 
 import ipaddress
@@ -9,6 +11,7 @@ import re
 import socket
 from urllib.parse import urljoin, urlsplit
 
+import httpcore
 import httpx
 from selectolax.lexbor import LexborHTMLParser
 
@@ -41,9 +44,37 @@ def public_host(host: str) -> bool:
     return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
 
 
+def public_address(host: str, port: int) -> str:
+    """The address to connect to: the host's first, when every address it resolves to is a public one."""
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError) as exc:
+        raise httpcore.ConnectError(f"{host}: cannot resolve") from exc
+    if not infos or not all(ipaddress.ip_address(i[4][0]).is_global for i in infos):
+        raise httpcore.ConnectError(f"{host} is not on the public internet")
+    return infos[0][4][0]
+
+
+class PublicOnly(httpcore.SyncBackend):
+    """Connects to the address it has just checked, never to one the name resolves to afterwards. TLS and the
+    Host header still carry the name: httpx sends them from the URL, not from the socket."""
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        return super().connect_tcp(public_address(host, port), port, timeout, local_address, socket_options)
+
+
+def public_transport() -> httpx.BaseTransport:
+    """For URLs from outside: public addresses only, checked at each connection (tests: TRANSPORT_OVERRIDE)."""
+    if http.TRANSPORT_OVERRIDE is not None:
+        return http.TRANSPORT_OVERRIDE
+    transport = httpx.HTTPTransport()
+    transport._pool._network_backend = PublicOnly()  # httpx has no argument for it; httpcore's pool does
+    return transport
+
+
 def download(url: str) -> tuple[int, str]:
     """(status, html). Follows redirects itself so each hop is checked."""
-    with httpx.Client(timeout=TIMEOUT, headers=HEADERS, transport=http.TRANSPORT_OVERRIDE) as c:
+    with httpx.Client(timeout=TIMEOUT, headers=HEADERS, transport=public_transport(), trust_env=False) as c:
         for _ in range(REDIRECTS + 1):
             parts = urlsplit(url)
             if parts.scheme not in ("http", "https") or not parts.hostname:

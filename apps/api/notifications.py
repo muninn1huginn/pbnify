@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -23,7 +23,7 @@ from apps.notifications.targets import safe_path
 from apps.notifications.tasks import deliver_task, run_now
 from apps.projects.access import is_admin
 
-from .permissions import IsAdmin, SecondFactorDone
+from .permissions import Heavy, IsAdmin, SecondFactorDone
 
 TEST_EVERY = 30  # seconds between one person's test messages
 
@@ -139,6 +139,7 @@ def telegram_link_view(request):
 
 
 @api_view(["POST"])
+@throttle_classes([Heavy])
 def telegram_link_check(request):
     """The person pressed Start in Telegram: read the bot's updates now instead of waiting for the sweep."""
     telegram_link.poll()
@@ -146,6 +147,7 @@ def telegram_link_check(request):
 
 
 @api_view(["POST"])
+@throttle_classes([Heavy])
 def send_test(request):
     """{"channels": ["in_app", "telegram", "email"]}: to yourself, at most once every TEST_EVERY seconds."""
     if not cache.add(f"notifications:test:{request.user.pk}", 1, timeout=TEST_EVERY):
@@ -208,6 +210,7 @@ def channels(request, channel: str | None = None):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated, SecondFactorDone, IsAdmin])
+@throttle_classes([Heavy])
 def channel_check(request, channel: str):
     if channel not in EXTERNAL:
         return Response({"detail": "Unknown channel"}, status=status.HTTP_404_NOT_FOUND)

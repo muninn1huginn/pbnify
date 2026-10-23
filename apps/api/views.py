@@ -42,7 +42,7 @@ from apps.wayback.services import reset as reset_plan
 
 from . import serializers as s
 from .export import csv_response
-from .permissions import AdminWrites, enforce_csrf
+from .permissions import AdminWrites, Heavy, enforce_csrf
 
 log = logging.getLogger("apps.security")
 
@@ -247,7 +247,7 @@ class DomainViewSet(viewsets.ModelViewSet):
             qs = qs.filter(Q(name__icontains=q.lower()) | Q(site__brand__brand_name__icontains=q))
         return qs
 
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], throttle_classes=[Heavy])
     def export(self, request):
         """The Sites list as CSV: every row the current filters match, not one page of them."""
         rows = self.get_queryset().select_related("site__domain")
@@ -478,7 +478,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         job.refresh_from_db()
         return Response(s.JobListSerializer(job).data)
 
-    @action(detail=True, methods=["post"], url_path="dns_check")
+    @action(detail=True, methods=["post"], url_path="dns_check", throttle_classes=[Heavy])
     def dns_check(self, request, pk=None):
         """Live DNS check (public DoH resolver): nameservers at the registrar, A records -> our server."""
         from apps.dns.live import check_domain
@@ -488,7 +488,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         check_domain(site.domain, server.ipv4 if server else None, via_tunnel=bool(server and server.uses_tunnel))
         return Response(s.SiteDetailSerializer(site, context=self.get_serializer_context()).data)
 
-    @action(detail=True, methods=["post"], url_path="health_check")
+    @action(detail=True, methods=["post"], url_path="health_check", throttle_classes=[Heavy])
     def health_check_now(self, request, pk=None):
         """Probe the site now (HTTPS, status, SSL expiry); the result joins the uptime history."""
         from apps.monitoring.tasks import check_site
@@ -652,7 +652,7 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.prefetch_related("steps")
         return qs
 
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], throttle_classes=[Heavy])
     def export(self, request):
         """The Jobs list as CSV, with the current filters."""
         return csv_response("jobs", [
@@ -803,7 +803,7 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
                             **{k: v for k, v in ser.validated_data.items()})  # fmt: skip
         return Response(s.PlacementPolicySerializer(policy).data)
 
-    @action(detail=False, methods=["post"], url_path="test_connection")
+    @action(detail=False, methods=["post"], url_path="test_connection", throttle_classes=[Heavy])
     def test_connection(self, request):
         """Log in to a server about to be added; a password, if given, is used once to install the platform key."""
         from apps.infra.connect import install_key_checks

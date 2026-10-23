@@ -85,6 +85,13 @@ def test_namecheap_errors_are_explicit(transport):
         namecheap().verify()
 
 
+def test_namecheap_answers_with_entities_are_refused(transport):
+    bomb = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;">]>'
+    transport(lambda req: httpx.Response(200, text=f'{bomb}<ApiResponse Status="OK" {NC}>&b;</ApiResponse>'))
+    with pytest.raises(RegistrarError, match="unreadable response"):
+        namecheap().verify()
+
+
 def test_namecheap_domain_not_in_account_is_not_owned(transport):
     transport(lambda req: nc_err(2019166, "Domain not found"))
     assert namecheap().get_info("other.com").owned is False

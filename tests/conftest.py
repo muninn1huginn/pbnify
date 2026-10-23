@@ -1,4 +1,5 @@
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 
 from apps.core import ratelimit
@@ -28,6 +29,7 @@ def isolated(settings, tmp_path, monkeypatch):
     FakeDns.zones.clear()
     FakeHosting.servers.clear()
     ratelimit.reset_memory()
+    cache.clear()  # the API's throttles count there
     # Never touch the developer's ~/.ssh/known_hosts.
     FORGOTTEN_HOSTS.clear()
     monkeypatch.setattr("apps.infra.services.forget_host_key", lambda a, p=22: FORGOTTEN_HOSTS.append((a, p)))

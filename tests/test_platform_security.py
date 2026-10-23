@@ -170,3 +170,22 @@ def test_console_responses_carry_its_policy_and_previews_keep_their_sandbox(staf
     from apps.api.preview import SANDBOX_CSP, _serve  # noqa: F401 - a preview sets its own policy first
 
     assert SANDBOX_CSP.startswith("sandbox")
+
+
+def test_exports_and_provider_checks_are_rate_limited_per_user(staff, settings):
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "DEFAULT_THROTTLE_RATES": {"heavy": "3/min"}}
+    from rest_framework.settings import api_settings
+    from rest_framework.throttling import SimpleRateThrottle
+
+    SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+    try:
+        api = APIClient()
+        api.force_authenticate(staff)
+        codes = [api.get("/api/domains/export/").status_code for _ in range(4)]
+        assert codes == [200, 200, 200, 429]
+        assert api.get("/api/domains/").status_code == 200, "the rest of the API is not limited"
+        other = get_user_model().objects.create_user("op2", password="x", is_staff=True, is_superuser=True)
+        api.force_authenticate(other)
+        assert api.get("/api/jobs/export/").status_code == 200, "per user"
+    finally:
+        SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES

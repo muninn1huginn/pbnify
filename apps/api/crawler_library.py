@@ -25,6 +25,7 @@ from apps.projects.access import sites_for
 
 from .crawlers import ADMIN, _bad
 from .export import csv_response
+from .permissions import Heavy
 
 MAX_IMPORT_BYTES = 1024 * 1024
 
@@ -171,7 +172,7 @@ class SourceViewSet(viewsets.ModelViewSet):
             audit("sources_added", None, actor=request.user, name=name, sources=new[:200], count=len(new))
         return Response({**out, "created": len(new)}, status=status.HTTP_201_CREATED)
 
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], throttle_classes=[Heavy])
     def export(self, request):
         """Every source as CSV, in the columns an import reads back."""
         return csv_response("network-sources", [

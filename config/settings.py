@@ -397,6 +397,8 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    # apps.api.permissions.Heavy: exports and provider checks; the rest of the API is not limited
+    "DEFAULT_THROTTLE_RATES": {"heavy": os.environ.get("API_HEAVY_RATE", "30/min")},
 }
 # Built SPA (npm run build in frontend/); Django serves index.html, whitenoise serves assets.
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"

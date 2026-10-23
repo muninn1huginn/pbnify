@@ -11,7 +11,7 @@ from decimal import Decimal
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
 
 from apps.core.models import ApiQuota, AuditLog
@@ -23,7 +23,7 @@ from apps.costs.usage import month_usage
 from apps.domains import renewal
 from apps.domains.models import Domain
 
-from .permissions import IsAdmin
+from .permissions import Heavy, IsAdmin
 
 
 def _money(v) -> str:
@@ -135,6 +135,7 @@ def domain_auto_renew(request, pk: int):
 
 @api_view(["POST"])
 @permission_classes([IsAdmin])
+@throttle_classes([Heavy])
 def domains_check(request):
     """{"ids": [...]}: ask the registry about these domains now (up to 50); without ids, every domain in the
     background (the daily check, started now)."""

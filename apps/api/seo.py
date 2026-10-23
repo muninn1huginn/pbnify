@@ -4,7 +4,7 @@ FAQ work. Pages are reached through the sites the user may see, like the rest of
 from django.conf import settings
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
 
 from apps.aigen.models import GeneratedPage, GenerationSpec
@@ -16,7 +16,7 @@ from apps.seo.models import DataForSeoAccount, PageSeo, SiteResearch
 from apps.seo.text import lang_of
 
 from .aigen import _bad, _guarded, _site
-from .permissions import IsAdmin
+from .permissions import Heavy, IsAdmin
 
 # --- Settings → DataForSEO -----------------------------------------------------------------------------
 
@@ -58,6 +58,7 @@ def dataforseo_settings(request):
 
 @api_view(["POST"])
 @permission_classes([IsAdmin])
+@throttle_classes([Heavy])
 def dataforseo_check(request):
     """A free call (the account's balance) that proves the login and password work."""
     account = DataForSeoAccount.current()

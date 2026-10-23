@@ -14,7 +14,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 import httpx
 
 from apps.core import http
-from apps.seo.fetch import public_host
+from apps.seo.fetch import public_host, public_transport
 
 MAX_URL = 1000
 REDIRECTS = 5
@@ -54,7 +54,9 @@ def reachable(url: str) -> dict:
     """Does the acceptor answer? Each hop must resolve to public addresses only (no SSRF through redirects)."""
     check_acceptor_url(url)
     hops = []
-    with httpx.Client(timeout=15, transport=http.TRANSPORT_OVERRIDE, headers={"User-Agent": http.USER_AGENT}) as c:
+    with httpx.Client(
+        timeout=15, transport=public_transport(), headers={"User-Agent": http.USER_AGENT}, trust_env=False
+    ) as c:
         for _ in range(REDIRECTS + 1):
             parts = urlsplit(url)
             if parts.scheme not in ("http", "https") or not parts.hostname or not public_host(parts.hostname):

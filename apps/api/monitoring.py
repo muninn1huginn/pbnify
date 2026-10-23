@@ -10,7 +10,7 @@ from django.db.models import Case, Count, ExpressionWrapper, F, FilteredRelation
 from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
@@ -23,7 +23,7 @@ from apps.projects.access import domains_for, is_admin, sites_for
 from apps.sites.models import Site
 
 from .export import csv_response
-from .permissions import IsAdmin
+from .permissions import Heavy, IsAdmin
 
 PERIODS = (7, 30, 90)
 EXPIRY_DAYS = 90  # how far ahead the expiry list looks
@@ -216,6 +216,7 @@ def monitoring_sites(request):
 
 
 @api_view(["GET"])
+@throttle_classes([Heavy])
 def monitoring_sites_export(request):
     """The site list as CSV with the same filters: every matching site, not only the page."""
     days, _, _, rows = filtered(request.user, request.query_params)

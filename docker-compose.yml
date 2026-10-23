@@ -40,6 +40,18 @@ services:
   redis:
     image: redis:7
     restart: unless-stopped
+    # A password (deploy.sh generates REDIS_PASSWORD and puts it in REDIS_URL): the cache holds pickled data, so
+    # nothing else on the network may write to it. Read from stdin, it never shows in the process list; the
+    # image's entrypoint still drops root.
+    environment: { REDIS_PASSWORD: "${REDIS_PASSWORD:-}" }
+    command:
+      - sh
+      - -c
+      - |
+        [ -n "$$REDIS_PASSWORD" ] || exec docker-entrypoint.sh redis-server
+        exec docker-entrypoint.sh redis-server - <<EOF
+        requirepass $$REDIS_PASSWORD
+        EOF
   # HTTPS in front of the app (deploy/Caddyfile): the only service with ports open to the outside.
   proxy:
     image: caddy:2.11.7
