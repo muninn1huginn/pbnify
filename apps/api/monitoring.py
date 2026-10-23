@@ -20,6 +20,7 @@ from apps.monitoring.stats import totals
 from apps.notifications import catalog
 from apps.notifications.events import resolve
 from apps.projects.access import domains_for, is_admin, sites_for
+from apps.sites.models import Site
 
 from .export import csv_response
 from .permissions import IsAdmin
@@ -118,6 +119,10 @@ def filtered(user, params) -> tuple[int, date, list[date], Listed]:
     days, start, dates = _window(int(params.get("days", "7")) if str(params.get("days", "")).isdigit() else 7)
     project = params.get("project", "")
     sites, _ = _scope(user, int(project) if project.isdigit() else None)
+    if not is_admin(user):
+        # An operator's scope (project membership OR authorship) is estimated far too wide by the planner, which
+        # then sums every site's days; their own ids (hundreds) make it read just theirs, through (site, day).
+        sites = Site.objects.filter(pk__in=list(sites.values_list("pk", flat=True)))
     if params.get("state") in STATES:
         sites = sites.filter(STATES[params["state"]])
     if params.get("q"):

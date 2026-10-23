@@ -454,6 +454,7 @@ export interface Dashboard {
   attention: {
     alerts: { severity: string; message: string; opened_at: string }[];
     sites_down: { id: number; domain: string; problems: string[] }[];
+    sites_down_total: number;
     domains_expiring: { name: string; expires_at: string; days_left: number; site_id: number | null }[];
     reviews: { site_id: number; domain: string }[];
     failed_jobs: { id: number; job_type: string; object: string; error: string }[];

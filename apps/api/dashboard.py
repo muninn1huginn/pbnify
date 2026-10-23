@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from itertools import accumulate
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -20,6 +21,7 @@ from apps.sites.models import Site
 from apps.wayback.models import WaybackSnapshotPlan
 
 PERIODS = (7, 30, 90)
+SITES_DOWN_SHOWN = 50  # the rest are on Monitoring (state=down)
 
 
 def _days(start: date, n: int) -> list[date]:
@@ -107,12 +109,14 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     jobs_by_day = {(r["d"], r["status"]): r["n"] for r in jobs_rows}
     checks_by_day = {r["day"]: figures(r) for r in stats.filter(day__gte=start).values("day").annotate(**SUMS)
                      .order_by()}  # fmt: skip
-    live_since = sorted(
-        timezone.localdate(d) for d in all_sites.filter(status=Site.Status.LIVE, went_live_at__isnull=False)
-        .values_list("went_live_at", flat=True)
-    )  # fmt: skip
+    # Live sites per day: those live before the window, plus the ones that went live each day (summed in SQL).
+    live = all_sites.filter(status=Site.Status.LIVE, went_live_at__isnull=False)
+    live_before = live.filter(went_live_at__lt=since).count()
+    went_live_on = dict(live.filter(went_live_at__gte=since).annotate(d=TruncDate("went_live_at")).order_by()
+                        .values("d").annotate(n=Count("id")).values_list("d", "n"))  # fmt: skip
+    live_by_day = list(accumulate(went_live_on.get(d, 0) for d in dates))
     daily = []
-    for d in dates:
+    for i, d in enumerate(dates):
         c = checks_by_day.get(d)
         daily.append({
             "date": d.isoformat(),
@@ -120,7 +124,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
             "jobs_failed": jobs_by_day.get((d, Job.Status.FAILED), 0),
             "uptime_pct": round(100 * c["ok"] / c["n"], 2) if c and c["n"] else None,
             "avg_response_ms": round(c["ms"]) if c and c["ms"] is not None else None,
-            "sites_live": sum(1 for x in live_since if x <= d),
+            "sites_live": live_before + live_by_day[i],
         })  # fmt: skip
 
     # --- KPIs, this period vs the one before ------------------------------------------------------
@@ -153,9 +157,12 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         ],  # fmt: skip
         "sites_down": [
             {"id": s.id, "domain": s.domain.name, "problems": (s.last_health or {}).get("problems", [])}
-            for s in sites_live.select_related("domain")
-            if (s.last_health or {}).get("ok") is False
+            for s in sites_live.filter(last_health__ok=False)
+            .select_related("domain")
+            .only("last_health", "domain__name")
+            .order_by("domain__name")[:SITES_DOWN_SHOWN]
         ],  # fmt: skip
+        "sites_down_total": sites_live.filter(last_health__ok=False).count(),
         "domains_expiring": [
             {
                 "name": d.name,

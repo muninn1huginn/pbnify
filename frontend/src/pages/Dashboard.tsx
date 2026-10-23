@@ -66,6 +66,18 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
         </>
       ),
     })),
+    ...(a.sites_down_total > a.sites_down.length
+      ? [
+          {
+            key: "down-more",
+            node: (
+              <Anchor component={Link} to="/monitoring">
+                …and {a.sites_down_total - a.sites_down.length} more sites down: see Monitoring
+              </Anchor>
+            ),
+          },
+        ]
+      : []),
     ...a.alerts.map((x, i) => ({ key: `alert-${i}`, node: <>{x.message}</> })),
     ...a.servers_insecure.map((s) => ({
       key: `sec-${s.name}`,
@@ -156,7 +168,7 @@ export default function DashboardPage() {
   const jobsTable = daily.map((d) => [d.date, d.jobs_succeeded, d.jobs_failed]);
   const a = data.attention;
   const attentionCount =
-    a.sites_down.length + a.alerts.length + a.servers_insecure.length + a.failed_jobs.length + a.reviews.length + a.domains_expiring.length;
+    a.sites_down_total + a.alerts.length + a.servers_insecure.length + a.failed_jobs.length + a.reviews.length + a.domains_expiring.length;
   const hour = new Date().getHours();
   const greeting = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const rise = (i: number) => ({ className: "pb-rise", style: { animationDelay: `${i * 0.07}s` } });
