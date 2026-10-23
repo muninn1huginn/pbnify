@@ -7,7 +7,7 @@ repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 cd "$repo"
 git init -q && git config user.email t@t && git config user.name t
-mkdir -p apps frontend .forgejo && echo a >apps/a.py && echo b >frontend/b.ts && echo c >README.md
+mkdir -p apps frontend .forgejo deploy/ci && echo a >apps/a.py && echo b >frontend/b.ts && echo c >README.md
 git add -A && git commit -qm base
 base=$(git rev-parse HEAD)
 fail=0
@@ -26,7 +26,8 @@ expect() { # expect "<changed file>" "<areas on, space-separated>"
 expect apps/a.py "python docker"
 expect frontend/b.ts "frontend docker"
 expect README.md ""
-expect .forgejo/ci.yml "workflow"
+expect .forgejo/ci.yml "python frontend shell workflow docker"
+expect deploy/ci/x.sh "python frontend shell workflow docker"
 expect deploy.sh "shell"
 [ "$(bash "$script" all HEAD | grep -c '=true')" = 5 ] || { echo "FAIL all: not every area" && fail=1; }
 [ "$(bash "$script" 0123456789abcdef0123456789abcdef01234567 HEAD | grep -c '=true')" = 5 ] ||
