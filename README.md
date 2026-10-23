@@ -670,7 +670,7 @@ config/                 налаштування, Celery, URL
 frontend/               React SPA (Vite, Mantine); бренд — frontend/public/brand
 ansible/                роль site_node; колекції — ansible/requirements.yml (ставляться при збірці образу)
 site_templates/         шаблони сайтів (editorial-classic, ai-editorial)
-tests/                  pytest ()
+tests/                  pytest (0)
 e2e/                    браузерні тести (Playwright)
 docs/                   що треба зробити (TODO), документація модулів, аудит безпеки
 deploy/Caddyfile        HTTPS-проксі перед консоллю
