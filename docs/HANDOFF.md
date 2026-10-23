@@ -15,6 +15,7 @@ https://10.0.60.11 і запушено в `main`.
 | Бекапи БД були порожні: надійний цикл + алерт `system.backup_missing` | `6fb6fa6` | — |
 | Живі сайти: немає маркерів платформи (`data-lp`, `pbnify-placement`), немає `<aside>`, абзац копіює форму сусіднього; заголовки безпеки рандомізовані на сайт | `d029537`, `9f6bf2d` | [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) |
 | README оновлено повністю | `2abe006` | [`../README.md`](../README.md) |
+| Cost Center: реєстр витрат `Charge` (покупки, сервери, кожен виклик Claude і DataForSEO), бюджети на 4 види, API в Overview, вкладка Usage, вартість проксі | `0f3e273` | README → «Infrastructure Cost Center» |
 
 ## Пул проксі для завантажень з Web Archive
 
