@@ -279,8 +279,14 @@ def test_the_plan_gives_pages_their_keywords_and_one_primary_per_query(run):
 # --- the page's SEO, end to end through the API ----------------------------------------------------------
 
 
+def article_without_keywords(run):
+    """The plan gives keywords by the page mix, whose key order PostgreSQL's jsonb does not keep: look, not assume."""
+    with_keywords = set(PageSeo.objects.filter(page__run=run).exclude(keywords=[]).values_list("page_id", flat=True))
+    return next(p for p in run.pages.filter(page_type="article") if p.pk not in with_keywords)
+
+
 def test_keywords_competitors_structure_faq_text_and_qa(run, api, seo_env, settings):
-    page = run.pages.filter(page_type="article").first()
+    page = article_without_keywords(run)
     url = f"/api/ai-generator/pages/{page.pk}/seo/"
     assert api.post(f"{url}analyze/").status_code == 400, "no keywords yet"
 
@@ -379,7 +385,7 @@ def test_keywords_competitors_structure_faq_text_and_qa(run, api, seo_env, setti
 def test_competitor_pages_off_the_public_internet_are_skipped(run, api, monkeypatch):
     CompetitorPage.objects.all().delete()  # the run's own SEO step read them while they were "public"
     monkeypatch.setattr(fetch, "public_host", lambda host: False)
-    page = run.pages.filter(page_type="article").first()
+    page = article_without_keywords(run)
     url = f"/api/ai-generator/pages/{page.pk}/seo/"
     api.put(url, {"keywords": [{"keyword": "догляд за волоссям"}]}, format="json")
     seo = api.post(f"{url}analyze/").json()

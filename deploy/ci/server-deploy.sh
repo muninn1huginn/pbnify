@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Deploy one commit of main on the host PBNify runs on; CI calls it over SSH (.forgejo/workflows/ci.yml).
+#   deploy/ci/server-deploy.sh <sha>      run in the checkout the console is deployed from (its .env, secrets/)
+#
+# The checkout must be clean and on main (or detached after a rollback): nothing local is ever overwritten.
+# main moves forward to <sha> only (fast-forward), and <sha> must be on origin/main. Then:
+#   1. a database dump next to the daily ones, before the new code migrates anything;
+#   2. ./deploy.sh: builds, migrates, restarts, checks the app and HTTPS itself;
+#   3. a check of its own: the console's sign-in page and API answer through the proxy;
+#   4. on a failure of 2 or 3, the commit that ran before is deployed again (code only: the dump is kept for
+#      a manual restore, since a restore would also undo what was written since).
+# The last line is "RESULT status=deployed|rolled_back|failed sha=… previous=… dump=…" for the workflow.
+set -euo pipefail
+
+sha=${1:-}
+cd "$(dirname "$0")/../.."
+DUMPS=var/predeploy
+KEEP_DUMPS=5
+
+previous=$(git rev-parse HEAD)
+dump=""
+result() {
+	echo "RESULT status=$1 sha=${sha:0:12} previous=${previous:0:12} dump=${dump:-none}"
+	exit "$2"
+}
+say() { printf '==> %s\n' "$*"; }
+
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: $0 <40-character sha>" >&2 && result failed 2; }
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+	echo "the checkout has local changes: commit or stash them, CI never overwrites them" >&2
+	result failed 1
+fi
+
+say "Fetching $sha"
+git fetch --quiet origin main
+git merge-base --is-ancestor "$sha" origin/main || { echo "$sha is not on origin/main" >&2 && result failed 1; }
+branch=$(git symbolic-ref --quiet --short HEAD || true)
+if [ "$branch" != main ]; then
+	[ -z "$branch" ] || { echo "the checkout is on $branch, not main" >&2 && result failed 1; }
+	git switch --quiet main # detached after a rollback
+fi
+git merge --quiet --ff-only "$sha" || { echo "main cannot fast-forward to $sha (local commits?)" >&2 && result failed 1; }
+
+say "Dumping the database"
+mkdir -p "$DUMPS"
+dump="$DUMPS/pbnify-$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}.dump"
+if docker compose exec -T db pg_dump -U pbnify -Fc pbnify >"$dump.part" && pg_ok=1 &&
+	docker compose exec -T db pg_restore --list <"$dump.part" >/dev/null; then
+	mv "$dump.part" "$dump"
+else
+	rm -f "$dump.part"
+	[ "${pg_ok:-0}" = 1 ] || echo "no dump: is the database running?" >&2
+	git merge --quiet --ff-only "$previous" 2>/dev/null || git reset --quiet --keep "$previous"
+	result failed 1
+fi
+ls -1t "$DUMPS"/*.dump | tail -n +$((KEEP_DUMPS + 1)) | xargs -r rm -f
+
+check() { # the console answers through the proxy: the sign-in page, and the API asks who is calling
+	local address name page api
+	address=$(sed -n 's/^SITE_ADDRESS=//p' .env | tail -n 1)
+	name=${address#https://}
+	page=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 15 --resolve "$name:443:127.0.0.1" "https://$name/login")
+	api=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 15 --resolve "$name:443:127.0.0.1" "https://$name/api/auth/me/")
+	echo "    /login: $page, /api/auth/me/: $api"
+	[ "$page" = 200 ] && case "$api" in 200 | 401 | 403) true ;; *) false ;; esac
+}
+
+say "Deploying $sha"
+if ./deploy.sh && check; then
+	result deployed 0
+fi
+
+say "Rolling back to $previous"
+git switch --quiet --detach "$previous"
+if ./deploy.sh && check; then
+	result rolled_back 1
+fi
+result failed 1

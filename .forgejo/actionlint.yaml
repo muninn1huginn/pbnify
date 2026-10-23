@@ -1,0 +1,4 @@
+# The Forgejo runner's label (runs-on: docker), unknown to actionlint otherwise
+self-hosted-runner:
+  labels:
+    - docker

@@ -82,6 +82,7 @@
 - [Продакшн](#-продакшн)
 - [Конфігурація](#-конфігурація)
 - [Тести й якість](#-тести-й-якість)
+- [CI/CD (Forgejo)](#-cicd-forgejo)
 - [Документація](#-документація)
 - [Структура репозиторію](#-структура-репозиторію)
 - [Стан і обмеження](#-стан-і-обмеження)
@@ -657,6 +658,43 @@ cd frontend && npx tsc --noEmit && npm run build
 - **Що покрито:** пайплайни, провайдери, Wayback, AI Generator, SEO, Link Placement, Crawler Access (з реальним
   Caddy 2.8 і 2.11, якщо задано `CADDY_BIN`), сповіщення, безпека й ізоляція доступу для кожного маршруту API.
 - **Браузерні e2e-тести:** Playwright, окремо від основного набору — див. [`e2e/conftest.py`](e2e/conftest.py).
+
+## 🔁 CI/CD (Forgejo)
+
+Пайплайн [`.forgejo/workflows/ci.yml`](.forgejo/workflows/ci.yml) запускається на раннері `docker` для кожного
+push у `main`, кожного pull request, щоночі та вручну.
+
+1. **Що змінилось** ([`deploy/ci/changed-areas.sh`](deploy/ci/changed-areas.sh)): запускаються лише перевірки тих
+   частин, яких торкнулась зміна. Щоночі, вручну або з `[full ci]` у повідомленні коміту запускається все.
+2. **Перевірки:**
+   - Django: ruff, актуальність міграцій, pytest на **PostgreSQL** (як на проді), pip-audit;
+   - фронтенд: типи, збірка, `npm audit`;
+   - gitleaks по всій історії;
+   - shellcheck і actionlint.
+
+   Щоночі ще й браузерні e2e-тести на одноразовому стенді. Вони поки не блокують: кілька тестів застаріли.
+3. **Образ** (лише `main`): збірка, Trivy (виправні HIGH/CRITICAL зупиняють пайплайн), SBOM. Push у реєстр
+   Forgejo `git.infrapoint.dev/kly/pbnify:<sha>` і підпис cosign — лише якщо задано їхні секрети.
+4. **Деплой** (лише `main` і лише з `FORGEJO_AUTO_DEPLOY=true`): по SSH запускає
+   [`deploy/ci/server-deploy.sh`](deploy/ci/server-deploy.sh) у каталозі, з якого працює консоль:
+   - відмовляє, якщо там є незакомічені зміни або коміт не з `origin/main`;
+   - пересуває `main` лише вперед (fast-forward);
+   - знімає дамп БД у `var/predeploy/` (зберігає 5 останніх);
+   - запускає `./deploy.sh` і перевіряє `/login` та API через проксі;
+   - якщо щось не так, сам повертає попередній коміт. Код відкочується, а БД ні: дамп лишається для ручного
+     відновлення, бо автоматичне стерло б усе, що записали після нього.
+
+   Результат і посилання на запуск приходять у Telegram.
+
+| У Forgejo (Settings → Actions) | Що це |
+|---|---|
+| var `FORGEJO_AUTO_DEPLOY` | `true` вмикає деплой; без нього пайплайн лише перевіряє |
+| secret `DEPLOY_SSH_KEY` | приватний ключ, яким CI заходить на сервер |
+| secret `DEPLOY_KNOWN_HOSTS` | рядок `ssh-keyscan` сервера (ключ хоста перевіряється) |
+| vars `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PORT`, `DEPLOY_DIR` | куди й під ким; `DEPLOY_DIR` — каталог із `.env` і `secrets/` |
+| var `REGISTRY_USER`, secret `REGISTRY_TOKEN` | токен Forgejo з `write:package`: публікувати образ |
+| secrets `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD` | підпис образу (`cosign generate-key-pair`) |
+| secrets `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` | сповіщення про деплой |
 
 ## 📚 Документація
 

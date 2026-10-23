@@ -1,0 +1,3 @@
+# Known gitleaks findings that are not secrets, each with the reason (CI: .forgejo/workflows/ci.yml, job "secrets").
+# A test's made-up 32-hex "token" in the account-ID field: checks that swapped Cloudflare fields are caught.
+e8f057b16f1135c51ddde590493f44d399aee71d:tests/test_providers_api.py:generic-api-key:94

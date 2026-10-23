@@ -62,8 +62,9 @@ class RestoredSource:
         revert=True,
         discard=True,
         approval="Publishing redeploys the site; admins and editors with the publish right can publish.",
-        notes=("Only the page's text area, title and meta description change; the rest of the page stays as "
-               "restored.",),
+        notes=(
+            "Only the page's text area, title and meta description change; the rest of the page stays as restored.",
+        ),
     )
 
     def __init__(self, site):
@@ -87,7 +88,7 @@ class RestoredSource:
     def _page(self, path: str, *, lock: bool = False) -> ContentPage | None:
         qs = ContentPage.objects.select_related("current_revision", "published_revision")
         if lock:
-            qs = qs.select_for_update()
+            qs = qs.select_for_update(of=("self",))  # Postgres locks no row of a nullable outer join
         return qs.filter(site=self.site, path=path).first()
 
     def pages(self, *, q: str = "", status: str = "", offset: int = 0, limit: int = 50) -> tuple[list[dict], int]:

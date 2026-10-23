@@ -608,7 +608,7 @@ def test_make_default_takes_the_status_rows_lock():
     with CaptureQueriesContext(connection) as q:
         tpl.make_default(b, True)
     if connection.features.has_select_for_update:
-        assert "FOR UPDATE" in q.captured_queries[0]["sql"]
+        assert any("FOR UPDATE" in c["sql"] for c in q.captured_queries[:2]), "first (after PostgreSQL's savepoint)"
     assert list(ResponseTemplate.objects.filter(is_default=True).values_list("name", flat=True)) == ["b"]
 
 

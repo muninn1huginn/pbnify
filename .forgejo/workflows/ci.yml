@@ -1,0 +1,403 @@
+name: PBNify CI/CD
+# One pipeline on Forgejo: checks of the parts a change touches (job "changes", deploy/ci/changed-areas.sh), then on
+# main: the image (Trivy gate, SBOM, push to Forgejo's registry and a cosign signature when their secrets exist) ->
+# production deploy over SSH (deploy/ci/server-deploy.sh: a dump first, a check after, a rollback on failure), gated
+# by vars.FORGEJO_AUTO_DEPLOY=true. The nightly run checks everything, browser tests too, and deploys nothing.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 2 * * *' # 05:00 Kyiv (summer): every check, catches [skip ci] pushes and new CVEs
+  workflow_dispatch:
+permissions:
+  contents: read
+# A newer push to the same pull request replaces the run; main's runs finish (the deploy job has its own queue)
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Forgejo's container registry: git.infrapoint.dev/kly/pbnify:<sha>
+  REGISTRY_HOST: git.infrapoint.dev
+  IMAGE_REPO: git.infrapoint.dev/kly/pbnify
+  UV_VERSION: 0.9.5 # as in the Dockerfile
+jobs:
+  changes:
+    name: What changed
+    runs-on: docker
+    container:
+      image: node:24.21.0-bookworm
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.areas.outputs.base }}
+      python: ${{ steps.areas.outputs.python }}
+      frontend: ${{ steps.areas.outputs.frontend }}
+      shell: ${{ steps.areas.outputs.shell }}
+      workflow: ${{ steps.areas.outputs.workflow }}
+      docker: ${{ steps.areas.outputs.docker }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the push's commits, not the whole history: a base older than that turns every area on
+          fetch-depth: 50
+      - name: areas
+        id: areas
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          # "[full ci]" in the pushed commit's message: every check, then the image and the deploy as usual
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          case $EVENT in
+            pull_request) base=$PR_BASE ;;
+            push) base=$BEFORE ;;
+            *) base=all ;; # schedule, workflow_dispatch
+          esac
+          case $EVENT:$MESSAGE in push:*"[full ci]"*) base=all ;; esac
+          echo "base=${base:-all}" >> "$GITHUB_OUTPUT"
+          bash deploy/ci/changed-areas.sh "${base:-all}" HEAD
+
+  python:
+    name: Django (ruff, migrations, pytest on PostgreSQL, pip-audit)
+    needs: changes
+    if: ${{ needs.changes.outputs.python == 'true' }}
+    runs-on: docker
+    container:
+      image: python:3.12-bookworm
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pbnify
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: pbnify
+        options: >-
+          --health-cmd "pg_isready -U pbnify" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # production runs PostgreSQL: the suite runs there too (SQLite lets through what PostgreSQL refuses)
+      DATABASE_URL: postgres://pbnify:ci@postgres:5432/pbnify
+      DJANGO_SECRET_KEY: ci-test-secret-key
+      UV_LINK_MODE: copy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
+      - name: Restore uv's cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /root/.cache/uv
+          key: uv-py312-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            uv-py312-
+      - name: install
+        run: |
+          pip install -q "uv==$UV_VERSION"
+          uv sync --frozen
+      - name: ruff check
+        run: uv run ruff check apps config tests e2e
+      - name: ruff format (the Python files this change touches)
+        # older files predate the formatter's settings: only what a change touches must be formatted
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          if [ "$BASE" = all ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "no base to compare with: skipped"; exit 0
+          fi
+          files=$(git diff --name-only --diff-filter=ACMR "$BASE" HEAD -- '*.py' | grep -v '/migrations/' || true)
+          [ -z "$files" ] || echo "$files" | xargs uv run ruff format --check
+      - name: migrations are up to date
+        run: uv run python manage.py makemigrations --check --dry-run
+      - name: pytest
+        run: uv run pytest -q
+      - name: pip-audit (the locked dependencies)
+        run: |
+          uv export --frozen --no-hashes --no-emit-project --all-groups -o /tmp/requirements.txt
+          uvx pip-audit==2.10.0 -r /tmp/requirements.txt --no-deps --disable-pip --progress-spinner off
+
+  frontend:
+    name: React app (types, build, audit)
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
+    runs-on: docker
+    container:
+      image: node:22.11.0-bookworm # the Dockerfile's
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore npm's cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /root/.npm
+          key: npm-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            npm-
+      - name: install
+        run: npm ci --no-audit --no-fund
+      - name: types (tsc)
+        run: npm run lint
+      - name: build
+        run: npm run build
+      - name: dependencies with known vulnerabilities (high and above)
+        run: npm audit --audit-level=high
+
+  e2e:
+    name: Browser tests (Playwright, nightly)
+    needs: changes
+    # a few minutes and a whole stand: nightly and on demand, not on every push
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: docker
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.48.0-jammy
+    timeout-minutes: 30
+    # known stale tests (a column renamed, AI Generator flows) fail on main as well: reported, not blocking yet
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.11.0"
+      - name: build the frontend
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: stand
+        run: |
+          pip install -q "uv==$UV_VERSION" pytest playwright==1.48.0
+          bash deploy/ci/e2e-stand.sh "$RUNNER_TEMP/stand"
+      - name: pytest e2e/
+        env:
+          PBNIFY_E2E_URL: http://127.0.0.1:8000
+          PBNIFY_E2E_USER: e2e
+          PBNIFY_E2E_PASSWORD: e2e-pass-123
+        run: python3 -m pytest e2e/ -q -o addopts="" -p no:cacheprovider -p no:django -rfE
+
+  secrets:
+    name: Secrets (gitleaks, whole history)
+    runs-on: docker
+    container:
+      image: node:24.21.0-bookworm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.2"
+          cache: false
+      - name: gitleaks
+        # The whole history, every run: a secret is a finding wherever it is. Known findings go in .gitleaksignore
+        # (each with the reason); history is not rewritten, a leaked key is rotated.
+        run: |
+          git config --global --add safe.directory "$PWD"
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          "$(go env GOPATH)/bin/gitleaks" git --no-banner --redact .
+
+  shell:
+    name: Deploy scripts and workflow (shellcheck, actionlint)
+    runs-on: docker
+    container:
+      image: node:24.21.0-bookworm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install shellcheck and actionlint
+        env:
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shellcheck
+          curl -fsSLo /tmp/al.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "${ACTIONLINT_SHA256}  /tmp/al.tgz" | sha256sum -c -
+          tar -xzf /tmp/al.tgz -C /usr/local/bin actionlint
+      - name: shellcheck
+        run: shellcheck --severity=warning deploy.sh deploy/ci/*.sh
+      - name: changed-areas test
+        run: bash deploy/ci/changed-areas.test.sh
+      - name: actionlint (.forgejo/actionlint.yaml names the runner label)
+        run: actionlint -config-file .forgejo/actionlint.yaml -shellcheck= .forgejo/workflows/ci.yml
+
+  image:
+    name: Image (build, Trivy, SBOM, registry, signature)
+    # Built only when every check that ran passed (a check skipped because its part did not change is fine)
+    needs: [changes, python, frontend, secrets, shell]
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.changes.outputs.docker == 'true'
+      && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+    runs-on: docker
+    container:
+      image: node:24.21.0-bookworm
+    timeout-minutes: 40
+    env:
+      COMMIT_SHA: ${{ github.sha }}
+      TRIVY_VERSION: 0.75.0
+      TRIVY_SHA256: c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f
+      COSIGN_VERSION: v2.6.5
+      COSIGN_SHA256: c3b4f5410e608af03a5eb0aaac84a4313d8da131248e08ff1759ac70c79d1644
+    steps:
+      - name: Install Docker CLI
+        run: |
+          set -eu
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends docker.io ca-certificates
+          docker info >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build image
+        run: |
+          set -eu
+          test "${#COMMIT_SHA}" -eq 40
+          image="$IMAGE_REPO:$COMMIT_SHA"
+          # --pull: the base images' latest security fixes
+          docker build --pull --tag "$image" \
+            --label "org.opencontainers.image.revision=$COMMIT_SHA" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" .
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Install Trivy and cosign (pinned, checksums verified)
+        run: |
+          set -eu
+          cd "$(mktemp -d)"
+          curl -fsSLo trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum -c -
+          tar -xzf trivy.tgz -C /usr/local/bin trivy
+          curl -fsSLo /usr/local/bin/cosign "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  /usr/local/bin/cosign" | sha256sum -c -
+          chmod +x /usr/local/bin/cosign
+          echo "TRIVY_DAY=$(date -u +%F)" >> "$GITHUB_ENV"
+      - name: Restore Trivy's vulnerability database
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /root/.cache/trivy
+          key: trivy-db-${{ env.TRIVY_DAY }}
+          restore-keys: |
+            trivy-db-
+      - name: Trivy security gate (fixable HIGH and CRITICAL vulnerabilities) and SBOM
+        run: |
+          set -eu
+          trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$IMAGE"
+          trivy image --skip-db-update --format cyclonedx --output "${RUNNER_TEMP:-/tmp}/sbom.json" --no-progress "$IMAGE"
+          echo "SBOM: $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("components", [])))' \
+            "${RUNNER_TEMP:-/tmp}/sbom.json") components" >> "$GITHUB_STEP_SUMMARY"
+      - name: Push to the registry and sign
+        env:
+          # a Forgejo token of the registry owner with the write:package scope; without it nothing is published
+          # (the server builds its own image with deploy.sh, as before)
+          REGISTRY_USER: ${{ vars.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          # cosign key pair (cosign generate-key-pair): the private key and its password here
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "$REGISTRY_TOKEN" ]; then
+            echo "::warning::REGISTRY_TOKEN is not set: $IMAGE not published"
+            exit 0
+          fi
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY_HOST" -u "${REGISTRY_USER:-kly}" --password-stdin
+          docker push -q "$IMAGE"
+          digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" | grep "^$IMAGE_REPO@" | head -1)
+          echo "pushed $digest"
+          if [ -z "$COSIGN_PRIVATE_KEY" ]; then
+            echo "::warning::COSIGN_PRIVATE_KEY is not set: $digest is not signed"
+            exit 0
+          fi
+          # the key signs offline: no transparency log
+          cosign sign --yes --key env://COSIGN_PRIVATE_KEY --tlog-upload=false "$digest"
+          cosign attest --yes --key env://COSIGN_PRIVATE_KEY --tlog-upload=false --type cyclonedx \
+            --predicate "${RUNNER_TEMP:-/tmp}/sbom.json" "$digest"
+          echo "signed $digest (+ SBOM attestation)" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Production deploy over SSH (+ Telegram)
+    needs: [changes, python, frontend, secrets, shell, image]
+    # after green checks, on a push to main, and only when the deploy is switched on; a change the image does
+    # not contain (docs) deploys nothing
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.image.result == 'success'
+      && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.FORGEJO_AUTO_DEPLOY == 'true' }}
+    runs-on: docker
+    container:
+      image: node:24.21.0-bookworm
+    timeout-minutes: 60
+    concurrency:
+      group: pbnify-production-deploy
+      cancel-in-progress: false
+    env:
+      SHA: ${{ github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install SSH client
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-client ca-certificates curl
+      - name: Telegram deploy started
+        continue-on-error: true
+        run: |
+          git config --global --add safe.directory "$PWD"
+          bash deploy/ci/notify.sh "🚀 PBNify deploy started: ${SHA:0:12} $(git log -1 --format=%s "$SHA")"
+      - name: Deploy (dump, deploy.sh, check, rollback on failure)
+        id: release
+        shell: bash
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_SSH_KEY:?Missing DEPLOY_SSH_KEY}"
+          : "${DEPLOY_KNOWN_HOSTS:?Missing DEPLOY_KNOWN_HOSTS}"
+          : "${DEPLOY_HOST:?Missing DEPLOY_HOST}"
+          : "${DEPLOY_USER:?Missing DEPLOY_USER}"
+          : "${DEPLOY_DIR:?Missing DEPLOY_DIR}"
+          [[ "$SHA" =~ ^[a-f0-9]{40}$ ]] || exit 2
+          port=${DEPLOY_PORT:-22}
+          [[ "$port" =~ ^[0-9]+$ ]] || exit 2
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$dir/known_hosts"
+          set +e
+          ssh -i "$dir/key" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$dir/known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=30 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "cd $(printf %q "$DEPLOY_DIR") && deploy/ci/server-deploy.sh $SHA" 2>&1 \
+            | tee "$dir/out"
+          rc=${PIPESTATUS[0]}
+          set -e
+          result=$(grep '^RESULT ' "$dir/out" | tail -1 || true)
+          echo "result=${result:-RESULT status=unknown}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Deployment ${SHA:0:12}"
+            echo '```'
+            tail -n 40 "$dir/out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Telegram deploy result
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          RESULT: ${{ steps.release.outputs.result }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          case "$RESULT" in
+            *status=deployed*) icon="✅" ;;
+            *status=rolled_back*) icon="↩️" ;;
+            *) icon="❌" ;;
+          esac
+          bash deploy/ci/notify.sh "$icon PBNify ${SHA:0:12}: ${RESULT:-no result ($JOB_STATUS)}
+          $RUN_URL"
