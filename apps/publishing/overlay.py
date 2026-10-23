@@ -5,8 +5,9 @@ What it adds: the posts' pages, the hub (paged), the newest posts on the home pa
 URL in the sitemap (one is made if the site has none). Which files it made is kept in
 REGISTRY, a dot-file the node never serves; a build that has it was applied already.
 
-A post that cannot be made is a note, not a problem: the rest of the site still deploys, and the post's live
-check reports it (publishing.schedule.verify_live).
+A post that cannot be made is left out, never a failed build: the rest of the site still deploys. Why it was
+left out is kept in the REGISTRY ("failed"), where the post's check after the deploy reads it (schedule.confirm):
+the post fails with that reason and an incident.
 """
 
 import json
@@ -28,6 +29,7 @@ REGISTRY = ".publishing.json"
 SERVICE = re.compile(r"privacy|policy|terms|cookie|legal|disclaimer|imprint|impressum|contact|about|"
                      r"polityka|umovy|kontakt|datenschutz|agb|mentions|aviso|404", re.I)  # fmt: skip
 TEMPLATE_CANDIDATES = 200
+TEMPLATES = 3  # the best pages a post is tried on, in turn
 SITEMAP = "sitemap.xml"
 EMPTY_SITEMAP = (
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n</urlset>\n'  # noqa: E501
@@ -45,38 +47,46 @@ def file_of(path: str) -> str:
     return path.strip("/") + "/index.html" if path.strip("/") else "index.html"
 
 
-def posts_made(root: Path) -> set[str]:
+def registry(root: Path) -> dict:
+    """{"files": [made], "failed": {post id: why}} of a build (empty when posts were not applied to it)."""
     path = root / REGISTRY
-    return set(json.loads(path.read_text()).get("files", [])) if path.is_file() else set()
+    return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def template_file(root: Path) -> str | None:
-    """The site's page a post is best made from: an inner page with one H1 and the most text (not one a placement
-    or a post made), an article rather than a service page (privacy, terms, contacts) when the site has one."""
+def posts_made(root: Path) -> set[str]:
+    return set(registry(root).get("files", []))
+
+
+def templates(root: Path) -> list[str]:
+    """The site's pages a post is best made from, best first: inner pages with one H1 and the most text (not one a
+    placement or a post made), articles before service pages (privacy, terms, contacts)."""
     made = set(placement_pages(root)) | posts_made(root)
     candidates = [f for f in html_files(root) if f not in ("index.html", "404.html") and not f.startswith(".")
                   and f not in made][:TEMPLATE_CANDIDATES]  # fmt: skip
     scored = [(not SERVICE.search(f), markup.template_score(read(root, f)), f) for f in candidates]
     best = sorted((s for s in scored if s[1] > 0), key=lambda x: (not x[0], -x[1], x[2]))
-    return best[0][2] if best else None
+    return [f for _, _, f in best[:TEMPLATES]]
 
 
 def listed(post: Post) -> render.Listed:
     when = post.published_at or post.publish_at
-    return render.Listed(post.path, post.title, post.summary, when.date().isoformat())
+    return render.Listed(post.path, post.title, post.summary, when.date().isoformat(), post.cluster)
 
 
 def apply_published(site, root: Path) -> Applied:
     out = Applied()
     plan = PublishingPlan.objects.filter(site=site).first()
-    posts = list(Post.objects.filter(site=site, status=Post.Status.PUBLISHED).order_by("-published_at", "-pk"))
+    posts = list(Post.objects.filter(site=site, status__in=Post.IN_SITE).order_by("-published_at", "-pk"))
     if plan is None or not posts or (root / REGISTRY).is_file():
         return out
-    template_rel = template_file(root)
-    if template_rel is None:
+    models = [read(root, f) for f in templates(root)]
+    failed: dict[int, str] = {}
+    if not models:
+        failed = {p.pk: "the site has no inner page with a main text to make it from" for p in posts}
         out.notes.append("publishing: the site has no inner page with a main text to make posts from")
+        write(root, REGISTRY, json.dumps({"files": [], "failed": failed}))
         return out
-    template = read(root, template_rel)
+    template = models[0]
     locale = site_locale(site)
     made: list[str] = []
     everyone = [listed(p) for p in posts]
@@ -89,13 +99,13 @@ def apply_published(site, root: Path) -> Applied:
         rel = file_of(post.path)
         try:
             if inside(root, rel).exists():
-                out.notes.append(f"publishing: {post.path} is a page of the site already: post #{post.pk} left out")
-                continue
-            related = [p for p in everyone if p.path != post.path][: render.RELATED]
-            put(rel, render.post_page(template, post, base_url=site.base_url, locale=locale, related=related,
-                                      related_heading=plan.latest_heading or plan.hub_title))  # fmt: skip
+                raise ValueError(f"{post.path} is a page of the site already")
+            put(rel, render.post_page_any(models, post, base_url=site.base_url, locale=locale,
+                                          related=render.related(everyone, post.path, post.cluster),
+                                          related_heading=plan.latest_heading or plan.hub_title))  # fmt: skip
         except (ValueError, OutsideSite) as exc:
-            out.notes.append(f"publishing: post #{post.pk} ({post.path}) not made: {exc}")
+            failed[post.pk] = str(exc)[:300]
+            out.notes.append(f"publishing: post #{post.pk} ({post.path}) left out: {exc}")
     shown = [p for p in everyone if file_of(p.path) in made]
     hub = plan.hub_path
     if shown and hub:
@@ -108,7 +118,7 @@ def apply_published(site, root: Path) -> Applied:
         _link_hub(root, plan, shown, out)
     if shown:
         _sitemap(root, site, [(p.path, p.date) for p in shown] + ([(hub, shown[0].date)] if hub else []), out)
-    write(root, REGISTRY, json.dumps({"files": sorted(made)}))
+    write(root, REGISTRY, json.dumps({"files": sorted(made), "failed": failed}))
     out.changed += made
     refresh_manifest(root, out.changed)
     return out

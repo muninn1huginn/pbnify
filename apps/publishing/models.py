@@ -6,6 +6,9 @@ its pages). Topics come from a cheap research of Google's own suggestions (relat
 kept as ideas until a post takes one.
 """
 
+import hashlib
+import json
+
 from django.conf import settings
 from django.db import models
 
@@ -51,6 +54,12 @@ class PublishingPlan(TimeStamped):
     home_hub_link = models.BooleanField(default=True, help_text="A link to the articles section on the home page")
     nav = models.CharField(max_length=8, choices=Nav.choices, default=Nav.FOOTER)
     seed_cursor = models.PositiveIntegerField(default=0, help_text="The next seed a research explores")
+    # What the plan's posts cost this month (research, briefs, articles), against monthly_budget_usd
+    spent_month = models.DateField(null=True, blank=True, help_text="The month spent_usd is of")
+    spent_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0)
+    # Posts that failed to be written in a row: at MAX_FAILURES the plan stops writing until an admin looks
+    failures = models.PositiveSmallIntegerField(default=0)
+    stalled = models.CharField(max_length=500, blank=True, help_text="Why the plan stopped writing; empty: it runs")
 
     def __str__(self):
         return f"{self.site} ({self.posts_per_month}/month)"
@@ -69,6 +78,8 @@ class TopicIdea(models.Model):
     key = models.CharField(max_length=200, help_text="The phrase's stems: the same idea twice is one")
     source = models.CharField(max_length=8, choices=Source.choices)
     seed = models.CharField(max_length=200, blank=True, help_text="What the research looked up")
+    cluster = models.CharField(max_length=200, blank=True, help_text="The plan's own seed it grew from")
+    depth = models.PositiveSmallIntegerField(default=0, help_text="0: found for the plan's own seed")
     volume = models.PositiveIntegerField(null=True, blank=True)
     questions = models.JSONField(default=list, blank=True, help_text="People also ask next to it, for the FAQ")
     rejected = models.CharField(max_length=200, blank=True, help_text="Why it will not be used")
@@ -88,7 +99,8 @@ class Post(TimeStamped):
         WRITING = "writing", "Being written"
         REVIEW = "review", "Waiting for review"
         SCHEDULED = "scheduled", "Scheduled"  # written (and approved): goes out on its date
-        PUBLISHED = "published", "Published"  # in the site's builds
+        PUBLISHING = "publishing", "Publishing"  # in the site's builds, its deploy running or being checked
+        PUBLISHED = "published", "Published"  # deployed and seen on the live site
         FAILED = "failed", "Failed"
         SKIPPED = "skipped", "Skipped"  # taken out by an admin (out of the site if it was in)
 
@@ -98,6 +110,9 @@ class Post(TimeStamped):
     publish_at = models.DateTimeField(db_index=True)
     idea = models.ForeignKey(TopicIdea, null=True, blank=True, related_name="+", on_delete=models.SET_NULL)
     keyword = models.CharField(max_length=200, blank=True)
+    cluster = models.CharField(
+        max_length=200, blank=True, help_text="Its topic's cluster: posts of one link each other"
+    )
     path = models.CharField(max_length=200, blank=True, help_text="/hub/slug/")
     title = models.CharField(max_length=200, blank=True)
     meta_description = models.CharField(max_length=300, blank=True)
@@ -112,7 +127,10 @@ class Post(TimeStamped):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
                                     on_delete=models.SET_NULL)  # fmt: skip
     approved_at = models.DateTimeField(null=True, blank=True)
+    approved_hash = models.CharField(max_length=64, blank=True, help_text="The content approved; a change unapproves")
     published_at = models.DateTimeField(null=True, blank=True, help_text="Put in the site's builds")
+    deploy_job = models.ForeignKey("core.Job", null=True, blank=True, related_name="+", on_delete=models.SET_NULL)
+    deploy_attempts = models.PositiveSmallIntegerField(default=0, help_text="Deploys of it that failed")
     live_at = models.DateTimeField(null=True, blank=True, help_text="Seen on the live site")
     error = models.TextField(blank=True)
 
@@ -126,9 +144,19 @@ class Post(TimeStamped):
     def __str__(self):
         return self.title or f"post {self.publish_at:%Y-%m-%d}"
 
+    IN_SITE = (Status.PUBLISHING, Status.PUBLISHED)
+
     @property
     def in_site(self) -> bool:
-        return self.status == self.Status.PUBLISHED
+        return self.status in self.IN_SITE
+
+    def content_hash(self) -> str:
+        content = [self.title, self.meta_description, self.summary, self.blocks, self.links, self.path]
+        return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    @property
+    def approved(self) -> bool:
+        return bool(self.approved_hash) and self.approved_hash == self.content_hash()
 
     def url(self) -> str:
         return self.site.base_url + self.path if self.path else ""

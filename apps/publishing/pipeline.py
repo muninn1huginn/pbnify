@@ -7,7 +7,8 @@ rate limit waits and tries again.
 
 from decimal import Decimal
 
-from django.db.models import F, Sum
+from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from apps.aigen.providers import ProviderError, backoff
@@ -21,26 +22,39 @@ from apps.seo.dataforseo import SeoProviderError
 from . import overlay, render, research, writing
 from .answers import clean_slug, word_count
 from .models import Post, PublishingPlan
-from .schedule import WRITE_JOB, ensure_hub, fail
+from .schedule import WRITE_JOB, ensure_hub, fail, stall
 from .site import link_targets, live_build, pages, taken_slugs
 
 S = Post.Status
 MIN_IDEAS = 2  # a research runs when fewer are left
+MAX_FAILURES = 3  # posts failed to be written in a row: the plan stops writing until an admin looks
 
 
 def _post(ctx: StepContext) -> Post:
     return Post.objects.select_related("plan", "site__domain").get(pk=ctx.job.object_id)
 
 
+def this_month():
+    return timezone.localdate(charges.month_start())
+
+
 def month_spent(plan: PublishingPlan) -> Decimal:
-    """What the plan's posts written (or changed) this month cost: research, briefs and articles."""
-    since = charges.month_start()
-    return Post.objects.filter(plan=plan, updated_at__gte=since).aggregate(s=Sum("cost_usd"))["s"] or Decimal(0)
+    """What the plan's posts cost this month (research, briefs, articles): counted as it is spent."""
+    plan.refresh_from_db(fields=["spent_month", "spent_usd"])
+    return plan.spent_usd if plan.spent_month == this_month() else Decimal(0)
 
 
 def add_cost(post: Post, amount: Decimal) -> None:
-    if amount:
-        Post.objects.filter(pk=post.pk).update(cost_usd=F("cost_usd") + amount)
+    """A sum spent on the post: on the post (all it ever cost) and on its plan's month (its budget)."""
+    if not amount:
+        return
+    Post.objects.filter(pk=post.pk).update(cost_usd=F("cost_usd") + amount)
+    month = this_month()
+    with transaction.atomic():
+        plan = PublishingPlan.objects.select_for_update().get(pk=post.plan_id)
+        plan.spent_usd = (plan.spent_usd if plan.spent_month == month else Decimal(0)) + amount
+        plan.spent_month = month
+        plan.save(update_fields=["spent_usd", "spent_month", "updated_at"])
 
 
 def step(fn):
@@ -71,8 +85,16 @@ def step(fn):
 
 
 def _failed(post: Post, error: str) -> None:
+    """The post failed; MAX_FAILURES in a row stop the plan's writing (each attempt costs) until an admin looks."""
     Post.objects.filter(pk=post.pk).update(status=S.FAILED, error=error[:2000])
     fail(post, error)
+    with transaction.atomic():
+        plan = PublishingPlan.objects.select_for_update().get(pk=post.plan_id)
+        plan.failures += 1
+        if plan.failures >= MAX_FAILURES and not plan.stalled:
+            plan.stalled = f"{plan.failures} posts in a row could not be written; the last: {error}"[:500]
+            stall(plan)
+        plan.save(update_fields=["failures", "stalled", "updated_at"])
 
 
 @step
@@ -99,7 +121,7 @@ def pick_topic(ctx, post):
     idea = research.next_idea(plan)
     if idea is None:
         raise ValueError("No topic left to write about: add seeds to the plan")
-    Post.objects.filter(pk=post.pk).update(idea=idea, keyword=idea.phrase)
+    Post.objects.filter(pk=post.pk).update(idea=idea, keyword=idea.phrase, cluster=idea.cluster)
     ctx.log(
         f"topic: {idea.phrase} ({idea.get_source_display().lower()}{f', {idea.volume}/month' if idea.volume else ''})"
     )
@@ -126,22 +148,24 @@ def write_article(ctx, post):
     ensure_hub(plan)
     with live_build(post.site) as root:
         found = pages(root)
-        template = overlay.template_file(root)
-        if template is None:
+        templates = [(root / t).read_text(encoding="utf-8", errors="replace") for t in overlay.templates(root)]
+        if not templates:
             raise ValueError("The site has no inner page with a main text to make an article from")
-        template_text = (root / template).read_text(encoding="utf-8", errors="replace")
         taken = taken_slugs(root, plan.hub_path)
     others_on_site = Post.objects.filter(site=post.site).exclude(pk=post.pk).exclude(path="")  # its own: rewritten
     taken |= {p.path.rstrip("/").rsplit("/", 1)[-1] for p in others_on_site}
     others = Post.objects.filter(plan=plan).exclude(pk=post.pk).exclude(title="")
     brief, cost = _brief(plan, post)
     add_cost(post, cost)
+    # the posts of its cluster first: a series links within itself
+    series = list(others.filter(cluster=post.cluster, status__in=Post.IN_SITE).values_list("path", flat=True))
+    targets = link_targets(found, exclude={plan.hub_path})
+    ordered = {p: targets[p] for p in series if p in targets} | targets
     brief |= {
         "keyword": post.keyword,
-        "pages": link_targets(found, exclude={plan.hub_path}),
+        "pages": dict(list(ordered.items())[:60]),
         "existing": [p["title"] for p in found if p["title"]] + list(others.values_list("title", flat=True)),
     }
-    brief["pages"] = dict(list(brief["pages"].items())[:60])
     answer = writing.ask_article(plan, brief, key=f"pub{post.pk}:j{ctx.job.pk}", notes=ctx.job.params.get("notes", ""))
     add_cost(post, answer["cost"])
     data = answer["data"]
@@ -149,20 +173,22 @@ def write_article(ctx, post):
     draft = Post(pk=post.pk, plan=plan, site=post.site, path=path, title=data["title"],
                  meta_description=data["meta_description"], blocks=data["blocks"], links=data["links"],
                  publish_at=post.publish_at)  # fmt: skip
-    render.post_page(
-        template_text,
+    render.post_page_any(
+        templates,
         draft,
         base_url=post.site.base_url,
         locale=research.context(plan)["locale"],
         related=[],
         related_heading=plan.latest_heading,
-    )  # raises ValueError if the page cannot be made
+    )  # ValueError: no page of the site can make it
     status = S.REVIEW if plan.review else S.SCHEDULED
     Post.objects.filter(pk=post.pk).update(
         status=status, path=path, title=data["title"], meta_description=data["meta_description"],
         summary=data["summary"], blocks=data["blocks"], links=data["links"], words=word_count(data["blocks"]),
         model=answer["model"], prompt_version=answer["prompt_version"], error="", approved_by=None, approved_at=None,
+        approved_hash="",
     )  # fmt: skip
+    PublishingPlan.objects.filter(pk=plan.pk).update(failures=0)
     if status == S.REVIEW:
         emit("publishing.review_needed", obj=post.site, title=f"{post.site}: a post waits for review",
              message=data["title"], dedup_key=f"publishing.review:post:{post.pk}",

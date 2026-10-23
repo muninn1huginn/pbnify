@@ -33,6 +33,14 @@ class Listed:
     title: str
     summary: str
     date: str  # ISO
+    cluster: str = ""
+
+
+def related(posts: list[Listed], path: str, cluster: str) -> list[Listed]:
+    """Other posts for a post's "more" list: its cluster's first (newest first), then the newest."""
+    others = [p for p in posts if p.path != path]
+    same = [p for p in others if cluster and p.cluster == cluster]
+    return (same + [p for p in others if p not in same])[:RELATED]
 
 
 class Links:
@@ -105,6 +113,17 @@ def post_page(template: str, post, *, base_url: str, locale: str, related: list[
         "description": post.meta_description, "datePublished": published, "dateModified": published,
         "mainEntityOfPage": url, "inLanguage": locale,
     })  # fmt: skip
+
+
+def post_page_any(templates: list[str], post, **kwargs) -> str:
+    """The post made from the first of the site's pages it can be made from (ValueError: none)."""
+    error = ValueError("no page of the site to make it from")
+    for template in templates:
+        try:
+            return post_page(template, post, **kwargs)
+        except ValueError as exc:
+            error = exc
+    raise error
 
 
 def hub_path_of(hub: str, number: int) -> str:

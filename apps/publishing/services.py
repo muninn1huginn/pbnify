@@ -15,7 +15,7 @@ from .models import Post, PublishingPlan
 from .schedule import ensure_upcoming, write, writing_jobs
 
 S = Post.Status
-EDITABLE = (S.REVIEW, S.SCHEDULED, S.PUBLISHED)
+EDITABLE = (S.REVIEW, S.SCHEDULED, S.PUBLISHED)  # not while publishing: its deploy carries the text as it was
 
 
 def audit(action: str, obj, user, **details) -> None:
@@ -28,9 +28,11 @@ def plan_for(site) -> PublishingPlan:
 
 
 def save_plan(plan: PublishingPlan, fields: dict, user) -> PublishingPlan:
-    """The plan's settings; switched on, its first posts are planned at once."""
+    """The plan's settings; switched on, its first posts are planned at once. Saving a stopped plan starts it
+    again: the admin has looked."""
     for k, v in fields.items():
         setattr(plan, k, v)
+    plan.failures, plan.stalled = 0, ""
     plan.save()
     audit("plan", plan.site, user, fields=sorted(fields))
     if plan.enabled:
@@ -52,7 +54,8 @@ def _redeploy(site, user):
 def approve(post: Post, user) -> Post:
     if post.status != S.REVIEW:
         raise ValidationError(f"The post is {post.get_status_display().lower()}, not waiting for review")
-    Post.objects.filter(pk=post.pk).update(status=S.SCHEDULED, approved_by=user, approved_at=timezone.now())
+    Post.objects.filter(pk=post.pk).update(status=S.SCHEDULED, approved_by=user, approved_at=timezone.now(),
+                                           approved_hash=post.content_hash())  # fmt: skip
     audit("approved", post.site, user, post=post.pk, title=post.title)
     post.refresh_from_db()
     return post
@@ -63,7 +66,7 @@ def publish_now(post: Post, user) -> Post:
     if post.status not in (S.REVIEW, S.SCHEDULED):
         raise ValidationError("Only a written post can be published")
     now = timezone.now()
-    extra = {"approved_by": user, "approved_at": now} if post.status == S.REVIEW else {}
+    extra = {"approved_by": user, "approved_at": now, "approved_hash": post.content_hash()}
     Post.objects.filter(pk=post.pk).update(status=S.SCHEDULED, publish_at=now, **extra)
     audit("publish_now", post.site, user, post=post.pk)
     post.refresh_from_db()
@@ -73,7 +76,7 @@ def publish_now(post: Post, user) -> Post:
 def regenerate(post: Post, user, notes: str = ""):
     """The article written again (the same topic unless it never got one), with the admin's notes. A post on
     the site stays as it is until the new text is published."""
-    if post.status == S.PUBLISHED:
+    if post.in_site:
         raise ValidationError("A published post is edited, not written again")
     if post.status == S.WRITING or writing_jobs().filter(object_id=str(post.pk)).exists():
         raise ValidationError("The post is being written")
@@ -108,6 +111,9 @@ def edit(post: Post, fields: dict, user) -> Post:
     Post.objects.filter(pk=post.pk).update(**update)
     audit("edited", post.site, user, post=post.pk, fields=sorted(fields))
     post.refresh_from_db()
+    if post.status == S.SCHEDULED and post.plan.review and not post.approved:
+        Post.objects.filter(pk=post.pk).update(status=S.REVIEW)  # changed after it was approved: approved again
+        post.refresh_from_db()
     if post.status == S.PUBLISHED:
         _redeploy(post.site, user)
     return post
@@ -115,8 +121,8 @@ def edit(post: Post, fields: dict, user) -> Post:
 
 def skip(post: Post, user):
     """Out of the plan; a post on the site is taken out of it (redeploy). Another is planned in its place."""
-    if post.status == S.WRITING:
-        raise ValidationError("The post is being written: wait for it")
+    if post.status in (S.WRITING, S.PUBLISHING):
+        raise ValidationError(f"The post is {post.get_status_display().lower()}: wait for it")
     was_live = post.status == S.PUBLISHED
     if was_live:
         _not_busy(post.site)

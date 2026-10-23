@@ -15,7 +15,7 @@ import { Loading, Pager, fmtDate } from "../components/common";
 import { notifyError, notifyOk } from "../components/notify";
 import { useCurrentProject } from "../components/project";
 
-type Status = "planned" | "writing" | "review" | "scheduled" | "published" | "failed" | "skipped";
+type Status = "planned" | "writing" | "review" | "scheduled" | "publishing" | "published" | "failed" | "skipped";
 type Block = { type: "heading" | "paragraph" | "list"; level: number; text: string; items: string[] };
 type Post = {
   id: number;
@@ -31,6 +31,7 @@ type Post = {
   published_at: string | null;
   live_at: string | null;
   approved_at: string | null;
+  approved: boolean;
   meta_description?: string;
   summary?: string;
   blocks?: Block[];
@@ -56,6 +57,9 @@ type Plan = {
   nav: "footer" | "header" | "none";
   hub_path?: string;
   ideas_left?: number;
+  stalled?: string;
+  risk?: string;
+  spent_usd?: string;
 };
 type Row = {
   site: number;
@@ -67,6 +71,7 @@ type Row = {
   waiting: number;
   failing: number;
   spent_usd: string;
+  risk: string;
   next: Post | null;
 };
 type List = { counts: Record<string, number>; count: number; can_edit: boolean; results: Row[] };
@@ -77,6 +82,7 @@ const STATUS: Record<Status, { label: string; color: string }> = {
   writing: { label: "Being written", color: "blue" },
   review: { label: "Waiting for review", color: "orange" },
   scheduled: { label: "Scheduled", color: "indigo" },
+  publishing: { label: "Publishing", color: "cyan" },
   published: { label: "Published", color: "teal" },
   failed: { label: "Failed", color: "red" },
   skipped: { label: "Skipped", color: "gray" },
@@ -100,10 +106,10 @@ const DEFAULT_PLAN: Plan = { enabled: false, posts_per_month: 4, words: 900, rev
 
 function StatusBadge({ post }: { post: Post }) {
   const st = STATUS[post.status];
-  const live = post.status === "published" && !post.live_at;
+  const failing = post.error && !["published", "publishing"].includes(post.status) && !post.error.startsWith("Waiting");
   const badge = (
-    <Badge variant="light" color={post.error && post.status !== "published" ? "red" : st.color}>
-      {live ? "Deploying" : st.label}
+    <Badge variant="light" color={failing ? "red" : st.color}>
+      {st.label}
     </Badge>
   );
   return post.error ? <Tooltip label={post.error} multiline maw={380}>{badge}</Tooltip> : badge;
@@ -119,7 +125,7 @@ function PlanForm({ site, plan, editable }: { site: number; plan: Plan; editable
   const set = <K extends keyof Plan>(k: K, v: Plan[K]) => setForm({ ...form, [k]: v });
   const save = useMutation({
     mutationFn: () => {
-      const { hub_path: _h, ideas_left: _i, ...body } = form;
+      const { hub_path: _h, ideas_left: _i, stalled: _s, risk: _r, spent_usd: _u, ...body } = form;
       return put<Plan>(`/publishing/sites/${site}/plan/`, body);
     },
     onSuccess: () => (notifyOk("Plan saved"), qc.invalidateQueries({ queryKey: ["publishing"] })),
@@ -127,6 +133,16 @@ function PlanForm({ site, plan, editable }: { site: number; plan: Plan; editable
   });
   return (
     <Stack gap="sm">
+      {plan.stalled && (
+        <Alert color="red" variant="light" title="Publishing stopped">
+          {plan.stalled} Fix the cause (the plan, the site, the prompt) and save the plan to start again.
+        </Alert>
+      )}
+      {!plan.stalled && plan.risk && (
+        <Alert color="orange" variant="light">
+          {plan.risk}
+        </Alert>
+      )}
       <Switch label="Publish new articles on this site" checked={form.enabled} disabled={!editable} onChange={(e) => set("enabled", e.currentTarget.checked)} />
       <Group grow align="flex-start">
         <NumberInput label="Articles a month" description="Dates vary around the mean" min={1} max={30} allowDecimal={false} value={form.posts_per_month} disabled={!editable} onChange={(v) => set("posts_per_month", Number(v) || 1)} />
@@ -160,8 +176,9 @@ function PlanForm({ site, plan, editable }: { site: number; plan: Plan; editable
         <Group justify="space-between">
           <Text size="xs" c="dimmed">
             {plan.ideas_left !== undefined && `${plan.ideas_left} topic(s) in stock.`}
+            {plan.spent_usd !== undefined && ` ${money(plan.spent_usd)} of ${money(plan.monthly_budget_usd)} spent this month.`}
           </Text>
-          <Button onClick={() => save.mutate()} loading={save.isPending} disabled={JSON.stringify(form) === JSON.stringify(plan)}>
+          <Button onClick={() => save.mutate()} loading={save.isPending} disabled={!plan.stalled && JSON.stringify(form) === JSON.stringify(plan)}>
             Save
           </Button>
         </Group>
@@ -258,7 +275,7 @@ function PostActions({ post: p, editable }: { post: Post; editable: boolean }) {
       {p.status === "review" && button("approve", "Approve", "teal")}
       {["review", "scheduled"].includes(p.status) && button("publish-now", "Publish now")}
       {["planned", "failed", "review", "scheduled"].includes(p.status) && button("write", p.title ? "Rewrite" : "Write now")}
-      {p.status !== "skipped" && p.status !== "writing" && button("skip", p.status === "published" ? "Take down" : "Skip", "red")}
+      {!["skipped", "writing", "publishing"].includes(p.status) && button("skip", p.status === "published" ? "Take down" : "Skip", "red")}
     </Group>
   );
 }
@@ -346,7 +363,7 @@ export default function PublishingPage() {
       </div>
       {c.attention > 0 && (
         <Alert color="orange" variant="light">
-          {c.attention} site(s) have posts waiting for review or failed in the last month.
+          {c.attention} site(s) need attention: posts waiting for review, failed in the last month, or publishing stopped.
         </Alert>
       )}
       <Group justify="space-between">
@@ -371,7 +388,7 @@ export default function PublishingPage() {
                 <Table.Th>Plan</Table.Th>
                 <Table.Th>Published</Table.Th>
                 <Table.Th>Next</Table.Th>
-                <Table.Th>Waiting / failed</Table.Th>
+                <Table.Th>Attention</Table.Th>
                 <Table.Th>Spent this month</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -409,9 +426,16 @@ export default function PublishingPage() {
                     )}
                   </Table.Td>
                   <Table.Td>
+                    {r.risk && (
+                      <Tooltip label={r.risk} multiline maw={360}>
+                        <Badge color={r.risk.startsWith("Stopped") ? "red" : "orange"} variant="filled" mr={4}>
+                          {r.risk.startsWith("Stopped") ? "stopped" : "at risk"}
+                        </Badge>
+                      </Tooltip>
+                    )}
                     {r.waiting > 0 && <Badge color="orange" variant="light" mr={4}>{r.waiting} to review</Badge>}
                     {r.failing > 0 && <Badge color="red" variant="light">{r.failing} failed</Badge>}
-                    {!r.waiting && !r.failing && <Text c="dimmed">—</Text>}
+                    {!r.waiting && !r.failing && !r.risk && <Text c="dimmed">—</Text>}
                   </Table.Td>
                   <Table.Td>{money(r.spent_usd)}</Table.Td>
                 </Table.Tr>

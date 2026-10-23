@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -19,6 +19,7 @@ from apps.costs import charges
 from apps.projects.access import is_admin, sites_for
 from apps.publishing import services
 from apps.publishing.models import Post, PublishingPlan
+from apps.publishing.schedule import at_risk
 from apps.seo.dataforseo import SeoProviderError
 from apps.sites.models import Site
 
@@ -34,7 +35,8 @@ PLAN_FIELDS = ("enabled", "posts_per_month", "words", "review", "research", "see
 def post_json(p: Post, *, full: bool = False) -> dict:
     out = {"id": p.pk, "status": p.status, "publish_at": p.publish_at, "keyword": p.keyword, "title": p.title,
            "path": p.path, "url": p.url(), "words": p.words, "cost_usd": str(p.cost_usd), "error": p.error,
-           "published_at": p.published_at, "live_at": p.live_at, "approved_at": p.approved_at}  # fmt: skip
+           "published_at": p.published_at, "live_at": p.live_at, "approved_at": p.approved_at,
+           "approved": p.approved}  # fmt: skip
     if full:
         out |= {"meta_description": p.meta_description, "summary": p.summary, "blocks": p.blocks, "links": p.links,
                 "model": p.model}  # fmt: skip
@@ -47,6 +49,9 @@ def plan_json(plan: PublishingPlan | None) -> dict | None:
     return {f: getattr(plan, f) for f in PLAN_FIELDS} | {
         "monthly_budget_usd": str(plan.monthly_budget_usd),
         "hub_path": plan.hub_path,
+        "stalled": plan.stalled,
+        "risk": at_risk(plan),
+        "spent_usd": str(_spent(plan, charges.month_start())),
         "ideas_left": plan.ideas.filter(rejected="")
         .exclude(pk__in=plan.posts.filter(idea__isnull=False).values("idea"))
         .count(),  # fmt: skip
@@ -64,8 +69,8 @@ def publishing_sites(request):
         this_month=Count("posts", filter=Q(posts__status=S.PUBLISHED, posts__published_at__gte=month)),
         waiting=Count("posts", filter=Q(posts__status=S.REVIEW)),
         failing=Count("posts", filter=Q(posts__status=S.FAILED, posts__publish_at__gte=now - timedelta(days=30))),
-        spent=Sum("posts__cost_usd", filter=Q(posts__updated_at__gte=month)),
     )  # fmt: skip
+    attention = Q(waiting__gt=0) | Q(failing__gt=0) | Q(publishing_plan__enabled=True, publishing_plan__stalled__gt="")
     if (project := request.query_params.get("project", "")).isdigit():
         sites = sites.filter(domain__project_id=int(project))
     if q := request.query_params.get("q", "").strip().lower():
@@ -73,7 +78,7 @@ def publishing_sites(request):
     counts = {
         "total": sites.count(),
         "on": sites.filter(publishing_plan__enabled=True).count(),
-        "attention": sites.filter(Q(waiting__gt=0) | Q(failing__gt=0)).count(),
+        "attention": sites.filter(attention).count(),
     }
     state = request.query_params.get("state", "")
     if state == "on":
@@ -81,7 +86,7 @@ def publishing_sites(request):
     elif state == "off":
         sites = sites.exclude(publishing_plan__enabled=True)
     elif state == "attention":
-        sites = sites.filter(Q(waiting__gt=0) | Q(failing__gt=0))
+        sites = sites.filter(attention)
     try:
         page = max(1, int(request.query_params.get("page", "1")))
     except ValueError:
@@ -102,12 +107,17 @@ def publishing_sites(request):
                 "site": s.pk, "domain": s.domain.name, "kind": s.kind,
                 "plan": _summary(getattr(s, "publishing_plan", None)),
                 "published": s.published, "this_month": s.this_month, "waiting": s.waiting, "failing": s.failing,
-                "spent_usd": str(s.spent or Decimal(0)),
+                "spent_usd": str(_spent(getattr(s, "publishing_plan", None), month)),
+                "risk": at_risk(s.publishing_plan, now) if getattr(s, "publishing_plan", None) else "",
                 "next": post_json(upcoming[s.pk]) if s.pk in upcoming else None,
             }
             for s in rows
         ],
     })  # fmt: skip
+
+
+def _spent(plan: PublishingPlan | None, month) -> Decimal:
+    return plan.spent_usd if plan is not None and plan.spent_month == timezone.localdate(month) else Decimal(0)
 
 
 def _summary(plan: PublishingPlan | None) -> dict | None:

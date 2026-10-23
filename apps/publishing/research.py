@@ -2,8 +2,14 @@
 (related searches and People also ask, DataForSEO: about $0.002, cached for days) or, without DataForSEO, from
 Claude. Optionally the phrases' search volumes (one call for all of them) put the most searched first.
 
-Each research explores the next seed (the plan's own, else the site's topic and subtopics, then phrases found
-before), so the ideas widen over the months instead of circling one query.
+Each research explores the next seed, so the ideas widen over the months instead of circling one query, without
+drifting off the site's topic:
+- the seeds are the plan's own (else the site's topic and subtopics), then the related searches found for them,
+  one step out and no further (MAX_DEPTH): never a phrase found for a phrase found;
+- a suggestion from Google is kept only when it shares a word with its cluster (the plan's seed it grew from) or
+  the site's topic, and only when it is not what a page of the site or another idea is about already
+  (SIMILAR: most of their words the same), so two posts never compete for one search.
+Every idea keeps its cluster: the posts of one cluster link each other (pipeline, render.related).
 """
 
 from decimal import Decimal
@@ -23,6 +29,8 @@ from .models import Post, PublishingPlan, TopicIdea
 
 IDEAS_PER_CALL = 12
 MIN_WORDS, MAX_WORDS = 2, 10
+MAX_DEPTH = 1  # a found phrase is explored once; what is found for it is not
+SIMILAR = 0.6  # shared words over all their words: at or above it, two phrases are about one thing
 
 
 def location(plan: PublishingPlan) -> tuple[int, str]:
@@ -37,36 +45,60 @@ def location(plan: PublishingPlan) -> tuple[int, str]:
     return codes[country], lang_of(locale)
 
 
-def seeds(plan: PublishingPlan) -> list[str]:
+def own_seeds(plan: PublishingPlan) -> list[str]:
     spec = getattr(plan.site, "ai_spec", None)
     own = [s for s in plan.seeds if s.strip()] or [site_topic(plan.site), *(spec.subtopics if spec else [])]
-    found = list(plan.ideas.filter(source=TopicIdea.Source.RELATED, rejected="").values_list("phrase", flat=True))
-    return [s for s in own if s] + found or [plan.site.domain.name.split(".")[0]]
+    return [s for s in own if s] or [plan.site.domain.name.split(".")[0]]
 
 
-def _covered(key: str, covered: list[set[str]]) -> bool:
-    """The idea is what a page of the site is about already: all its stems in one title."""
-    stems = set(key.split())
-    return any(stems <= title for title in covered)
+def seeds(plan: PublishingPlan) -> list[tuple[str, str, int]]:
+    """(seed, its cluster, its depth): the plan's own, then the related searches found for them."""
+    own = [(s, s, 0) for s in own_seeds(plan)]
+    found = plan.ideas.filter(source=TopicIdea.Source.RELATED, rejected="", depth__lt=MAX_DEPTH).order_by("created_at")
+    return own + [(i.phrase, i.cluster or i.seed, i.depth + 1) for i in found]
+
+
+def similar(a: set[str], b: set[str]) -> bool:
+    return bool(a and b) and len(a & b) / len(a | b) >= SIMILAR
+
+
+def _covered(key: set[str], covered: list[set[str]]) -> bool:
+    """The idea is what a title or another idea is about already: all its stems in one, or most of them shared."""
+    return any(key <= other or similar(key, other) for other in covered)
+
+
+def _on_topic(key: set[str], topic: set[str]) -> bool:
+    return bool(key & topic)
 
 
 def add_ideas(plan: PublishingPlan, phrases: list[tuple[str, str]], *, seed: str, titles: list[str],
-              questions: list[str] = ()) -> list[TopicIdea]:  # fmt: skip
-    """New ideas from (phrase, source): not too short or long, not a repeat, not what the site covers."""
+              cluster: str = "", depth: int = 0, questions: list[str] = ()) -> list[TopicIdea]:  # fmt: skip
+    """New ideas from (phrase, source): not too short or long, on topic (a related search), not what the site or
+    another idea covers."""
     lang = lang_of(site_locale(plan.site))
-    covered = [set(phrase_key(t, lang).split()) for t in titles]
+
+    def stems(text: str) -> set[str]:
+        return {w for w in phrase_key(text, lang).split() if len(w) > 2}
+
+    covered = [stems(t) for t in titles] + [set(k.split()) for k in plan.ideas.values_list("key", flat=True)]
+    topic = stems(cluster or seed) | stems(site_topic(plan.site))
     added = []
     for phrase, source in phrases:
         phrase = " ".join(phrase.split()).strip(" ?.!")[:200]
         key = phrase_key(phrase, lang)
-        if not MIN_WORDS <= len(key.split()) <= MAX_WORDS or _covered(key, covered):
+        words = {w for w in key.split() if len(w) > 2}
+        if not MIN_WORDS <= len(key.split()) <= MAX_WORDS or _covered(words, covered):
             continue
+        if source == TopicIdea.Source.RELATED and not _on_topic(words, topic):
+            continue  # a related search can wander off; Google's questions answer the seed itself
         try:
             with transaction.atomic():
-                added.append(TopicIdea.objects.create(plan=plan, phrase=phrase, key=key[:200], source=source,
-                                                      seed=seed[:200], questions=list(questions)[:8]))  # fmt: skip
+                added.append(TopicIdea.objects.create(
+                    plan=plan, phrase=phrase, key=key[:200], source=source, seed=seed[:200],
+                    cluster=(cluster or seed)[:200], depth=depth, questions=list(questions)[:8]))  # fmt: skip
         except IntegrityError:
             continue  # the same idea, found before
+        covered.append(words)
     return added
 
 
@@ -75,14 +107,15 @@ def research(plan: PublishingPlan, titles: list[str], *, key: str) -> Decimal:
     from .writing import ask_ideas
 
     all_seeds = seeds(plan)
-    seed = all_seeds[plan.seed_cursor % len(all_seeds)]
+    seed, cluster, depth = all_seeds[plan.seed_cursor % len(all_seeds)]
     plan.seed_cursor += 1
     PublishingPlan.objects.filter(pk=plan.pk).update(seed_cursor=plan.seed_cursor)
     cost = Decimal(0)
     if plan.research == PublishingPlan.Research.NONE or not plan.hub_title:
         data, spent = ask_ideas(plan, seed, titles, key=f"{key}:ideas")
         cost += spent
-        add_ideas(plan, [(t, TopicIdea.Source.CLAUDE) for t in data["topics"]], seed=seed, titles=titles)
+        add_ideas(plan, [(t, TopicIdea.Source.CLAUDE) for t in data["topics"]], seed=seed, titles=titles,
+                  cluster=cluster, depth=MAX_DEPTH)  # fmt: skip
         if not plan.hub_title:
             PublishingPlan.objects.filter(pk=plan.pk).update(
                 hub_title=data["hub_title"].strip()[:80], latest_heading=data["latest_heading"].strip()[:80]
@@ -95,7 +128,7 @@ def research(plan: PublishingPlan, titles: list[str], *, key: str) -> Decimal:
     cost += spent
     found = [(p, TopicIdea.Source.RELATED) for p in row.related]
     found += [(q, TopicIdea.Source.QUESTION) for q in row.questions]
-    added = add_ideas(plan, found, seed=seed, titles=titles, questions=row.questions)
+    added = add_ideas(plan, found, seed=seed, titles=titles, cluster=cluster, depth=depth, questions=row.questions)
     if plan.research == PublishingPlan.Research.VOLUMES and added:
         cost += volumes(plan, added, location_code, language)
     return cost

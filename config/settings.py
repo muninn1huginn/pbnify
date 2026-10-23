@@ -339,7 +339,7 @@ CELERY_BEAT_SCHEDULE = {
     # new articles on live sites (apps.publishing): plans, writing ahead, publishing on the date, the live check
     "publishing-tick": {
         "task": "apps.publishing.tasks.tick",
-        "schedule": 1800.0,
+        "schedule": 300.0,  # a post is checked on its site within minutes of its deploy
     },
     "domain-expiry-daily": {
         "task": "apps.monitoring.tasks.check_domain_expiry",

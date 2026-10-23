@@ -58,6 +58,12 @@ def served(site) -> Path:
     return Path(get_deployer(site.server).site_root(site.domain.name)) / "current"
 
 
+def deploy_job(site, status, error="") -> Job:
+    job = create_job("redeploy_site", site)
+    Job.objects.filter(pk=job.pk).update(status=status, error=error, finished_at=timezone.now())
+    return Job.objects.get(pk=job.pk)
+
+
 def written(plan, **fields) -> Post:
     """A post as the write job leaves it."""
     data = answers.fake_article({"keyword": "skin care routine", "words": plan.words,
@@ -164,10 +170,20 @@ def test_a_post_for_review_waits_for_an_admin(plan, admin):
     assert post.status == S.REVIEW, "written five days ahead and held"
     assert NotificationEvent.objects.filter(event_type="publishing.review_needed").exists()
     assert schedule.publish_due(post.publish_at + timedelta(minutes=1)) == {}, "not approved: not published"
-    services.publish_now(post, admin)
+    services.approve(post, admin)
     post.refresh_from_db()
-    assert post.status == S.SCHEDULED and post.approved_by == admin
-    assert schedule.publish_due() and Post.objects.get(pk=post.pk).status == S.PUBLISHED
+    assert post.status == S.SCHEDULED and post.approved_by == admin and post.approved
+    services.edit(post, {"title": "Skin care routine, made simple"}, admin)
+    post.refresh_from_db()
+    assert post.status == S.REVIEW and not post.approved, "changed after approval: to be approved again"
+    PublishingPlan.objects.filter(pk=plan.pk).update(review=False)
+    Post.objects.filter(pk=post.pk).update(status=S.SCHEDULED)  # approved once, then changed by hand in the database
+    PublishingPlan.objects.filter(pk=plan.pk).update(review=True)
+    assert schedule.publish_due(post.publish_at + timedelta(minutes=1)) == {}, "what goes out is what was approved"
+    services.publish_now(Post.objects.get(pk=post.pk), admin)
+    assert schedule.publish_due(), "approved as it is now"
+    assert Post.objects.get(pk=post.pk).status == S.PUBLISHING
+    assert schedule.confirm() == 1 and Post.objects.get(pk=post.pk).status == S.PUBLISHED
 
 
 def test_an_article_that_fails_its_checks_is_asked_for_again_then_the_post_fails(plan):
@@ -183,14 +199,16 @@ def test_an_article_that_fails_its_checks_is_asked_for_again_then_the_post_fails
         return answers.fake_ideas(request.context)
 
     FakeProvider.script = [ideas, bad, good]  # one bad article: the second attempt is checked and used
-    run_job(schedule.write(post).pk)
+    schedule.write(post)  # eager: run at once
     post.refresh_from_db()
     assert post.status == S.SCHEDULED, post.error
     FakeProvider.script = [bad, bad]
     post2 = Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now())
-    run_job(schedule.write(post2).pk)
+    schedule.write(post2)
     post2.refresh_from_db()
     assert post2.status == S.FAILED and "did not pass the checks" in post2.error and post2.cost_usd > 0
+    plan.refresh_from_db()
+    assert plan.failures == 1 and not plan.stalled
     assert NotificationEvent.objects.filter(event_type="publishing.failed").exists()
 
 
@@ -230,16 +248,109 @@ def test_research_takes_googles_suggestions_and_leaves_out_what_the_site_covers(
     assert set(ideas) == {"skin care routine for teens", "How often to exfoliate"}, "covered and one-word left out"
     assert ideas["skin care routine for teens"].questions == ["How often to exfoliate?"]
     research.research(plan, titles=[], key="t2")
-    assert plan.ideas.count() == 3 and asked[1][0] != "skin care", "the next seed, the same ideas not twice"
+    assert plan.ideas.count() == 3 and asked[1][0] == "skin care routine for teens", "a found phrase explored next"
+    deeper = plan.ideas.get(phrase="skin types")
+    assert deeper.depth == 1 and deeper.cluster == "skin care", "one step out, in the seed's cluster"
+    assert [s for s, _, _ in research.seeds(plan)] == ["skin care", "skin care routine for teens"], "no further"
+
+
+def test_research_keeps_off_what_wanders_or_repeats(plan, monkeypatch):
+    plan.research, plan.hub_title, plan.country = PublishingPlan.Research.SERP, "Blog", "UA"
+    plan.save()
+    monkeypatch.setattr(research.dataforseo, "countries", lambda: {"UA": 2804})
+    row = SimpleNamespace(organic=[], questions=[], related=[
+        "best phone deals today",  # wandered off: nothing of the seed or the site's topic
+        "skin care routine steps", "skin care routine steps order",  # the second is the first again
+    ])  # fmt: skip
+    monkeypatch.setattr(research.seo, "serp_of", lambda *a, **k: (row, Decimal(0)))
+    research.research(plan, titles=["Night cream"], key="t")
+    assert list(plan.ideas.values_list("phrase", flat=True)) == ["skin care routine steps"]
+    research.add_ideas(
+        plan, [("evening skin care routine", "related")], seed="x", titles=["Skin care routine at night"]
+    )
+    assert plan.ideas.count() == 1, "most of its words in a title the site has: the same search"
 
 
 def test_a_plans_budget_stops_the_writing_until_next_month(plan):
+    from apps.publishing.pipeline import add_cost, month_spent, this_month
+
     PublishingPlan.objects.filter(pk=plan.pk).update(monthly_budget_usd=Decimal("0.01"))
-    written(plan, cost_usd=Decimal("0.02"), status=S.PUBLISHED, path="/blog/old/")
+    old = written(plan, status=S.PUBLISHED, path="/blog/old/")
+    add_cost(old, Decimal("0.02"))
+    assert month_spent(plan) == Decimal("0.02")
     post = Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now())
-    run_job(schedule.write(post).pk)
+    schedule.write(post)  # eager: run at once
     post.refresh_from_db()
     assert post.status == S.PLANNED and "budget" in post.error
+    services.edit(old, {"summary": "Edited later."}, None)  # editing costs nothing: the month's sum is unchanged
+    assert month_spent(plan) == Decimal("0.02")
+    PublishingPlan.objects.filter(pk=plan.pk).update(spent_month=this_month() - timedelta(days=1))
+    assert month_spent(plan) == 0, "a new month, a new budget"
+
+
+def test_a_failed_deploy_puts_the_post_back_and_three_fail_it(plan):
+    post = written(plan, status=S.PUBLISHING, published_at=timezone.now())
+    for attempt in (1, 2, 3):
+        job = deploy_job(plan.site, Job.Status.FAILED, error="rsync: connection refused")
+        Post.objects.filter(pk=post.pk).update(status=S.PUBLISHING, deploy_job=job)
+        assert schedule.confirm() == 0
+        post.refresh_from_db()
+        assert post.deploy_attempts == attempt and "connection refused" in post.error
+        assert post.status == (S.FAILED if attempt == 3 else S.SCHEDULED), "back for the next round, then failed"
+    assert NotificationEvent.objects.filter(event_type="publishing.failed").exists()
+
+
+def test_a_post_the_build_left_out_fails_with_the_builds_reason(plan):
+    PublishingPlan.objects.filter(pk=plan.pk).update(hub_path="/blog/", hub_title="Blog")
+    post = written(plan, status=S.PUBLISHING, published_at=timezone.now(), path="/routine/")  # a page of the site
+    job = create_job("redeploy_site", plan.site)
+    Post.objects.filter(pk=post.pk).update(deploy_job=job)
+    run_job(job.pk)
+    assert job.__class__.objects.get(pk=job.pk).status == Job.Status.SUCCEEDED, "the site deploys all the same"
+    schedule.confirm()
+    post.refresh_from_db()
+    assert post.status == S.FAILED and "is a page of the site already" in post.error
+
+
+def test_a_deployed_post_is_checked_at_once_and_fails_only_after_the_window(plan):
+    job = deploy_job(plan.site, Job.Status.SUCCEEDED)
+    post = written(plan, status=S.PUBLISHING, published_at=timezone.now(), deploy_job=job, path="/blog/nowhere/")
+    assert schedule.confirm() == 0
+    post.refresh_from_db()
+    assert post.status == S.PUBLISHING and post.error.startswith("Checking: /blog/nowhere/ answers 404")
+    schedule.confirm(timezone.now() + schedule.VERIFY_WINDOW + timedelta(minutes=1))
+    post.refresh_from_db()
+    assert post.status == S.FAILED and "Not right on the live site" in post.error
+
+
+def test_writing_failures_in_a_row_stop_the_plan_and_saving_it_starts_it_again(plan, admin):
+    def ideas(request):
+        return answers.fake_ideas(request.context)
+
+    def bad(request):
+        return {"title": "x"}
+
+    FakeProvider.script = [ideas] + [bad] * 6
+    posts = [Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now()) for _ in range(3)]
+    for post in posts:
+        schedule.write(post)  # eager: run at once
+    plan.refresh_from_db()
+    assert plan.failures == 3 and plan.stalled and schedule.at_risk(plan).startswith("Stopped")
+    Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now())
+    assert schedule.start_writing() == 0, "a stopped plan writes nothing (each attempt costs)"
+    services.save_plan(plan, {}, admin)
+    plan.refresh_from_db()
+    assert not plan.stalled and plan.failures == 0
+
+
+def test_a_plan_is_at_risk_when_its_next_post_is_not_ready_in_time(plan):
+    soon = Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now() + timedelta(hours=10))
+    assert "is planned" in schedule.at_risk(plan)
+    Post.objects.filter(pk=soon.pk).update(status=S.SCHEDULED)
+    assert schedule.at_risk(plan) == ""
+    PublishingPlan.objects.filter(pk=plan.pk).update(review=True)
+    plan.refresh_from_db()
+    assert "not approved" in schedule.at_risk(plan)
 
 
 def test_the_api(plan, admin):
