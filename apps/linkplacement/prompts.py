@@ -13,7 +13,7 @@ reads naturally.
 - Rate honestly how well the acceptor fits the page's topic (relevance 0–100), for the editor; fits is always \
 true."""
 
-INSERT_SYSTEM = f"""You add one short sponsored passage to an existing page of a website, in the place where it \
+INSERT_SYSTEM = f"""You add one short passage with a link to an existing page of a website, in the place where it \
 fits the page's content best. You change nothing else on the page. A human editor reviews the result.
 
 {RULES}
@@ -71,7 +71,7 @@ Pick the section whose subject the acceptor continues; the passage reads as a na
 {operator_notes}"""
 
 NEW_PAGE_SYSTEM = f"""You write one new page of an existing informational website, on a topic the editor gave, \
-with one sponsored link in it. The page is built with the site's own design; a human editor reviews it.
+with one link in it. The page is built with the site's own design; a human editor reviews it.
 
 {RULES}
 
@@ -109,11 +109,11 @@ EDITORIAL_RULES = """This is an independent editorial link the editors chose bec
 as a natural reference, never as an advertisement (no calls to buy, no superlatives, no prices)."""
 
 DEFAULTS = {
-    "link_homepage": ("link-homepage", "Link Placement: a sponsored passage on a home page", INSERT_SYSTEM,
+    "link_homepage": ("link-homepage", "Link Placement: a passage with a link on a home page", INSERT_SYSTEM,
                       HOMEPAGE_TEMPLATE),
-    "link_existing_page": ("link-existing-page", "Link Placement: a sponsored passage on an existing page",
+    "link_existing_page": ("link-existing-page", "Link Placement: a passage with a link on an existing page",
                            INSERT_SYSTEM, EXISTING_TEMPLATE),
-    "link_new_page": ("link-new-page", "Link Placement: a new page with a sponsored link", NEW_PAGE_SYSTEM,
+    "link_new_page": ("link-new-page", "Link Placement: a new page with a link", NEW_PAGE_SYSTEM,
                       NEW_PAGE_TEMPLATE),
 }  # fmt: skip
 PURPOSE = {"homepage": "link_homepage", "existing_page": "link_existing_page", "new_page": "link_new_page"}

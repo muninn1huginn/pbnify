@@ -31,7 +31,7 @@ export default function LinkPlacementPage() {
       <div>
         <Title order={2}>Link Placement</Title>
         <Text size="sm" c="dimmed" maw={820}>
-          Disclosed sponsored links on the platform's sites: Claude writes a short passage or a new page in the site's own design, you review the preview and the changes,
+          Dofollow links on the platform's sites: Claude writes a short passage or a new page in the site's own design, you review the preview and the changes,
           an approver approves the exact revision and an admin deploys it; the live page is then checked.
         </Text>
       </div>

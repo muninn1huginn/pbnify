@@ -99,7 +99,7 @@ def check(plan: AnchorPlan, user, text: str) -> list[Row]:
                 source_page_url=data.get("page_url", ""), new_page_topic=data.get("topic", ""),
                 new_page_path=data.get("path", ""), nav_placement=(data.get("nav") or cfg.default_nav).lower(),
                 disclosure_type=(data.get("disclosure") or Placement.Disclosure.SPONSORED).lower(),
-                link_kind=(data.get("link_kind") or Placement.LinkKind.SPONSORED).lower(), created_by=user,
+                link_kind=(data.get("link_kind") or Placement.LinkKind.EDITORIAL).lower(), created_by=user,
             )  # fmt: skip
             if row.placement.disclosure_type not in Placement.Disclosure.values:
                 row.errors["disclosure"] = ", ".join(Placement.Disclosure.values)

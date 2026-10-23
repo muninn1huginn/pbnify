@@ -309,7 +309,8 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     out = publish(admin, placement)
     assert out["status"] == "published" and out["in_site"], out["error"]
     live = node_file(settings, site)
-    assert 'rel="sponsored noopener">Leaf shop</a>' in live and f'data-lp="{placement.pk}"' in live
+    assert '<a href="https://leaf.example/shop/">Leaf shop</a>' in live and f'data-lp="{placement.pk}"' in live
+    assert "sponsored" not in live, "a plain dofollow link: no rel, no label"
     v = out["verifications"][0]
     assert v["ok"] and {c["code"] for c in v["checks"]} >= {"http_200", "anchor", "url", "disclosure", "css", "links"}
     assert AuditLog.objects.filter(details__action="link_placement_approved").exists()
@@ -562,9 +563,9 @@ def test_deleting_a_site_takes_its_placements_with_it(live_site, acceptor, opera
     assert not Placement.objects.exists() and Acceptor.objects.filter(pk=acceptor.pk).exists()
 
 
-def test_settings_keep_paid_links_sponsored_and_labels_well_formed(admin):
+def test_settings_labels_well_formed(admin):
     c = api(admin)
-    assert c.put("/api/link-placement/settings/", {"link_rel": "nofollow"}, format="json").status_code == 400
+    assert LinkPlacementSettings.current().link_rel == "", "links are dofollow by default"
     bad = c.put("/api/link-placement/settings/", {"disclosure_labels": {"advertisement": "Ad"}}, format="json")
     assert bad.status_code == 400
     r = c.put("/api/link-placement/settings/", {"disclosure_labels": {"advertisement": {"uk": "Реклама!"}},
@@ -753,17 +754,17 @@ def test_restoring_an_earlier_revision(live_site, acceptor, operator, admin, set
 
 
 def test_link_metadata_and_editorial_links(live_site, acceptor, operator, admin, settings):
-    paid = Placement.objects.get(pk=create(operator, live_site, acceptor).json()["id"])
-    link = api(operator).get(f"/api/link-placement/placements/{paid.pk}/").json()["link"]
+    plain = Placement.objects.get(pk=create(operator, live_site, acceptor).json()["id"])
+    link = api(operator).get(f"/api/link-placement/placements/{plain.pk}/").json()["link"]
     assert link == {
-        "kind": "sponsored",
+        "kind": "editorial",
         "type": "homepage",
         "target_url": "https://leaf.example/shop/",
         "anchor": "Leaf shop",
         "page": "/",
-        "rel": "sponsored noopener",
+        "rel": "",
         "label": "",
-        "paid": True,
+        "paid": False,
     }
     editorial = create(operator, live_site, Acceptor.objects.create(name="Wiki", target_url="https://wiki.example/tea"),
                        anchor_text="tea history", link_kind="editorial", placement_type="existing_page",

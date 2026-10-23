@@ -1,4 +1,4 @@
-"""Link Placement Manager: sponsored links to acceptors, placed on the platform's own sites.
+"""Link Placement Manager: dofollow links to acceptors, placed on the platform's own sites.
 
 An admin keeps the catalogue of acceptors (target URLs). An operator plans placements: an acceptor, an anchor
 and a donor site, on its home page, on one of its pages, or on a new page. Claude reads the page and writes a

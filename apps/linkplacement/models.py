@@ -125,8 +125,8 @@ class Placement(TimeStamped):
     link_kind = models.CharField(
         max_length=16,
         choices=LinkKind.choices,
-        default=LinkKind.SPONSORED,
-        help_text="Paid links are labelled and rel=sponsored; editorial ones carry no rel",
+        default=LinkKind.EDITORIAL,
+        help_text="Editorial: a plain dofollow link, no label (the default); paid ones are labelled and get the rel",
     )
     disclosure_type = models.CharField(max_length=16, choices=Disclosure.choices, default=Disclosure.SPONSORED)
     new_page_path = models.CharField(
@@ -282,8 +282,9 @@ class LinkPlacementSettings(TimeStamped):
 
     link_rel = models.CharField(
         max_length=64,
-        default="sponsored noopener",
-        help_text="rel of every placed link (sponsored is required for paid links)",
+        default="",
+        blank=True,
+        help_text="rel of paid links; editorial ones (the default) carry none",
     )
     disclosure_labels = models.JSONField(
         default=dict, blank=True, help_text='{"sponsored": {"uk": "Реклама"}}: overrides the built-in labels'
@@ -300,8 +301,6 @@ class LinkPlacementSettings(TimeStamped):
         return cls.objects.get_or_create(pk=1)[0]
 
     def clean(self):
-        if "sponsored" not in self.link_rel.split():
-            raise ValidationError({"link_rel": "Paid links must carry rel=sponsored"})
         labels = self.disclosure_labels
         if not isinstance(labels, dict) or not all(
             k in Placement.Disclosure.values

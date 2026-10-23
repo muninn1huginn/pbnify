@@ -12,7 +12,7 @@ import { useInvalidate } from "./shared";
 const SAMPLE = `acceptor,anchor,donor,type,page_url,topic,path,nav,disclosure,link_kind
 Leaf shop,tea shop,example.com,homepage,,,,,,
 https://leaf.example/,green tea,example.com,existing_page,/guides/green-tea/,,,,,
-Leaf shop,oolong guide,example.com,new_page,,Oolong for beginners,/oolong/,footer,advertisement,sponsored`;
+Leaf shop,oolong guide,example.com,new_page,,Oolong for beginners,/oolong/,footer,,`;
 
 export function ImportCsv({ plan, onClose }: { plan: number; onClose: () => void }) {
   const invalidate = useInvalidate();

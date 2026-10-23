@@ -10,7 +10,7 @@ import { IconSearch } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { ApiError, patch, post, type LpLinkKind, type LpNav, type LpPageCheck, type LpType, type Placement } from "../../api";
+import { ApiError, patch, post, type LpNav, type LpPageCheck, type LpType, type Placement } from "../../api";
 import { notifyOk } from "../../components/notify";
 import { TYPE_LABELS, useAcceptors, useDonors, useInvalidate, useLpMeta } from "./shared";
 
@@ -55,7 +55,7 @@ export function PlacementForm({ plan, placement, onClose }: { plan: number; plac
   const donors = useDonors(true);
   const invalidate = useInvalidate();
   const [form, setForm] = useState<Partial<Form>>(
-    placement ?? { anchor_text: "", placement_type: "homepage", source_page_url: "", new_page_topic: "", new_page_path: "", disclosure_type: "sponsored", link_kind: "sponsored" },
+    placement ?? { anchor_text: "", placement_type: "homepage", source_page_url: "", new_page_topic: "", new_page_path: "", disclosure_type: "sponsored", link_kind: "editorial" },
   );
   const [headerAgreed, setHeaderAgreed] = useState(placement?.nav_placement === "header");
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
@@ -85,7 +85,6 @@ export function PlacementForm({ plan, placement, onClose }: { plan: number; plac
   };
   const donor = donors.data?.find((d) => d.id === form.donor_site);
   const type = form.placement_type ?? "homepage";
-  const paid = form.link_kind !== "editorial";
   const missing =
     !form.acceptor ||
     !form.donor_site ||
@@ -177,17 +176,6 @@ export function PlacementForm({ plan, placement, onClose }: { plan: number; plac
             {form.nav_placement === "header" && <Checkbox label="The header link is agreed for this site" checked={headerAgreed} onChange={(e) => setHeaderAgreed(e.currentTarget.checked)} />}
           </>
         )}
-        <Group grow align="start">
-          <Select
-            label="Kind of link"
-            description={paid ? 'Labelled for readers, rel="sponsored"' : "An editors' choice: no label, no rel"}
-            data={meta.data?.link_kinds ?? []}
-            value={form.link_kind}
-            allowDeselect={false}
-            onChange={(v) => set("link_kind", (v ?? "sponsored") as LpLinkKind)}
-          />
-          {paid && <Select label="Label" description="Shown to readers next to the link" data={meta.data?.disclosures ?? []} value={form.disclosure_type} allowDeselect={false} onChange={(v) => set("disclosure_type", v ?? "sponsored")} />}
-        </Group>
         {duplicates.length > 0 && (
           <Alert color="orange" variant="light" title="This looks like a duplicate">
             <List size="sm">
