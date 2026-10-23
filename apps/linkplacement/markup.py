@@ -11,16 +11,10 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .dom import Edits, Node, attr, class_attr, parse
+from apps.builder.dom import Edits, Node, attr, class_attr, parse
+from apps.builder.regions import BLOCK_TAGS, head_value, main_content, prose, skipped
 
-SKIP = {"nav", "header", "footer", "aside", "form", "script", "style", "noscript", "template", "svg"}
-BLOCK_TAGS = {"p", "ul", "ol", "table", "blockquote", "figure", "dl", "pre"}
 EXCERPT = 600
-CHROME = re.compile(
-    r"crumb|byline|trail|kicker|post-meta|\bmeta\b|share|social|comment|related|newsletter|"
-    r"cookie|consent|banner|sidebar|popup|menu|pagination|tags\b",
-    re.I,
-)
 
 
 def norm(text: str) -> str:
@@ -47,51 +41,6 @@ class Section:
         }
 
 
-def _chrome(node: Node) -> bool:
-    """Page furniture, not text: breadcrumbs, bylines, share buttons and the like (by class or id). A text wrapper
-    can carry such a class too ("entry-content share-enabled"): furniture holds no headings and one paragraph
-    at most."""
-    if not CHROME.search(f"{node.cls} {node.attrs.get('id', '')}"):
-        return False
-    inside = node.find_all("h1", "h2", "h3", "h4", "p")
-    return not any(n.tag != "p" for n in inside) and len(inside) <= 1
-
-
-def _skipped(node: Node, stop: Node) -> bool:
-    if node.tag in BLOCK_TAGS and _chrome(node):
-        return True
-    for a in node.ancestors():
-        if a is stop:
-            return False
-        if a.tag in SKIP or _chrome(a):  # SKIP has aside: a placement's own block is never the site's text
-            return True
-    return False
-
-
-def prose(main: Node) -> Node:
-    """The element that holds most of the main text directly: its paragraphs' parent."""
-    words: dict[int, tuple[Node, int]] = {}
-    for p in main.find_all("p"):
-        if p.parent is not None and not _skipped(p, main):
-            node, n = words.get(id(p.parent), (p.parent, 0))
-            words[id(p.parent)] = (node, n + p.words())
-    return max(words.values(), key=lambda x: x[1])[0] if words else main
-
-
-def main_content(root: Node) -> Node:
-    """<main> (the largest), else the <article> or role="main" with the most text, else the text's container."""
-    body = root.find("body") or root
-    for found in (
-        [n for n in body.find_all("main")],
-        [n for n in body.find_all("article", "div", "section") if n.attrs.get("role") == "main"],
-        [n for n in body.find_all("article") if not any(a.tag == "article" for a in n.ancestors())],
-    ):
-        if found:
-            return max(found, key=lambda n: n.words())
-    container = prose(body)
-    return container if container is not body else body
-
-
 def _inside_block(node: Node, main: Node) -> bool:
     for a in node.ancestors():
         if a is main:
@@ -103,24 +52,17 @@ def _inside_block(node: Node, main: Node) -> bool:
 
 def sections(main: Node) -> list[Section]:
     """The main text split at its H2s (or H3s on a page without H2), with the blocks of each part."""
-    headings = [h for h in main.find_all("h2") if not _skipped(h, main)]
+    headings = [h for h in main.find_all("h2") if not skipped(h, main)]
     split_at = "h2" if headings else "h3"
     out = [Section("intro", None)]
     for node in main.iter():
-        if node is main or _skipped(node, main):
+        if node is main or skipped(node, main):
             continue
         if node.tag == split_at:
             out.append(Section(f"section-{len(out)}", node))
         elif node.tag in BLOCK_TAGS and not _inside_block(node, main):  # a <p> in a <blockquote> is the quote's
             out[-1].blocks.append(node)
     return [s for s in out if s.blocks or s.heading is not None]
-
-
-def head_value(root: Node, page: str, name: str) -> str:
-    for meta in root.find_all("meta"):
-        if meta.attrs.get("name", "").lower() == name or meta.attrs.get("property", "").lower() == name:
-            return meta.attrs.get("content", "")
-    return ""
 
 
 def analyze(page: str) -> dict:

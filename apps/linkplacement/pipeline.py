@@ -23,6 +23,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.aigen.providers import ProviderError, backoff
+from apps.builder import regions
+from apps.builder.dom import parse
 from apps.builder.look import Look
 from apps.core.jobs import StepContext, StepRetry, register_pipeline
 from apps.core.models import AuditLog
@@ -189,7 +191,7 @@ def analyze_page(ctx, placement):
         page = read(base, rel)
         out["file"], out["path"] = rel, _path_of(rel)
         out["analysis"] = markup.analyze(page)
-        main = markup.main_content(markup.parse(page))
+        main = regions.main_content(parse(page))
         out["classes"] = {s["id"]: markup.classes_near(main, s)["p"] for s in out["analysis"]["sections"]}
     current = out.get("file")
     out["other_pages"] = [{"path": _path_of(f), "title": _title(read(base, f))} for f in files if f != current][

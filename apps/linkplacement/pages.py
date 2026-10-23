@@ -10,7 +10,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
-from .dom import parse
+from apps.builder.dom import parse
+
 from .models import Placement
 from .safety import UnsafeUrl, donor_path
 

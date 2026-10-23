@@ -7,10 +7,10 @@ from rest_framework.test import APIClient
 
 from apps.aigen.models import PromptPreset, UsageRecord
 from apps.aigen.providers import FakeProvider, ProviderError
+from apps.builder.dom import Edits, parse
 from apps.core.jobs import create_job, run_job
 from apps.core.models import AuditLog, Job
 from apps.linkplacement import answers, markup
-from apps.linkplacement.dom import Edits, parse
 from apps.linkplacement.models import Acceptor, AnchorPlan, LinkPlacementSettings, Placement
 from apps.linkplacement.safety import UnsafeUrl, check_acceptor_url, donor_path, page_file
 from apps.sites.models import Site

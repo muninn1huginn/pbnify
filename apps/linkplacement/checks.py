@@ -14,10 +14,11 @@ from pathlib import Path
 
 from selectolax.lexbor import LexborHTMLParser
 
+from apps.builder import regions
+from apps.builder.dom import Node, parse
 from apps.core.links import broken_links
 
 from . import markup
-from .dom import Node, parse
 from .overlay import read
 from .pages import normal_url
 
@@ -153,7 +154,7 @@ def preview_checks(root: Path, base: Path, change: dict, pid: int, changed: list
     if change["kind"] == "insert":
         blocks = markup.placement_blocks(tree, change)
         _add(out, "block", len(blocks) == 1, f"{len(blocks)} block(s) inserted")
-        main = markup.main_content(tree)
+        main = regions.main_content(tree)
         _add(out, "in_main_text", bool(blocks) and main.contains(blocks[0]), "inside the main text", severity="warning")
         before = parse(read(base, rel))
         target = normal_url(change["url"])
@@ -166,7 +167,7 @@ def preview_checks(root: Path, base: Path, change: dict, pid: int, changed: list
         _add(out, "h1", len(h1s) == 1 and h1s[0].text() == change["title"], f"{len(h1s)} H1")
         title = tree.find("title")
         _add(out, "title", title is not None and title.text() == change["title"], "<title>")
-        description = markup.head_value(tree, page, "description")
+        description = regions.head_value(tree, page, "description")
         _add(out, "meta_description", description == change["meta_description"], "meta description",
              severity="warning")  # fmt: skip
         canonical = next((n.attrs.get("href") for n in tree.find_all("link")

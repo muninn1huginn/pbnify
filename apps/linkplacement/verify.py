@@ -12,12 +12,12 @@ import httpx
 from django.conf import settings
 from django.utils import timezone
 
+from apps.builder.dom import parse
 from apps.core import http
 from apps.deploy.deployers import get_deployer
 
 from . import markup
 from .checks import stylesheets, viewport
-from .dom import parse
 from .models import Placement, PlacementVerification
 
 MAX_LINKS = 25  # internal links of the page checked
