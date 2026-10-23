@@ -230,6 +230,8 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
     reasons = []
     if not homepage:
         reasons.append("no homepage")
+    if post.get("dead_homepage"):
+        reasons.append(f"the home page is not a page ({post['dead_homepage']}): choose another snapshot")
     if post.get("external_leftovers"):
         reasons.append(f"{len(post['external_leftovers'])} references to third-party resources remain (see report)")
     if post.get("leftovers"):
@@ -267,6 +269,7 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
             "scripts_removed": post.get("scripts_removed", 0) + post.get("script_files_removed", 0),
             "clamav": (post.get("clamav") or {}).get("status", "not run"),
         },
+        "dead_pages_removed": post.get("dead_pages_removed", []),
         "broken_links_pct": round(100 * broken_pct, 1),
         "score": score,
         "threshold": settings.WAYBACK_QUALITY_THRESHOLD,

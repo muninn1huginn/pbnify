@@ -24,7 +24,7 @@ from apps.builder.look import Look
 from apps.core.links import broken_links
 from apps.deploy.caddy import BLOCKED_FILES
 
-from .classify import classify_html
+from .classify import classify_html, dead_page
 from .ids import local_relpath
 from .malware import clamav_scan, hidden_spam_links, leaves_site, outdated_library, script_threat
 from .requisites import WAYBACK_PREFIX
@@ -93,6 +93,8 @@ class Report:
     outbound_domains: dict = field(default_factory=dict)
     localized_cdn_files: int = 0
     generated_indexes: list[str] = field(default_factory=list)
+    dead_pages_removed: list[str] = field(default_factory=list)  # "<page>: not found (soft 404)": deleted, links swept
+    dead_homepage: str = ""  # the home page is such a page: kept (a site needs one), sent to review
     leftovers: list[str] = field(default_factory=list)
     external_leftovers: list[str] = field(default_factory=list)
 
@@ -535,6 +537,7 @@ def process_site(
                 report.tracking_js_files_neutralized += 1
             path.write_text(code, encoding="utf-8")
 
+    remove_dead_pages(out, report)  # before the indexes, the sitemap and the link sweep: none of them sees them
     generate_directory_indexes(out, report, look)
     write_meta_files(out, domain, look)
     sweep_broken_links(out, report)
@@ -559,6 +562,29 @@ def process_site(
         report.external_leftovers += [f"{rel}: {f}" for f in found[:5]]
     report.external_leftovers = report.external_leftovers[:200]
     return report
+
+
+def remove_dead_pages(out: Path, report: Report) -> None:
+    """Pages that are not pages (classify.dead_page: soft 404s, server errors, parking...) are deleted once, after
+    the download; the final sweep then unwraps every link to them, and the sitemap never lists them."""
+    for page in sorted(out.rglob("*")):
+        rel = page.relative_to(out).as_posix()
+        if not page.is_file() or page.suffix.lower() not in (".html", ".htm") or rel.startswith("_ext/"):
+            continue
+        if rel == "404.html":  # the site's own error page: served with status 404, where it belongs
+            continue
+        why = dead_page(page.read_text(encoding="utf-8", errors="ignore"))
+        if why is None:
+            continue
+        if rel == "index.html":
+            report.dead_homepage = why
+            continue
+        page.unlink()
+        report.dead_pages_removed.append(f"{rel}: {why}")
+        parent = page.parent
+        while parent != out and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
 
 
 def sweep_broken_links(out: Path, report: Report) -> None:

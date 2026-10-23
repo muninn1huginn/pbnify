@@ -257,3 +257,74 @@ def test_files_in_the_listing_need_no_cdx_lookup(plan, settings):
     assert not any("logo.png" in c for c in lookups), lookups  # answered from the cached listing
     assert plan.files.get(file_id="img/logo.png").status == "saved"
     assert any("bg.png" in c for c in lookups)  # not in the listing at all: still asked
+
+
+# --- pages that are not pages: removed once, after the download, with the links to them ----------------------------
+
+SIDEBAR = (
+    "<aside><h3>Recent posts</h3>" + "".join(f"<p>Post number {i} about skin care</p>" for i in range(30)) + "</aside>"
+)
+
+
+@pytest.mark.parametrize(("html", "kind"), [
+    ("<title>Page not found – Glow</title><body><h1>Oops! That page can’t be found.</h1>" + SIDEBAR,
+     "not found (soft 404)"),
+    ("<title>Glow</title><body><h1>404</h1><p>Nothing here.</p></body>", "not found (soft 404)"),
+    ("<title>Сторінку не знайдено</title><body><p>Спробуйте пошук.</p></body>", "not found (soft 404)"),
+    ("<title>Database Error</title><body><h1>Error establishing a database connection</h1></body>", "server error"),
+    ("<title>Just a moment...</title><body>Checking your browser before accessing glow.test.</body>", "bot challenge"),
+    ("<title>Account Suspended</title><body>This Account has been suspended.</body>", "suspended hosting"),
+    ("<title>glow.test</title><body>This domain is for sale! Buy this domain.</body>", "parking page"),
+])  # fmt: skip
+def test_pages_that_are_not_pages(html, kind):
+    from apps.wayback.classify import dead_page
+
+    assert dead_page(html) == kind
+
+
+@pytest.mark.parametrize("html", [
+    "<title>How to fix a 404 error</title><body><h1>How to fix a 404 error</h1><p>" + "word " * 900 + "</p></body>",
+    "<title>Forbidden City tour</title><body><h1>Forbidden City</h1><p>A day in Beijing.</p></body>",
+    "<title>Top 500 serums</title><body><h1>Top 500 serums</h1><p>Our list.</p></body>",
+    "<title>Glow Notes</title><body><h1>Skin care</h1><p>Real text about serums and creams.</p></body>",
+])  # fmt: skip
+def test_real_pages_are_never_taken_for_dead_ones(html):
+    from apps.wayback.classify import dead_page
+
+    assert dead_page(html) is None
+
+
+def test_dead_pages_are_deleted_with_the_links_to_them(tmp_path):
+    from apps.wayback.postprocess import process_site
+
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    (raw / "old-post").mkdir(parents=True)
+    (raw / "good").mkdir()
+    (raw / "index.html").write_text('<html><head><title>Glow</title></head><body><h1>Glow</h1><p>Read '
+                                    '<a href="/old-post/">the old post</a> and <a href="/good/">the good one</a>.'
+                                    "</p></body></html>")  # fmt: skip
+    (raw / "old-post" / "index.html").write_text("<html><head><title>Page not found</title></head><body>"
+                                                 "<h1>404</h1><p>Sorry.</p></body></html>")  # fmt: skip
+    (raw / "good" / "index.html").write_text("<html><head><title>Good</title></head><body><h1>Serums</h1>"
+                                             "<p>Real text.</p></body></html>")  # fmt: skip
+    (raw / "404.html").write_text("<html><head><title>404 Not Found</title></head><body><h1>404</h1></body></html>")
+    rels = ["index.html", "old-post/index.html", "good/index.html", "404.html"]
+    report = process_site(raw, out, Scope(host="old.test"), {r: f"http://old.test/{r}" for r in rels}, "old.test")
+    assert report.dead_pages_removed == ["old-post/index.html: not found (soft 404)"] and not report.dead_homepage
+    assert not (out / "old-post").exists(), "the page and its emptied directory are gone"
+    assert "404" in (out / "404.html").read_text(), "the site's own 404 page stays: it is served with status 404"
+    home = (out / "index.html").read_text()
+    assert "Read the old post and" in home and "old-post" not in home, "the link is unwrapped, its words stay"
+    assert 'href="good/"' in home
+    sitemap = next(out.glob("*sitemap*.xml")).read_text()
+    assert "/good/" in sitemap and "old-post" not in sitemap
+
+
+def test_a_dead_home_page_is_kept_and_sent_to_review(tmp_path):
+    from apps.wayback.postprocess import process_site
+
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.mkdir()
+    (raw / "index.html").write_text("<html><head><title>Account Suspended</title></head><body>Suspended</body></html>")
+    report = process_site(raw, out, Scope(host="old.test"), {"index.html": "http://old.test/"}, "old.test")
+    assert report.dead_homepage == "suspended hosting" and (out / "index.html").is_file()

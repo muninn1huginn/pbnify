@@ -215,6 +215,8 @@ export interface WaybackPlan {
       outbound_domains?: Record<string, number>;
       localized_cdn_files?: number;
       external_leftovers?: string[];
+      /** "<page>: not found (soft 404)": deleted after the download, the links to them unwrapped */
+      dead_pages_removed?: string[];
       [key: string]: unknown;
     };
   };

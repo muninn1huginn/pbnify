@@ -1270,6 +1270,7 @@ function CleanupSummary({ post }: { post?: WaybackPlan["quality_report"]["postpr
   ];
   const domains = Object.entries(post.outbound_domains ?? {});
   const leftovers = post.external_leftovers ?? [];
+  const dead = post.dead_pages_removed ?? [];
   return (
     <Stack gap={6}>
       <Text size="sm" fw={600}>
@@ -1287,6 +1288,13 @@ function CleanupSummary({ post }: { post?: WaybackPlan["quality_report"]["postpr
             </Group>
           ))}
       </SimpleGrid>
+      {dead.length > 0 && (
+        <Tooltip label={<Text size="xs" style={{ whiteSpace: "pre-line" }}>{dead.slice(0, 30).join("\n")}{dead.length > 30 ? `\n… and ${dead.length - 30} more` : ""}</Text>} multiline w={420}>
+          <Text size="xs">
+            Pages that were not pages removed (not found, server errors, parking): <b>{dead.length}</b>, with the links to them
+          </Text>
+        </Tooltip>
+      )}
       {leftovers.length === 0 ? (
         <Text size="xs" c="teal">
           Audit: the site loads nothing from other hosts.
