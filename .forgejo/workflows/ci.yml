@@ -153,10 +153,11 @@ jobs:
         run: npm audit --audit-level=high
 
   e2e:
-    name: Browser tests (Playwright, nightly)
+    name: Browser tests (Playwright)
     needs: changes
-    # a few minutes and a whole stand: nightly and on demand, not on every push
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    # whenever the app or its frontend changed (and nightly, by hand, "[full ci]"); the image and the deploy do not
+    # wait for them
+    if: ${{ needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true' }}
     runs-on: docker
     container:
       image: node:24.21.0-bookworm # node for the actions; Python 3.12 from uv, Chromium from Playwright
