@@ -16,9 +16,11 @@ from apps.core.models import AuditLog
 from apps.core.ratelimit import RateLimited
 from apps.dns.models import DnsProvider
 from apps.domains.models import Registrar
-from apps.infra.models import HostingProvider
+from apps.infra.egress import PURPOSES, scrub
+from apps.infra.models import EgressProxy, HostingProvider
 
-KINDS = {"registrar": Registrar, "dns": DnsProvider, "hosting": HostingProvider}
+KINDS = {"registrar": Registrar, "dns": DnsProvider, "hosting": HostingProvider, "proxy": EgressProxy}
+OPERATOR_KINDS = ("registrar", "dns", "hosting")  # what operators pick for their sites (names only)
 
 # What each provider type needs; drives the credential form in the UI.
 CREDENTIAL_FIELDS = {
@@ -55,6 +57,13 @@ CREDENTIAL_FIELDS = {
     "manual": [],
     "fake": [],
 }  # fmt: skip
+_PROXY_FIELDS = [
+    {"name": "host", "label": "Host", "secret": False, "required": True},
+    {"name": "port", "label": "Port", "secret": False, "required": True},
+    {"name": "username", "label": "Username", "secret": False, "required": False},
+    {"name": "password", "label": "Password", "secret": True, "required": False},
+]
+CREDENTIAL_FIELDS.update(http=_PROXY_FIELDS, https=_PROXY_FIELDS, socks5=_PROXY_FIELDS)
 
 
 def _serialize(kind: str, obj, usage: dict | None = None) -> dict:
@@ -76,6 +85,8 @@ def _serialize(kind: str, obj, usage: dict | None = None) -> dict:
                     default_capacity=obj.default_capacity, monthly_cost=str(obj.monthly_cost))  # fmt: skip
     if kind == "dns":
         data["max_zones"] = obj.max_zones
+    if kind == "proxy":
+        data.update(purposes=obj.purposes, requests_per_minute=obj.requests_per_minute)
     if kind == "registrar":
         data.update(balance=None if obj.balance is None else str(obj.balance),
                     low_balance_threshold=str(obj.low_balance_threshold))  # fmt: skip
@@ -91,7 +102,7 @@ def _usage() -> dict[str, dict[int, dict]]:
     from apps.domains.models import Domain
     from apps.infra.models import Server
 
-    usage: dict[str, dict[int, dict]] = {"registrar": {}, "dns": {}, "hosting": {}}
+    usage: dict[str, dict[int, dict]] = {"registrar": {}, "dns": {}, "hosting": {}, "proxy": {}}
     for row in (
         Domain.objects.exclude(registrar=None).values("registrar").annotate(domains=Count("id"), sites=Count("site"))
     ):
@@ -145,6 +156,8 @@ def _health(kind: str, obj, data: dict) -> tuple[str, str]:
         return "warning", f"{use.get('zones', 0)} of {obj.max_zones} zones used"
     if kind == "hosting" and use.get("capacity") and use.get("sites", 0) >= 0.9 * use["capacity"]:
         return "warning", f"{use['sites']} of {use['capacity']} site slots used"
+    if kind == "proxy" and not obj.purposes:
+        return "warning", "carries nothing: no purpose selected"
     return "ok", ""
 
 
@@ -158,8 +171,8 @@ def providers(request):
         # Operators pick a registrar or DNS account for their sites: names only, no settings, balances or checks.
         names = [
             {"kind": kind, "id": obj.pk, "name": obj.name, "api_type": obj.api_type, "is_active": obj.is_active}
-            for kind, model in KINDS.items()
-            for obj in model.objects.order_by("name")
+            for kind in OPERATOR_KINDS
+            for obj in KINDS[kind].objects.order_by("name")
         ]
         return Response({"providers": names, "types": {}, "can_edit": False})
     if request.method == "GET":
@@ -168,6 +181,7 @@ def providers(request):
             "paid_operations_enabled": settings.PAID_OPERATIONS_ENABLED,
             "public_ip": settings.PLATFORM_PUBLIC_IP,
             "types": {kind: _types(model) for kind, model in KINDS.items()},
+            "purposes": [{"value": k, "label": v} for k, v in PURPOSES.items()],
             "providers": [
                 _serialize(kind, obj, usage) for kind, model in KINDS.items() for obj in model.objects.order_by("name")
             ],
@@ -201,6 +215,7 @@ EDITABLE = {
         "default_plan",
         "default_capacity",
     ],
+    "proxy": ["is_active", "purposes", "requests_per_minute"],
 }
 
 
@@ -289,9 +304,9 @@ def provider_check(request, kind: str, pk: int):
                 obj.monthly_cost = plan.monthly_cost  # used to pick the cheapest provider for new servers
     except (ProviderError, RateLimited, KeyError, NotImplementedError) as exc:
         message = f"missing credential {exc}" if isinstance(exc, KeyError) else str(exc)
-        result.update(ok=False, error=message[:500])
+        result.update(ok=False, error=scrub(message)[:500])
     except Exception as exc:  # noqa: BLE001 - network errors etc. must reach the operator, not a 500
-        result.update(ok=False, error=f"{type(exc).__name__}: {exc}"[:500])
+        result.update(ok=False, error=scrub(f"{type(exc).__name__}: {exc}")[:500])
     obj.last_check = result
     obj.save()
     return Response(_serialize(kind, obj))

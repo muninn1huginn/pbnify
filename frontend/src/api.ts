@@ -481,7 +481,7 @@ export interface Dashboard {
   recent_jobs: { id: number; job_type: string; status: string; object: string; created_at: string }[];
 }
 
-export type ProviderKind = "registrar" | "dns" | "hosting";
+export type ProviderKind = "registrar" | "dns" | "hosting" | "proxy";
 
 export interface ProviderField {
   name: string;
@@ -518,6 +518,8 @@ export interface Provider {
   max_zones?: number | null;
   balance?: string | null;
   low_balance_threshold?: string;
+  purposes?: string[];
+  requests_per_minute?: number;
   usage: Record<string, number | string>;
   health: "failing" | "warning" | "incomplete" | "unchecked" | "ok" | "inactive";
   health_reason: string;
@@ -527,6 +529,7 @@ export interface ProvidersResponse {
   paid_operations_enabled: boolean;
   public_ip: string;
   types: Record<ProviderKind, Choice[]>;
+  purposes?: Choice[];
   providers: Provider[];
   can_edit: boolean;
 }

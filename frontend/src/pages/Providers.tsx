@@ -9,6 +9,7 @@ import {
   CopyButton,
   Group,
   Modal,
+  MultiSelect,
   NumberInput,
   PasswordInput,
   SegmentedControl,
@@ -34,6 +35,7 @@ import {
   IconSearch,
   IconServer,
   IconSettings,
+  IconWorldShare,
   IconWorldWww,
   IconX,
 } from "@tabler/icons-react";
@@ -50,7 +52,9 @@ const SECTIONS: { kind: ProviderKind; title: string; hint: string }[] = [
   { kind: "registrar", title: "Registrars", hint: "Buy domains and point them at the DNS provider." },
   { kind: "dns", title: "DNS", hint: "Zones and records for every site." },
   { kind: "hosting", title: "Hosting", hint: "VPS for the sites; new servers go to the cheapest active provider." },
+  { kind: "proxy", title: "Proxies", hint: "Other addresses for outbound requests: each proxy gets its own Web Archive rate limit." },
 ];
+const KINDS = SECTIONS.map((s) => s.kind);
 
 function CheckResult({ check }: { check: Provider["last_check"] }) {
   if (!check?.checked_at)
@@ -95,7 +99,7 @@ function CheckResult({ check }: { check: Provider["last_check"] }) {
   );
 }
 
-function EditModal({ provider, onClose }: { provider: Provider; onClose: () => void }) {
+function EditModal({ provider, purposes, onClose }: { provider: Provider; purposes: ProvidersResponse["purposes"]; onClose: () => void }) {
   const qc = useQueryClient();
   const [creds, setCreds] = useState<Record<string, string | boolean>>({ ...provider.credentials });
   const [form, setForm] = useState({
@@ -106,7 +110,10 @@ function EditModal({ provider, onClose }: { provider: Provider; onClose: () => v
     default_plan: provider.default_plan ?? "",
     default_capacity: provider.default_capacity ?? 25,
     max_zones: provider.max_zones ?? "",
+    purposes: provider.purposes ?? [],
+    requests_per_minute: provider.requests_per_minute ?? 60,
   });
+  const paid = provider.kind === "registrar" || provider.kind === "hosting";
   const [confirmDelete, setConfirmDelete] = useState(false);
   const remove = useMutation({
     mutationFn: () => api(`/providers/${provider.kind}/${provider.id}/`, { method: "DELETE" }),
@@ -120,7 +127,8 @@ function EditModal({ provider, onClose }: { provider: Provider; onClose: () => v
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = { is_active: form.is_active, credentials: creds };
-      if (provider.kind !== "dns") body.paid_operations_enabled = form.paid_operations_enabled;
+      if (paid) body.paid_operations_enabled = form.paid_operations_enabled;
+      if (provider.kind === "proxy") Object.assign(body, { purposes: form.purposes, requests_per_minute: form.requests_per_minute });
       if (provider.kind === "hosting")
         Object.assign(body, {
           auto_provision: form.auto_provision,
@@ -172,7 +180,7 @@ function EditModal({ provider, onClose }: { provider: Provider; onClose: () => v
           ),
         )}
         <Switch label="Active" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.currentTarget.checked })} />
-        {provider.kind !== "dns" && (
+        {paid && (
           <Switch
             label="Allow paid operations"
             description="Real purchases also need PAID_OPERATIONS_ENABLED on the platform."
@@ -215,6 +223,25 @@ function EditModal({ provider, onClose }: { provider: Provider; onClose: () => v
             value={form.max_zones}
             onChange={(v) => setForm({ ...form, max_zones: v === "" ? "" : Number(v) })}
           />
+        )}
+        {provider.kind === "proxy" && (
+          <>
+            <MultiSelect
+              label="Carries"
+              description="Outbound requests that leave through this proxy. With any active proxy for a purpose, the platform's own address is not used for it."
+              data={purposes ?? []}
+              value={form.purposes}
+              onChange={(v) => setForm({ ...form, purposes: v })}
+            />
+            <NumberInput
+              label="Requests per minute"
+              description="This proxy's own budget: the third party sees each proxy as a separate client."
+              min={1}
+              max={600}
+              value={form.requests_per_minute}
+              onChange={(v) => setForm({ ...form, requests_per_minute: Number(v) || 1 })}
+            />
+          </>
         )}
         <Group justify="space-between">
           {confirmDelete ? (
@@ -295,8 +322,8 @@ const HEALTH: Record<Health, { label: string; color: string; icon: typeof IconCh
   inactive: { label: "Off", color: "#c3c2b7", icon: IconPlayerPause, rank: 5 },
 };
 const ORDER: Health[] = ["failing", "warning", "incomplete", "unchecked", "ok", "inactive"];
-const KIND_LABEL: Record<ProviderKind, string> = { registrar: "Registrar", dns: "DNS", hosting: "Hosting" };
-const KIND_ICON: Record<ProviderKind, typeof IconCheck> = { registrar: IconWorldWww, dns: IconRoute, hosting: IconServer };
+const KIND_LABEL: Record<ProviderKind, string> = { registrar: "Registrar", dns: "DNS", hosting: "Hosting", proxy: "Proxy" };
+const KIND_ICON: Record<ProviderKind, typeof IconCheck> = { registrar: IconWorldWww, dns: IconRoute, hosting: IconServer, proxy: IconWorldShare };
 
 function HealthBadge({ p }: { p: Provider }) {
   const h = HEALTH[p.health];
@@ -345,6 +372,13 @@ function KindTile({ kind, items, active, onClick }: { kind: ProviderKind; items:
         </Text>
         {cap > 0 && <Meter value={used} max={cap} />}
       </>
+    );
+  } else if (kind === "proxy") {
+    const carrying = items.filter((p) => p.is_active && p.purposes?.length).length;
+    metric = (
+      <Text size="sm">
+        <b>{carrying}</b> active · <b>{items.filter((p) => p.is_active).reduce((a, p) => a + (p.requests_per_minute ?? 0), 0)}</b> requests/min in all
+      </Text>
     );
   } else {
     const cap = sum("capacity");
@@ -417,6 +451,20 @@ function Usage({ p }: { p: Provider }) {
         {p.max_zones ? <Meter value={Number(u.zones ?? 0)} max={p.max_zones} /> : null}
       </Stack>
     );
+  if (p.kind === "proxy") {
+    const exit = p.last_check?.ok ? p.last_check.exit_ip : undefined;
+    return (
+      <Text size="sm">
+        {p.purposes?.length ? p.purposes.join(", ") : "carries nothing"} · {p.requests_per_minute}/min
+        {exit ? (
+          <Text span size="xs" c="dimmed">
+            {" "}
+            · exits from {String(exit)}
+          </Text>
+        ) : null}
+      </Text>
+    );
+  }
   // The machines themselves live on the Servers page: here only the totals, linked there.
   return (
     <Stack gap={2}>
@@ -441,7 +489,7 @@ export default function ProvidersPage() {
   const [adding, setAdding] = useState(false);
   // The kind is in the address (/providers?kind=dns), so each one can be linked to like a page of its own.
   const [params, setParams] = useSearchParams();
-  const kind = (["registrar", "dns", "hosting"].includes(params.get("kind") ?? "") ? params.get("kind") : "all") as "all" | ProviderKind;
+  const kind = ((KINDS as string[]).includes(params.get("kind") ?? "") ? params.get("kind") : "all") as "all" | ProviderKind;
   const setKind = (k: "all" | ProviderKind) => setParams(k === "all" ? {} : { kind: k }, { replace: true });
   const [health, setHealth] = useState<"all" | "attention" | "ok" | "inactive">("all");
   const [q, setQ] = useState("");
@@ -529,7 +577,7 @@ export default function ProvidersPage() {
       </Group>
 
       <style>{VIZ_CSS}</style>
-      <SimpleGrid cols={{ base: 1, md: 3 }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
         {SECTIONS.map((s) => (
           <KindTile
             key={s.kind}
@@ -550,6 +598,7 @@ export default function ProvidersPage() {
             { value: "registrar", label: `Registrars ${count("registrar")}` },
             { value: "dns", label: `DNS ${count("dns")}` },
             { value: "hosting", label: `Hosting ${count("hosting")}` },
+            { value: "proxy", label: `Proxies ${count("proxy")}` },
           ]}
         />
         <SegmentedControl
@@ -717,7 +766,7 @@ export default function ProvidersPage() {
           </Stack>
         )}
       </Modal>
-      {editing && <EditModal provider={editing} onClose={() => setEditing(null)} />}
+      {editing && <EditModal provider={editing} purposes={data.purposes} onClose={() => setEditing(null)} />}
       {adding && <AddModal data={data} onClose={() => setAdding(false)} />}
     </Stack>
   );
