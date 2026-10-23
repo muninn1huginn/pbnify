@@ -79,7 +79,70 @@ def _with_links(blocks: list[dict], links: list[dict], placeholders: Links) -> l
     return out
 
 
+# --- a page whose text sits right in <body> (a 1999 FrontPage page, as Wayback restores it) ----------------
+
+TEXT_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "blockquote", "pre", "table", "div", "center"}
+NAV_LINKS = 0.4  # a block whose words are mostly links is the page's menu, not its text
+MIN_RUN_WORDS = 60
+
+
+def _is_text(node) -> bool:
+    if node.tag not in TEXT_TAGS:
+        return False
+    words = node.words()
+    linked = sum(a.words() for a in node.find_all("a"))
+    return words > 0 and linked / words < NAV_LINKS
+
+
+def text_run(root) -> tuple[int, int] | None:
+    """(start, end) offsets of the longest run of text blocks right in <body> (by words), between the page's
+    header and footer (menus, rules, images break it). None when the page has a text container of its own."""
+    body = root.find("body")
+    if body is None or main_content(root) is not body:
+        return None
+    best, run = None, []
+
+    def close():
+        nonlocal best
+        words = sum(n.words() for n in run)
+        if run and words >= MIN_RUN_WORDS and (best is None or words > best[0]):
+            best = (words, run[0].start, run[-1].end)
+
+    for child in body.children:
+        if _is_text(child):
+            run.append(child)
+        else:
+            close()
+            run = []
+    close()
+    return (best[1], best[2]) if best else None
+
+
+def _in_page_menu(node) -> bool:
+    """A table of contents of the page it was on: every link an anchor of that page, which the post has not."""
+    links = node.find_all("a")
+    return bool(links) and all((a.attrs.get("href") or "").startswith("#") for a in links)
+
+
+def with_text_area(template: str) -> str:
+    """The page with the run of its text wrapped in a plain <div>, when the text sits right in <body>: the
+    container new_page replaces; the old page's table of contents goes with it. Any other page as it is."""
+    root = parse(template)
+    span = text_run(root)
+    if span is None:
+        return template
+    start, end = span
+    edits = Edits(template)
+    for child in root.find("body").children:
+        if (child.end <= start or child.start >= end) and _in_page_menu(child):
+            edits.remove(child)
+    edits.insert(start, "<div>\n")
+    edits.insert(end, "\n</div>")
+    return edits.apply()
+
+
 def _page(template: str, *, path: str, title: str, description: str, blocks: list[dict], base_url: str) -> str:
+    template = with_text_area(template)
     change = {"title": title, "meta_description": description, "path": path, "blocks": blocks,
               "anchor": NO_ANCHOR, "url": "", "rel": ""}  # fmt: skip
     return markup.new_page(template, change, base_url)
@@ -165,6 +228,8 @@ def home_with_latest(page: str, posts: list[Listed], *, style: str, heading: str
     for each (title and summary) or the newest one in a paragraph; with or without a heading and the section."""
     root = parse(page)
     container = prose(main_content(root))
+    span = text_run(root)  # a page with its text right in <body>: after the text, before its footer
+    at = span[1] if span else container.inner_end
     classes = markup.template_classes(container)
     p_open = f"<p{class_attr(classes.get('p', ''))}>"
     parts = [f"<h2{class_attr(classes.get('h2', ''))}>{html.escape(heading)}</h2>"] if heading else []
@@ -182,7 +247,7 @@ def home_with_latest(page: str, posts: list[Listed], *, style: str, heading: str
         if hub_link:
             parts.append(f"{p_open}{link(hub, hub_title)}</p>")
     edits = Edits(page)
-    edits.insert(container.inner_end, "\n" + "\n".join(parts) + "\n")
+    edits.insert(at, "\n" + "\n".join(parts) + "\n")
     return edits.apply()
 
 

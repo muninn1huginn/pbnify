@@ -168,8 +168,17 @@ def write_article(ctx, post):
         found = pages(root)
         templates = [(root / t).read_text(encoding="utf-8", errors="replace") for t in overlay.templates(root)]
         if not templates:
-            raise ValueError("The site has no inner page with a main text to make an article from")
+            raise research.NotConfigured("The site has no inner page with a main text to make an article from")
         taken = taken_slugs(root, plan.hub_path)
+    probe = Post(pk=0, plan=plan, site=post.site, path=f"{plan.hub_path}probe/", title="Probe",
+                 publish_at=post.publish_at, blocks=[{"type": "paragraph", "level": 0, "text": "A probe.",
+                                                      "items": []}])  # fmt: skip
+    try:  # before Claude is paid: a site no article can be made on is the plan's problem, every post would fail
+        render.post_page_any(templates, probe, base_url=post.site.base_url, locale="en", related=[],
+                             related_heading="")  # fmt: skip
+    except ValueError as exc:
+        raise research.NotConfigured(f"No page of the site can carry an article ({exc}): publishing cannot run "
+                                     "on this site as it is") from exc  # fmt: skip
     others_on_site = Post.objects.filter(site=post.site).exclude(pk=post.pk).exclude(path="")  # its own: rewritten
     taken |= {p.path.rstrip("/").rsplit("/", 1)[-1] for p in others_on_site}
     others = Post.objects.filter(plan=plan).exclude(pk=post.pk).exclude(title="")

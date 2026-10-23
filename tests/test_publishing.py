@@ -18,7 +18,7 @@ from apps.core.jobs import create_job, run_job
 from apps.core.models import Job
 from apps.deploy.deployers import get_deployer
 from apps.notifications.models import NotificationEvent
-from apps.publishing import answers, research, schedule, services
+from apps.publishing import answers, render, research, schedule, services
 from apps.publishing.models import Post, PublishingPlan, TopicIdea
 from apps.sites.models import Site
 
@@ -96,7 +96,8 @@ def test_a_published_post_is_made_from_the_sites_own_page_and_linked_everywhere(
     home = (root / "index.html").read_text()
     assert "Нове" in home and '<a href="/blog/skin-care-routine/">' in home and '<a href="/blog/">Статті</a>' in home
     assert '<a href="/blog/">Статті</a>' in (root / "routine/index.html").read_text(), "the hub in the menu"
-    sitemap = next(root.glob("sitemap*.xml")).read_text()
+    named = re.search(r"Sitemap: https://glow.test/(\S+)", (root / "robots.txt").read_text()).group(1)
+    sitemap = (root / named).read_text()  # the site's own, whatever its look named it
     assert "https://glow.test/blog/skin-care-routine/" in sitemap and "https://glow.test/blog/" in sitemap
 
     # every deploy rebuilds the same: a post taken out is gone from the site, its hub and its sitemap
@@ -413,3 +414,38 @@ def test_a_country_comes_from_the_language_and_a_plan_without_one_stops_instead_
     assert post.status == S.PLANNED and post.error.startswith("Waiting: Set the plan's country"), post.error
     assert "Set the plan's country" in plan.stalled and plan.failures == 0, "the plan's fault, not the post's"
     assert schedule.start_writing() == 0
+
+
+FLAT = """<html><head><title>SendTo FTP Help</title></head>
+<body bgcolor="#FFFFEE">
+<p><img src="logo.gif"> | <a href="./">Home Page</a> | <a href="help.html">Help</a></p>
+<hr>
+<dl><dd><a href="#introduction">What is it</a></dd><dd><a href="#install">How to install</a></dd></dl>
+<p><b>What is it</b><a name="introduction"></a><br>SendTo FTP is an easy-to-use file transfer program for sending
+files from your local PC to a remote host, very handy and time saving for web page publishing and updating.</p>
+<p><b>How to install</b><br>To install it, unzip the downloaded file to a temporary folder and run Setup.exe, which
+creates a shortcut in your Windows Send To folder and replaces the files of an earlier version.</p>
+<hr>
+<p>Footer: <a href="kpalive.html">Keep It Alive</a> | <a href="contact.html">Contact</a></p>
+</body></html>"""
+
+
+def test_a_page_with_its_text_right_in_body_carries_a_post_between_its_header_and_footer():
+    from types import SimpleNamespace
+
+    post = SimpleNamespace(
+        path="/articles/awake/", title="Keep a PC awake", meta_description="d" * 120, links=[],
+        blocks=[{"type": "paragraph", "level": 0, "text": "How to keep a PC awake.", "items": []}],
+        published_at=timezone.now(), publish_at=None,
+    )  # fmt: skip
+    page = render.post_page_any([FLAT], post, base_url="https://x.test", locale="en", related=[], related_heading="")
+    assert "<h1>Keep a PC awake</h1>" in page and "How to keep a PC awake." in page
+    assert "SendTo FTP is an easy-to-use" not in page, "the old text replaced"
+    assert '<a href="help.html">Help</a>' in page and '<a href="kpalive.html">Keep It Alive</a>' in page
+    assert "#introduction" not in page, "the old page's table of contents goes with its text"
+    assert "<title>Keep a PC awake</title>" in page
+
+    newest = [render.Listed("/articles/awake/", "Keep a PC awake", "Short.", "2026-10-24")]
+    home = render.home_with_latest(FLAT, newest, style="list", heading="New", hub="/articles/", hub_title="Articles",
+                                   hub_link=False)  # fmt: skip
+    assert home.index('<a href="/articles/awake/">') < home.index("Footer:"), "after the text, before the footer"
