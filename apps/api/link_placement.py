@@ -293,6 +293,9 @@ class PlacementViewSet(viewsets.ModelViewSet):
             "notes": placement.preview.get("notes") or [],
             "changed": len(set(placement.preview.get("changed") or [])),
         }
+        live = placement.published_revision if placement.in_site else None
+        # The page itself on the donor's site, as it is published (a new page: the new page), for "Open".
+        out["live_url"] = placement.donor_site.base_url.rstrip("/") + live.page if live is not None else None
         out["revisions"] = [{"id": r.pk, "number": r.number, "author_kind": r.author_kind,
                              "author": getattr(r.author, "username", None), "note": r.note, "created_at": r.created_at,
                              "content_hash": r.content_hash}

@@ -117,7 +117,12 @@ function DiffView({ id }: { id: number }) {
 
 function Preview({ p }: { p: PlacementDetail }) {
   const [side, setSide] = useState<"after" | "before">("after");
-  if (!p.preview.url) return <Text size="sm" c="dimmed">No preview yet.</Text>;
+  const live = p.live_url ? (
+    <Anchor href={p.live_url} target="_blank" rel="noreferrer noopener" size="sm" fw={600}>
+      Open on the site <IconExternalLink size={12} />
+    </Anchor>
+  ) : null;
+  if (!p.preview.url) return live ?? <Text size="sm" c="dimmed">No preview yet.</Text>;
   const base = side === "after" ? p.preview.url : p.preview.before_url;
   const src = `${base}${p.preview.path.replace(/^\//, "")}`;
   return (
@@ -126,8 +131,9 @@ function Preview({ p }: { p: PlacementDetail }) {
         <SegmentedControl size="xs" data={[{ value: "after", label: "With the placement" }, { value: "before", label: "Now (without it)" }]} value={side} onChange={(v) => setSide(v as "after" | "before")} />
         <Group gap="xs">
           {!p.preview.available && <Badge color="orange">older revision</Badge>}
-          <Anchor href={src} target="_blank" size="sm">
-            Open <IconExternalLink size={12} />
+          {live}
+          <Anchor href={src} target="_blank" size="sm" c={live ? "dimmed" : undefined}>
+            {live ? "Open preview" : "Open"} <IconExternalLink size={12} />
           </Anchor>
         </Group>
       </Group>

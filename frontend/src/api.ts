@@ -1424,6 +1424,8 @@ export interface PlacementDetail extends Placement {
   approved: LpRevision | null;
   published: LpRevision | null;
   preview: { available: boolean; url: string | null; before_url: string | null; path: string; revision: number | null; notes: string[]; changed: number };
+  /** The published page on the donor site (null until the placement is in the site) */
+  live_url: string | null;
   revisions: { id: number; number: number; author_kind: string; author: string | null; note: string; created_at: string; content_hash: string }[];
   verifications: { id: number; ok: boolean; http_status: number | null; release: string; url: string; checks: LpCheck[]; checked_at: string }[];
   job: LpJobInfo | null;

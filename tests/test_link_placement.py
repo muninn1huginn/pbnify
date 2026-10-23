@@ -319,6 +319,7 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     assert detail["current"]["number"] == 1 and detail["current"]["author_kind"] == "ai"
     assert all(c["ok"] for c in detail["current"]["checks"] if c["severity"] == "blocker"), detail["current"]["checks"]
     assert detail["preview"]["available"] and detail["preview"]["url"].startswith("/preview/")
+    assert detail["live_url"] is None, "not on the site yet: Open is the preview"
     assert node_file(settings, site) == before, "preparing changes nothing on the server"
     diff = api(operator).get(f"/api/link-placement/placements/{placement.pk}/diff/").json()
     added = [line for f in diff["files"] for line in f["lines"] if line.startswith("+") and "Leaf shop</a>" in line]
@@ -338,6 +339,7 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     assert c.post(f"/api/link-placement/placements/{placement.pk}/deploy/").status_code == 403
     out = publish(admin, placement)
     assert out["status"] == "published" and out["in_site"], out["error"]
+    assert out["live_url"] == site.base_url.rstrip("/") + "/", "Open: the page itself on the donor's site"
     live = node_file(settings, site)
     assert '<a href="https://leaf.example/shop/">Leaf shop</a>' in live and blocks_in(live) == 1
     assert "data-lp" not in live and "pbnify" not in live.lower(), "no marker of the platform on a public page"
@@ -355,6 +357,7 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     # Taking it out rebuilds the site without it.
     r = api(admin).post(f"/api/link-placement/placements/{placement.pk}/unpublish/")
     assert r.status_code == 200 and r.json()["status"] == "rolled_back" and not r.json()["in_site"]
+    assert r.json()["live_url"] is None
     assert blocks_in(node_file(settings, site)) == 0
 
 
@@ -398,6 +401,7 @@ def test_new_page_placement(live_site, acceptor, operator, admin, settings):
     assert change["template_file"] == "guides/green-tea/index.html", "an article of the site is the model"
     out = publish(admin, placement)
     assert out["status"] == "published", out["error"]
+    assert out["live_url"] == "https://tea.test/oolong-tea/", "Open: the new page itself"
     page = node_file(settings, live_site, "oolong-tea/index.html")
     home = node_file(settings, live_site)
     assert "Oolong tea: a practical guide" in page and "Leaf shop</a>" in page
