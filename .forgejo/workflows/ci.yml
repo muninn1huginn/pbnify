@@ -65,7 +65,9 @@ jobs:
     if: ${{ needs.changes.outputs.python == 'true' }}
     runs-on: docker
     container:
-      image: python:3.12-bookworm
+      # the runner runs JavaScript actions (checkout, cache) with the container's node: a node image, and uv
+      # brings Python 3.12 itself
+      image: node:24.21.0-bookworm
     timeout-minutes: 30
     services:
       postgres:
@@ -94,8 +96,11 @@ jobs:
             uv-py312-
       - name: install
         run: |
-          pip install -q "uv==$UV_VERSION"
-          uv sync --frozen
+          apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip
+          pip install -q --break-system-packages "uv==$UV_VERSION"
+          uv sync --frozen --python 3.12 --all-groups # ops too: the Ansible and compose tests use it
+          # the collections are not in git (ansible/requirements.yml pins them), as in the Dockerfile
+          uv run ansible-galaxy collection install -r ansible/requirements.yml -p ansible/collections
       - name: ruff check
         run: uv run ruff check apps config tests e2e
       - name: ruff format (the Python files this change touches)
@@ -154,28 +159,29 @@ jobs:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: docker
     container:
-      image: mcr.microsoft.com/playwright/python:v1.48.0-jammy
-    timeout-minutes: 30
+      image: node:24.21.0-bookworm # node for the actions; Python 3.12 from uv, Chromium from Playwright
+    timeout-minutes: 40
     # known stale tests (a column renamed, AI Generator flows) fail on main as well: reported, not blocking yet
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "22.11.0"
       - name: build the frontend
         working-directory: frontend
         run: npm ci --no-audit --no-fund && npm run build
       - name: stand
         run: |
-          pip install -q "uv==$UV_VERSION" pytest playwright==1.48.0
+          apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip
+          pip install -q --break-system-packages "uv==$UV_VERSION"
+          uv sync --frozen --python 3.12
+          uvx --python 3.12 --from playwright==1.48.0 playwright install --with-deps chromium
           bash deploy/ci/e2e-stand.sh "$RUNNER_TEMP/stand"
       - name: pytest e2e/
         env:
           PBNIFY_E2E_URL: http://127.0.0.1:8000
           PBNIFY_E2E_USER: e2e
           PBNIFY_E2E_PASSWORD: e2e-pass-123
-        run: python3 -m pytest e2e/ -q -o addopts="" -p no:cacheprovider -p no:django -rfE
+        # its own environment: the project's pytest-django would want settings the browser tests do not need
+        run: uvx --python 3.12 --with playwright==1.48.0 pytest e2e/ -q -o addopts="" -p no:cacheprovider -rfE
 
   secrets:
     name: Secrets (gitleaks, whole history)
