@@ -6,6 +6,7 @@ All environment-specific values come from environment variables; see .env.exampl
 import json
 import os
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import dj_database_url
@@ -60,6 +61,7 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.costs",
     "apps.cms",
+    "apps.indexing",
     "rest_framework",
     "apps.api",
 ]
@@ -214,6 +216,7 @@ CELERY_TASK_ROUTES = {
     "apps.builder.tasks.*": {"queue": "generation"},
     "apps.aigen.tasks.*": {"queue": "generation"},
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
+    "apps.indexing.tasks.*": {"queue": "monitoring"},  # DataForSEO calls, rate-limited per family
     "apps.wayback.tasks.*": {"queue": "wayback"},
     "apps.crawlers.tasks.*": {"queue": "deploy"},  # applies and log reads need the deploy key
     "apps.notifications.tasks.*": {"queue": "notifications"},  # Telegram/SMTP never hold up other work
@@ -259,6 +262,15 @@ SEO_MAX_KEYWORDS = int(os.environ.get("SEO_MAX_KEYWORDS", "20"))  # SERPs per an
 SEO_MAX_COMPETITORS = int(os.environ.get("SEO_MAX_COMPETITORS", "10"))
 SEO_SERP_DEPTH = int(os.environ.get("SEO_SERP_DEPTH", "30"))  # results read per keyword (top 30, like Seotica)
 SEO_BACKGROUND_PAGES = int(os.environ.get("SEO_BACKGROUND_PAGES", "200"))  # IDF corpus: cached pages, same language
+
+# Index checks (apps.indexing): Google's site:<domain> through DataForSEO, billed per hundred results read.
+# When runs happen and how often a site is checked are the admins' (IndexingSettings, on the Indexing page).
+INDEXING_MAX_DEPTH = int(os.environ.get("INDEXING_MAX_DEPTH", "700"))  # results read at most (DataForSEO's limit)
+INDEXING_COST_PER_100 = Decimal(os.environ.get("INDEXING_COST_PER_100", "0.002"))  # budget estimate per hundred
+INDEXING_KEEP_NOT_ON_SITE = 500  # paths Google has that the site has not, kept per check
+INDEXING_GRACE_DAYS = int(os.environ.get("INDEXING_GRACE_DAYS", "14"))  # live this long and not indexed: an alert
+INDEXING_LOCATION_CODE = int(os.environ.get("INDEXING_LOCATION_CODE", "2840"))  # site: barely depends on it
+INDEXING_LANGUAGE = os.environ.get("INDEXING_LANGUAGE", "en")
 
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
@@ -309,6 +321,11 @@ CELERY_BEAT_SCHEDULE = {
     "backups-check": {
         "task": "apps.monitoring.tasks.check_backups",
         "schedule": 3600.0,
+    },
+    # the schedule itself is the admins' (Indexing → Schedule): this only looks whether a run is due
+    "indexing-schedule": {
+        "task": "apps.indexing.tasks.check_indexing",
+        "schedule": 600.0,
     },
     "domain-expiry-daily": {
         "task": "apps.monitoring.tasks.check_domain_expiry",

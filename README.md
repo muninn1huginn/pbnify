@@ -42,7 +42,7 @@
 ![Claude](https://img.shields.io/badge/Claude-API-D97757?logo=anthropic&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![Tests](https://img.shields.io/badge/pytest-648%20passed-0A9EDC?logo=pytest&logoColor=white)
+![Tests](https://img.shields.io/badge/pytest-655%20passed-0A9EDC?logo=pytest&logoColor=white)
 ![OWASP](https://img.shields.io/badge/OWASP-Top%2010%20audited-000000?logo=owasp&logoColor=white)
 ![Scale](https://img.shields.io/badge/перевірено-20%20000%20сайтів-2EA44F)
 
@@ -105,7 +105,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 
 | 🐍 Python | ⚛️ TypeScript | 🧩 Django-застосунки | ✅ Тести | 📈 Перевірено на |
 |:---:|:---:|:---:|:---:|:---:|
-| **32 тис.** рядків | **20 тис.** рядків | **20** | **648** | **20 000** сайтів |
+| **32 тис.** рядків | **20 тис.** рядків | **20** | **655** | **20 000** сайтів |
 
 </div>
 
@@ -128,6 +128,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 <tr><td><b>Link Placement</b></td><td>Dofollow-посилання на акцептори: на головній, наявній або новій сторінці у стилі сайту. Preview «до/після» і diff, approve точної ревізії, деплой, щоденна перевірка живого HTML</td></tr>
 
 <tr><th colspan="2" align="left">🛰️ Нагляд</th></tr>
+<tr><td><b>Індексація</b></td><td>Скільки сторінок кожного живого сайту є в індексі Google: сторінки живого релізу проти <code>site:</code> через DataForSEO. Історія, перша й остання поява кожної сторінки в індексі, адреси, які Google тримає, хоча на сайті їх немає. Розклад запусків задає адмін. Алерти: сайт випав з індексу, сайт не проіндексований після запуску, індекс упав удвічі</td></tr>
 <tr><td><b>Моніторинг</b></td><td>Щогодинні HTTPS-перевірки, аптайм і час відповіді, строк SSL, ресурси серверів, групування алертів (впав увесь сервер — один алерт), строки доменів</td></tr>
 <tr><td><b>Notification Center</b></td><td>Дзвіночок, Telegram, email. Правила кожної людини, дедуплікація, recovery, тихі години, денний дайджест, ескалація непідтверджених Critical, retry з backoff і dead letter</td></tr>
 <tr><td><b>Crawler Access</b></td><td>Реєстр User-Agent за категоріями, дії Allow / Log Only / 403–503, A/B-експерименти з метриками з логів Caddy, поступовий rollout з автоматичним відкатом</td></tr>
@@ -237,7 +238,7 @@ flowchart LR
     T & EM -.->|помилка| RT[Retry з backoff<br/>→ dead letter]
 ```
 
-- **Підключені модулі:** моніторинг серверів, SSL, домени, деплой, AI Generator, Wayback, Link Placement,
+- **Підключені модулі:** моніторинг серверів, SSL, домени, індексація, деплой, AI Generator, Wayback, Link Placement,
   Celery jobs і білінг.
 - **Без спаму:** задача, що падає на кожному retry, — це одне сповіщення. Масова аварія 2000 сайтів згортається
   в 100 подій «сервер лежить». Recovery закриває інцидент.
@@ -320,6 +321,7 @@ flowchart LR
 | `apps/cms` | Content Manager: один редактор для Wayback і AI-сторінок, ревізії, злиття зі збереженням байтів, накладання на збірку |
 | `apps/linkplacement` | Link Placement Manager: акцептори, анкор-плани, розміщення, ревізії, overlay на збірку, перевірки |
 | `apps/crawlers` | Crawler Access: правила, мережеві джерела, шаблони відповідей, A/B, rollout |
+| `apps/indexing` | Індексація: перевірки `site:` через DataForSEO, сторінки в індексі, розклад запусків (`IndexingSettings`), алерти |
 | `apps/monitoring` | Аптайм, SSL, ресурси серверів, алерти, денні агрегати; автоперенос сайтів з мертвого сервера (`apps/infra/failover.py`, Servers → Placement rules, вимкнено за замовчуванням) |
 | `apps/notifications` | Notification Center: події, правила, канали, доставлення |
 | `apps/costs` | Реєстр витрат (`Charge`: кожна покупка й кожен платний виклик API) і бюджети; регулярні рахунки серверів, доменів і проксі; огляд, вкладка Usage, прогноз |
@@ -631,6 +633,7 @@ docker compose exec web python manage.py createsuperuser
 | `AIGEN_PROVIDER` | `claude` або `fake` (CI, тестові стенди); ключ Claude — у Settings, зашифровано |
 | `AIGEN_MAX_ACTIVE_RUNS`, `AIGEN_BATCH_MIN_PAGES`, `AIGEN_MODEL_PRICES_JSON` | Паралельні запуски, поріг Batches, ціни моделей |
 | `SEO_MAX_KEYWORDS`, `SEO_MAX_COMPETITORS`, `SEO_SERP_CACHE_DAYS` | Обсяг і кеш SEO-аналізу |
+| `INDEXING_MAX_DEPTH`, `INDEXING_COST_PER_100`, `INDEXING_GRACE_DAYS` | Індексація: скільки результатів `site:` читати максимум (700), оцінка ціни для бюджету, скільки днів новий сайт може бути без індексу. Розклад і частота перевірок задаються на сторінці Indexing |
 | `PLATFORM_URL` | Адреса консолі для посилань у Telegram і email (порожньо — `SITE_ADDRESS`) |
 | `TELEGRAM_BOT_TOKEN` | Лише запасний варіант: бот і SMTP задаються в Notifications → Channels |
 
@@ -648,7 +651,7 @@ docker compose exec web python manage.py createsuperuser
 ## ✅ Тести й якість
 
 ```bash
-uv run pytest                                   # 648 тестів
+uv run pytest                                   # 655 тестів
 uv run ruff check . && uv run ruff format --check .
 cd frontend && npx tsc --noEmit && npm run build
 ```
@@ -713,7 +716,7 @@ config/                 налаштування, Celery, URL
 frontend/               React SPA (Vite, Mantine); бренд — frontend/public/brand
 ansible/                роль site_node; колекції — ansible/requirements.yml (ставляться при збірці образу)
 site_templates/         шаблони сайтів (editorial-classic, ai-editorial)
-tests/                  pytest (648)
+tests/                  pytest (655)
 e2e/                    браузерні тести (Playwright)
 docs/                   що треба зробити (TODO), документація модулів, аудит безпеки
 deploy/Caddyfile        HTTPS-проксі перед консоллю

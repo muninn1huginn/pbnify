@@ -1,5 +1,6 @@
-"""DataForSEO v3: Google organic SERP (with People also ask and Related searches), Google Ads search volume,
-the list of locations and the account balance. Basic auth with the API login and API password.
+"""DataForSEO v3: Google organic SERP (with People also ask and Related searches), what Google has of a site
+(site:), Google Ads search volume, the list of locations and the account balance. Basic auth with the API login
+and API password.
 
 Every call goes through apps.core.http (rate-limited family "dataforseo"; tests swap the transport).
 """
@@ -137,6 +138,16 @@ def serp(
         elif kind == "related_searches":
             related += [r for r in item.get("items") or [] if isinstance(r, str)]
     return {"organic": organic[:depth], "questions": questions, "related": related, "cost": cost}
+
+
+def site_search(domain: str, depth: int = 100, location_code: int = 2840, language_code: str = "en") -> dict:
+    """What Google has of a domain: the organic results of "site:<domain>" (up to `depth`) and Google's own count."""
+    task = {"keyword": f"site:{domain}", "location_code": location_code, "language_code": language_code,
+            "device": "desktop", "depth": depth}  # fmt: skip
+    result, cost = _call("POST", "/serp/google/organic/live/regular", [task])
+    page = result[0] if result else {}
+    urls = [i["url"] for i in page.get("items") or [] if i.get("type") == "organic" and i.get("url")]
+    return {"urls": urls, "total": page.get("se_results_count"), "cost": cost}
 
 
 def search_volume(keywords: list[str], location_code: int, language_code: str) -> tuple[dict[str, int | None], Decimal]:

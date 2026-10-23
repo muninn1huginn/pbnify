@@ -66,6 +66,11 @@ RULES: dict[str, dict[str, str]] = {
     "api/monitoring/": {"get": SCOPED},
     "api/monitoring/sites/": {"get": SCOPED},
     "api/monitoring/sites/export/": {"get": SCOPED},
+    "api/indexing/": {"get": SCOPED},
+    "api/indexing/schedule/": {"put": ADMIN},
+    "api/indexing/run/": {"post": ADMIN},
+    "api/indexing/sites/<int:pk>/": {"get": THEIRS},
+    "api/indexing/sites/<int:pk>/check/": {"post": THEIRS},
     "api/costs/": {"get": ADMIN},
     "api/costs/budgets/<str:bucket>/": {"put": ADMIN},
     "api/costs/sync/": {"post": ADMIN},
@@ -403,6 +408,8 @@ def url_for(route: str, w) -> str:
     path = path.replace(r"(?P<version_pk>\d+)", "1").replace("^", "").replace("$", "")
     path = path.replace("<str:kind>", "registrar").replace("<str:channel>", "telegram")
     path = path.replace("<int:site_id>", str(w["site"].pk))
+    if kind == "indexing":
+        return path.replace("<int:pk>", str(w["site"].pk))
     return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
 
 

@@ -1,0 +1,345 @@
+/**
+ * Indexing: is each live site in Google's index. The pages the live release has against the ones Google returns
+ * for site:<domain> (DataForSEO), each site's history and pages, and the admins' schedule of the runs.
+ */
+import { Alert, Anchor, Badge, Button, Card, Chip, Drawer, Group, NumberInput, Progress, SegmentedControl, Select, Stack, Switch, Table, Tabs, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
+import { IconRefresh, IconSearch } from "@tabler/icons-react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+
+import { api, post, put, qs } from "../api";
+import { Loading, Pager, ago, fmtDate } from "../components/common";
+import { notifyError, notifyOk } from "../components/notify";
+import { useCurrentProject } from "../components/project";
+
+type State = "indexed" | "partial" | "not_indexed" | "failed";
+type Check = {
+  id: number;
+  checked_at: string;
+  state: State;
+  google_estimate: number | null;
+  pages_total: number | null;
+  pages_indexed: number;
+  found: number;
+  depth: number;
+  truncated: boolean;
+  not_on_site: number;
+  cost_usd: string;
+  error: string;
+};
+type Schedule = { enabled: boolean; weekdays: number[]; hour: number; interval_days: number; max_per_run: number; last_run_at: string | null; last_run: Record<string, unknown> };
+type Row = { site: number; domain: string; kind: string; went_live_at: string | null; check: Check | null };
+type List = { configured: boolean; schedule: Schedule; can_edit_schedule: boolean; counts: Record<string, number>; count: number; results: Row[] };
+type PageRow = { path: string; on_site: boolean; indexed: boolean; first_indexed_at: string | null; last_indexed_at: string | null };
+type Detail = { site: number; domain: string; history: Check[]; pages: PageRow[]; not_on_site: string[] };
+
+const STATES: Record<State, { label: string; color: string }> = {
+  indexed: { label: "Indexed", color: "teal" },
+  partial: { label: "Partly indexed", color: "yellow" },
+  not_indexed: { label: "Not indexed", color: "red" },
+  failed: { label: "Check failed", color: "gray" },
+};
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function StateBadge({ check }: { check: Check | null }) {
+  if (!check) return <Badge variant="light" color="gray">not checked</Badge>;
+  const badge = (
+    <Badge variant="light" color={STATES[check.state].color}>
+      {STATES[check.state].label}
+    </Badge>
+  );
+  return check.error ? <Tooltip label={check.error} multiline maw={380}>{badge}</Tooltip> : badge;
+}
+
+/** Pages in the index out of the site's pages, as a bar; "?" when the release could not be read. */
+function Coverage({ check }: { check: Check | null }) {
+  if (!check || check.state === "failed") return <Text c="dimmed">—</Text>;
+  const total = check.pages_total;
+  const pct = total ? Math.round((100 * check.pages_indexed) / total) : null;
+  return (
+    <Stack gap={2} miw={140}>
+      <Text size="sm">
+        {check.pages_indexed} / {total ?? "?"}
+        {pct !== null && <Text span c="dimmed" size="xs">{` · ${pct}%`}</Text>}
+        {check.truncated && (
+          <Tooltip label={`Google has more than the ${check.depth} results read`}>
+            <Text span c="orange" size="xs">{" · cut short"}</Text>
+          </Tooltip>
+        )}
+      </Text>
+      {pct !== null && <Progress value={pct} size="xs" color={pct === 100 ? "teal" : pct >= 50 ? "yellow" : "red"} />}
+    </Stack>
+  );
+}
+
+function useCheckNow(site: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => post<Check>(`/indexing/sites/${site}/check/`),
+    onSuccess: (c) => {
+      notifyOk(`${c.pages_indexed} pages in Google's index`);
+      qc.invalidateQueries({ queryKey: ["indexing"] });
+    },
+    onError: (e) => {
+      notifyError(e);
+      qc.invalidateQueries({ queryKey: ["indexing"] });
+    },
+  });
+}
+
+function CheckNow({ site }: { site: number }) {
+  const check = useCheckNow(site);
+  return (
+    <Button size="compact-xs" variant="light" leftSection={<IconRefresh size={13} />} loading={check.isPending} onClick={(e) => (e.stopPropagation(), check.mutate())}>
+      Check now
+    </Button>
+  );
+}
+
+function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
+  const { data } = useQuery({ queryKey: ["indexing", "site", site], queryFn: () => api<Detail>(`/indexing/sites/${site}/`) });
+  const [onlyMissing, setOnlyMissing] = useState(true);
+  const pages = (data?.pages ?? []).filter((p) => !onlyMissing || !p.indexed);
+  return (
+    <Drawer opened onClose={onClose} position="right" size="xl" title={data ? <Title order={4}>{data.domain}</Title> : "…"}>
+      {!data ? (
+        <Loading />
+      ) : (
+        <Tabs defaultValue="pages">
+          <Tabs.List mb="sm">
+            <Tabs.Tab value="pages">Pages ({data.pages.length})</Tabs.Tab>
+            <Tabs.Tab value="extra">Not on the site ({data.not_on_site.length})</Tabs.Tab>
+            <Tabs.Tab value="history">History ({data.history.length})</Tabs.Tab>
+          </Tabs.List>
+          <Tabs.Panel value="pages">
+            <Group justify="space-between" mb="xs">
+              <Text size="sm" c="dimmed">
+                The pages of the live release and whether Google returned them.
+              </Text>
+              <Switch size="xs" label="Only the ones not in the index" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.currentTarget.checked)} />
+            </Group>
+            <Table fz="sm" striped>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Page</Table.Th>
+                  <Table.Th>In the index</Table.Th>
+                  <Table.Th>First seen</Table.Th>
+                  <Table.Th>Last seen</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {pages.map((p) => (
+                  <Table.Tr key={p.path}>
+                    <Table.Td>
+                      <Anchor href={`https://${data.domain}${p.path}`} target="_blank" rel="noreferrer" size="sm">
+                        {p.path}
+                      </Anchor>
+                    </Table.Td>
+                    <Table.Td>{p.indexed ? <Badge color="teal" variant="light">yes</Badge> : <Badge color="red" variant="light">no</Badge>}</Table.Td>
+                    <Table.Td>{p.first_indexed_at ? fmtDate(p.first_indexed_at) : "—"}</Table.Td>
+                    <Table.Td>{p.last_indexed_at ? ago(p.last_indexed_at) : "never"}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+            {pages.length === 0 && <Text size="sm" c="dimmed" p="sm">{onlyMissing ? "Every page is in the index." : "No pages read yet."}</Text>}
+          </Tabs.Panel>
+          <Tabs.Panel value="extra">
+            <Text size="sm" c="dimmed" mb="xs">
+              Addresses Google has that the site does not. On a restored site these are usually the old owner's pages: they answer 404 now and drop out with time.
+            </Text>
+            <Stack gap={2}>
+              {data.not_on_site.map((path) => (
+                <Text key={path} size="sm" ff="monospace">
+                  {path}
+                </Text>
+              ))}
+            </Stack>
+          </Tabs.Panel>
+          <Tabs.Panel value="history">
+            <Table fz="sm" striped>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Checked</Table.Th>
+                  <Table.Th>State</Table.Th>
+                  <Table.Th>In the index</Table.Th>
+                  <Table.Th>Google's count</Table.Th>
+                  <Table.Th>Not on the site</Table.Th>
+                  <Table.Th>Cost</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {data.history.map((c) => (
+                  <Table.Tr key={c.id}>
+                    <Table.Td>{fmtDate(c.checked_at)}</Table.Td>
+                    <Table.Td>
+                      <StateBadge check={c} />
+                    </Table.Td>
+                    <Table.Td>
+                      <Coverage check={c} />
+                    </Table.Td>
+                    <Table.Td>{c.google_estimate ?? "—"}</Table.Td>
+                    <Table.Td>{c.not_on_site}</Table.Td>
+                    <Table.Td>${Number(c.cost_usd).toFixed(4)}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Tabs.Panel>
+        </Tabs>
+      )}
+    </Drawer>
+  );
+}
+
+function ScheduleCard({ schedule, editable }: { schedule: Schedule; editable: boolean }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState(schedule);
+  const changed = JSON.stringify(form) !== JSON.stringify(schedule);
+  const save = useMutation({
+    mutationFn: () => put<Schedule>("/indexing/schedule/", { enabled: form.enabled, weekdays: form.weekdays, hour: form.hour, interval_days: form.interval_days, max_per_run: form.max_per_run }),
+    onSuccess: () => (notifyOk("Schedule saved"), qc.invalidateQueries({ queryKey: ["indexing"] })),
+    onError: notifyError,
+  });
+  const run = useMutation({
+    mutationFn: () => post<{ queued?: number; skipped?: string }>("/indexing/run/"),
+    onSuccess: (r) => (notifyOk(r.skipped ?? `${r.queued} sites queued`), qc.invalidateQueries({ queryKey: ["indexing"] })),
+    onError: notifyError,
+  });
+  const days = [...form.weekdays].sort().map((d) => DAYS[d]).join(", ");
+  return (
+    <Card withBorder padding="md">
+      <Group justify="space-between" mb="xs">
+        <Stack gap={0}>
+          <Title order={5}>Schedule</Title>
+          <Text size="xs" c="dimmed">
+            {form.enabled ? `Runs on ${days || "no day"} at ${String(form.hour).padStart(2, "0")}:00; each site is checked every ${form.interval_days} days.` : "Off: sites are checked only on demand."}
+            {schedule.last_run_at && ` Last run ${ago(schedule.last_run_at)}.`}
+          </Text>
+        </Stack>
+        {editable && (
+          <Button size="xs" variant="light" onClick={() => run.mutate()} loading={run.isPending}>
+            Run now
+          </Button>
+        )}
+      </Group>
+      {editable && (
+        <Stack gap="sm">
+          <Switch label="Run on a schedule" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.currentTarget.checked })} />
+          <Chip.Group multiple value={form.weekdays.map(String)} onChange={(v) => setForm({ ...form, weekdays: v.map(Number) })}>
+            <Group gap={6}>
+              {DAYS.map((d, i) => (
+                <Chip key={d} value={String(i)} size="xs" disabled={!form.enabled}>
+                  {d}
+                </Chip>
+              ))}
+            </Group>
+          </Chip.Group>
+          <Group align="flex-end">
+            <Select label="At" w={110} disabled={!form.enabled} data={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }))} value={String(form.hour)} onChange={(v) => v && setForm({ ...form, hour: Number(v) })} allowDeselect={false} />
+            <NumberInput label="Check each site every" suffix=" days" w={190} min={1} max={365} value={form.interval_days} onChange={(v) => setForm({ ...form, interval_days: Number(v) || 1 })} />
+            <NumberInput label="Sites a run, at most" description="0 = all due" w={170} min={0} value={form.max_per_run} onChange={(v) => setForm({ ...form, max_per_run: Number(v) || 0 })} />
+            <Button onClick={() => save.mutate()} disabled={!changed} loading={save.isPending}>
+              Save
+            </Button>
+          </Group>
+        </Stack>
+      )}
+    </Card>
+  );
+}
+
+export default function IndexingPage() {
+  const project = useCurrentProject().id;
+  const [state, setState] = useState("all");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [open, setOpen] = useState<number | null>(null);
+  const [debouncedQ] = useDebouncedValue(q, 300);
+  const filters = { project, q: debouncedQ, state: state === "all" ? "" : state };
+  const { data } = useQuery({
+    queryKey: ["indexing", "list", filters, page],
+    queryFn: () => api<List>(`/indexing/${qs({ ...filters, page })}`),
+    placeholderData: keepPreviousData,
+  });
+  if (!data) return <Loading />;
+  const c = data.counts;
+  return (
+    <Stack>
+      <div>
+        <Title order={2}>Indexing</Title>
+        <Text c="dimmed" size="sm">
+          Which pages of each live site Google has: the pages of the live release against Google's results for site:&lt;domain&gt; (DataForSEO).
+        </Text>
+      </div>
+      {!data.configured && (
+        <Alert color="yellow" variant="light">
+          DataForSEO is not set up: an admin adds it in <Anchor component={Link} to="/settings">Settings</Anchor>. Until then nothing is checked.
+        </Alert>
+      )}
+      <ScheduleCard key={JSON.stringify(data.schedule)} schedule={data.schedule} editable={data.can_edit_schedule} />
+      <Group justify="space-between">
+        <SegmentedControl
+          value={state}
+          onChange={(v) => (setState(v), setPage(1))}
+          data={[
+            { value: "all", label: `All ${c.total}` },
+            { value: "indexed", label: `Indexed ${c.indexed}` },
+            { value: "partial", label: `Partly ${c.partial}` },
+            { value: "not_indexed", label: `Not indexed ${c.not_indexed}` },
+            { value: "failed", label: `Failed ${c.failed}` },
+            { value: "unchecked", label: `Not checked ${c.unchecked}` },
+          ]}
+        />
+        <TextInput placeholder="Domain" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} />
+      </Group>
+      <Card withBorder padding={0}>
+        <Table.ScrollContainer minWidth={760}>
+          <Table highlightOnHover verticalSpacing="sm">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Site</Table.Th>
+                <Table.Th>State</Table.Th>
+                <Table.Th>Pages in the index</Table.Th>
+                <Table.Th>Google's count</Table.Th>
+                <Table.Th>Not on the site</Table.Th>
+                <Table.Th>Checked</Table.Th>
+                <Table.Th />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {data.results.map((r) => (
+                <Table.Tr key={r.site} onClick={() => r.check && setOpen(r.site)} style={{ cursor: r.check ? "pointer" : undefined }}>
+                  <Table.Td>
+                    <Anchor component={Link} to={`/sites/${r.site}`} onClick={(e) => e.stopPropagation()}>
+                      {r.domain}
+                    </Anchor>
+                  </Table.Td>
+                  <Table.Td>
+                    <StateBadge check={r.check} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Coverage check={r.check} />
+                  </Table.Td>
+                  <Table.Td>{r.check?.google_estimate ?? "—"}</Table.Td>
+                  <Table.Td>{r.check ? r.check.not_on_site : "—"}</Table.Td>
+                  <Table.Td>{r.check ? ago(r.check.checked_at) : "never"}</Table.Td>
+                  <Table.Td>{data.configured && <CheckNow site={r.site} />}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+        {data.results.length === 0 && (
+          <Text c="dimmed" size="sm" p="md">
+            No live sites match.
+          </Text>
+        )}
+      </Card>
+      <Pager count={data.count} page={page} onChange={setPage} />
+      {open !== null && <SiteDrawer site={open} onClose={() => setOpen(null)} />}
+    </Stack>
+  );
+}

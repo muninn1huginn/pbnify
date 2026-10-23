@@ -25,6 +25,7 @@ import {
   IconCoin,
   IconGauge,
   IconHeartbeat,
+  IconZoomCheck,
   IconLink,
   IconLogout,
   IconMoon,
@@ -53,6 +54,7 @@ import InvitePage from "./pages/Invite";
 import JobsPage from "./pages/Jobs";
 import LoginPage from "./pages/Login";
 import MonitoringPage from "./pages/Monitoring";
+import IndexingPage from "./pages/Indexing";
 import ProjectsPage from "./pages/Projects";
 import ProvidersPage from "./pages/Providers";
 import ServersPage from "./pages/Servers";
@@ -73,6 +75,7 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
   { to: "/", label: "Dashboard", icon: IconGauge },
   { to: "/sites", label: "Sites", icon: IconWorldWww, section: "Network" },
   { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Network" },
+  { to: "/indexing", label: "Indexing", icon: IconZoomCheck, section: "Network" },
   { to: "/crawler-access", label: "Crawler Access", icon: IconRobot, admin: true, section: "Network" },
   { to: "/link-placement", label: "Link Placement", icon: IconLink, section: "Network" },
   { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
@@ -204,6 +207,7 @@ function Shell() {
           />
           <Route path="/ai-generator" element={<Navigate to="/sites" replace />} />
           <Route path="/monitoring" element={<MonitoringPage />} />
+          <Route path="/indexing" element={<IndexingPage />} />
           <Route path="/link-placement" element={<LinkPlacementPage />} />
           {isAdmin && <Route path="/costs" element={<CostsPage />} />}
           <Route path="/jobs" element={<JobsPage />} />
