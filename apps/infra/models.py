@@ -222,3 +222,50 @@ class FileLock(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["server", "path"], name="uniq_file_lock")]
+
+
+class EgressProxy(TimeStamped):
+    """An outbound proxy: another address for the platform's own requests to third parties (Web Archive
+    downloads first), so their per-address limits apply to each proxy instead of to the platform once. Credentials
+    {host, port, username, password} are encrypted; the pool that uses them is apps.infra.egress."""
+
+    class ApiType(models.TextChoices):  # the protocol (named like the providers' type: one settings page)
+        HTTP = "http", "HTTP proxy"
+        HTTPS = "https", "HTTPS proxy (TLS to the proxy)"
+        SOCKS5 = "socks5", "SOCKS5 proxy"
+
+    name = models.CharField(max_length=100, unique=True)
+    api_type = models.CharField(max_length=16, choices=ApiType.choices, default=ApiType.HTTP)
+    credentials = EncryptedJSONField(blank=True)
+    is_active = models.BooleanField(default=True)
+    purposes = models.JSONField(default=list, blank=True, help_text='What it carries, e.g. ["archive_org"]')
+    requests_per_minute = models.PositiveSmallIntegerField(
+        default=60, help_text="Its own budget per purpose: the third party sees each proxy as one client"
+    )
+    last_check = models.JSONField(default=dict, blank=True, help_text="Result of the last check (exit address)")
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        from .egress import PURPOSES
+
+        creds = self.credentials or {}
+        if creds.get("host"):
+            validate_ssh_host(str(creds["host"]))
+        port = str(creds.get("port") or "")
+        if port and not (port.isdigit() and 0 < int(port) < 65536):
+            raise ValidationError({"credentials": "The port is a number from 1 to 65535"})
+        unknown = set(self.purposes or []) - set(PURPOSES)
+        if unknown or not isinstance(self.purposes, list):
+            raise ValidationError({"purposes": f"Known purposes: {', '.join(PURPOSES)}"})
+        if not 1 <= self.requests_per_minute <= 600:
+            raise ValidationError({"requests_per_minute": "From 1 to 600"})
+
+    def adapter(self):
+        from .egress import ProxyAdapter
+
+        return ProxyAdapter(self)

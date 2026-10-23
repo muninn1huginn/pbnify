@@ -53,12 +53,13 @@ def _cooldown_left(family: str) -> float:
     return max(0.0, until - time.time())
 
 
-def acquire(family: str) -> None:
-    """Consume one call from the family's per-minute budget or raise RateLimited."""
+def acquire(family: str, limit: int | None = None) -> None:
+    """Consume one call from the family's per-minute budget or raise RateLimited. `limit` is the budget of a
+    family that is not in API_RATE_LIMITS (one per egress proxy: apps.infra.egress); else the settings' own."""
     left = _cooldown_left(family)
     if left > 0:
         raise RateLimited(family, left)
-    limit = settings.API_RATE_LIMITS.get(family)
+    limit = limit or settings.API_RATE_LIMITS.get(family)
     if not limit:
         return
     now = time.time()

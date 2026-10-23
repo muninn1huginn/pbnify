@@ -3,7 +3,8 @@
 Request shape, pagination and 429 handling follow wmd-straw's archive_api.rb (StrawberryMaster &
 contributors, MIT): proactive pacing, Retry-After aware cooldown, exponential backoff with jitter on
 5xx, and treating HTTP 400 past the last page as end of results. Pacing is done by the platform's
-shared limiter (family "archive_org") so every worker honours one budget.
+shared limiter so every worker honours one budget per address: the platform's own (family "archive_org"), or,
+with egress proxies for archive_org, each proxy's (apps.infra.egress). A 429 rests the route that got it.
 """
 
 import asyncio
@@ -16,7 +17,7 @@ from email.utils import parsedate_to_datetime
 import httpx
 from django.conf import settings
 
-from apps.core import ratelimit
+from apps.infra.egress import PROXY_REST, AsyncPool, Route, direct
 
 from .ids import same_site
 
@@ -63,17 +64,23 @@ def retry_after_seconds(resp: httpx.Response) -> float | None:
 
 # Tests (and offline dev) can route all archive.org traffic to an httpx.MockTransport.
 TRANSPORT_OVERRIDE: httpx.AsyncBaseTransport | None = None
+PURPOSE = "archive_org"
 
 
-def new_client(**kw) -> httpx.AsyncClient:
-    if TRANSPORT_OVERRIDE is not None:
-        kw.setdefault("transport", TRANSPORT_OVERRIDE)
+def _http_client(route: Route) -> httpx.AsyncClient:
+    kw = {"transport": TRANSPORT_OVERRIDE} if TRANSPORT_OVERRIDE is not None else {"proxy": route.proxy_url}
     return httpx.AsyncClient(
         timeout=httpx.Timeout(60, connect=20),
         headers={"User-Agent": settings.WAYBACK_USER_AGENT},
         follow_redirects=False,
         **kw,
     )
+
+
+def new_client(routes: list[Route] | None = None) -> AsyncPool:
+    """The archive.org client: a pool of routes (apps.infra.egress.routes_for("archive_org"), read before the
+    event loop); without routes, the platform's own address."""
+    return AsyncPool(routes or [direct(PURPOSE)], _http_client)
 
 
 OUTAGE_MARKERS = (
@@ -100,7 +107,7 @@ class ResponseTooLarge(Exception):
 _HOP_HEADERS = {"content-encoding", "content-length", "transfer-encoding"}
 
 
-async def _get_capped(client: httpx.AsyncClient, url: str, params, max_bytes: int | None) -> httpx.Response:
+async def _get_capped(client: AsyncPool, url: str, params, max_bytes: int | None) -> httpx.Response:
     request = client.build_request("GET", url, params=params)
     resp = await client.send(request, stream=True)
     try:
@@ -119,14 +126,14 @@ async def _get_capped(client: httpx.AsyncClient, url: str, params, max_bytes: in
 
 
 async def archive_get(
-    client: httpx.AsyncClient,
+    client: AsyncPool,
     url: str,
     params=None,
     *,
     deadline: float | None = None,
     max_bytes: int | None = None,
 ) -> httpx.Response:
-    """GET against archive.org: shared pacing, 429 cooldown, 5xx backoff, overall deadline, size cap.
+    """GET against archive.org: shared pacing per route, 429 cooldown, 5xx backoff, overall deadline, size cap.
 
     httpx's read timeout applies per chunk, so a server trickling bytes never trips it. The deadline
     bounds the complete request, and a request that misses it is not retried here: the caller marks
@@ -135,14 +142,16 @@ async def archive_get(
     max_retries = settings.WAYBACK_MAX_RETRIES
     deadline = deadline or settings.WAYBACK_FILE_DEADLINE
     for attempt in range(1, max_retries + 2):
-        await ratelimit.wait_for_slot("archive_org")
+        route, http = await client.acquire()
         try:
-            resp = await asyncio.wait_for(_get_capped(client, url, params, max_bytes), timeout=deadline)
+            resp = await asyncio.wait_for(_get_capped(http, url, params, max_bytes), timeout=deadline)
         except TimeoutError as exc:
             raise RequestTooSlow(f"no complete response within {deadline:.0f}s: {url}") from exc
         except httpx.TransportError as exc:
+            if route.proxy_url:  # the proxy, not archive.org: rest it, the next attempt takes another route
+                client.rest(route, PROXY_REST, f"{type(exc).__name__}: {exc}")
             if attempt > max_retries:
-                raise ArchiveUnavailable(f"archive.org unavailable: {exc}") from exc
+                raise ArchiveUnavailable(f"archive.org unavailable: {type(exc).__name__}") from exc
             await asyncio.sleep(2 ** (attempt - 1) + random.random())
             continue
         if is_archive_outage(resp):
@@ -155,10 +164,10 @@ async def archive_get(
             cooldown = retry_after_seconds(resp)
             if cooldown is None:  # an explicit "Retry-After: 0" is honoured as is
                 cooldown = max(DEFAULT_429_COOLDOWN, 2**attempt) + random.random()
-            ratelimit.set_cooldown("archive_org", cooldown)
+            client.rest(route, cooldown, "429 Too Many Requests")  # this address only: the others carry on
             if attempt > max_retries:
                 raise ArchiveUnavailable("archive.org: 429 Too Many Requests", retry_after=cooldown)
-            continue  # wait_for_slot sleeps through the cooldown
+            continue  # acquire() takes another route, or sleeps through the cooldown
         if resp.status_code >= 500:
             if attempt > max_retries:
                 raise ArchiveUnavailable(f"archive.org: HTTP {resp.status_code}")
@@ -192,7 +201,7 @@ def _site_params(host: str, to: str | None, from_: str | None) -> dict:
 
 
 async def site_captures_page(
-    client: httpx.AsyncClient,
+    client: AsyncPool,
     host: str,
     resume_key: str | None = None,
     *,
@@ -230,7 +239,7 @@ async def site_captures_page(
 
 
 async def site_captures(
-    client: httpx.AsyncClient, host: str, *, to: str | None = None, from_: str | None = None, max_chunks: int = 100
+    client: AsyncPool, host: str, *, to: str | None = None, from_: str | None = None, max_chunks: int = 100
 ) -> list[Capture]:
     """All successful captures of the host (www and :80 variants included), filtered to the same site."""
     captures: list[Capture] = []
@@ -244,7 +253,7 @@ async def site_captures(
     return [c for c in captures if same_site(c.original, host)]
 
 
-async def closest_capture(client: httpx.AsyncClient, url: str, timestamp: str) -> Capture | None:
+async def closest_capture(client: AsyncPool, url: str, timestamp: str) -> Capture | None:
     """Single URL lookup: the successful capture closest in time to `timestamp` (before or after)."""
     params = {"url": url, "output": "json", "fl": FIELDS, "filter": "statuscode:200",
               "sort": "closest", "closest": timestamp, "limit": "1"}  # fmt: skip

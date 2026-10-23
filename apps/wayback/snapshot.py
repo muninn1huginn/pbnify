@@ -7,7 +7,7 @@ dominant language, an empty homepage. The operator can always override the date 
 import re
 from collections import Counter, defaultdict
 
-import httpx
+from apps.infra.egress import AsyncPool
 
 from .cdx import Capture, archive_get, raw_url
 from .classify import classify_html
@@ -162,7 +162,7 @@ async def _classify(client, cap: Capture) -> dict:
     return classify_html(resp.text) if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}
 
 
-async def select_snapshot(client: httpx.AsyncClient, captures: list[Capture]) -> tuple[str | None, str, dict]:
+async def select_snapshot(client: AsyncPool, captures: list[Capture]) -> tuple[str | None, str, dict]:
     """-> (last good homepage timestamp, cutoff timestamp or '' if the site never changed, report)."""
     samples = [(cap, await _classify(client, cap)) for cap in homepage_samples(captures)]
     weights = Counter(c.timestamp[:4] for c in captures)

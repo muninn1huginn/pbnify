@@ -354,6 +354,8 @@ LOGGING = {
 # --- Wayback (stage 2) ---------------------------------------------------------
 WAYBACK_ROOT = DATA_DIR / "wayback"
 WAYBACK_CONCURRENCY = int(os.environ.get("WAYBACK_CONCURRENCY", "4"))  # spec: 3–5 concurrent requests
+# With egress proxies the downloads of one site run WAYBACK_CONCURRENCY per route, up to this many at once.
+WAYBACK_MAX_CONCURRENCY = int(os.environ.get("WAYBACK_MAX_CONCURRENCY", "24"))
 WAYBACK_MAX_RETRIES = int(os.environ.get("WAYBACK_MAX_RETRIES", "4"))
 WAYBACK_MAX_FILES = int(os.environ.get("WAYBACK_MAX_FILES", "5000"))
 WAYBACK_MAX_REQUISITE_LOOKUPS = int(os.environ.get("WAYBACK_MAX_REQUISITE_LOOKUPS", "300"))

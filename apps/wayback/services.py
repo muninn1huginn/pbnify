@@ -9,8 +9,9 @@ from django.db import transaction
 
 from apps.builder.look import Look
 from apps.domains.models import validate_domain_name
+from apps.infra import egress
 
-from .cdx import Capture, new_client, site_captures_page
+from .cdx import PURPOSE, Capture, new_client, site_captures_page
 from .content import SITE_KINDS, kind_of
 from .downloader import raw_dir, run_download
 from .ids import file_id_for, host_key, is_html_path, local_relpath, same_site
@@ -34,8 +35,10 @@ def ensure_plan(site) -> WaybackSnapshotPlan:
 
 
 def _run(coro_factory):
+    routes = egress.routes_for(PURPOSE)  # the database, before the event loop
+
     async def wrapper():
-        async with new_client() as client:
+        async with new_client(routes) as client:
             return await coro_factory(client)
 
     return asyncio.run(wrapper())
