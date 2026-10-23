@@ -33,6 +33,7 @@ import {
   IconExternalLink,
   IconEye,
   IconHistory,
+  IconLink,
   IconRefresh,
   IconRocket,
   IconSearch,
@@ -268,6 +269,23 @@ function PageEditor({ site, path, source, canPublish, siteUrl, onDirty }: {
               <List.Item key={n}>{n}</List.Item>
             ))}
           </List>
+        </Alert>
+      )}
+
+      {page.placements.length > 0 && (
+        <Alert color="blue" variant="light" p="xs" icon={<IconLink size={16} />}>
+          <Text size="sm">
+            {page.placements.length === 1 ? "A link placement is" : `${page.placements.length} link placements are`} added to this page when the site is built, so
+            it is not in the text here; the preview and the site show it. Change or take it out in Link Placement:{" "}
+            {page.placements.map((p, i) => (
+              <span key={p.id}>
+                {i > 0 && ", "}
+                <Anchor component={Link} to={`/link-placement?placement=${p.id}`} size="sm">
+                  #{p.id} «{p.anchor}»
+                </Anchor>
+              </span>
+            ))}
+          </Text>
         </Alert>
       )}
 

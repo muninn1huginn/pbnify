@@ -124,9 +124,12 @@ class RestoredSource:
             notes.append("The text has scripts, forms or embeds the editor does not show: they stay where they are.")
         if current and current.region.get("hash") != region["hash"]:
             notes.append("The restored page changed after this edit was made (a new restore): check the text.")
+        from .placements import on_page
+
         return {
             "path": path,
             "status": _status(page),
+            "placements": on_page(self.site, path),
             "document": doc,
             "original": original,
             "revision": _revision_row(current),

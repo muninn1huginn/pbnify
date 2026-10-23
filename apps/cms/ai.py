@@ -113,9 +113,12 @@ class AiSource:
         notes = [f"QA: {i['message']}" for i in page.qa.get("issues", []) if i.get("severity") == "blocker"]
         if page.run.status in GenerationRun.ACTIVE:
             notes.append("The AI Generator is working on this site now: edits wait until it finishes.")
+        from .placements import on_page
+
         return {
             "path": path,
             "status": self._status(page, self._published()),
+            "placements": on_page(self.site, path),
             "document": doc,
             "original": None,
             "revision": _revision_row(rev),
@@ -194,10 +197,16 @@ class AiSource:
         if not manifest["pages"]:
             return None
         manifest.update(schema=True, css_hash=True)
-        key = hashlib.sha256(json.dumps([manifest["pages"], manifest["tokens"]], sort_keys=True).encode()).hexdigest()
-        out = preview_root(self.site) / key[:16]
+        from apps.linkplacement.overlay import apply_live
+
+        from .placements import live
+
+        placed = [p.published_revision_id for p in live(self.site)]  # the preview is the site as it will be
+        key = hashlib.sha256(json.dumps([manifest["pages"], manifest["tokens"], placed], sort_keys=True).encode())
+        out = preview_root(self.site) / key.hexdigest()[:16]
         if not (out / "index.html").is_file():
             get_builder(manifest["builder"]).build(aigen.build_input(self.run, manifest, date.today().isoformat()), out)
+            apply_live(self.site, out)
             _prune(out.parent)
         return content_ai_preview_url(self.site.pk, out.name)
 

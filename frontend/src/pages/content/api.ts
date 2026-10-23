@@ -39,6 +39,8 @@ export type PageState = {
   published: Revision | null;
   notes: string[];
   seo_notes: string[];
+  /** links Link Placement adds to this page on every build: not part of the content */
+  placements: { id: number; anchor: string; url: string; kind: "insert" | "new_page" }[];
   live_url: string | null;
 };
 

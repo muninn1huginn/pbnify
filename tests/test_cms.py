@@ -265,6 +265,33 @@ def test_history_is_capped_but_keeps_what_is_published(restored, operator, admin
     assert page.published_revision.number == 1 and page.current_revision.number == HISTORY_KEPT + 5
 
 
+def test_a_link_placement_is_shown_beside_the_text_and_in_the_preview(restored, operator, admin, settings, client):
+    from apps.linkplacement.models import Acceptor, AnchorPlan, Placement, PlacementRevision
+
+    launch(restored)
+    placement = Placement.objects.create(
+        plan=AnchorPlan.objects.create(name="P", created_by=admin), donor_site=restored, anchor_text="Leaf shop",
+        acceptor=Acceptor.objects.create(name="Leaf", target_url="https://leaf.example/shop/"),
+        placement_type="homepage", created_by=admin)  # fmt: skip
+    change = {"kind": "insert", "file": "index.html", "section": {"id": "end"}, "text": "Try Leaf shop today.",
+              "anchor": "Leaf shop", "url": "https://leaf.example/shop/", "rel": ""}  # fmt: skip
+    rev = PlacementRevision.objects.create(placement=placement, number=1, change=change, author_kind="operator")
+    Placement.objects.filter(pk=placement.pk).update(published_revision=rev, in_site=True, status="published")
+    c = api(operator)
+    page = c.get(page_url(restored)).json()
+    assert page["placements"] == [{"id": placement.pk, "anchor": "Leaf shop", "url": "https://leaf.example/shop/",
+                                   "kind": "insert"}]  # fmt: skip
+    assert "Leaf shop" not in page["document"]["body"], "not part of the content: Unpublish takes it out alone"
+    assert c.get(page_url(restored, "/about/")).json()["placements"] == []
+    preview = client.get(c.post(f"/api/sites/{restored.pk}/content/preview/").json()["url"]).content.decode()
+    assert '<a href="https://leaf.example/shop/">Leaf shop</a>' in preview
+    # an edit published with the placement in the site: the link once, the edit in
+    c.put(page_url(restored), {"document": _edited_home(page["document"]), "base": None}, format="json")
+    api(admin).post(f"/api/sites/{restored.pk}/content/publish/", {}, format="json")
+    live = node_file(settings, restored)
+    assert live.count("Leaf shop</a>") == 1 and "<strong>edited</strong>" in live
+
+
 def test_publishers_by_permission_and_bad_input(restored, operator, admin):
     operator.user_permissions.add(Permission.objects.get(codename="publish_content"))
     c = api(User.objects.get(pk=operator.pk))

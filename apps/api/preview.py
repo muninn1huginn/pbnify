@@ -169,15 +169,16 @@ def content_ai_preview_url(site_id: int, build: str) -> str:
 
 def _content_transform(site_id: int):
     from apps.cms.overlay import apply_page, draft_of
+    from apps.cms.placements import with_placements
 
     site = Site.objects.get(pk=site_id)
 
     def transform(rel: str, text: str) -> str:
         revision = draft_of(site, rel)
-        if revision is None:
-            return text
-        result = apply_page(text, revision)
-        return text if result.problems else result.text
+        if revision is not None:
+            result = apply_page(text, revision)
+            text = text if result.problems else result.text
+        return with_placements(site, rel, text)  # the order of a deploy's build: content, then placements
 
     return transform
 
