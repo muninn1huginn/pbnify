@@ -5,6 +5,11 @@
     dispatch()       a run: as many due sites as its share and the DataForSEO budget allow, one task each
     run_if_scheduled()  every few minutes (beat): a run once in each slot of the admins' schedule
 
+A slot is a weekday of the schedule at its hour, local time (TIME_ZONE). The hour the clock skips in spring starts
+an hour later, the one it repeats in autumn runs once. A slot missed while beat or the workers were down still runs
+up to INDEXING_CATCH_UP_HOURS after its start; one begun before the schedule last changed does not. A run by hand
+is no slot: the scheduled one still follows.
+
 How many results a check reads follows the site: its page count and a margin, in hundreds (DataForSEO bills per
 hundred), at most INDEXING_MAX_DEPTH (700, DataForSEO's limit). A site with more pages than that is checked as far
 as Google answers and the check says it was cut short.
@@ -17,7 +22,8 @@ to half the indexed pages or less since the last check.
 import logging
 import math
 import time
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as clock
 from decimal import Decimal
 from urllib.parse import unquote, urlsplit
 
@@ -250,23 +256,60 @@ def dispatch(config: IndexingSettings | None = None) -> dict:
     return {"queued": queued, "share": share, "budget_room": str(room) if room is not None else None}
 
 
-def run_if_scheduled(now=None) -> dict:
-    """Called every few minutes: a run once in each slot of the schedule (a weekday at its hour, local time)."""
-    now = timezone.localtime(now)
+def slot_start(day: date, hour: int) -> datetime:
+    """The schedule's hour on that day, local time, in UTC (aware datetimes in one zone compare by the wall clock).
+    make_aware reads a wall time the clock skips with the offset before the change (03:00 on the spring day is
+    04:00) and a repeated one as its first pass."""
+    return timezone.make_aware(datetime.combine(day, clock(hour))).astimezone(UTC)
+
+
+def current_slot(config: IndexingSettings, now: datetime) -> datetime | None:
+    """The slot begun at or before `now` and less than INDEXING_CATCH_UP_HOURS ago, if any."""
+    if not config.enabled:
+        return None
+    now, catch_up = now.astimezone(UTC), timedelta(hours=settings.INDEXING_CATCH_UP_HOURS)
+    today = timezone.localdate(now)
+    for day in (today, today - timedelta(days=1)):  # an hour late at night is still caught up after midnight
+        start = slot_start(day, config.hour)
+        if day.weekday() in config.weekdays and start <= now < start + catch_up:
+            return start
+    return None
+
+
+def next_slot(config: IndexingSettings, now: datetime | None = None) -> datetime | None:
+    """When the next scheduled run starts: the current slot while it has not run, else the next one."""
+    now = (now or timezone.now()).astimezone(UTC)
+    current = current_slot(config, now)
+    if current and not (config.last_slot and config.last_slot >= current):
+        return current
+    if not (config.enabled and config.weekdays):
+        return None
+    today = timezone.localdate(now)
+    for offset in range(8):
+        day = today + timedelta(days=offset)
+        if day.weekday() in config.weekdays and (start := slot_start(day, config.hour)) > now:
+            return start
+    return None
+
+
+def run_if_scheduled(now: datetime | None = None) -> dict:
+    """Called every few minutes: a run once in each slot of the schedule."""
+    now = now or timezone.now()
     with transaction.atomic():
         config = IndexingSettings.objects.select_for_update().get(pk=IndexingSettings.current().pk)
-        if not config.enabled or now.weekday() not in config.weekdays or now.hour != config.hour:
+        slot = current_slot(config, now)
+        if slot is None:
             return {"skipped": "not scheduled now"}
-        slot = now.replace(minute=0, second=0, microsecond=0)
-        if config.last_run_at and config.last_run_at >= slot:
+        if config.last_slot and config.last_slot >= slot:
             return {"skipped": "this slot ran already"}
-        config.last_run_at = now
-        config.save(update_fields=["last_run_at", "updated_at"])
-    return run_now(config)
+        config.last_slot = slot
+        config.save(update_fields=["last_slot", "updated_at"])
+    return run_now(config, trigger="schedule")
 
 
-def run_now(config: IndexingSettings | None = None) -> dict:
+def run_now(config: IndexingSettings | None = None, trigger: str = "manual") -> dict:
+    """A run of the due sites, scheduled or by hand; what it queued is kept for the page."""
     config = config or IndexingSettings.current()
-    out = dispatch(config)
+    out = dispatch(config) | {"trigger": trigger}
     IndexingSettings.objects.filter(pk=config.pk).update(last_run=out, last_run_at=timezone.now())
     return out

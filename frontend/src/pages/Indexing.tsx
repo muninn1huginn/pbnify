@@ -29,7 +29,11 @@ type Check = {
   cost_usd: string;
   error: string;
 };
-type Schedule = { enabled: boolean; weekdays: number[]; hour: number; interval_days: number; max_per_run: number; last_run_at: string | null; last_run: Record<string, unknown> };
+type When = { enabled: boolean; weekdays: number[]; hour: number; interval_days: number; max_per_run: number };
+type LastRun = { trigger?: "schedule" | "manual"; queued?: number; skipped?: string };
+type Schedule = When & { time_zone: string; next_run_at: string | null; last_run_at: string | null; last_run: LastRun };
+/** The form: a number field may be empty while it is typed in. */
+type Form = Omit<When, "interval_days" | "max_per_run"> & { interval_days: number | ""; max_per_run: number | "" };
 type Row = { site: number; domain: string; kind: string; went_live_at: string | null; check: Check | null };
 type List = { configured: boolean; schedule: Schedule; can_edit_schedule: boolean; counts: Record<string, number>; count: number; results: Row[] };
 type PageRow = { path: string; on_site: boolean; indexed: boolean; first_indexed_at: string | null; last_indexed_at: string | null };
@@ -196,41 +200,67 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
   );
 }
 
-function ScheduleCard({ schedule, editable }: { schedule: Schedule; editable: boolean }) {
+const when = ({ enabled, weekdays, hour, interval_days, max_per_run }: When): When => ({ enabled, weekdays, hour, interval_days, max_per_run });
+
+/** A time in the platform's zone, the one the schedule's hour is in: "Mon 26 Oct, 03:00". */
+function atPlatform(iso: string, timeZone: string): string {
+  return new Date(iso).toLocaleString("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function lastRun(s: Schedule): string {
+  if (!s.last_run_at) return "";
+  const r = s.last_run;
+  const what = r.skipped ?? `${r.queued ?? 0} sites queued`;
+  return ` Last run ${ago(s.last_run_at)}${r.trigger === "manual" ? " (by hand)" : ""}: ${what}.`;
+}
+
+/** The schedule's own text: what is saved, not what the form has. */
+function summary(s: Schedule): string {
+  if (!s.enabled) return "Off: sites are checked only on demand.";
+  const days = s.weekdays.length === 7 ? "every day" : `on ${s.weekdays.map((d) => DAYS[d]).join(", ")}`;
+  const next = s.next_run_at ? ` Next run ${atPlatform(s.next_run_at, s.time_zone)}.` : "";
+  return `Runs ${days} at ${String(s.hour).padStart(2, "0")}:00 (${s.time_zone}); each site is checked every ${s.interval_days} days.${next}`;
+}
+
+/** Keyed by the saved fields only: a run (new last_run_at) keeps unsaved edits, a save starts from what was saved. */
+function ScheduleCard({ schedule, editable, configured }: { schedule: Schedule; editable: boolean; configured: boolean }) {
   const qc = useQueryClient();
-  const [form, setForm] = useState(schedule);
-  const changed = JSON.stringify(form) !== JSON.stringify(schedule);
+  const [form, setForm] = useState<Form>(() => when(schedule));
+  const changed = JSON.stringify(form) !== JSON.stringify(when(schedule));
+  const valid = form.interval_days !== "" && form.max_per_run !== "" && (!form.enabled || form.weekdays.length > 0);
   const save = useMutation({
-    mutationFn: () => put<Schedule>("/indexing/schedule/", { enabled: form.enabled, weekdays: form.weekdays, hour: form.hour, interval_days: form.interval_days, max_per_run: form.max_per_run }),
+    mutationFn: () => put<Schedule>("/indexing/schedule/", form),
     onSuccess: () => (notifyOk("Schedule saved"), qc.invalidateQueries({ queryKey: ["indexing"] })),
     onError: notifyError,
   });
   const run = useMutation({
-    mutationFn: () => post<{ queued?: number; skipped?: string }>("/indexing/run/"),
+    mutationFn: () => post<LastRun>("/indexing/run/"),
     onSuccess: (r) => (notifyOk(r.skipped ?? `${r.queued} sites queued`), qc.invalidateQueries({ queryKey: ["indexing"] })),
     onError: notifyError,
   });
-  const days = [...form.weekdays].sort().map((d) => DAYS[d]).join(", ");
+  const number = (v: number | string) => (v === "" ? "" : Number(v));
   return (
     <Card withBorder padding="md">
       <Group justify="space-between" mb="xs">
         <Stack gap={0}>
           <Title order={5}>Schedule</Title>
           <Text size="xs" c="dimmed">
-            {form.enabled ? `Runs on ${days || "no day"} at ${String(form.hour).padStart(2, "0")}:00; each site is checked every ${form.interval_days} days.` : "Off: sites are checked only on demand."}
-            {schedule.last_run_at && ` Last run ${ago(schedule.last_run_at)}.`}
+            {summary(schedule)}
+            {lastRun(schedule)}
           </Text>
         </Stack>
         {editable && (
-          <Button size="xs" variant="light" onClick={() => run.mutate()} loading={run.isPending}>
-            Run now
-          </Button>
+          <Tooltip label="Checks every due site now; the scheduled run still follows" disabled={!configured}>
+            <Button size="xs" variant="light" onClick={() => run.mutate()} loading={run.isPending} disabled={!configured}>
+              Run now
+            </Button>
+          </Tooltip>
         )}
       </Group>
       {editable && (
         <Stack gap="sm">
           <Switch label="Run on a schedule" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.currentTarget.checked })} />
-          <Chip.Group multiple value={form.weekdays.map(String)} onChange={(v) => setForm({ ...form, weekdays: v.map(Number) })}>
+          <Chip.Group multiple value={form.weekdays.map(String)} onChange={(v) => setForm({ ...form, weekdays: v.map(Number).sort((a, b) => a - b) })}>
             <Group gap={6}>
               {DAYS.map((d, i) => (
                 <Chip key={d} value={String(i)} size="xs" disabled={!form.enabled}>
@@ -239,11 +269,16 @@ function ScheduleCard({ schedule, editable }: { schedule: Schedule; editable: bo
               ))}
             </Group>
           </Chip.Group>
+          {form.enabled && form.weekdays.length === 0 && (
+            <Text size="xs" c="red">
+              Pick a day at least, or switch the schedule off.
+            </Text>
+          )}
           <Group align="flex-end">
-            <Select label="At" w={110} disabled={!form.enabled} data={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }))} value={String(form.hour)} onChange={(v) => v && setForm({ ...form, hour: Number(v) })} allowDeselect={false} />
-            <NumberInput label="Check each site every" suffix=" days" w={190} min={1} max={365} value={form.interval_days} onChange={(v) => setForm({ ...form, interval_days: Number(v) || 1 })} />
-            <NumberInput label="Sites a run, at most" description="0 = all due" w={170} min={0} value={form.max_per_run} onChange={(v) => setForm({ ...form, max_per_run: Number(v) || 0 })} />
-            <Button onClick={() => save.mutate()} disabled={!changed} loading={save.isPending}>
+            <Select label="At" description={schedule.time_zone} w={130} disabled={!form.enabled} data={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }))} value={String(form.hour)} onChange={(v) => v && setForm({ ...form, hour: Number(v) })} allowDeselect={false} />
+            <NumberInput label="Check each site every" suffix=" days" w={190} min={1} max={365} allowDecimal={false} allowNegative={false} value={form.interval_days} onChange={(v) => setForm({ ...form, interval_days: number(v) })} />
+            <NumberInput label="Sites a run, at most" description="0 = all due" w={170} min={0} max={10000} allowDecimal={false} allowNegative={false} value={form.max_per_run} onChange={(v) => setForm({ ...form, max_per_run: number(v) })} />
+            <Button onClick={() => save.mutate()} disabled={!changed || !valid} loading={save.isPending}>
               Save
             </Button>
           </Group>
@@ -281,7 +316,7 @@ export default function IndexingPage() {
           DataForSEO is not set up: an admin adds it in <Anchor component={Link} to="/settings">Settings</Anchor>. Until then nothing is checked.
         </Alert>
       )}
-      <ScheduleCard key={JSON.stringify(data.schedule)} schedule={data.schedule} editable={data.can_edit_schedule} />
+      <ScheduleCard key={JSON.stringify(when(data.schedule))} schedule={data.schedule} editable={data.can_edit_schedule} configured={data.configured} />
       <Group justify="space-between">
         <SegmentedControl
           value={state}

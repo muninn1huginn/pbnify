@@ -271,6 +271,7 @@ INDEXING_KEEP_NOT_ON_SITE = 500  # paths Google has that the site has not, kept 
 INDEXING_GRACE_DAYS = int(os.environ.get("INDEXING_GRACE_DAYS", "14"))  # live this long and not indexed: an alert
 INDEXING_LOCATION_CODE = int(os.environ.get("INDEXING_LOCATION_CODE", "2840"))  # site: barely depends on it
 INDEXING_LANGUAGE = os.environ.get("INDEXING_LANGUAGE", "en")
+INDEXING_CATCH_UP_HOURS = 6  # a slot missed while beat or the workers were down still runs this long after its start
 
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))

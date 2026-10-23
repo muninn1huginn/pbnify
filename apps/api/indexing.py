@@ -5,14 +5,16 @@ Every site is reached through the sites the user may see; a check costs a DataFo
 The schedule and a run of every due site are the admins'.
 """
 
-from django.core.exceptions import ValidationError
+from django.conf import settings
 from django.db.models import Count, OuterRef, Subquery
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
 
 from apps.core.models import AuditLog
-from apps.indexing.checks import check, run_now
+from apps.indexing.checks import check, next_slot, run_now
 from apps.indexing.models import IndexCheck, IndexingSettings
 from apps.projects.access import is_admin, sites_for
 from apps.seo.models import DataForSeoAccount
@@ -130,28 +132,54 @@ def indexing_check(request, pk):
 
 
 SCHEDULE_FIELDS = ("enabled", "weekdays", "hour", "interval_days", "max_per_run")
+WHEN_FIELDS = {"enabled", "weekdays", "hour"}
+
+
+class ScheduleSerializer(serializers.ModelSerializer):
+    weekdays = serializers.ListField(child=serializers.IntegerField(min_value=0, max_value=6), max_length=7)
+    hour = serializers.IntegerField(min_value=0, max_value=23)
+    interval_days = serializers.IntegerField(min_value=1, max_value=365)
+    max_per_run = serializers.IntegerField(min_value=0, max_value=10000)
+
+    class Meta:
+        model = IndexingSettings
+        fields = SCHEDULE_FIELDS
+
+    def validate_weekdays(self, value):
+        return sorted(set(value))
+
+    def validate(self, attrs):
+        if attrs.get("enabled", self.instance.enabled) and not attrs.get("weekdays", self.instance.weekdays):
+            raise serializers.ValidationError({"weekdays": "Pick a day at least, or switch the schedule off"})
+        return attrs
 
 
 def schedule_json(config: IndexingSettings) -> dict:
-    return {**{f: getattr(config, f) for f in SCHEDULE_FIELDS}, "last_run_at": config.last_run_at,
-            "last_run": config.last_run}  # fmt: skip
+    return {
+        **{f: getattr(config, f) for f in SCHEDULE_FIELDS},
+        "time_zone": settings.TIME_ZONE,
+        "next_run_at": next_slot(config),
+        "last_run_at": config.last_run_at,
+        "last_run": config.last_run,
+    }
 
 
 @api_view(["PUT"])
 @permission_classes([IsAdmin])
 def indexing_schedule(request):
-    """When runs happen: weekdays (0 = Monday), the local hour, how often a site is checked, sites per run."""
+    """When runs happen: weekdays (0 = Monday), the local hour, how often a site is checked, sites per run. A
+    change of when runs happen applies from the next slot: one already begun is not caught up."""
     config = IndexingSettings.current()
-    data = {k: v for k, v in (request.data or {}).items() if k in SCHEDULE_FIELDS}
-    for k, v in data.items():
-        setattr(config, k, sorted(set(v)) if k == "weekdays" and isinstance(v, list) else v)
-    try:
-        config.full_clean()
-    except ValidationError as exc:
-        return Response({"detail": "; ".join(f"{k}: {' '.join(v)}" for k, v in exc.message_dict.items()),
-                         "errors": exc.message_dict}, status=400)  # fmt: skip
-    config.save()
-    AuditLog.record(AuditLog.Kind.CONFIG, config, actor=request.user, action="indexing_schedule", fields=sorted(data))
+    form = ScheduleSerializer(config, data=request.data or {}, partial=True)
+    if not form.is_valid():
+        return Response({"detail": "; ".join(f"{k}: {' '.join(map(str, v))}" for k, v in form.errors.items()),
+                         "errors": form.errors}, status=400)  # fmt: skip
+    changed = sorted(k for k, v in form.validated_data.items() if getattr(config, k) != v)
+    if WHEN_FIELDS & set(changed):
+        config.last_slot = timezone.now()
+    form.save()
+    if changed:
+        AuditLog.record(AuditLog.Kind.CONFIG, config, actor=request.user, action="indexing_schedule", fields=changed)
     return Response(schedule_json(config))
 
 

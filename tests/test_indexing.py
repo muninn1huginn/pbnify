@@ -149,24 +149,61 @@ def test_a_refusal_is_a_failed_check_without_alert_or_charge(live, google):
     assert not NotificationEvent.objects.filter(event_type__startswith="indexing.").exists()
 
 
+def local(*args, fold=0):
+    return timezone.make_aware(timezone.datetime(*args, fold=fold))
+
+
+def schedule(weekdays, hour, **fields):
+    config = IndexingSettings.current()
+    config.weekdays, config.hour = weekdays, hour
+    for k, v in fields.items():
+        setattr(config, k, v)
+    config.save()
+    return config
+
+
 def test_runs_follow_the_admins_schedule_once_a_slot(live, google, make_site):
     other = make_site("second.test")
     run_job(create_job("launch_site", other).pk)
-    config = IndexingSettings.current()
-    config.weekdays, config.hour = [2], 3  # Wednesday, 03:00 local
-    config.save()
-    wednesday = timezone.make_aware(timezone.datetime(2026, 10, 21, 3, 5))
+    schedule([2], 3)  # Wednesday, 03:00 local
+    wednesday = local(2026, 10, 21, 3, 5)
     assert checks.run_if_scheduled(wednesday - timedelta(hours=1)) == {"skipped": "not scheduled now"}
     assert checks.run_if_scheduled(wednesday + timedelta(days=1)) == {"skipped": "not scheduled now"}
     out = checks.run_if_scheduled(wednesday)
-    assert out["queued"] == 2 and IndexCheck.objects.count() == 2, "eager: both sites checked"
+    assert out["queued"] == 2 and out["trigger"] == "schedule" and IndexCheck.objects.count() == 2, "eager: both"
     assert checks.run_if_scheduled(wednesday + timedelta(minutes=30)) == {"skipped": "this slot ran already"}
     assert checks.run_now()["queued"] == 0, "checked within the interval: not due"
+    assert IndexingSettings.current().last_run["trigger"] == "manual"
 
-    config.refresh_from_db()
-    config.enabled = False
-    config.save()
+    schedule([2], 3, enabled=False)
     assert checks.run_if_scheduled(wednesday + timedelta(days=7)) == {"skipped": "not scheduled now"}
+
+
+def test_a_missed_slot_is_caught_up_for_some_hours_a_run_by_hand_takes_no_slot(live, google):
+    config = schedule([2], 23)  # Wednesday, 23:00
+    assert checks.current_slot(config, local(2026, 10, 22, 4, 59)) == local(2026, 10, 21, 23, 0), "after midnight"
+    assert checks.current_slot(config, local(2026, 10, 22, 5, 0)) is None, "six hours on: the slot is gone"
+
+    schedule([2], 3)
+    checks.run_now()  # by hand at the slot's hour, before beat looked
+    assert checks.run_if_scheduled(local(2026, 10, 21, 3, 8))["trigger"] == "schedule"
+
+    schedule([2], 3, last_slot=local(2026, 10, 28, 3, 30))  # the schedule changed after next week's slot began
+    assert checks.run_if_scheduled(local(2026, 10, 28, 3, 40)) == {"skipped": "this slot ran already"}
+
+
+def test_the_clock_changes_neither_skip_a_run_nor_repeat_it(live, google):
+    schedule([6], 3)  # Sunday 25 October 2026: 04:00 EEST is 03:00 EET, the hour 03 comes twice
+    assert checks.run_if_scheduled(local(2026, 10, 25, 3, 5))["trigger"] == "schedule"
+    second_pass = local(2026, 10, 25, 3, 5, fold=1)
+    assert second_pass - local(2026, 10, 25, 3, 5) == timedelta(0) and second_pass.utcoffset() == timedelta(hours=2)
+    assert checks.run_if_scheduled(second_pass) == {"skipped": "this slot ran already"}
+    assert checks.next_slot(IndexingSettings.current(), second_pass) == local(2026, 11, 1, 3, 0)
+
+    schedule([6], 3, last_slot=None)  # Sunday 29 March 2026: 03:00 EET is 04:00 EEST, the hour 03 never comes
+    spring = local(2026, 3, 29, 4, 5)
+    assert spring.hour == 4 and checks.current_slot(IndexingSettings.current(), spring) is not None
+    assert checks.run_if_scheduled(spring)["trigger"] == "schedule"
 
 
 def test_a_run_stops_where_the_budget_does(live, google, make_site, settings):
@@ -195,9 +232,21 @@ def test_the_api_lists_shows_checks_and_edits_the_schedule(live, google):
     assert {p["path"]: p["indexed"] for p in detail["pages"]}["/"] is True
     assert api.get("/api/indexing/?state=partial").json()["count"] == 1
 
-    r = api.put("/api/indexing/schedule/", {"weekdays": [0, 3, 3], "hour": 4, "interval_days": 14}, format="json")
+    r = api.put("/api/indexing/schedule/", {"weekdays": [3, 0, 3], "hour": 4, "interval_days": 14}, format="json")
     assert r.status_code == 200 and r.json()["weekdays"] == [0, 3] and r.json()["hour"] == 4
-    assert api.put("/api/indexing/schedule/", {"hour": 24}, format="json").status_code == 400
+    assert r.json()["next_run_at"] and r.json()["time_zone"] == "Europe/Kyiv"
+    changed = IndexingSettings.current().last_slot
+    assert changed and timezone.now() - changed < timedelta(minutes=1), "a slot already begun is not caught up"
+    api.put("/api/indexing/schedule/", {"interval_days": 10}, format="json")
+    assert IndexingSettings.current().last_slot == changed, "how often a site is checked moves no slot"
+    for bad in ({"hour": 24}, {"hour": None}, {"hour": "x"}, {"weekdays": [7]}, {"weekdays": "mon"},
+                {"weekdays": []}, {"interval_days": 0}, {"max_per_run": -1}):  # fmt: skip
+        r = api.put("/api/indexing/schedule/", bad, format="json")
+        assert r.status_code == 400 and r.json()["errors"], bad
+    assert (
+        api.put("/api/indexing/schedule/", {"enabled": False, "weekdays": []}, format="json").json()["weekdays"] == []
+    )
+    assert api.put("/api/indexing/schedule/", {"enabled": True}, format="json").status_code == 400, "on: needs a day"
     assert api.post("/api/indexing/run/").json()["queued"] == 0
 
     operator = User.objects.create_user("op", password="x", is_staff=True)

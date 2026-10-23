@@ -17,8 +17,9 @@ def every_day() -> list[int]:
 
 
 class IndexingSettings(TimeStamped):
-    """When index checks run: one row, edited by admins on the Indexing page. A run starts at `hour` (the
-    platform's time zone) on each of `weekdays` and checks the live sites not checked for `interval_days`."""
+    """When index checks run: one row, edited by admins on the Indexing page. A slot starts at `hour` (the
+    platform's time zone) on each of `weekdays`; its run checks the live sites not checked for `interval_days`.
+    The schedule's rules (clock changes, a missed slot, a change of the schedule) are apps.indexing.checks'."""
 
     enabled = models.BooleanField(default=True)
     weekdays = models.JSONField(default=every_day, help_text="0 = Monday … 6 = Sunday")
@@ -29,25 +30,15 @@ class IndexingSettings(TimeStamped):
     max_per_run = models.PositiveIntegerField(
         default=0, help_text="Sites a run checks at most; 0 = every live site once an interval, a backlog twice as fast"
     )
-    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_slot = models.DateTimeField(
+        null=True, blank=True, help_text="Start of the last slot run, or the time the schedule last changed"
+    )
+    last_run_at = models.DateTimeField(null=True, blank=True, help_text="The last run, scheduled or by hand")
     last_run = models.JSONField(default=dict, blank=True, help_text="What the last run queued")
 
     @classmethod
     def current(cls) -> "IndexingSettings":
         return cls.objects.get_or_create(pk=1)[0]
-
-    def clean(self):
-        from django.core.exceptions import ValidationError
-
-        errors = {}
-        if not isinstance(self.weekdays, list) or not all(isinstance(d, int) and 0 <= d <= 6 for d in self.weekdays):
-            errors["weekdays"] = "Days 0 (Monday) to 6 (Sunday)"
-        if not 0 <= self.hour <= 23:
-            errors["hour"] = "An hour from 0 to 23"
-        if not 1 <= self.interval_days <= 365:
-            errors["interval_days"] = "From 1 to 365 days"
-        if errors:
-            raise ValidationError(errors)
 
 
 class IndexCheck(models.Model):
