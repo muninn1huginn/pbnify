@@ -158,6 +158,10 @@ class SiteResearch(Research):
         return self.spec.primary_locale
 
     @property
+    def site(self):
+        return self.spec.site
+
+    @property
     def domain(self) -> str:
         return self.spec.site.domain.name
 
@@ -186,6 +190,10 @@ class PageSeo(Research):
     @property
     def locale(self) -> str:
         return self.page.locale
+
+    @property
+    def site(self):
+        return self.page.site
 
     @property
     def domain(self) -> str:

@@ -1,5 +1,5 @@
 import { Button, Group, Stack, Tabs, Text, Title } from "@mantine/core";
-import { IconChartPie, IconRefresh, IconServer, IconWorldWww } from "@tabler/icons-react";
+import { IconChartPie, IconReceipt, IconRefresh, IconServer, IconWorldWww } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 
@@ -10,12 +10,13 @@ import { notifyOk } from "../../components/notify";
 import DomainsTab from "./Domains";
 import OverviewTab from "./Overview";
 import ServersTab from "./Servers";
+import UsageTab from "./Usage";
 import { plural, type Overview } from "./shared";
 
-const TABS = ["overview", "servers", "domains"] as const;
+const TABS = ["overview", "usage", "servers", "domains"] as const;
 type Tab = (typeof TABS)[number];
 
-/** Costs (admins): ?tab=overview|servers|domains; each tab keeps its filters in the URL too. */
+/** Costs (admins): ?tab=overview|usage|servers|domains; each tab keeps its filters in the URL too. */
 export default function CostsPage() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -27,6 +28,7 @@ export default function CostsPage() {
       qc.setQueryData(["costs", "overview"], c);
       qc.invalidateQueries({ queryKey: ["costs", "servers"] });
       qc.invalidateQueries({ queryKey: ["costs", "domains"] });
+      qc.invalidateQueries({ queryKey: ["costs", "usage"] });
       const failed = [...c.sync.registrars, ...c.sync.hosting].filter((r) => r.error && !r.unsupported).length;
       notifyOk(failed ? `Synced, ${plural(failed, "provider")} with errors` : "Synced with the providers");
     },
@@ -38,7 +40,7 @@ export default function CostsPage() {
         <div>
           <Title order={2}>Costs</Title>
           <Text size="sm" c="dimmed" mt={2}>
-            What the network costs and will cost, split by project; every server and every domain with its price.
+            What the network costs and will cost: servers, domains, proxies, Claude and DataForSEO, split by project and site.
           </Text>
         </div>
         <Button variant="light" leftSection={<IconRefresh size={16} />} loading={sync.isPending} onClick={() => sync.mutate()}>
@@ -51,6 +53,9 @@ export default function CostsPage() {
           <Tabs.Tab value="overview" leftSection={<IconChartPie size={16} />}>
             Overview
           </Tabs.Tab>
+          <Tabs.Tab value="usage" leftSection={<IconReceipt size={16} />}>
+            Usage
+          </Tabs.Tab>
           <Tabs.Tab value="servers" leftSection={<IconServer size={16} />}>
             Servers
           </Tabs.Tab>
@@ -59,6 +64,9 @@ export default function CostsPage() {
           </Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview">{overview.data ? <OverviewTab data={overview.data} /> : <Loading />}</Tabs.Panel>
+        <Tabs.Panel value="usage">
+          <UsageTab />
+        </Tabs.Panel>
         <Tabs.Panel value="servers">
           <ServersTab />
         </Tabs.Panel>

@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     "apps.crawlers",
     "apps.linkplacement",
     "apps.notifications",
+    "apps.costs",
     "rest_framework",
     "apps.api",
 ]

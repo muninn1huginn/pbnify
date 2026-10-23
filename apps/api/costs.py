@@ -1,8 +1,11 @@
-"""The Costs page (admins): Overview (apps.costs.overview), Servers and Domains (apps.costs.ledger rows).
+"""The Costs page (admins): Overview (apps.costs.overview), Usage (apps.costs.usage: what was charged), Servers and
+Domains (apps.costs.ledger rows: what is committed to).
 
-Every row a tab lists comes from the ledger, so what the page shows, totals and exports to CSV is one thing.
+Every row a tab lists comes from the ledger or the charges, so what the page shows, totals and exports to CSV is
+one thing.
 """
 
+from datetime import date
 from decimal import Decimal
 
 from rest_framework import status
@@ -10,9 +13,10 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
 from apps.core.models import ApiQuota, AuditLog
-from apps.core.paid import month_spend
 from apps.costs import ledger
+from apps.costs.charges import BUCKETS, spent
 from apps.costs.overview import build
+from apps.costs.usage import month_usage
 
 from .permissions import IsAdmin
 
@@ -29,6 +33,19 @@ def _sum(rows, key) -> str:
 @permission_classes([IsAdmin])
 def costs(request):
     return Response(build())
+
+
+@api_view(["GET"])
+@permission_classes([IsAdmin])
+def usage(request):
+    """?month=2026-10: that month's charges per site and per kind of work (default: this month)."""
+    month = None
+    if request.query_params.get("month"):
+        try:
+            month = date.fromisoformat(f"{request.query_params['month'][:7]}-01")
+        except ValueError:
+            return Response({"detail": "month is YYYY-MM"}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(month_usage(month))
 
 
 @api_view(["GET"])
@@ -68,8 +85,8 @@ def sync(request):
 @permission_classes([IsAdmin])
 def budget(request, bucket: str):
     """{"limit": "50.00"} sets a monthly cap for the bucket; {"limit": null} removes it (no cap)."""
-    if not bucket.replace("_", "").isalnum() or len(bucket) > 32:
-        return Response({"detail": "Unknown budget"}, status=status.HTTP_400_BAD_REQUEST)
+    if bucket not in BUCKETS:
+        return Response({"detail": f"Budgets: {', '.join(BUCKETS)}"}, status=status.HTTP_400_BAD_REQUEST)
     limit = request.data.get("limit")
     old = ApiQuota.objects.filter(bucket=bucket).first()
     if limit in (None, ""):
@@ -86,4 +103,4 @@ def budget(request, bucket: str):
     new_limit = _money(new) if new is not None else None
     AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="budget_set", bucket=bucket,
                     old=_money(old.monthly_limit) if old else None, new=new_limit)  # fmt: skip
-    return Response({"bucket": bucket, "limit": new_limit, "spent": _money(month_spend(bucket))})
+    return Response({"bucket": bucket, "limit": new_limit, "spent": _money(spent(bucket))})

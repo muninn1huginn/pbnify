@@ -1,4 +1,4 @@
-"""One row per server and per domain, with every field the Costs tabs show, filter, total and export."""
+"""One row per server, domain and proxy: what is committed to (recurring bills), as the Costs tabs list it."""
 
 from collections import defaultdict
 from datetime import date
@@ -82,6 +82,15 @@ def domain_rows(today: date | None = None) -> list[dict]:
             "lapsing": registered and not d.auto_renew and days_left is not None and 0 <= days_left <= LAPSE_WINDOW,
         })  # fmt: skip
     return rows
+
+
+def proxy_rows() -> list[dict]:
+    """Egress proxies: a monthly bill each, shared by the whole platform (no project carries it)."""
+    from apps.infra.models import EgressProxy
+
+    return [{"id": p.pk, "name": p.name, "api_type": p.api_type, "is_active": p.is_active, "purposes": p.purposes,
+             "monthly_cost": money(p.monthly_cost), "unpriced": p.is_active and not p.monthly_cost}
+            for p in EgressProxy.objects.order_by("name")]  # fmt: skip
 
 
 def renewal_cost(row: dict) -> Decimal | None:

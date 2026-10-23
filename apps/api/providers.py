@@ -86,7 +86,8 @@ def _serialize(kind: str, obj, usage: dict | None = None) -> dict:
     if kind == "dns":
         data["max_zones"] = obj.max_zones
     if kind == "proxy":
-        data.update(purposes=obj.purposes, requests_per_minute=obj.requests_per_minute)
+        data.update(purposes=obj.purposes, requests_per_minute=obj.requests_per_minute,
+                    monthly_cost=str(obj.monthly_cost))  # fmt: skip
     if kind == "registrar":
         data.update(balance=None if obj.balance is None else str(obj.balance),
                     low_balance_threshold=str(obj.low_balance_threshold))  # fmt: skip
@@ -215,7 +216,7 @@ EDITABLE = {
         "default_plan",
         "default_capacity",
     ],
-    "proxy": ["is_active", "purposes", "requests_per_minute"],
+    "proxy": ["is_active", "purposes", "requests_per_minute", "monthly_cost"],
 }
 
 

@@ -243,6 +243,7 @@ class EgressProxy(TimeStamped):
         default=60, help_text="Its own budget per purpose: the third party sees each proxy as one client"
     )
     last_check = models.JSONField(default=dict, blank=True, help_text="Result of the last check (exit address)")
+    monthly_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text="USD a month (Costs)")
 
     class Meta:
         ordering = ["name"]

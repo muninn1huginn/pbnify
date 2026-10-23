@@ -11,7 +11,8 @@ from django.utils import timezone
 from apps.aigen.services import approved_release, has_generator
 from apps.core.jobs import StepContext, StepRetry, register_pipeline
 from apps.core.models import AuditLog
-from apps.core.paid import ensure_budget, ensure_paid_allowed
+from apps.core.paid import ensure_paid_allowed
+from apps.costs.charges import charge, ensure_budget
 from apps.deploy import services as deploy
 from apps.dns.adapters import DnsError
 from apps.dns.models import DnsRecord
@@ -99,6 +100,8 @@ def register_domain(ctx):
             registrar=registrar.name,
             job=ctx.job.pk,
         )
+    charge("domains", "purchase", domain.purchase_price, ref=f"domain:{domain.pk}:purchase", domain=domain,
+           registrar=registrar.name)  # fmt: skip
     domain.status = Domain.Status.PURCHASED
     domain.purchased_at = domain.purchased_at or timezone.localdate()
     domain.expires_at = info.expires_at or domain.expires_at

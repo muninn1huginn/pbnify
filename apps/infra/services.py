@@ -14,7 +14,8 @@ from django.utils import timezone
 
 from apps.core import ssh
 from apps.core.models import AuditLog
-from apps.core.paid import ensure_budget, ensure_paid_allowed
+from apps.core.paid import ensure_paid_allowed
+from apps.costs.charges import charge, ensure_budget
 
 from .models import HostingProvider, Server
 
@@ -87,6 +88,8 @@ def create_server(provider: HostingProvider, *, user=None, region: str | None = 
         AuditLog.Kind.SERVER_CREATE, server, actor=user, amount=cost, bucket="servers",
         provider=provider.name, plan=plan_id, ip=info.ipv4,
     )  # fmt: skip
+    charge("servers", "server", cost, ref=f"server:{server.pk}:created", label=server.name, provider=provider.name,
+           plan=plan_id)  # fmt: skip
     return server
 
 

@@ -159,7 +159,7 @@ def ask(placement: Placement, found: dict, *, key: str, notes: str = "") -> dict
                 problems
             )
         req, ctx, version = request(placement, found, cfg, extra)
-        data = call(None, req, key=f"{key}:a{attempt}", step="link_placement")
+        data = call(None, req, key=f"{key}:a{attempt}", step="link_placement", site=placement.donor_site)
         problems = check(placement, data, ctx)
         if not problems:
             break

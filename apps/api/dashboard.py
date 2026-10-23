@@ -11,8 +11,9 @@ from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from apps.core.models import ApiQuota, AuditLog, Job
-from apps.core.paid import month_spend
+from apps.core.models import ApiQuota, Job
+from apps.costs.charges import spent as month_spend
+from apps.costs.models import Charge
 from apps.domains.models import Domain
 from apps.infra.models import Server
 from apps.monitoring.models import Alert, DailySiteStat
@@ -198,10 +199,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     with_2fa = staff.filter(otp__confirmed_at__isnull=False).count()
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     buckets = {q.bucket: q.monthly_limit for q in ApiQuota.objects.all()}
-    spent_buckets = set(
-        AuditLog.objects.filter(created_at__gte=month_start, amount__isnull=False)
-        .exclude(details__bucket=None).values_list("details__bucket", flat=True)
-    )  # fmt: skip
+    spent_buckets = set(Charge.objects.filter(at__gte=month_start).values_list("bucket", flat=True).distinct())
     return {
         "days": days,
         "daily": daily,

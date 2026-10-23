@@ -1,5 +1,5 @@
 import { ActionIcon, Alert, Anchor, Badge, Button, Card, Group, List, Modal, NumberInput, SimpleGrid, Stack, Table, Text, Tooltip } from "@mantine/core";
-import { IconAlertTriangle, IconCalendarDollar, IconCoin, IconPencil, IconReceipt, IconRefresh, IconServer, IconTrendingUp, IconUsersGroup } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCalendarDollar, IconCoin, IconPencil, IconReceipt, IconRefresh, IconServer, IconSparkles, IconTrendingUp, IconUsersGroup } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -10,16 +10,24 @@ import { ago, fmtDate } from "../../components/common";
 import DataTable, { type Column } from "../../components/DataTable";
 import { CsvButton } from "../../components/Export";
 import { notifyOk } from "../../components/notify";
-import { monthLabel, plural, usd, type Budget, type Overview } from "./shared";
+import { BUCKET_LABEL, monthLabel, plural, usd, type Budget, type Overview } from "./shared";
 
 // Fixed order and colours per bucket, so a bucket keeps its colour from month to month.
-const BUCKET_COLORS: Record<string, string> = { domains: "var(--viz-accent)", servers: "#7a5af5", claude: "#e8590c", metrics: "#0b7285", other: "var(--viz-muted)" };
+const BUCKET_COLORS: Record<string, string> = { domains: "var(--viz-accent)", servers: "#7a5af5", claude: "#e8590c", dataforseo: "#0b7285", other: "var(--viz-muted)" };
+const bucketLabel = (b: string) => BUCKET_LABEL[b] ?? b;
 const colorOf = (b: string, i: number) => BUCKET_COLORS[b] ?? ["#2f9e44", "#c2255c", "#5c940d"][i % 3];
 const FORECAST_SERIES = [
-  { key: "servers", label: "Servers", color: "#7a5af5" },
+  { key: "servers", label: "Servers and proxies", color: "#7a5af5" },
   { key: "domains_auto", label: "Domains, auto-renew", color: "var(--viz-accent)" },
   { key: "domains_manual", label: "Domains, auto-renew off", color: "var(--viz-warning)" },
+  { key: "api", label: "API at the last 30 days' pace", color: "#e8590c" },
 ];
+const BUDGET_EFFECT: Record<string, string> = {
+  domains: "a purchase that would cross it is refused",
+  servers: "a new server that would cross it is not ordered",
+  claude: "generation runs pause until the next month or a higher cap",
+  dataforseo: "SEO research stops before the next paid call",
+};
 
 function Tile({ icon: Icon, title, value, children }: { icon: typeof IconCoin; title: string; value: string; children: React.ReactNode }) {
   return (
@@ -56,16 +64,16 @@ function BudgetModal({ budget, onClose }: { budget: Budget; onClose: () => void 
   const save = useMutation({
     mutationFn: (limit: number | string | null) => put<Budget>(`/costs/budgets/${budget.bucket}/`, { limit }),
     onSuccess: (b) => {
-      notifyOk(b.limit ? `${b.bucket}: at most ${usd(b.limit)} a month` : `${b.bucket}: no cap`);
+      notifyOk(b.limit ? `${bucketLabel(b.bucket)}: at most ${usd(b.limit)} a month` : `${bucketLabel(b.bucket)}: no cap`);
       qc.invalidateQueries({ queryKey: ["costs"] });
       onClose();
     },
   });
   return (
-    <Modal opened onClose={onClose} title={`Monthly budget: ${budget.bucket}`}>
+    <Modal opened onClose={onClose} title={`Monthly budget: ${bucketLabel(budget.bucket)}`}>
       <Stack>
         <Text size="sm" c="dimmed">
-          A purchase that would take this month's {budget.bucket} spend over the cap is refused (spent so far: {usd(budget.spent)}). Empty = no cap.
+          At the cap {BUDGET_EFFECT[budget.bucket] ?? "paid calls are refused"}. Spent this month: {usd(budget.spent)}. Empty = no cap.
         </Text>
         <NumberInput label="Cap, USD per month" min={0} decimalScale={2} prefix="$" value={value} onChange={setValue} placeholder="No cap" data-autofocus />
         <Group justify="space-between">
@@ -83,6 +91,97 @@ function BudgetModal({ budget, onClose }: { budget: Budget; onClose: () => void 
         </Group>
       </Stack>
     </Modal>
+  );
+}
+
+/** Claude and DataForSEO: paid per call, so shown by what they were spent on and on which sites. */
+function ApiCard({ api }: { api: Overview["api"] }) {
+  const total = Object.values(api.by_bucket).reduce((a, v) => a + Number(v), 0);
+  return (
+    <Card withBorder padding={0}>
+      <CardTitle icon={IconSparkles} title="API and generation">
+        <Anchor component={Link} to="/costs?tab=usage" size="sm">
+          By site, by month
+        </Anchor>
+      </CardTitle>
+      <SimpleGrid cols={{ base: 1, md: 3 }} p="md" pt={0}>
+        <Stack gap={6}>
+          {(["claude", "dataforseo"] as const).map((b) => (
+            <Group key={b} justify="space-between" wrap="nowrap">
+              <Group gap={6} wrap="nowrap">
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: BUCKET_COLORS[b] }} />
+                <Text size="sm" fw={500}>
+                  {bucketLabel(b)}
+                </Text>
+              </Group>
+              <Text size="sm">
+                {usd(api.by_bucket[b])}{" "}
+                <Text span size="xs" c="dimmed">
+                  · {usd(api.this_month[b])} this month
+                </Text>
+              </Text>
+            </Group>
+          ))}
+          <Text size="xs" c="dimmed">
+            {usd(total)} in the last {api.days} days
+            {api.estimated ? ". Claude is computed from tokens and the price table, not from an invoice" : ""}
+          </Text>
+        </Stack>
+        <div>
+          <Text size="xs" c="dimmed" mb={4}>
+            Spent on (30 days)
+          </Text>
+          <Table verticalSpacing={2} fz="sm" withRowBorders={false}>
+            <Table.Tbody>
+              {api.kinds.slice(0, 6).map((k) => (
+                <Table.Tr key={`${k.bucket}-${k.kind}`}>
+                  <Table.Td>
+                    {k.kind.replace(/_/g, " ")}{" "}
+                    <Text span size="xs" c="dimmed">
+                      {bucketLabel(k.bucket)} · {k.calls}×
+                    </Text>
+                  </Table.Td>
+                  <Table.Td ta="right">{usd(k.amount)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+          {api.kinds.length === 0 && (
+            <Text size="sm" c="dimmed">
+              No API calls in {api.days} days
+            </Text>
+          )}
+        </div>
+        <div>
+          <Text size="xs" c="dimmed" mb={4}>
+            Costliest sites (30 days)
+          </Text>
+          <Table verticalSpacing={2} fz="sm" withRowBorders={false}>
+            <Table.Tbody>
+              {api.top_sites.slice(0, 6).map((r) => (
+                <Table.Tr key={r.site_id ?? "none"}>
+                  <Table.Td>
+                    {r.site_id ? (
+                      <Anchor component={Link} to={`/sites/${r.site_id}`} size="sm">
+                        {r.label}
+                      </Anchor>
+                    ) : (
+                      <Text span size="sm" c="dimmed">
+                        {r.label}
+                      </Text>
+                    )}{" "}
+                    <Text span size="xs" c="dimmed">
+                      {r.project ?? ""}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td ta="right">{usd(r.total)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </div>
+      </SimpleGrid>
+    </Card>
   );
 }
 
@@ -161,6 +260,14 @@ function QualityCard({ q }: { q: Overview["quality"] }) {
         </Anchor>
       </>
     ),
+    q.unpriced_proxies.length > 0 && (
+      <>
+        {q.unpriced_proxies.length} active {q.unpriced_proxies.length === 1 ? "proxy" : "proxies"} without a monthly cost ({q.unpriced_proxies.slice(0, 5).join(", ")}):{" "}
+        <Anchor component={Link} to="/providers?kind=proxy" size="sm">
+          set it
+        </Anchor>
+      </>
+    ),
     q.unpriced_domains > 0 && (
       <>
         {plural(q.unpriced_domains, "registered domain")} without any price:{" "}
@@ -213,6 +320,7 @@ const PROJECT_COLUMNS: Column<ProjectRow>[] = [
   { key: "sites", label: "Sites", value: (p) => p.sites, align: "right" },
   { key: "servers", label: "Servers $/mo", value: (p) => p.servers_monthly, render: (p) => <Text size="sm">{usd(p.servers_monthly)}</Text>, align: "right" },
   { key: "domains", label: "Domains $/mo", value: (p) => p.domains_monthly, render: (p) => <Text size="sm">{usd(p.domains_monthly)}</Text>, align: "right" },
+  { key: "api", label: "API, 30 d", value: (p) => p.api_30d, render: (p) => <Text size="sm">{usd(p.api_30d)}</Text>, align: "right" },
   { key: "monthly", label: "Total $/mo", value: (p) => p.monthly, render: (p) => <Text size="sm" fw={600}>{usd(p.monthly)}</Text>, align: "right" },
   { key: "per_site", label: "$/site", value: (p) => p.per_site, render: (p) => <Text size="sm">{usd(p.per_site)}</Text>, align: "right" },
   { key: "share", label: "Share", value: (p) => p.share_pct, render: (p) => <Text size="sm">{p.share_pct == null ? "—" : `${p.share_pct}%`}</Text>, align: "right", csv: "Share %" },
@@ -232,10 +340,9 @@ const PURCHASE_COLUMNS: Column<Purchase>[] = [
       </Tooltip>
     ),
   },
-  { key: "kind", label: "What", value: (a) => a.kind_label },
-  { key: "object", label: "For", value: (a) => a.object },
-  { key: "bucket", label: "Budget", value: (a) => a.bucket },
-  { key: "actor", label: "By", value: (a) => a.actor },
+  { key: "bucket", label: "Budget", value: (a) => bucketLabel(a.bucket) },
+  { key: "kind", label: "What", value: (a) => a.kind },
+  { key: "label", label: "For", value: (a) => a.label },
   {
     key: "amount",
     label: "Amount",
@@ -249,11 +356,11 @@ const PURCHASE_COLUMNS: Column<Purchase>[] = [
 export default function OverviewTab({ data }: { data: Overview }) {
   const [editing, setEditing] = useState<Budget | null>(null);
   const s = data.summary;
-  const series = data.buckets.map((b, i) => ({ key: b, label: b, color: colorOf(b, i) }));
+  const series = data.buckets.map((b, i) => ({ key: b, label: bucketLabel(b), color: colorOf(b, i) }));
   const yearSpend = data.history.reduce((a, m) => a + Object.values(m.values).reduce((x, y) => x + y, 0), 0);
   const forecastDays = data.forecast.map((f) => ({
     date: f.month,
-    values: { servers: Number(f.servers), domains_auto: Number(f.domains_auto), domains_manual: Number(f.domains_manual) },
+    values: { servers: Number(f.servers), domains_auto: Number(f.domains_auto), domains_manual: Number(f.domains_manual), api: Number(f.api) },
   }));
   const thisMonth = Number(s.billed_month_to_date ?? 0) + Number(s.spent_month);
 
@@ -290,16 +397,20 @@ export default function OverviewTab({ data }: { data: Overview }) {
       )}
 
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
-        <Tile icon={IconServer} title="Run-rate" value={usd(s.run_rate_monthly, 0)}>
+        <Tile icon={IconServer} title="A month" value={usd(s.total_monthly, 0)}>
           <Text size="sm">
-            a month: servers {usd(s.servers_monthly, 0)} + domains {usd(s.domains_monthly, 0)}
+            servers {usd(s.servers_monthly, 0)} + domains {usd(s.domains_monthly, 0)}
+            {s.proxies ? ` + proxies ${usd(s.proxies_monthly, 0)}` : ""} + API {usd(s.api_30d, 0)}
+          </Text>
+          <Text size="xs" c="dimmed">
+            recurring {usd(s.run_rate_monthly, 0)}; the API at its last {data.api.days} days
           </Text>
           <Text size="xs" c={Number(s.idle_monthly) > 0 ? "orange.7" : "dimmed"}>
             {Number(s.idle_monthly) > 0 ? `${usd(s.idle_monthly)} on ${plural(s.idle_servers, "server")} without sites` : "every server carries sites"}
           </Text>
         </Tile>
         <Tile icon={IconCalendarDollar} title="A year" value={usd(s.annual, 0)}>
-          <Text size="sm">at today's run-rate</Text>
+          <Text size="sm">at this month's pace</Text>
           <Text size="xs" c="dimmed">
             next 12 months as renewals fall: {usd(s.next_12_months, 0)}
           </Text>
@@ -310,41 +421,42 @@ export default function OverviewTab({ data }: { data: Overview }) {
           )}
         </Tile>
         <Tile icon={IconCoin} title="Per live site" value={usd(s.per_live_site)}>
-          <Text size="sm">a month, servers and domains</Text>
+          <Text size="sm">a month, everything included</Text>
           <Text size="xs" c="dimmed">
             {plural(s.live_sites, "live site")} · {plural(s.servers, "server")} · {plural(s.domains, "domain")}
           </Text>
         </Tile>
         <Tile icon={IconTrendingUp} title="This month" value={usd(thisMonth, 0)}>
           <Text size="sm">
-            {s.billed_month_to_date != null ? `${usd(s.billed_month_to_date)} billed by provider APIs + ` : ""}
-            {usd(s.spent_month)} bought
+            {s.billed_month_to_date != null ? `${usd(s.billed_month_to_date)} billed by hosting APIs + ` : ""}
+            {usd(s.spent_month)} charged
           </Text>
-          {s.billed_month_to_date == null && (
-            <Text size="xs" c="dimmed">
-              no provider reports its bill yet: purchases only
-            </Text>
-          )}
+          <Text size="xs" c="dimmed">
+            {Object.entries(s.spent_month_by_bucket)
+              .filter(([, v]) => Number(v) > 0)
+              .map(([b, v]) => `${bucketLabel(b)} ${usd(v)}`)
+              .join(" · ") || "nothing charged yet"}
+          </Text>
         </Tile>
       </SimpleGrid>
 
       <SimpleGrid cols={{ base: 1, lg: 2 }}>
         <ChartCard
           title="Next 12 months"
-          subtitle={`${usd(s.next_12_months, 0)}: servers every month, each domain in the month it renews`}
+          subtitle={`${usd(s.next_12_months, 0)}: servers and proxies every month, each domain in the month it renews, the API at its current pace`}
           legend={FORECAST_SERIES.map((x) => (
             <LegendKey key={x.key} color={x.color} label={x.label} />
           ))}
           table={{
             columns: ["Month", ...FORECAST_SERIES.map((x) => x.label), "Total"],
-            rows: data.forecast.map((f) => [monthLabel(f.month), f.servers, f.domains_auto, f.domains_manual, f.total]),
+            rows: data.forecast.map((f) => [monthLabel(f.month), f.servers, f.domains_auto, f.domains_manual, f.api, f.total]),
           }}
         >
           <StackedColumns days={forecastDays} series={FORECAST_SERIES} height={220} dateLabel={monthLabel} />
         </ChartCard>
         <ChartCard
           title="Spend by month"
-          subtitle={`${usd(yearSpend, 0)} in 12 months: purchases, renewals and new servers (not the recurring server bills)`}
+          subtitle={`${usd(yearSpend, 0)} charged in 12 months: purchases, new servers, Claude and DataForSEO (not the recurring bills)`}
           legend={series.map((x) => (
             <LegendKey key={x.key} color={x.color} label={x.label} />
           ))}
@@ -357,16 +469,18 @@ export default function OverviewTab({ data }: { data: Overview }) {
             <StackedColumns days={data.history.map((m) => ({ date: m.month, values: m.values }))} series={series} height={220} dateLabel={monthLabel} />
           ) : (
             <Text size="sm" c="dimmed" py="xl" ta="center">
-              Nothing bought yet: purchases appear here once paid operations run.
+              Nothing charged yet: purchases and API calls appear here as they are paid for.
             </Text>
           )}
         </ChartCard>
       </SimpleGrid>
 
+      <ApiCard api={data.api} />
+
       <Card withBorder padding={0}>
         <CardTitle icon={IconUsersGroup} title="By project">
           <Text size="xs" c="dimmed">
-            a server is split evenly between its sites; servers without sites are unallocated
+            a server is split evenly between its sites; idle servers and proxies are shared; the API is what the project's sites used in 30 days
           </Text>
         </CardTitle>
         <div style={{ padding: "0 var(--mantine-spacing-md) var(--mantine-spacing-md)" }}>
@@ -499,7 +613,7 @@ export default function OverviewTab({ data }: { data: Overview }) {
               <div key={b.bucket}>
                 <Group justify="space-between" mb={4} wrap="nowrap">
                   <Text size="sm" fw={500}>
-                    {b.bucket}
+                    {bucketLabel(b.bucket)}
                   </Text>
                   <Group gap={4} wrap="nowrap">
                     <Text size="sm" c="dimmed">
@@ -516,7 +630,7 @@ export default function OverviewTab({ data }: { data: Overview }) {
               </div>
             ))}
             <Text size="xs" c="dimmed">
-              Caps apply to real purchases (paid operations are off by default). A purchase that would cross a cap is refused.
+              Domains and servers: a purchase that would cross the cap is refused. Claude: runs pause. DataForSEO: research stops before the next call.
             </Text>
           </Stack>
         </Card>
@@ -525,7 +639,11 @@ export default function OverviewTab({ data }: { data: Overview }) {
       </SimpleGrid>
 
       <Card withBorder padding={0}>
-        <CardTitle icon={IconReceipt} title="Recent purchases" />
+        <CardTitle icon={IconReceipt} title="Recent purchases">
+          <Anchor component={Link} to="/costs?tab=usage" size="sm">
+            Every charge by site
+          </Anchor>
+        </CardTitle>
         <div style={{ padding: "0 var(--mantine-spacing-md) var(--mantine-spacing-md)" }}>
           <DataTable rows={data.recent} columns={PURCHASE_COLUMNS} rowKey={(a) => a.id} exportName="purchases" minWidth={640} pageSize={10} empty="No purchases yet" />
         </div>

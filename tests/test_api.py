@@ -534,7 +534,8 @@ def test_costs_recurring_spend_renewals_and_budgets(api, make_site, fakes):
 
     from django.utils import timezone
 
-    from apps.core.models import ApiQuota, AuditLog
+    from apps.core.models import ApiQuota
+    from apps.costs.charges import charge
     from apps.infra.models import Server
 
     busy = Server.objects.create(provider=fakes["hosting"], name="c-1", ipv4="203.0.113.1", monthly_cost=Decimal("6"))
@@ -542,7 +543,7 @@ def test_costs_recurring_spend_renewals_and_budgets(api, make_site, fakes):
     site = make_site("paid.test", status=Domain.Status.LIVE)
     Site.objects.filter(pk=site.pk).update(server=busy, status="live")
     Domain.objects.filter(pk=site.domain_id).update(expires_at=timezone.localdate() + timedelta(days=40))
-    AuditLog.record(AuditLog.Kind.PURCHASE, site.domain, amount=Decimal("10"), bucket="domains")
+    charge("domains", "purchase", Decimal("10"), ref="test:purchase", domain=site.domain)
     ApiQuota.objects.create(bucket="domains", monthly_limit=Decimal("50"))
 
     r = api.get("/api/costs/").json()

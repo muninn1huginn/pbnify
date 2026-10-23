@@ -112,6 +112,7 @@ function EditModal({ provider, purposes, onClose }: { provider: Provider; purpos
     max_zones: provider.max_zones ?? "",
     purposes: provider.purposes ?? [],
     requests_per_minute: provider.requests_per_minute ?? 60,
+    proxy_cost: Number(provider.monthly_cost ?? 0),
   });
   const paid = provider.kind === "registrar" || provider.kind === "hosting";
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -128,7 +129,7 @@ function EditModal({ provider, purposes, onClose }: { provider: Provider; purpos
     mutationFn: () => {
       const body: Record<string, unknown> = { is_active: form.is_active, credentials: creds };
       if (paid) body.paid_operations_enabled = form.paid_operations_enabled;
-      if (provider.kind === "proxy") Object.assign(body, { purposes: form.purposes, requests_per_minute: form.requests_per_minute });
+      if (provider.kind === "proxy") Object.assign(body, { purposes: form.purposes, requests_per_minute: form.requests_per_minute, monthly_cost: form.proxy_cost });
       if (provider.kind === "hosting")
         Object.assign(body, {
           auto_provision: form.auto_provision,
@@ -240,6 +241,14 @@ function EditModal({ provider, purposes, onClose }: { provider: Provider; purpos
               max={600}
               value={form.requests_per_minute}
               onChange={(v) => setForm({ ...form, requests_per_minute: Number(v) || 1 })}
+            />
+            <NumberInput
+              label="Monthly cost, USD"
+              description="What the proxy is billed a month: counted in Costs."
+              min={0}
+              decimalScale={2}
+              value={form.proxy_cost}
+              onChange={(v) => setForm({ ...form, proxy_cost: Number(v) || 0 })}
             />
           </>
         )}

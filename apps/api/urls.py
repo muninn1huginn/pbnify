@@ -57,6 +57,7 @@ urlpatterns = [
     path("costs/sync/", costs.sync),
     path("costs/servers/", costs.servers),
     path("costs/domains/", costs.domains),
+    path("costs/usage/", costs.usage),
     path("monitoring/alerts/<int:pk>/resolve/", monitoring.resolve_alert),
     path("notifications/", notifications.notifications),
     path("notifications/meta/", notifications.meta),

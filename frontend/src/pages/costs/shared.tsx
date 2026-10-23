@@ -1,8 +1,12 @@
-/** Types and formatting the three Costs tabs share (shapes: apps/costs/ledger.py and overview.py). */
+/** Types and formatting the Costs tabs share (shapes: apps/costs/ledger.py, overview.py and usage.py). */
 import { Text, Tooltip } from "@mantine/core";
 
 export type PriceSource = "registrar" | "purchase" | null;
-export type Budget = { bucket: string; limit: string | null; spent: string };
+export type Budget = { bucket: string; label?: string; limit: string | null; spent: string };
+export type Bucket = "domains" | "servers" | "claude" | "dataforseo";
+export const BUCKETS: Bucket[] = ["domains", "servers", "claude", "dataforseo"];
+export const BUCKET_LABEL: Record<string, string> = { domains: "Domains", servers: "Servers", claude: "Claude", dataforseo: "DataForSEO" };
+export type KindRow = { bucket: string; kind: string; calls: number; amount: string };
 
 export type ServerRow = {
   id: number;
@@ -77,8 +81,13 @@ export type SyncState = {
 export type Overview = {
   today: string;
   summary: {
+    total_monthly: string;
     run_rate_monthly: string;
     servers_monthly: string;
+    proxies_monthly: string;
+    api_30d: string;
+    proxies: number;
+    spent_month_by_bucket: Record<string, string>;
     domains_monthly: string;
     domains_yearly: string;
     annual: string;
@@ -93,17 +102,45 @@ export type Overview = {
     spent_month: string;
     billed_month_to_date: string | null;
   };
-  quality: { unpriced_servers: string[]; unpriced_domains: number; estimated_domains: number; never_synced_domains: number };
+  quality: { unpriced_servers: string[]; unpriced_proxies: string[]; unpriced_domains: number; estimated_domains: number; never_synced_domains: number };
   providers: { provider: string; provider_id: number; servers: number; sites: number; monthly: string; idle_servers: number; idle_monthly: string }[];
-  projects: { project: string; project_id: number | null; sites: number; servers_monthly: string; domains_monthly: string; monthly: string; per_site: string | null; share_pct: number | null }[];
+  proxies: { id: number; name: string; api_type: string; purposes: string[]; monthly_cost: string; unpriced: boolean }[];
+  projects: { project: string; project_id: number | null; sites: number; servers_monthly: string; domains_monthly: string; api_30d: string; monthly: string; per_site: string | null; share_pct: number | null }[];
+  api: {
+    days: number;
+    by_bucket: Record<string, string>;
+    this_month: Record<string, string>;
+    kinds: KindRow[];
+    top_sites: { site_id: number | null; label: string; project: string | null; claude: string; dataforseo: string; total: string }[];
+    estimated: boolean;
+  };
   top_servers: ServerRow[];
-  forecast: { month: string; servers: string; domains_auto: string; domains_manual: string; total: string }[];
+  forecast: { month: string; servers: string; domains_auto: string; domains_manual: string; api: string; total: string }[];
   history: { month: string; values: Record<string, number> }[];
   buckets: string[];
   budgets: Budget[];
   lapsing: Pick<DomainRow, "id" | "name" | "registrar" | "project" | "expires_at" | "days_left" | "renewal_price" | "renewal_years" | "purchase_price">[];
-  recent: { id: number; at: string; kind: string; kind_label: string; object: string; amount: string; currency: string; bucket: string; actor: string }[];
+  recent: { id: number; at: string; bucket: string; kind: string; label: string; amount: string; currency: string; site_id: number | null }[];
   sync: { registrars: SyncState[]; hosting: SyncState[] };
+};
+
+export type UsageRow = {
+  site_id: number | null;
+  site: string;
+  project_id: number | null;
+  project: string | null;
+  calls: number;
+  total: string;
+} & Record<Bucket, string>;
+
+export type Usage = {
+  month: string;
+  months: string[];
+  buckets: { value: Bucket; label: string }[];
+  rows: UsageRow[];
+  kinds: KindRow[];
+  totals: Record<Bucket | "total", string> & { calls: number };
+  estimated: boolean;
 };
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

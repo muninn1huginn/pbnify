@@ -32,8 +32,10 @@ from apps.aigen.providers import ProviderError, Request
 from apps.aigen.runtime import Halt, ensure_editable
 from apps.core.jobs import StepContext, StepRetry, create_job, register_pipeline
 from apps.core.models import AuditLog
+from apps.core.paid import PaidOperationBlocked
 from apps.core.ratelimit import RateLimited
 from apps.core.tasks import enqueue_job
+from apps.costs import charges
 
 from . import dataforseo, fetch, headings, readability, tfidf
 from . import keywords as kw
@@ -345,8 +347,19 @@ def location(seo: Research) -> tuple[int, str]:
     return codes[country], seo.language_code or lang_of(seo.locale)
 
 
+CALL_ESTIMATE = Decimal("0.005")  # one DataForSEO call, at most: what the monthly budget must still have room for
+
+
+def within_budget() -> None:
+    """Before a paid DataForSEO call: refused once the month's "dataforseo" budget is used up."""
+    try:
+        charges.ensure_budget("dataforseo", CALL_ESTIMATE)
+    except PaidOperationBlocked as exc:
+        raise dataforseo.SeoProviderError(f"{exc}; raise it in Costs or wait for the next month") from None
+
+
 def serp_of(
-    keyword: str, location_code: int, language: str, device="desktop", se_domain=""
+    keyword: str, location_code: int, language: str, device="desktop", se_domain="", *, site=None
 ) -> tuple[SerpResult, Decimal]:
     depth = settings.SEO_SERP_DEPTH
     since = timezone.now() - timedelta(days=settings.SEO_SERP_CACHE_DAYS)
@@ -365,6 +378,7 @@ def serp_of(
     )
     if cached:
         return cached, Decimal(0)
+    within_budget()
     found = dataforseo.serp(keyword, location_code, language, depth=depth, device=device, se_domain=se_domain)
     row = SerpResult.objects.create(
         keyword=keyword.lower(),
@@ -378,6 +392,8 @@ def serp_of(
         related=found["related"],
         cost_usd=found["cost"],
     )
+    charges.charge("dataforseo", "serp", found["cost"], ref=f"dataforseo:serp:{row.pk}", site=site,
+                   keyword=keyword, location=location_code, language=language)  # fmt: skip
     return row, found["cost"]
 
 
@@ -394,7 +410,7 @@ def collect_serp(seo: Research, ctx: StepContext, *, words: bool = True) -> dict
     merged: dict[str, dict] = {}
     questions: dict[str, dict] = {}
     for item in chosen:
-        row, cost = serp_of(item["keyword"], location_code, language, seo.device, seo.se_domain)
+        row, cost = serp_of(item["keyword"], location_code, language, seo.device, seo.se_domain, site=seo.site)
         spent += cost
         for r in row.organic[: settings.SEO_SERP_DEPTH]:
             url = canonical_url(r["url"])
@@ -421,8 +437,11 @@ def collect_serp(seo: Research, ctx: StepContext, *, words: bool = True) -> dict
         ctx.heartbeat()
     missing = [k["keyword"] for k in keywords if k.get("volume") is None]
     if missing:
+        within_budget()
         volumes, cost = dataforseo.search_volume(missing, location_code, language)
         spent += cost
+        charges.charge("dataforseo", "search_volume", cost, ref=charges.new_ref("dataforseo:volume"), site=seo.site,
+                       keywords=len(missing), location=location_code, language=language)  # fmt: skip
         lowered = {k.lower(): v for k, v in volumes.items()}
         for k in keywords:
             if k.get("volume") is None and lowered.get(k["keyword"].lower()) is not None:

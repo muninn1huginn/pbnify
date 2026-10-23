@@ -11,13 +11,14 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
 from apps.core.jobs import StepContext, StepRetry
 from apps.core.models import AuditLog
 from apps.core.ratelimit import RateLimited
+from apps.costs import charges
 
 from .models import (
     GeneratedPage,
@@ -58,29 +59,27 @@ def cost(model: str, input_tokens=0, output_tokens=0, cache_read=0, cache_write=
 
 
 def claude_month_spend() -> Decimal:
-    start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return UsageRecord.objects.filter(created_at__gte=start).aggregate(s=models.Sum("cost_usd"))["s"] or Decimal(0)
+    return charges.spent("claude")
 
 
 def claude_quota() -> Decimal | None:
     """The monthly Claude cap (Costs → budgets, bucket "claude"), if one is set."""
-    from apps.core.models import ApiQuota
-
-    quota = ApiQuota.objects.filter(bucket="claude").first()
-    return quota.monthly_limit if quota else None
+    return charges.limit("claude")
 
 
-def call(run: GenerationRun, request: Request, *, key: str, step: str, page=None, batch_id="") -> dict | None:
-    """The validated-or-not answer for this key: from the ledger if it was already paid for, else from Claude."""
+def call(run: GenerationRun | None, request: Request, *, key: str, step: str, page=None, batch_id="",
+         site=None) -> dict | None:  # fmt: skip
+    """The validated-or-not answer for this key: from the ledger if it was already paid for, else from Claude.
+    `site`: whose cost a call outside a run is (a link placement's donor); a run's call is its site's."""
     done = UsageRecord.objects.filter(idempotency_key=key).first()
     if done is not None:
         return done.result
     completion = get_provider().complete_json(request)
-    record(run, completion, key=key, step=step, page=page, batch_id=batch_id)
+    record(run, completion, key=key, step=step, page=page, batch_id=batch_id, site=site)
     return completion.data
 
 
-def record(run, completion: Completion, *, key: str, step: str, page=None, batch_id="") -> None:
+def record(run, completion: Completion, *, key: str, step: str, page=None, batch_id="", site=None) -> None:
     u = completion.usage
     usd = cost(
         completion.model or run.snapshot["model"],
@@ -107,6 +106,9 @@ def record(run, completion: Completion, *, key: str, step: str, page=None, batch
                 cost_usd=usd,
                 result=completion.data,
             )
+            charges.charge("claude", step, usd, ref=f"claude:{key}", site=run.site if run is not None else site,
+                           estimate=True, model=completion.model or "", tokens_in=u.input_tokens,
+                           tokens_out=u.output_tokens, batch=bool(batch_id))  # fmt: skip
     except IntegrityError:
         return  # recorded by an earlier attempt of the same call
     if run is not None:

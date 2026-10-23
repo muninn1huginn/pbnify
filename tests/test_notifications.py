@@ -607,7 +607,8 @@ def test_each_connected_module_reports_its_own_events(site, fakes, admin, owner,
 
     from apps.aigen.models import GenerationRun, GenerationSpec
     from apps.core.models import ApiQuota
-    from apps.core.paid import PaidOperationBlocked, ensure_budget
+    from apps.core.paid import PaidOperationBlocked
+    from apps.costs.charges import ensure_budget
     from apps.domains import sync
     from apps.infra import billing, resources
     from apps.linkplacement.models import Acceptor, AnchorPlan, Placement

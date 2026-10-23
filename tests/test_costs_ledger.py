@@ -8,7 +8,8 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.costs.overview import UNALLOCATED, build
+from apps.costs.overview import SHARED as UNALLOCATED
+from apps.costs.overview import build
 from apps.domains.models import Domain
 from apps.infra.models import HostingProvider, Server
 from apps.projects.models import Project

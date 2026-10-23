@@ -71,6 +71,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/costs/sync/": {"post": ADMIN},
     "api/costs/servers/": {"get": ADMIN},
     "api/costs/domains/": {"get": ADMIN},
+    "api/costs/usage/": {"get": ADMIN},
     "api/monitoring/alerts/<int:pk>/resolve/": {"post": ADMIN},
     "api/providers/": {"get": SCOPED, "post": ADMIN},
     "api/providers/<str:kind>/<int:pk>/": {"patch": ADMIN, "delete": ADMIN},
