@@ -33,7 +33,7 @@ from apps.sites.models import Site
 from . import donors, markup, writing
 from .checks import preview_checks
 from .models import LinkPlacementSettings, Placement, PlacementRevision
-from .overlay import apply_change, html_files, link_tree, read, refresh_manifest
+from .overlay import apply_change, html_files, link_tree, placement_pages, read, refresh_manifest
 from .safety import donor_path, page_file
 from .verify import verify
 
@@ -171,7 +171,8 @@ def analyze_page(ctx, placement):
     files = [f for f in html_files(base) if f not in ("404.html",) and not f.startswith(".")]
     out = {"label_class": "" if site.kind == Site.Kind.WAYBACK else Look.for_site(site).cls.get("disclosure", "")}
     if placement.placement_type == T.NEW_PAGE:
-        candidates = [f for f in files if f != "index.html"][:TEMPLATE_CANDIDATES]
+        made = placement_pages(base)  # another placement's page is no model: the site's own pages are
+        candidates = [f for f in files if f != "index.html" and f not in made][:TEMPLATE_CANDIDATES]
         scored = sorted(((markup.template_score(read(base, f)), f) for f in candidates), reverse=True)
         if not scored or scored[0][0] == 0:
             raise ValueError("The site has no inner page with a main text to build the new page from")

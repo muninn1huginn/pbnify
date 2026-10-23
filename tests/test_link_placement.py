@@ -71,27 +71,33 @@ CHANGE = {"kind": "insert", "file": "index.html", "section": {"id": "section-1",
           "classes": {"p": "lead", "label": "fineprint"}}  # fmt: skip
 
 
+def blocks_in(page: str, url: str = "https://leaf.example/shop/", anchor: str = "Leaf shop") -> int:
+    """The placement blocks with this link and anchor in a page (how the platform recognises its own)."""
+    return len(markup.placement_blocks(parse(page), {"url": url, "anchor": anchor}))
+
+
 def test_the_block_goes_after_its_section_disclosed_escaped_and_once():
-    out, how = markup.insert_block(PAGE, CHANGE, 7)
+    out, how = markup.insert_block(PAGE, CHANGE)
     assert how == "heading"
     block = out[out.index("<aside") : out.index("</aside>") + 8]
     assert out.index(block) > out.index("grassy") and out.index(block) < out.index("Black tea")
     assert '<p class="fineprint"><small>Advertisement</small></p>' in block
     assert '<a href="https://leaf.example/?a=1&amp;b=2" rel="sponsored noopener">Leaf &amp; Co</a>' in block
-    assert 'data-lp="7"' in block and "Tea lovers compare shops" in block
-    again, how = markup.insert_block(out, CHANGE, 7)
+    assert "Tea lovers compare shops" in block and block.startswith("<aside>"), "no marker: nothing says whose"
+    assert len(markup.placement_blocks(parse(out), CHANGE)) == 1, "recognised by its link and anchor"
+    again, how = markup.insert_block(out, CHANGE)
     assert again == out and how == "present", "applying twice changes nothing"
 
 
 def test_a_renamed_section_falls_back_to_the_end_of_the_main_text():
     change = {**CHANGE, "section": {"id": "section-9", "heading": "Gone"}}
-    out, how = markup.insert_block(PAGE, change, 1)
+    out, how = markup.insert_block(PAGE, change)
     assert how == "end" and out.index("<aside") > out.index("It is strong.")
 
 
 def test_claudes_text_never_becomes_markup():
     evil = {**CHANGE, "text": "<script>alert(1)</script> Leaf & Co", "label": '"><img src=x>'}
-    out, _ = markup.insert_block(PAGE, evil, 1)
+    out, _ = markup.insert_block(PAGE, evil)
     assert "<script>alert" not in out and "<img src=x>" not in out
 
 
@@ -104,12 +110,12 @@ def test_a_new_page_is_the_sites_own_page_with_new_text():
                          {"type": "heading", "level": 2, "text": "How to brew", "items": []},
                          {"type": "list", "level": 0, "text": "", "items": ["Hot water", "Wait"]}],
               "classes": {}}  # fmt: skip
-    out = markup.new_page(PAGE, change, 3, "https://tea.test")
+    out = markup.new_page(PAGE, change, "https://tea.test")
     tree = parse(out)
     assert [h.text() for h in tree.find_all("h1")] == ["Oolong <tea>"] and "<h1>Oolong &lt;tea&gt;</h1>" in out
     assert tree.find("title").text() == "Oolong <tea>"
     assert 'href="https://tea.test/oolong/"' in out and "ld+json" not in out
-    assert 'content="About oolong"' in out and 'name="pbnify-placement" content="3"' in out
+    assert 'content="About oolong"' in out and "pbnify" not in out, "nothing names the platform"
     assert '<header class="masthead">' in out and '<footer class="colophon">' in out, "the site's own frame"
     assert "By someone" not in out and "crumbs" not in out, "the template's byline describes another page"
     assert "Green tea" not in out and '<div class="prose">' in out
@@ -291,7 +297,7 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     assert detail["preview"]["available"] and detail["preview"]["url"].startswith("/preview/")
     assert node_file(settings, site) == before, "preparing changes nothing on the server"
     diff = api(operator).get(f"/api/link-placement/placements/{placement.pk}/diff/").json()
-    added = [line for f in diff["files"] for line in f["lines"] if line.startswith("+") and "data-lp" in line]
+    added = [line for f in diff["files"] for line in f["lines"] if line.startswith("+") and "<aside" in line]
     assert len(added) == 1 and "Leaf shop</a>" in added[0]
     assert api(operator).get(detail["preview"]["url"]).status_code == 200
 
@@ -309,7 +315,8 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     out = publish(admin, placement)
     assert out["status"] == "published" and out["in_site"], out["error"]
     live = node_file(settings, site)
-    assert '<a href="https://leaf.example/shop/">Leaf shop</a>' in live and f'data-lp="{placement.pk}"' in live
+    assert '<a href="https://leaf.example/shop/">Leaf shop</a>' in live and blocks_in(live) == 1
+    assert "data-lp" not in live and "pbnify" not in live.lower(), "no marker of the platform on a public page"
     assert "sponsored" not in live, "a plain dofollow link: no rel, no label"
     v = out["verifications"][0]
     assert v["ok"] and {c["code"] for c in v["checks"]} >= {"http_200", "anchor", "url", "disclosure", "css", "links"}
@@ -319,12 +326,12 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     # Any later deploy of the site keeps the placement: it is part of every build.
     job = create_job("redeploy_site", site)
     assert run_job(job.pk).status == Job.Status.SUCCEEDED
-    assert node_file(settings, site).count(f'data-lp="{placement.pk}"') == 1
+    assert blocks_in(node_file(settings, site)) == 1
 
     # Taking it out rebuilds the site without it.
     r = api(admin).post(f"/api/link-placement/placements/{placement.pk}/unpublish/")
     assert r.status_code == 200 and r.json()["status"] == "rolled_back" and not r.json()["in_site"]
-    assert "data-lp" not in node_file(settings, site)
+    assert blocks_in(node_file(settings, site)) == 0
 
 
 def test_rollback_puts_back_the_release_before_the_deploy(live_site, acceptor, operator, admin, settings):
@@ -333,15 +340,15 @@ def test_rollback_puts_back_the_release_before_the_deploy(live_site, acceptor, o
     placement = new_placement(operator, site, acceptor)
     prepare(operator, placement)
     publish(admin, placement)
-    assert "data-lp" in node_file(settings, site)
+    assert blocks_in(node_file(settings, site)) == 1
     r = api(admin).post(f"/api/link-placement/placements/{placement.pk}/rollback/")
     assert r.status_code == 200, r.json()
     site.refresh_from_db()
-    assert site.current_release == before_release and "data-lp" not in node_file(settings, site)
+    assert site.current_release == before_release and blocks_in(node_file(settings, site)) == 0
     assert r.json()["status"] == "rolled_back" and not r.json()["in_site"]
     # nothing in the builds any more: a redeploy does not bring it back
     assert run_job(create_job("redeploy_site", site).pk).status == Job.Status.SUCCEEDED
-    assert "data-lp" not in node_file(settings, site)
+    assert blocks_in(node_file(settings, site)) == 0
 
 
 def test_existing_page_placement(live_site, acceptor, operator, admin, settings):
@@ -355,7 +362,7 @@ def test_existing_page_placement(live_site, acceptor, operator, admin, settings)
     out = publish(admin, placement)
     assert out["status"] == "published", out["error"]
     page = node_file(settings, live_site, "guides/green-tea/index.html")
-    assert page.index("data-lp") > page.index("Use hot water.")
+    assert page.index("Leaf shop</a>") > page.index("Use hot water.") and blocks_in(page) == 1
 
 
 def test_new_page_placement(live_site, acceptor, operator, admin, settings):
@@ -693,8 +700,8 @@ def test_layout_is_kept_and_anything_more_is_a_blocker(live_site, acceptor, oper
     monkeypatch.setattr(
         markup,
         "insert_block",
-        lambda page, change, pid: (
-            real(page, change, pid)[0].replace("<head>", '<head><link rel="stylesheet" href="/evil.css">'),
+        lambda page, change: (
+            real(page, change)[0].replace("<head>", '<head><link rel="stylesheet" href="/evil.css">'),
             "heading",
         ),
     )
@@ -781,7 +788,7 @@ def test_link_metadata_and_editorial_links(live_site, acceptor, operator, admin,
     assert out["status"] == "published", out["error"]
     page = node_file(settings, live_site, "guides/green-tea/index.html")
     assert (
-        '<a href="https://wiki.example/tea">tea history</a>' in page and "<small>" not in page.split("data-lp")[1][:300]
+        '<a href="https://wiki.example/tea">tea history</a>' in page and "<small>" not in page.split("<aside")[1][:300]
     )
     assert out["link"]["rel"] == "" and out["link"]["page"] == "/guides/green-tea/" and not out["link"]["paid"]
 
@@ -831,3 +838,28 @@ def test_bulk_jobs_on_one_site_wait_their_turn_and_all_finish(live_site, accepto
     for p in placements:  # the queue retries them one after another
         assert run_job(p.job_id).status == Job.Status.SUCCEEDED
     assert {p.status for p in Placement.objects.filter(plan=plan)} == {S.READY_FOR_REVIEW}
+
+
+def test_a_new_page_is_known_by_the_build_not_by_a_mark_in_it(tmp_path):
+    from apps.linkplacement import overlay
+
+    (tmp_path / "guide").mkdir()
+    (tmp_path / "guide" / "index.html").write_text(PAGE)
+    (tmp_path / "taken").mkdir()
+    (tmp_path / "taken" / "index.html").write_text(PAGE)
+    change = {"kind": "new_page", "path": "/oolong/", "title": "Oolong", "meta_description": "About oolong",
+              "nav_label": "Oolong", "nav": "none", "anchor": "Leaf & Co", "url": "https://leaf.example/",
+              "rel": "", "label": "", "template_file": "guide/index.html", "classes": {},
+              "blocks": [{"type": "paragraph", "level": 0, "text": "Leaf & Co sells it.", "items": []}]}  # fmt: skip
+    first = overlay.apply_change(tmp_path, change, 5, base_url="https://tea.test", host="tea.test")
+    assert not first.problems and overlay.placement_pages(tmp_path) == {"oolong/index.html": 5}
+    page = (tmp_path / "oolong" / "index.html").read_text()
+    assert "pbnify" not in page and "data-lp" not in page, "the public page says nothing about whose it is"
+    again = overlay.apply_change(tmp_path, change, 5, base_url="https://tea.test", host="tea.test")
+    assert not again.problems, "applying its own page again is fine"
+    other = overlay.apply_change(tmp_path, change, 6, base_url="https://tea.test", host="tea.test")
+    assert other.problems == ["/oolong/ is already a page of the site"], "another placement's page is not taken"
+    clash = overlay.apply_change(tmp_path, {**change, "path": "/taken/"}, 5, base_url="https://tea.test",
+                                 host="tea.test")  # fmt: skip
+    assert clash.problems == ["/taken/ is already a page of the site"], "nor is the site's own"
+    assert overlay.REGISTRY.startswith("."), "a dot-file: the node never serves it"

@@ -120,7 +120,7 @@ def verify(placement: Placement) -> PlacementVerification:
         v.disclosure_valid = _check(checks, "disclosure", bool(anchored) and rel_ok and label_ok,
                                     f"rel {'as set' if rel_ok else 'wrong'}, label {label}")  # fmt: skip
         if change["kind"] == "insert":
-            blocks = [n for n in root.iter() if n.attrs.get(markup.MARKER) == str(placement.pk)]
+            blocks = markup.placement_blocks(root, change)
             html_ok = len(blocks) == 1 and blocks[0].end > blocks[0].start and bool(root.find("body"))
             v.html_valid = _check(checks, "html", html_ok, f"{len(blocks)} block(s) of this placement")
         else:

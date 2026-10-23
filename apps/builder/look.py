@@ -313,6 +313,40 @@ class Look:
         return f"<{heading}>{html.escape(title)}</{heading}><{tag}>{lis}</{tag}>"
 
     # ------------------------------------------------------------------ HTTP
+    @property
+    def header_profile(self) -> dict | None:
+        """Which of the optional security headers and CSP directives this site sends, and in what form: one fixed
+        set on every site is itself a fingerprint. Drawn from its own stream of the seed, so the rest of a live
+        site's look does not move. None for the neutral look (everything, as before). What every site keeps
+        whatever the draw is decided in apps.deploy.caddy (the protection itself)."""
+        if not self.seed:
+            return None
+        rnd = random.Random(f"{self.seed}:headers-v2")
+        frame_ancestors = rnd.choice([None, "'self'", "'none'"])
+        csp = {
+            "object-src": "'none'" if rnd.random() < 0.7 else None,
+            "base-uri": rnd.choice(["'self'", "'self'", "'none'"]) if rnd.random() < 0.6 else None,
+            "form-action": rnd.choice(["'none'", "'self'"]) if rnd.random() < 0.5 else None,
+            "frame-ancestors": frame_ancestors,
+            "connect-src": "'self'" if rnd.random() < 0.3 else None,
+            "media-src": "'self'" if rnd.random() < 0.2 else None,
+            "frame-src": "'self'" if rnd.random() < 0.25 else None,
+            "upgrade-insecure-requests": "" if rnd.random() < 0.45 else None,
+        }
+        frame = {"'self'": "SAMEORIGIN", "'none'": "DENY"}.get(frame_ancestors)
+        return {
+            "csp": {k: v for k, v in csp.items() if v is not None},
+            # without frame-ancestors the old header is what stops framing: then it is always sent
+            "x_frame": (frame if rnd.random() < 0.4 else None) if frame else rnd.choice(["SAMEORIGIN", "DENY"]),
+            "nosniff": rnd.random() < 0.8,
+            "referrer": rnd.random() < 0.75,
+            "permissions": rnd.random() < 0.5,
+            "coop": rnd.random() < 0.3,
+            "corp": "same-origin" if rnd.random() < 0.15 else None,
+            "x_xss": rnd.random() < 0.2,
+            "x_permitted": rnd.random() < 0.1,
+        }
+
     def order_headers(self, headers: list[str]) -> list[str]:
         order = self.headers.get("order")
         if not order:

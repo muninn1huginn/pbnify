@@ -10,7 +10,6 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
-from . import markup
 from .dom import parse
 from .models import Placement
 from .safety import UnsafeUrl, donor_path
@@ -50,6 +49,15 @@ class Pages:
         self.site = site
         self.fetcher = SiteFetcher(site)
         self.seen: dict[str, Page] = {}
+        self._ours: dict[tuple[str, str], int] | None = None
+
+    def placement_of(self, url: str, anchor: str) -> int | None:
+        """Which of this site's live placements made a link (its acceptor URL and anchor): pages carry no marker
+        of the platform, so the link is matched against the placements' own records."""
+        if self._ours is None:
+            live = Placement.objects.filter(donor_site=self.site, in_site=True).select_related("acceptor")
+            self._ours = {(normal_url(p.acceptor.target_url), p.anchor_text.strip().casefold()): p.pk for p in live}
+        return self._ours.get((url, anchor.strip().casefold()))
 
     def close(self):
         self.fetcher.close()
@@ -72,9 +80,8 @@ class Pages:
                     href = a.attrs.get("href")
                     if not href:
                         continue
-                    marker = next((n.attrs[markup.MARKER] for n in a.ancestors() if markup.MARKER in n.attrs), None)
-                    page.links.append({"url": normal_url(urljoin(f"https://{self.site.domain.name}{path}", href)),
-                                       "anchor": a.text(), "placement": int(marker) if marker else None})  # fmt: skip
+                    url = normal_url(urljoin(f"https://{self.site.domain.name}{path}", href))
+                    page.links.append({"url": url, "anchor": a.text(), "placement": self.placement_of(url, a.text())})
             self.seen[path] = page
         return self.seen[path]
 

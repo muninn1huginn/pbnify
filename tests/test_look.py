@@ -70,19 +70,38 @@ def test_brand_colours_and_fonts_win_over_the_look(make_site):
     assert look.colors[0] in css and "#7a4b5c" not in css and "Playfair" not in css
 
 
-def test_headers_keep_the_same_protection_in_another_order():
+def test_headers_vary_by_site_but_never_below_the_protection():
+    """One fixed set of headers on every site is a fingerprint of the network: each site sends its own subset, in
+    its own order, while every site keeps its own-files-only CSP, its script policy, framing stopped and HSTS."""
+    from collections import Counter
+
     plain = caddy_site_config("glow.test", "/srv/sites/glow.test")
-    seen = set()
-    for i in range(10):
+    sets = Counter()
+    for i in range(300):
         look = Look.from_seed(f"h{i}")
+        for kind, script in (("strict", "script-src 'self'"), ("legacy", "script-src 'self' 'unsafe-inline'"),
+                             ("no_scripts", "script-src 'none'")):  # fmt: skip
+            headers = security_headers(kind, look)
+            assert headers == security_headers(kind, Look.from_seed(f"h{i}")), "the same site, the same headers"
+            named = {h.split(" ")[0]: h for h in headers}
+            policy = re.search(r'Content-Security-Policy "([^"]+)"', named["Content-Security-Policy"]).group(1)
+            directives = dict((d.split(" ", 1) + [""])[:2] for d in policy.split("; "))
+            assert directives["default-src"] == "'self'" and script in policy, (kind, policy)
+            assert directives["img-src"] == "'self' data:" and directives["font-src"] == "'self' data:"
+            assert "Strict-Transport-Security" in named and "-Server" in named
+            frame = named.get("X-Frame-Options", "")
+            assert "frame-ancestors" in directives or frame, "framing is always stopped"
+            if "frame-ancestors" in directives and frame:
+                expected = {"'self'": "SAMEORIGIN", "'none'": "DENY"}[directives["frame-ancestors"]]
+                assert expected in frame, "the two never disagree"
+        sets[(tuple(sorted(named)), tuple(sorted(directives)))] += 1
         conf = caddy_site_config("glow.test", "/srv/sites/glow.test", look=look)
-        csp = re.search(r'Content-Security-Policy "([^"]+)"', conf).group(1)
-        assert sorted(csp.split("; ")) == sorted(CSP_STRICT.split("; "))
-        names = [h.split(" ")[0] for h in security_headers(CSP_STRICT, look)]
-        assert sorted(names) == sorted(h.split(" ")[0] for h in security_headers(CSP_STRICT))
-        assert all(f in conf for f in ("camera=()", "microphone=()", "geolocation=()"))
-        seen.add(conf)
-    assert len(seen) == 10 and plain not in seen
+        assert conf.count("Content-Security-Policy") == 2 and conf != plain
+    assert len(sets) > 100, f"only {len(sets)} different sets of headers over 300 sites"
+    assert sets.most_common(1)[0][1] <= 6, "no set of headers is shared by many sites"
+    full = (tuple(sorted(h.split(" ")[0] for h in security_headers("strict"))),
+            tuple(sorted(d.split(" ")[0] for d in CSP_STRICT.split("; "))))  # fmt: skip
+    assert sets[full] <= 3, "the old fixed set is not what sites send any more"
 
 
 def test_restored_site_takes_a_new_look_at_build(tmp_path):

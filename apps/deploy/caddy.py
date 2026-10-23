@@ -6,14 +6,34 @@ missed cannot pull in code or leak anything. Restored ("legacy") sites keep inli
 which old pages need for rollovers and layout; generated sites get no inline code at all.
 """
 
-CSP_COMMON = (
-    "default-src 'self'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src 'self'; "
-    "object-src 'none'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'; "
-    "upgrade-insecure-requests"
-)
-CSP_STRICT = f"{CSP_COMMON}; script-src 'self'; style-src 'self'"
-CSP_LEGACY = f"{CSP_COMMON}; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
-CSP_NO_SCRIPTS = f"{CSP_COMMON}; script-src 'none'; style-src 'self' 'unsafe-inline'"  # restored, JS stripped
+# What a site's scripts and styles may be, by kind of site: generated ones have no inline code at all; restored
+# ("legacy") pages keep inline scripts and styles for their rollovers and layout, or lose every script.
+SCRIPTS = {
+    "strict": ("'self'", "'self'"),
+    "legacy": ("'self' 'unsafe-inline'", "'self' 'unsafe-inline'"),
+    "no_scripts": ("'none'", "'self' 'unsafe-inline'"),
+}
+# Every site's CSP says these, whatever its look: the protection itself (own files only, the script policy).
+REQUIRED = ("default-src", "img-src", "font-src", "script-src", "style-src")
+# The rest of the full policy, as the neutral look sends it; a site's look keeps a subset (Look.header_profile).
+OPTIONAL = {"media-src": "'self'", "connect-src": "'self'", "object-src": "'none'", "frame-src": "'self'",
+            "frame-ancestors": "'self'", "base-uri": "'self'", "form-action": "'none'",
+            "upgrade-insecure-requests": ""}  # fmt: skip
+
+ORDER = ("default-src", "img-src", "font-src", "media-src", "connect-src", "object-src", "frame-src", "frame-ancestors",
+         "base-uri", "form-action", "upgrade-insecure-requests", "script-src", "style-src")  # fmt: skip
+
+
+def csp(kind: str, optional: dict | None = None) -> str:
+    """The Content-Security-Policy of a kind of site; `optional` (a look's choice) replaces the optional part."""
+    script, style = SCRIPTS[kind]
+    parts = {"default-src": "'self'", "img-src": "'self' data:", "font-src": "'self' data:"}
+    parts.update(OPTIONAL if optional is None else optional)
+    parts.update({"script-src": script, "style-src": style})
+    return "; ".join(f"{k} {parts[k]}".strip() for k in ORDER if k in parts)
+
+
+CSP_STRICT, CSP_LEGACY, CSP_NO_SCRIPTS = csp("strict"), csp("legacy"), csp("no_scripts")
 
 # Never served even if such a file ends up in a release: dumps, backups, configs, keys, archives.
 BLOCKED_FILES = (
@@ -22,21 +42,43 @@ BLOCKED_FILES = (
 )
 
 
-def security_headers(csp: str, look=None) -> list[str]:
-    """The same protection on every site; with a look, values that are equally safe and the order differ."""
+def security_headers(kind: str, look=None) -> list[str]:
+    """A site's security headers. Without a look (or the neutral one): the full set. With a site's look: the
+    protection every site keeps — HSTS, a CSP that allows its own files only with its script policy, and framing
+    stopped by frame-ancestors or X-Frame-Options (consistent when both are sent) — and, from its header profile,
+    which optional headers and directives it sends, with values and order of its own."""
     h = look.headers if look else {}
+    profile = look.header_profile if look else None
     permissions = h.get("permissions") or ["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()",
                                            "interest-cohort=()"]  # fmt: skip
+    policy = csp(kind, profile["csp"] if profile else None)
+    if look:
+        policy = look.order_csp(policy)
     headers = [
         f'Strict-Transport-Security "{h.get("hsts", "max-age=31536000")}"',
-        f'Content-Security-Policy "{look.order_csp(csp) if look else csp}"',
-        f'X-Frame-Options "{h.get("frame", "SAMEORIGIN")}"',
-        'X-Content-Type-Options "nosniff"',
-        f'Referrer-Policy "{h.get("referrer", "strict-origin-when-cross-origin")}"',
-        f'Permissions-Policy "{", ".join(permissions)}"',
-        'Cross-Origin-Opener-Policy "same-origin"',
-        "-Server",
+        f'Content-Security-Policy "{policy}"',
     ]
+    if profile is None:
+        headers += [
+            f'X-Frame-Options "{h.get("frame", "SAMEORIGIN")}"',
+            'X-Content-Type-Options "nosniff"',
+            f'Referrer-Policy "{h.get("referrer", "strict-origin-when-cross-origin")}"',
+            f'Permissions-Policy "{", ".join(permissions)}"',
+            'Cross-Origin-Opener-Policy "same-origin"',
+        ]
+    else:
+        optional = [
+            (profile["x_frame"], f'X-Frame-Options "{profile["x_frame"]}"'),
+            (profile["nosniff"], 'X-Content-Type-Options "nosniff"'),
+            (profile["referrer"], f'Referrer-Policy "{h.get("referrer", "strict-origin-when-cross-origin")}"'),
+            (profile["permissions"], f'Permissions-Policy "{", ".join(permissions)}"'),
+            (profile["coop"], 'Cross-Origin-Opener-Policy "same-origin"'),
+            (profile["corp"], f'Cross-Origin-Resource-Policy "{profile["corp"]}"'),
+            (profile["x_xss"], 'X-XSS-Protection "0"'),
+            (profile["x_permitted"], 'X-Permitted-Cross-Domain-Policies "none"'),
+        ]
+        headers += [header for wanted, header in optional if wanted]
+    headers.append("-Server")
     return look.order_headers(headers) if look else headers
 
 
@@ -63,8 +105,8 @@ def caddy_site_config(
     keep_page_csp = access is not None and access.uses_templates
 
     def header_block(indent: str, soft_csp: bool = False) -> str:
-        csp = (CSP_LEGACY if scripts else CSP_NO_SCRIPTS) if legacy else CSP_STRICT
-        headers = security_headers(csp, look)
+        kind = ("legacy" if scripts else "no_scripts") if legacy else "strict"
+        headers = security_headers(kind, look)
         if soft_csp:
             headers = [f"?{h}" if h.startswith("Content-Security-Policy ") else h for h in headers]
         lines = "".join(f"{indent}\t{h}\n" for h in headers)

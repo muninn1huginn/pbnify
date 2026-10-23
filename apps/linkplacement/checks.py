@@ -79,7 +79,8 @@ def _link_checks(out: list, tree: Node, change: dict) -> None:
 
 
 def _layout_checks(out: list, root: Path, base: Path, change: dict, pid: int, changed: list[str]) -> None:
-    ours = [f'{markup.MARKER}="{pid}"', "<loc>"] + ([f'href="{change["path"]}"'] if change.get("path") else [])
+    ours = ["<loc>"] + ([markup.placement_block(change)] if change["kind"] == "insert" else []) + (
+        [f'href="{change["path"]}"'] if change.get("path") else [])  # fmt: skip
     rewritten = []
     for rel in sorted(set(changed))[:MAX_FILES]:
         if not (base / rel).is_file() or rel.endswith(".json"):
@@ -150,7 +151,7 @@ def preview_checks(root: Path, base: Path, change: dict, pid: int, changed: list
     tree = parse(page)
     _link_checks(out, tree, change)
     if change["kind"] == "insert":
-        blocks = [n for n in tree.iter() if n.attrs.get(markup.MARKER) == str(pid)]
+        blocks = markup.placement_blocks(tree, change)
         _add(out, "block", len(blocks) == 1, f"{len(blocks)} block(s) inserted")
         main = markup.main_content(tree)
         _add(out, "in_main_text", bool(blocks) and main.contains(blocks[0]), "inside the main text", severity="warning")

@@ -16,7 +16,6 @@ from .dom import Edits, Node, attr, class_attr, parse
 SKIP = {"nav", "header", "footer", "aside", "form", "script", "style", "noscript", "template", "svg"}
 BLOCK_TAGS = {"p", "ul", "ol", "table", "blockquote", "figure", "dl", "pre"}
 EXCERPT = 600
-MARKER = "data-lp"
 CHROME = re.compile(
     r"crumb|byline|trail|kicker|post-meta|\bmeta\b|share|social|comment|related|newsletter|"
     r"cookie|consent|banner|sidebar|popup|menu|pagination|tags\b",
@@ -64,7 +63,7 @@ def _skipped(node: Node, stop: Node) -> bool:
     for a in node.ancestors():
         if a is stop:
             return False
-        if a.tag in SKIP or MARKER in a.attrs or _chrome(a):
+        if a.tag in SKIP or _chrome(a):  # SKIP has aside: a placement's own block is never the site's text
             return True
     return False
 
@@ -138,7 +137,6 @@ def analyze(page: str) -> dict:
         "description": head_value(root, page, "description"),
         "words": main.words(),
         "sections": [s.as_dict() for s in sections(main)],
-        "placed": sorted({n.attrs[MARKER] for n in root.iter() if MARKER in n.attrs}),
     }
 
 
@@ -163,14 +161,29 @@ def disclosure(change: dict) -> str:
     return f"<p{class_attr(label_class)}><small>{html.escape(change['label'])}</small></p>"
 
 
-def sponsored_block(change: dict, pid: int) -> str:
-    """The block a placement inserts: the label of a paid link first, then the text with the link."""
+def placement_block(change: dict) -> str:
+    """The block a placement inserts: the label of a paid link first, then the text with the link.
+
+    Nothing in it says where it came from (no marker attribute: a public page must not tell which sites belong
+    together). It is recognised by what it is: this exact HTML, or its link and anchor (placement_blocks)."""
     cls = change.get("classes") or {}
     label = disclosure(change)
     body = (
         f"<p{class_attr(cls.get('p', ''))}>{linked(change['text'], change['anchor'], change['url'], change['rel'])}</p>"
     )
-    return f'<aside{class_attr(cls.get("wrap", ""))} {MARKER}="{pid}">{label}{body}</aside>'
+    return f"<aside{class_attr(cls.get('wrap', ''))}>{label}{body}</aside>"
+
+
+def placement_blocks(root: Node, change: dict) -> list[Node]:
+    """The blocks of this placement in a page: the <aside> around each link to its URL with its anchor."""
+    out = []
+    for a in root.find_all("a"):
+        if a.attrs.get("href") != change["url"] or a.text() != change["anchor"]:
+            continue
+        aside = next((n for n in a.ancestors() if n.tag == "aside"), None)
+        if aside is not None and all(aside is not b for b in out):
+            out.append(aside)
+    return out
 
 
 def place(main: Node, section: dict) -> tuple[int, str]:
@@ -197,15 +210,16 @@ def classes_near(main: Node, section: dict) -> dict:
     return {"p": paragraphs[-1].cls if paragraphs else ""}
 
 
-def insert_block(page: str, change: dict, pid: int) -> tuple[str, str]:
-    """(new page, how the place was found). Already placed (the marker is there): the page as it is."""
-    root = parse(page)
-    if any(n.attrs.get(MARKER) == str(pid) for n in root.iter()):
+def insert_block(page: str, change: dict) -> tuple[str, str]:
+    """(new page, how the place was found). Already placed (the block is there as built): the page as it is."""
+    block = placement_block(change)
+    if block in page:
         return page, "present"
+    root = parse(page)
     main = main_content(root)
     at, how = place(main, change.get("section") or {})
     edits = Edits(page)
-    edits.insert(at, sponsored_block(change, pid))
+    edits.insert(at, block)
     return edits.apply(), how
 
 
@@ -218,8 +232,6 @@ def template_score(page: str) -> int:
     metas = root.find_all("meta")
     if any("noindex" in n.attrs.get("content", "").lower() for n in metas):
         return 0
-    if any(n.attrs.get("name") == "pbnify-placement" for n in metas):
-        return 0  # another placement's page: a new page is modelled on the site's own, which every build has
     main = main_content(root)
     p_words = sum(p.words() for p in prose(main).children if p.tag == "p")
     return p_words + (200 if len(root.find_all("h1")) == 1 else 0)
@@ -260,7 +272,7 @@ def _path_to(main: Node, node: Node) -> list[Node]:
     return [a for a in reversed(list(node.ancestors())) if main.contains(a) and a is not main] + [node]
 
 
-def new_page(template: str, change: dict, pid: int, base_url: str) -> str:
+def new_page(template: str, change: dict, base_url: str) -> str:
     """The template page with its main text replaced by the new one: same head, header, footer, stylesheets.
 
     In <main> only the H1 and the text's container are kept (the template's byline, breadcrumbs and the like
@@ -304,9 +316,6 @@ def new_page(template: str, change: dict, pid: int, base_url: str) -> str:
     head = root.find("head")
     if head is not None:
         _rewrite_head(edits, head, change, url)
-    marker = f'<meta name="pbnify-placement" content="{pid}">'
-    if head is not None:
-        edits.insert(head.inner_end, marker + "\n")
     return edits.apply()
 
 

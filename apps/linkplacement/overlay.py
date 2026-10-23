@@ -2,7 +2,10 @@
 
 The change is applied again on each build, from the revision's spec, so it follows the site as it changes: the
 section is found by its heading, the new page is made from its template page as built now. Applying twice
-changes nothing (the block carries its marker, the menu link and the sitemap entry are added once).
+changes nothing (the block is recognised as built, the menu link and the sitemap entry are added once).
+
+Nothing public marks what a placement added: which pages it made is kept in REGISTRY, a dot-file of the build
+that the node never serves (like the build's manifest).
 
 Files are replaced, never written in place: a preview's build hard-links the files it did not change.
 """
@@ -23,6 +26,19 @@ from . import markup
 from .safety import UnsafeUrl
 
 SITEMAP_GUESSES = ("sitemap.xml", "sitemap-pages.xml", "page-sitemap.xml", "sitemap1.xml")
+REGISTRY = ".placements.json"  # {"pages": {"oolong/index.html": placement id}}: the pages placements made
+
+
+def placement_pages(root: Path) -> dict[str, int]:
+    """The pages of this build that placements made (file → placement id)."""
+    path = root / REGISTRY
+    return json.loads(path.read_text()).get("pages", {}) if path.is_file() else {}
+
+
+def _claim(root: Path, rel: str, pid: int) -> None:
+    pages = placement_pages(root)
+    if pages.get(rel) != pid:
+        write(root, REGISTRY, json.dumps({"pages": {**pages, rel: pid}}, sort_keys=True))
 
 
 @dataclass
@@ -71,7 +87,7 @@ def html_files(root: Path) -> list[str]:
 def apply_change(root: Path, change: dict, pid: int, *, base_url: str, host: str) -> Applied:
     try:
         if change["kind"] == "insert":
-            return _insert(root, change, pid)
+            return _insert(root, change)
         if change["kind"] == "new_page":
             return _new_page(root, change, pid, base_url=base_url, host=host)
         return Applied(problems=[f"unknown change {change['kind']}"])
@@ -79,12 +95,12 @@ def apply_change(root: Path, change: dict, pid: int, *, base_url: str, host: str
         return Applied(problems=[str(exc)])
 
 
-def _insert(root: Path, change: dict, pid: int) -> Applied:
+def _insert(root: Path, change: dict) -> Applied:
     rel = change["file"]
     if not inside(root, rel).is_file():
         return Applied(problems=[f"{rel} is no longer in the site"])
     page = read(root, rel)
-    new, how = markup.insert_block(page, change, pid)
+    new, how = markup.insert_block(page, change)
     out = Applied()
     if how == "end" and (change.get("section") or {}).get("id") != "end":
         out.notes.append(f"the section “{change['section'].get('heading') or change['section'].get('id')}” is gone: "
@@ -99,11 +115,12 @@ def _new_page(root: Path, change: dict, pid: int, *, base_url: str, host: str) -
     out = Applied()
     rel = change["path"].strip("/") + "/index.html"
     target = inside(root, rel)
-    if target.exists() and f'name="pbnify-placement" content="{pid}"' not in read(root, rel):
+    if target.exists() and placement_pages(root).get(rel) != pid:
         return Applied(problems=[f"{change['path']} is already a page of the site"])
     if not inside(root, change["template_file"]).is_file():
         return Applied(problems=[f"the template page {change['template_file']} is no longer in the site"])
-    write(root, rel, markup.new_page(read(root, change["template_file"]), change, pid, base_url))
+    write(root, rel, markup.new_page(read(root, change["template_file"]), change, base_url))
+    _claim(root, rel, pid)
     out.changed.append(rel)
     if change.get("nav", "none") != "none":
         missing = 0
