@@ -180,6 +180,9 @@ docker compose build
 built=$(date +%s)
 say "Starting the services"
 docker compose up -d --remove-orphans
+# deploy/Caddyfile is mounted, not built in: a running proxy keeps its old config until told to read it again.
+docker compose exec -T proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
+	docker compose restart proxy >/dev/null
 
 # The app answers 401 (signed out), or 403 when the allowlist has no room for this loopback check.
 say "Waiting for the app"
