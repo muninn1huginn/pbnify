@@ -121,6 +121,8 @@ export interface Domain {
     server_name: string | null;
     brand_name: string | null;
     went_live_at: string | null;
+    /** the Content editor has pages to open (a restored archive, or AI Generator pages) */
+    has_content: boolean;
     /** admins only: where the site lies on its server, for the file manager (null until deployed) */
     server_id?: number | null;
     files_path?: string | null;
@@ -261,6 +263,7 @@ export interface SiteDetail extends SiteRow {
   last_health: { ok?: boolean; problems?: string[]; checked_at?: string; status_code?: number | null };
   brand: BrandProfile | null;
   has_ai: boolean; // made by the AI Generator: no cosmetic niche, the topic is in the generator
+  has_content: boolean; // the Content editor has pages to open
   wayback_plan: WaybackPlan | null;
   /** Short-lived signed URLs; previews are served sandboxed and need no session cookie. */
   preview_urls: { wayback: string; build: string };

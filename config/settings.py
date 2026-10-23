@@ -59,6 +59,7 @@ INSTALLED_APPS = [
     "apps.linkplacement",
     "apps.notifications",
     "apps.costs",
+    "apps.cms",
     "rest_framework",
     "apps.api",
 ]
@@ -246,6 +247,8 @@ AIGEN_PREVIEW_ROOT = Path(os.environ.get("AIGEN_PREVIEW_ROOT") or DATA_DIR / "ai
 AIGEN_MEDIA_ROOT = Path(os.environ.get("AIGEN_MEDIA_ROOT") or DATA_DIR / "aigen-media")
 # Link Placement: each placement's base build and preview (apps.linkplacement.pipeline)
 LINK_PREVIEW_ROOT = Path(os.environ.get("LINK_PREVIEW_ROOT") or DATA_DIR / "link-previews")
+# The Content editor's previews of AI sites (the next release as it would be, a few kept per site)
+CONTENT_PREVIEW_ROOT = Path(os.environ.get("CONTENT_PREVIEW_ROOT") or DATA_DIR / "content-previews")
 AIGEN_STOCK_PROVIDER = os.environ.get("AIGEN_STOCK_PROVIDER", "")  # "" = none configured | fake
 AIGEN_IMAGE_PROVIDER = os.environ.get("AIGEN_IMAGE_PROVIDER", "")  # "" = none configured | fake
 

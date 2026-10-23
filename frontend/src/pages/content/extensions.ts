@@ -1,0 +1,109 @@
+/**
+ * The editor's schema, from what the page's source allows (apps/cms/sources.py → capabilities.nodes).
+ *
+ * Nothing here may leave a mark on a published page: links get no rel/target of the editor's own, a restored
+ * page keeps its own classes, ids and styles on the blocks it had, and the AI blocks (FAQ, callout, call to
+ * action) carry data-block only between the editor and the server, which builds the page from blocks.
+ */
+import { Extension, Node, mergeAttributes, type AnyExtension } from "@tiptap/core";
+import { Link } from "@mantine/tiptap";
+import Image from "@tiptap/extension-image";
+import Placeholder from "@tiptap/extension-placeholder";
+import Subscript from "@tiptap/extension-subscript";
+import Superscript from "@tiptap/extension-superscript";
+import Table from "@tiptap/extension-table";
+import TableCell from "@tiptap/extension-table-cell";
+import TableHeader from "@tiptap/extension-table-header";
+import TableRow from "@tiptap/extension-table-row";
+import Underline from "@tiptap/extension-underline";
+import StarterKit from "@tiptap/starter-kit";
+
+export type SourceKind = "wayback" | "ai";
+
+const KEPT_ATTRIBUTES = ["class", "id", "style", "align", "title", "lang", "dir"];
+const BLOCK_TYPES = ["paragraph", "heading", "bulletList", "orderedList", "listItem", "blockquote", "table", "tableRow",
+  "tableCell", "tableHeader", "codeBlock", "horizontalRule"];
+
+/** A restored page's own attributes on its blocks, read and written back as they were. */
+const KeepAttributes = Extension.create({
+  name: "keepAttributes",
+  addGlobalAttributes() {
+    return [
+      {
+        types: BLOCK_TYPES,
+        attributes: Object.fromEntries(
+          KEPT_ATTRIBUTES.map((name) => [
+            name,
+            {
+              default: null,
+              parseHTML: (el: HTMLElement) => el.getAttribute(name),
+              renderHTML: (attrs: Record<string, string | null>) => (attrs[name] ? { [name]: attrs[name] } : {}),
+            },
+          ]),
+        ),
+      },
+    ];
+  },
+});
+
+/** Images keep their size, loading and class: dropping them would reflow a restored page. */
+const PageImage = Image.extend({
+  addAttributes() {
+    const keep = (name: string) => ({
+      default: null,
+      parseHTML: (el: HTMLElement) => el.getAttribute(name),
+      renderHTML: (attrs: Record<string, string | null>) => (attrs[name] ? { [name]: attrs[name] } : {}),
+    });
+    return { ...this.parent?.(), width: keep("width"), height: keep("height"), loading: keep("loading"), class: keep("class") };
+  },
+}).configure({ inline: true, allowBase64: true });
+
+function dataBlock(name: string, tag: string, kind: string, content: string, group = "block") {
+  return Node.create({
+    name,
+    group,
+    content,
+    defining: true,
+    parseHTML: () => [{ tag: `${tag}[data-block="${kind}"]`, priority: 100 }],
+    renderHTML: ({ HTMLAttributes }) => [tag, mergeAttributes(HTMLAttributes, { "data-block": kind }), 0],
+  });
+}
+
+// Styled in the editor by [data-block]; the server reads data-block and builds the page from blocks.
+export const Faq = dataBlock("faq", "section", "faq", "block+");
+export const Callout = dataBlock("callout", "aside", "callout", "paragraph+");
+export const Cta = dataBlock("cta", "p", "cta", "text*");
+
+const links = Link.configure({
+  openOnClick: false,
+  autolink: false,
+  HTMLAttributes: { rel: null, target: null, class: null },
+});
+
+export function extensionsFor(kind: SourceKind, nodes: string[], placeholder: string): AnyExtension[] {
+  const has = (n: string) => nodes.includes(n);
+  const common: AnyExtension[] = [
+    StarterKit.configure({
+      heading: { levels: kind === "ai" ? [2, 3, 4] : [1, 2, 3, 4, 5, 6] },
+      code: has("code") ? {} : false,
+      codeBlock: has("codeBlock") ? {} : false,
+      horizontalRule: has("horizontalRule") ? {} : false,
+      strike: has("strike") ? {} : false,
+    }),
+    links,
+    Placeholder.configure({ placeholder }),
+  ];
+  if (kind === "ai") return [...common, Faq, Callout, Cta];
+  return [
+    ...common,
+    KeepAttributes,
+    Underline,
+    Subscript,
+    Superscript,
+    PageImage,
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
+  ];
+}

@@ -72,6 +72,11 @@ RULES: dict[str, dict[str, str]] = {
     "api/costs/servers/": {"get": ADMIN},
     "api/costs/domains/": {"get": ADMIN},
     "api/costs/usage/": {"get": ADMIN},
+    "api/sites/<int:site_id>/content/": {"get": THEIRS},
+    "api/sites/<int:site_id>/content/page/": {"get": THEIRS, "put": THEIRS},
+    "api/sites/<int:site_id>/content/revisions/": {"get": THEIRS},
+    **{f"api/sites/<int:site_id>/content/{a}/": {"post": THEIRS}
+       for a in ("restore", "discard", "revert", "publish", "preview")},
     "api/monitoring/alerts/<int:pk>/resolve/": {"post": ADMIN},
     "api/providers/": {"get": SCOPED, "post": ADMIN},
     "api/providers/<str:kind>/<int:pk>/": {"patch": ADMIN, "delete": ADMIN},
@@ -357,6 +362,7 @@ def url_for(route: str, w) -> str:
     path = "/" + route.replace("(?P<pk>[^/.]+)", str(pk)).replace(r"(?P<server_pk>\d+)", str(pk))
     path = path.replace(r"(?P<version_pk>\d+)", "1").replace("^", "").replace("$", "")
     path = path.replace("<str:kind>", "registrar").replace("<str:channel>", "telegram")
+    path = path.replace("<int:site_id>", str(w["site"].pk))
     return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
 
 

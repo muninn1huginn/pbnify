@@ -22,6 +22,7 @@ from django.conf import settings
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, select_autoescape
 
 from apps.builder.look import DEFAULT_COLORS, DEFAULT_FONTS, Look
+from apps.builder.sanitize import INLINE, clean
 from apps.builder.static_builder import MANIFEST, validate_build
 
 from .validation import FONTS
@@ -65,23 +66,34 @@ def page_paths(pages: list[dict], primary: str) -> dict[tuple[str, str], str]:
     return out
 
 
+def _inline(markup: str | None, plain: str | None) -> str:
+    """A block's text: its inline formatting (bold, italic, links; cleaned again here) or the escaped plain text."""
+    return clean(markup, INLINE) if markup else html.escape(plain or "")
+
+
 def render_blocks(blocks: list[dict], look: Look) -> str:
     c, out, e = look.cls, [], html.escape
     for b in blocks:
-        t, text = b.get("type"), e(b.get("text") or "")
+        t, text = b.get("type"), _inline(b.get("html"), b.get("text"))
         if t == "heading":
             level = b.get("level") if b.get("level") in (3, 4) else 2
             out.append(f"<h{level}>{text}</h{level}>")
+        elif t == "paragraph" and b.get("html"):
+            out.append(f"<p>{text}</p>")
         elif t == "paragraph":
             out += [f"<p>{e(p)}</p>" for p in (b.get("text") or "").split("\n\n") if p.strip()]
         elif t == "list":
-            if text:
-                out.append(f"<p>{text}</p>")
-            out.append("<ul>" + "".join(f"<li>{e(i)}</li>" for i in b.get("items") or []) + "</ul>")
+            if b.get("text"):
+                out.append(f"<p>{e(b['text'])}</p>")
+            items, rich = b.get("items") or [], b.get("items_html") or []
+            tag = "ol" if b.get("ordered") else "ul"
+            lis = "".join(f"<li>{_inline(rich[i] if i < len(rich) else '', item)}</li>" for i, item in enumerate(items))
+            out.append(f"<{tag}>{lis}</{tag}>")
         elif t == "faq":
-            if text:
-                out.append(f"<h2>{text}</h2>")
-            out += [f"<h3>{e(qa.get('q', ''))}</h3><p>{e(qa.get('a', ''))}</p>" for qa in b.get("qa") or []]
+            if b.get("text"):
+                out.append(f"<h2>{e(b['text'])}</h2>")
+            out += [f"<h3>{e(qa.get('q', ''))}</h3><p>{_inline(qa.get('a_html'), qa.get('a', ''))}</p>"
+                    for qa in b.get("qa") or []]  # fmt: skip
         elif t == "callout":
             out.append(f'<p class="{c["lead"]}">{text}</p>')
         elif t == "quote":

@@ -25,7 +25,7 @@ import {
   Title,
   Tooltip,
 } from "@mantine/core";
-import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconFolder, IconRefresh, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconEdit, IconExternalLink, IconFolder, IconRefresh, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -1657,9 +1657,16 @@ export default function SiteDetailPage() {
           </Text>
           <LaunchPath path={s.overview.launch_path} />
         </div>
-        <Anchor href={`https://${s.domain_name}`} target="_blank" size="sm">
-          https://{s.domain_name}
-        </Anchor>
+        <Group gap="sm">
+          {s.has_content && (
+            <Button component={Link} to={`/sites/${s.id}/content`} variant="light" leftSection={<IconEdit size={16} />}>
+              Content
+            </Button>
+          )}
+          <Anchor href={`https://${s.domain_name}`} target="_blank" size="sm">
+            https://{s.domain_name}
+          </Anchor>
+        </Group>
       </Group>
       <Tabs value={tab ?? defaultTab} onChange={setTab} keepMounted={false}>
         <Tabs.List>

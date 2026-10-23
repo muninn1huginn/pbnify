@@ -37,7 +37,7 @@ import {
   IconWorldWww,
 } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
+import { Fragment, Suspense, lazy, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { post } from "./api";
@@ -60,6 +60,9 @@ import SettingsPage from "./pages/Settings";
 import CrawlerAccessPage from "./pages/CrawlerAccess";
 import ServerFilesPage from "./pages/ServerFiles";
 import SiteDetailPage from "./pages/SiteDetail";
+
+// The Content editor carries TipTap and CodeMirror: loaded when it is opened, not with every page.
+const ContentPage = lazy(() => import("./pages/content"));
 import SitesPage from "./pages/Sites";
 import PromptsPage from "./pages/aigen/Prompts";
 import LinkPlacementPage from "./pages/linkplacement";
@@ -191,6 +194,14 @@ function Shell() {
           <Route path="/domains" element={<Navigate to="/sites" replace />} />
           <Route path="/sites" element={<SitesPage />} />
           <Route path="/sites/:id" element={<SiteDetailPage />} />
+          <Route
+            path="/sites/:id/content"
+            element={
+              <Suspense fallback={<Loading />}>
+                <ContentPage />
+              </Suspense>
+            }
+          />
           <Route path="/ai-generator" element={<Navigate to="/sites" replace />} />
           <Route path="/monitoring" element={<MonitoringPage />} />
           <Route path="/link-placement" element={<LinkPlacementPage />} />

@@ -49,6 +49,14 @@ def _allowed_source(user, source):
     return source
 
 
+def has_content(site) -> bool:
+    """Pages the Content editor can open: a restored archive, or the AI Generator's pages (apps.cms.sources)."""
+    if site.kind == site.Kind.WAYBACK:
+        plan = getattr(site, "wayback_plan", None)
+        return bool(plan and plan.output_dir)
+    return getattr(site, "ai_spec", None) is not None
+
+
 class DomainSerializer(serializers.ModelSerializer):
     registrar_name = serializers.CharField(source="registrar.name", read_only=True, default=None)
     project_name = serializers.CharField(source="project.name", read_only=True, default=None)
@@ -63,7 +71,7 @@ class DomainSerializer(serializers.ModelSerializer):
         row = {"id": site.id, "kind": site.kind, "status": site.status, "locale": site.locale,
                "server_name": site.server.name if site.server_id else None,
                "brand_name": site_name(site),
-               "went_live_at": site.went_live_at}  # fmt: skip
+               "went_live_at": site.went_live_at, "has_content": has_content(site)}  # fmt: skip
         request = self.context.get("request")
         if request is not None and request.user.is_superuser:  # the file manager is for admins only
             row["server_id"] = site.server_id
@@ -289,11 +297,12 @@ class SiteDetailSerializer(SiteListSerializer):
     preview_urls = serializers.SerializerMethodField()
     overview = serializers.SerializerMethodField()
     has_ai = serializers.SerializerMethodField()
+    has_content = serializers.SerializerMethodField()
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
             "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
-            "preview_urls", "overview", "has_ai",
+            "preview_urls", "overview", "has_ai", "has_content",
         ]  # fmt: skip
         # The domain is fixed once the site exists: a PATCH must not re-point it at another domain.
         # So are the platform's own records of what is deployed and how it answered.
@@ -307,6 +316,9 @@ class SiteDetailSerializer(SiteListSerializer):
 
         request = self.context.get("request")
         return site_overview(site, admin=bool(request and is_admin(request.user)))
+
+    def get_has_content(self, site) -> bool:
+        return has_content(site)
 
     def get_has_ai(self, site) -> bool:
         from apps.aigen.services import has_generator

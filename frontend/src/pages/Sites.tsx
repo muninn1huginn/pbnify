@@ -1,5 +1,5 @@
 import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
-import { IconFolder } from "@tabler/icons-react";
+import { IconEdit, IconFolder } from "@tabler/icons-react";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -491,7 +491,7 @@ export default function SitesPage() {
                 <Table.Th>Domain status</Table.Th>
                 <Table.Th>Registrar</Table.Th>
                 <Table.Th>Server</Table.Th>
-                <Table.Th ta="center">Files</Table.Th>
+                <Table.Th ta="center">Content · Files</Table.Th>
                 <Table.Th>Expires</Table.Th>
                 <Table.Th>Live since</Table.Th>
               </Table.Tr>
@@ -535,20 +535,34 @@ export default function SitesPage() {
                   <Table.Td>{d.registrar_name ?? "—"}</Table.Td>
                   <Table.Td style={{ whiteSpace: "nowrap" }}>{d.site?.server_name ?? "—"}</Table.Td>
                   <Table.Td ta="center">
-                    {d.site?.server_id && d.site.files_path ? (
-                      <Button
-                        size="compact-xs"
-                        variant="light"
-                        component={Link}
-                        to={filesLink(d.site.server_id, d.site.files_path)}
-                        leftSection={<IconFolder size={13} />}
-                        aria-label={`Files of ${d.name}`}
-                      >
-                        Files
-                      </Button>
-                    ) : (
-                      "—"
-                    )}
+                    <Group gap={4} justify="center" wrap="nowrap">
+                      {d.site?.has_content && (
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          color="grape"
+                          component={Link}
+                          to={`/sites/${d.site.id}/content`}
+                          leftSection={<IconEdit size={13} />}
+                          aria-label={`Content of ${d.name}`}
+                        >
+                          Content
+                        </Button>
+                      )}
+                      {d.site?.server_id && d.site.files_path ? (
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          component={Link}
+                          to={filesLink(d.site.server_id, d.site.files_path)}
+                          leftSection={<IconFolder size={13} />}
+                          aria-label={`Files of ${d.name}`}
+                        >
+                          Files
+                        </Button>
+                      ) : null}
+                      {!d.site?.has_content && !(d.site?.server_id && d.site.files_path) && "—"}
+                    </Group>
                   </Table.Td>
                   <Table.Td>{d.expires_at ?? "—"}</Table.Td>
                   <Table.Td>{fmtDate(d.site?.went_live_at ?? null)}</Table.Td>

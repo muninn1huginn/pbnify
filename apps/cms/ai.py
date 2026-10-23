@@ -1,0 +1,219 @@
+"""AI Generator sites as a content source: pages are GeneratedPages, an edit is the page's next revision.
+
+The AI Generator's governance stays whole: an edit is an operator revision checked by QA (aigen.edit_page), and it
+reaches the site only in an approved release, which the deploy rebuilds and checks file by file against its
+preview. Publishing from the editor walks that same path for the edited pages (approve them, build the release,
+approve it, deploy it) and refuses when other pages of the release still wait for a reviewer.
+"""
+
+import hashlib
+import json
+import shutil
+from datetime import date
+from pathlib import Path
+
+from django.conf import settings
+from django.core.exceptions import PermissionDenied, ValidationError
+
+from apps.aigen import services as aigen
+from apps.aigen.builder import get_builder, page_paths
+from apps.aigen.models import GeneratedPage, GenerationRun, PageRevision, SiteRelease
+from apps.builder.sanitize import AI_BODY
+
+from . import blocks
+from .document import document, seo_notes
+from .sources import Capabilities, NoContent
+
+NODES = ("heading", "bold", "italic", "link", "bulletList", "orderedList", "blockquote", "faq", "callout", "cta")
+PREVIEWS_KEPT = 3
+
+
+def _revision_row(rev: PageRevision | None) -> dict | None:
+    if rev is None:
+        return None
+    return {"id": rev.pk, "number": rev.number, "author": getattr(rev.author, "username", None) or rev.author_kind,
+            "note": rev.note, "created_at": rev.created_at, "content_hash": rev.content_hash}  # fmt: skip
+
+
+def _document(rev: PageRevision) -> dict:
+    c = rev.content
+    return {"title": c.get("title", ""), "description": c.get("meta_description", ""),
+            "body": blocks.to_html(c.get("blocks") or []), "summary": c.get("summary", "")}  # fmt: skip
+
+
+class AiSource:
+    capabilities = Capabilities(
+        kind="ai",
+        nodes=NODES,
+        fields=("summary",),
+        approval="Publishing approves the edited pages, builds and approves a release and deploys it: approvers only.",
+        notes=("The page keeps its blocks: headings, paragraphs, lists, FAQ, callouts, quotes and calls to action.",),
+    )
+
+    def __init__(self, site):
+        self.site = site
+        release = aigen.approved_release(site)
+        self.run: GenerationRun | None = release.run if release else (
+            GenerationRun.objects.filter(site=site, pages__isnull=False).order_by("-created_at").first()
+        )  # fmt: skip
+        if self.run is None:
+            raise NoContent("The AI Generator has not written this site's pages yet")
+        self.primary = self.run.snapshot["spec"]["primary_locale"]
+
+    # --- reading -------------------------------------------------------------------------------------------------
+    def _all(self) -> list[GeneratedPage]:
+        return list(self.run.pages.select_related("current_revision__author").order_by("position", "locale"))
+
+    def _paths(self, pages: list[GeneratedPage]) -> dict[int, str]:
+        rows = [{"logical_id": p.logical_id, "locale": p.locale, "page_type": p.page_type,
+                 "category_id": p.category_id, "slug": p.slug} for p in pages]  # fmt: skip
+        by_key = page_paths(rows, self.primary)
+        return {p.pk: by_key[(p.logical_id, p.locale)] for p in pages}
+
+    def _published(self) -> dict[tuple[str, str], int]:
+        """(logical_id, locale) → the revision the site carries (the deployed release's)."""
+        release = self.run.releases.filter(status=SiteRelease.Status.DEPLOYED).order_by("-number").first()
+        if release is None:
+            return {}
+        revisions = PageRevision.objects.filter(pk__in=[p["revision"] for p in release.manifest["pages"]])
+        return {(r.page.logical_id, r.page.locale): r.pk for r in revisions.select_related("page")}
+
+    def _status(self, page: GeneratedPage, published: dict) -> str:
+        live = published.get((page.logical_id, page.locale))
+        if live is None:
+            return "unpublished"
+        return "published" if live == page.current_revision_id else "draft"
+
+    def _find(self, path: str) -> GeneratedPage:
+        pages = self._all()
+        paths = self._paths(pages)
+        page = next((p for p in pages if paths[p.pk] == path), None)
+        if page is None or page.current_revision is None:
+            raise ValidationError(f"{path} is not a written page of this site")
+        return page
+
+    def pages(self, *, q: str = "", status: str = "", offset: int = 0, limit: int = 50) -> tuple[list[dict], int]:
+        pages = [p for p in self._all() if p.current_revision is not None]
+        paths, published = self._paths(pages), self._published()
+        rows = [{"path": paths[p.pk], "title": p.current_revision.content.get("title") or p.title,
+                 "status": self._status(p, published), "updated_at": p.current_revision.created_at,
+                 "locale": p.locale, "page_type": p.page_type} for p in pages]  # fmt: skip
+        if status:
+            rows = [r for r in rows if r["status"] == status]
+        if q:
+            needle = q.casefold()
+            rows = [r for r in rows if needle in r["path"].casefold() or needle in r["title"].casefold()]
+        return rows[offset : offset + limit], len(rows)
+
+    def open(self, path: str) -> dict:
+        page = self._find(path)
+        rev = page.current_revision
+        doc = _document(rev)
+        published = self._published().get((page.logical_id, page.locale))
+        notes = [f"QA: {i['message']}" for i in page.qa.get("issues", []) if i.get("severity") == "blocker"]
+        if page.run.status in GenerationRun.ACTIVE:
+            notes.append("The AI Generator is working on this site now: edits wait until it finishes.")
+        return {
+            "path": path,
+            "status": self._status(page, self._published()),
+            "document": doc,
+            "original": None,
+            "revision": _revision_row(rev),
+            "published": _revision_row(PageRevision.objects.filter(pk=published).first()) if published else None,
+            "notes": notes,
+            "seo_notes": seo_notes(doc),
+            "live_url": self.site.base_url.rstrip("/") + path if published else None,
+        }
+
+    def revisions(self, path: str) -> list[dict]:
+        page = self._find(path)
+        published = self._published().get((page.logical_id, page.locale))
+        return [{**_revision_row(r), "document": _document(r), "published": r.pk == published,
+                 "current": r.pk == page.current_revision_id}
+                for r in page.revisions.select_related("author")]  # fmt: skip
+
+    # --- writing -------------------------------------------------------------------------------------------------
+    def save(self, path: str, data: dict, user, *, base: int | None, note: str = "") -> dict:
+        page = self._find(path)
+        doc = document(data, AI_BODY, extra=self.capabilities.fields)
+        current = page.current_revision.content
+        new_blocks = blocks.from_html(doc["body"])
+        if not new_blocks:
+            raise ValidationError("The page has no content blocks")
+        content = {**current, "title": doc["title"], "meta_description": doc["description"],
+                   "summary": doc["summary"], "blocks": new_blocks}  # fmt: skip
+        if _document(_Rev(content)) == _document(page.current_revision):
+            return self.open(path)  # nothing a reader could tell apart: no new revision
+        aigen.edit_page(page, content, user, base_revision=base)
+        return self.open(path)
+
+    def restore(self, path: str, revision: int, user) -> dict:
+        page = self._find(path)
+        old = page.revisions.filter(pk=revision).first()
+        if old is None:
+            raise ValidationError("No such revision of this page")
+        aigen.edit_page(page, old.content, user, base_revision=page.current_revision_id)
+        return self.open(path)
+
+    def discard(self, path: str, user) -> dict:
+        raise ValidationError("An AI page has no separate draft: restore an earlier revision instead")
+
+    def revert(self, path: str, user) -> dict:
+        raise ValidationError("Restore an earlier revision instead")
+
+    # --- publishing ----------------------------------------------------------------------------------------------
+    def can_publish(self, user) -> bool:
+        return aigen.can_approve(user)
+
+    def publish(self, paths: list[str], user) -> dict:
+        if not self.can_publish(user):
+            raise PermissionDenied("Publishing an AI site approves its release: approvers only")
+        pages = [p for p in self._all() if p.current_revision is not None]
+        by_path = self._paths(pages)
+        chosen = [p for p in pages if not paths or by_path[p.pk] in paths]
+        to_approve = [p for p in chosen if p.approved_revision_id != p.current_revision_id]
+        manifest = aigen.release_manifest(self.run)
+        in_release = {e["revision"] for e in manifest["pages"]}
+        waiting = [by_path[p.pk] for p in pages if p not in chosen and p.current_revision_id in in_release
+                   and p.approved_revision_id != p.current_revision_id]  # fmt: skip
+        if waiting:
+            raise ValidationError(["Other pages of the release wait for a reviewer: approve them in the AI Generator "
+                                   "or publish them here too:", *waiting[:20]])  # fmt: skip
+        if to_approve:
+            aigen.approve_pages([(p, p.current_revision_id) for p in to_approve], user, notes="published from Content")
+        release = aigen.build_preview(self.run, user)
+        aigen.approve_release(release, user, release.content_hash, notes="published from Content")
+        job = aigen.deploy(self.run, user)
+        return {"published": sorted(by_path[p.pk] for p in to_approve), "job": job.pk, "release": release.number}
+
+    def preview_url(self) -> str | None:
+        """The site as the next release would be, built now (the same builder as a release; not a release)."""
+        from apps.api.preview import content_ai_preview_url
+
+        manifest = aigen.release_manifest(self.run)
+        if not manifest["pages"]:
+            return None
+        manifest.update(schema=True, css_hash=True)
+        key = hashlib.sha256(json.dumps([manifest["pages"], manifest["tokens"]], sort_keys=True).encode()).hexdigest()
+        out = preview_root(self.site) / key[:16]
+        if not (out / "index.html").is_file():
+            get_builder(manifest["builder"]).build(aigen.build_input(self.run, manifest, date.today().isoformat()), out)
+            _prune(out.parent)
+        return content_ai_preview_url(self.site.pk, out.name)
+
+
+class _Rev:
+    """A revision-shaped view of unsaved content, for comparing what a reader would see."""
+
+    def __init__(self, content: dict):
+        self.content = content
+
+
+def preview_root(site) -> Path:
+    return Path(settings.CONTENT_PREVIEW_ROOT) / f"site{site.pk}"
+
+
+def _prune(parent: Path) -> None:
+    builds = sorted((p for p in parent.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in builds[PREVIEWS_KEPT:]:
+        shutil.rmtree(old, ignore_errors=True)

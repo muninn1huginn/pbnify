@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from apps.builder.look import SANS, SERIF
+from apps.builder.sanitize import INLINE, clean
 from apps.seo.keywords import MAX_SITE_KEYWORDS, normalize
 
 from .models import MAX_PAGES, MIN_PAGES
@@ -572,4 +573,22 @@ def check_content(data: dict) -> list[str]:
             b["level"] = 2
         if b.get("type") == "cta" and not re.match(r"^/[a-z0-9/._-]*$", b.get("href") or ""):
             problems.append(f"Block {i + 1}: a call to action may only link inside the site")
+        problems += [f"Block {i + 1}: {p}" for p in _formatting_problems(b)]
     return problems
+
+
+def _formatting_problems(b: dict) -> list[str]:
+    """Inline formatting an editor saved next to the plain text: bold, italic and links only, as cleaned."""
+    rich = [b.get("html")] + list(b.get("items_html") or []) + [qa.get("a_html") for qa in b.get("qa") or []]
+    if b.get("items_html") is not None and len(b["items_html"]) != len(b.get("items") or []):
+        return ["formatting for a different number of list items"]
+    if "ordered" in b and not isinstance(b["ordered"], bool):
+        return ["ordered is true or false"]
+    for value in rich:
+        if value is None or value == "":
+            continue
+        if not isinstance(value, str) or len(value) > 2 * MAX_TEXT:
+            return ["formatting is text, at most twice the text's length"]
+        if clean(value, INLINE) != value:
+            return ["formatting other than bold, italic and links"]
+    return []

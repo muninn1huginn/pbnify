@@ -1,0 +1,115 @@
+"""The Content editor's API: the pages of one site, whatever made them (apps.cms.sources).
+
+    GET  sites/<id>/content/                    the source (kind, what it can do, may I publish) and its pages
+    GET  sites/<id>/content/page/?path=/a/      one page: the document, its status, notes, revisions
+    PUT  sites/<id>/content/page/?path=/a/      save {document, base, note} → the page
+    GET  sites/<id>/content/revisions/?path=    every revision with its document (history, compare)
+    POST sites/<id>/content/restore/            {path, revision} → a new revision from an old one
+    POST sites/<id>/content/discard/            {path}: drop the draft (restored sites)
+    POST sites/<id>/content/revert/             {path}: back to the page as restored (a draft)
+    POST sites/<id>/content/publish/            {paths: [] = every draft} → {published, job}
+    POST sites/<id>/content/preview/            → {url} of the site with the drafts in it
+
+A page is named by its URL path, the same for both kinds. Who may see a site may edit its content; publishing
+asks for more (the source says what).
+"""
+
+from django.core.exceptions import ValidationError
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+from apps.cms.sources import NoContent, source_for
+
+from .aigen import _bad, _guarded, _site
+
+PAGE_SIZE = 50
+
+
+def _source(request, site_id):
+    return source_for(_site(request, site_id))
+
+
+def _path(request) -> str:
+    path = request.query_params.get("path") or request.data.get("path") or ""
+    return path if path.startswith("/") else "/" + path
+
+
+def _call(request, site_id, fn):
+    """The site first (someone else's: 404 before anything is read from the request), then the source's work."""
+    try:
+        source = _source(request, site_id)
+    except NoContent as exc:
+        return _bad(exc, 409)
+    return _guarded(lambda: Response(fn(source)))
+
+
+@api_view(["GET"])
+def content(request, site_id: int):
+    p = request.query_params
+    page = max(1, int(p["page"])) if p.get("page", "").isdigit() else 1
+
+    def listing(source):
+        rows, total = source.pages(q=p.get("q", ""), status=p.get("status", ""), offset=(page - 1) * PAGE_SIZE,
+                                   limit=PAGE_SIZE)  # fmt: skip
+        return {"source": source.capabilities.as_dict(), "can_publish": source.can_publish(request.user),
+                "pages": rows, "total": total, "page": page, "page_size": PAGE_SIZE}  # fmt: skip
+
+    return _call(request, site_id, listing)
+
+
+@api_view(["GET", "PUT"])
+def page(request, site_id: int):
+    path = _path(request)
+    if request.method == "GET":
+        return _call(request, site_id, lambda s: s.open(path))
+    base = request.data.get("base")
+    return _call(request, site_id, lambda s: s.save(path, request.data.get("document") or {}, request.user,
+                                                    base=base if isinstance(base, int) else None,
+                                                    note=str(request.data.get("note") or "")))  # fmt: skip
+
+
+@api_view(["GET"])
+def revisions(request, site_id: int):
+    path = _path(request)
+    return _call(request, site_id, lambda s: {"revisions": s.revisions(path)})
+
+
+@api_view(["POST"])
+def restore(request, site_id: int):
+    path, revision = _path(request), request.data.get("revision")
+
+    def run(source):
+        if not isinstance(revision, int):
+            raise ValidationError("revision is the id of a revision")
+        return source.restore(path, revision, request.user)
+
+    return _call(request, site_id, run)
+
+
+@api_view(["POST"])
+def discard(request, site_id: int):
+    path = _path(request)
+    return _call(request, site_id, lambda s: s.discard(path, request.user))
+
+
+@api_view(["POST"])
+def revert(request, site_id: int):
+    path = _path(request)
+    return _call(request, site_id, lambda s: s.revert(path, request.user))
+
+
+@api_view(["POST"])
+def publish(request, site_id: int):
+    paths = request.data.get("paths") or []
+
+    def run(source):
+        if not isinstance(paths, list) or not all(isinstance(x, str) for x in paths):
+            raise ValidationError("paths is a list of page paths (empty: every draft)")
+        return source.publish(paths, request.user)
+
+    return _call(request, site_id, run)
+
+
+@api_view(["POST"])
+def preview(request, site_id: int):
+    return _call(request, site_id, lambda s: {"url": s.preview_url()})

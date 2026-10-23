@@ -93,7 +93,8 @@ def preview_url(site_id: int, source: str) -> str:
     return f"/preview/{token}/"
 
 
-def _serve(request, root: Path, path: str, rewrite_root: bool = False):
+def _serve(request, root: Path, path: str, rewrite_root: bool = False, transform=None):
+    """`transform(rel, text)`: a page as something else shows it (the Content editor's drafts), or None."""
     target = _resolve(root, path)
     is_dir = target.name == "index.html" and not path.endswith(("/", "index.html"))
     if rewrite_root and path and is_dir:
@@ -109,6 +110,10 @@ def _serve(request, root: Path, path: str, rewrite_root: bool = False):
         if ctype == "text/html":
             text = _inline_stylesheets(root, page_dir, text)
         response = HttpResponse(text, content_type=f"{ctype}; charset=utf-8")
+    elif transform is not None and ctype == "text/html":
+        text = target.read_text(encoding="utf-8", errors="replace")
+        response = HttpResponse(transform(target.relative_to(root.resolve()).as_posix(), text),
+                                content_type=f"{ctype}; charset=utf-8")  # fmt: skip
     else:
         response = FileResponse(target.open("rb"), content_type=ctype)
     response["Content-Security-Policy"] = SANDBOX_CSP
@@ -150,6 +155,45 @@ def _link_root(placement_id: int, which: str = "root") -> Path:
     return root
 
 
+def content_preview_url(site_id: int) -> str:
+    """A restored site as the Content editor's drafts would make it (each page with its draft, else as published)."""
+    token = signing.dumps({"s": site_id, "k": "content"}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
+def content_ai_preview_url(site_id: int, build: str) -> str:
+    """An AI site's next release as the Content editor built it (apps.cms.ai.AiSource.preview_url)."""
+    token = signing.dumps({"s": site_id, "k": "content_ai", "b": build}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
+def _content_transform(site_id: int):
+    from apps.cms.overlay import apply_page, draft_of
+
+    site = Site.objects.get(pk=site_id)
+
+    def transform(rel: str, text: str) -> str:
+        revision = draft_of(site, rel)
+        if revision is None:
+            return text
+        result = apply_page(text, revision)
+        return text if result.problems else result.text
+
+    return transform
+
+
+def _content_ai_root(site_id: int, build: str) -> Path:
+    from apps.cms.ai import preview_root
+
+    site = Site.objects.filter(pk=site_id).first()
+    if site is None or not re.fullmatch(r"[0-9a-f]{16}", build or ""):
+        raise Http404
+    root = preview_root(site) / build
+    if not root.is_dir():
+        raise Http404
+    return root
+
+
 def _wayback_root(site_id: int) -> Path:
     site = Site.objects.filter(pk=site_id).select_related("wayback_plan").first()
     plan = getattr(site, "wayback_plan", None) if site else None
@@ -178,6 +222,10 @@ def preview(request, token: str, path: str = ""):
         raise Http404 from exc
     if data["k"] == "wayback":
         return _serve(request, _wayback_root(data["s"]), path)
+    if data["k"] == "content":
+        return _serve(request, _wayback_root(data["s"]), path, transform=_content_transform(data["s"]))
+    if data["k"] == "content_ai":
+        return _serve(request, _content_ai_root(data["s"], data.get("b", "")), path, rewrite_root=True)
     if data["k"] == "build":
         return _serve(request, _build_root(data["s"]), path, rewrite_root=True)
     if data["k"] == "aigen":

@@ -19,14 +19,19 @@ class BuildFailed(Exception):
 
 
 def build(site, release: str | None = None, *, exclude_placement: int | None = None):
-    """The site as it is deployed: its own build, then the link placements that are in the site (see
-    apps.linkplacement.overlay). A preview of a placement builds without it (exclude_placement)."""
+    """The site as it is deployed: its own build, the published content edits of a restored site (apps.cms.overlay),
+    then the link placements that are in the site (apps.linkplacement.overlay). A preview of a placement builds
+    without it (exclude_placement). An AI site's edits are in its approved release already."""
     from apps.aigen.services import build_for_deploy, has_generator
+    from apps.cms.overlay import apply_published
     from apps.linkplacement.overlay import apply_live
 
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
     if site.kind == Site.Kind.WAYBACK:
         result = build_wayback(site, release)
+        edits = apply_published(site, result.path)  # before placements: a placement goes into the edited text
+        result.problems += edits.problems
+        result.files = sorted(set(result.files) | set(edits.changed))
     elif has_generator(site):  # only the approved release, rebuilt and checked against its preview
         result = build_for_deploy(site, release)
     else:

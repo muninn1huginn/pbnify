@@ -224,7 +224,7 @@ class DomainViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = domains_for(self.request.user).select_related(
-            "registrar", "site__server", "site__brand", "site__ai_spec", "project"
+            "registrar", "site__server", "site__brand", "site__ai_spec", "site__wayback_plan", "project"
         )
         qs = qs.order_by("name")
         p = self.request.query_params
