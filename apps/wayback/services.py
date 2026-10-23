@@ -222,7 +222,7 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
     links = post.get("internal_links", 0)
     broken = post.get("broken_links_fixed", 0) + post.get("broken_links_removed", 0)
     broken_pct = broken / links if links else 0.0
-    homepage = (Path(plan.output_dir) / "index.html").is_file() if plan.output_dir else False
+    homepage = (plan.output_path / "index.html").is_file() if plan.output_path else False
     score = round(0.5 * pages_ratio + 0.3 * assets_ratio + 0.2 * (1 - broken_pct), 3)
     reasons = []
     if not homepage:

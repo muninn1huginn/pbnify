@@ -1,3 +1,6 @@
+from pathlib import Path
+
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -72,6 +75,12 @@ class WaybackSnapshotPlan(TimeStamped):
     @property
     def quality_ok(self) -> bool:
         return self.review_status in (self.Review.PASSED, self.Review.APPROVED)
+
+    @property
+    def output_path(self) -> Path | None:
+        """The processed site under the current data dir: output_dir keeps the absolute path it was written at,
+        which no longer exists once the data dir moves (a host checkout → /data in the containers)."""
+        return settings.WAYBACK_ROOT / str(self.pk) / "site" if self.output_dir else None
 
     def set_progress(self, **fields) -> None:
         """Record live progress for the UI (single writer: the job thread)."""

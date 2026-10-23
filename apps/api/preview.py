@@ -155,7 +155,7 @@ def _wayback_root(site_id: int) -> Path:
     plan = getattr(site, "wayback_plan", None) if site else None
     if not plan or not plan.output_dir:
         raise Http404
-    return Path(plan.output_dir)
+    return plan.output_path
 
 
 def _build_root(site_id: int) -> Path:

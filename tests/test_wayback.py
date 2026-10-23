@@ -119,6 +119,18 @@ def test_full_restore(archive, wb_site, admin_user):
     assert wb_site.__class__.objects.get(pk=wb_site.pk).status == "content_ready"
 
 
+def test_output_follows_moved_data_dir(archive, wb_site, admin_user, settings, tmp_path):
+    """A plan restored under the host checkout still builds once the data dir is /data in the containers."""
+    verify(wb_site, admin_user)
+    run("wayback_restore", wb_site)
+    plan = WaybackSnapshotPlan.objects.get(site=wb_site)
+    moved = tmp_path / "moved"
+    settings.WAYBACK_ROOT.rename(moved)
+    settings.WAYBACK_ROOT = moved
+    assert not Path(plan.output_dir).exists()
+    assert (plan.output_path / "index.html").is_file()
+
+
 def test_resume_skips_saved_files(archive, wb_site, admin_user):
     verify(wb_site, admin_user)
     run("wayback_restore", wb_site)

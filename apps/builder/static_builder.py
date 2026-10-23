@@ -158,7 +158,7 @@ def build_wayback(site: Site, release: str | None = None) -> BuildResult:
         raise ValueError("Restored site has not passed quality review or is not processed yet")
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
     out = domain_dir(settings.BUILD_ROOT, site.domain.name) / release
-    shutil.copytree(plan.output_dir, out)
+    shutil.copytree(plan.output_path, out)
     look = Look.for_site(site)
     write_meta_files(out, site.domain.name, look)
     files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
