@@ -26,6 +26,7 @@ class AuditLog(models.Model):
         APPROVAL = "approval", "Approval"
         POLICY_EXCEPTION = "policy_exception", "Policy exception"
         CONFIG = "config", "Config change"
+        AUTH = "auth", "Sign-in"
 
     kind = models.CharField(max_length=32, choices=Kind.choices, db_index=True)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)

@@ -14,6 +14,18 @@ const FEATURES = [
   { icon: IconRoute, label: "Brand sites" },
 ];
 
+/** Where to go after signing in: a page of this console only. Resolved the way the browser will resolve it, so
+ * "//evil.example", "/\\evil.example" (browsers read a backslash as a slash) and "https://…" all fall back to "/". */
+export function safeNext(next: string | null): string {
+  if (!next) return "/";
+  try {
+    const url = new URL(next, location.origin);
+    return url.origin === location.origin && next.startsWith("/") ? url.pathname + url.search + url.hash : "/";
+  } catch {
+    return "/";
+  }
+}
+
 export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -37,8 +49,7 @@ export default function LoginPage() {
     },
     onSuccess: (me) => {
       qc.setQueryData(["me"], me);
-      const next = new URLSearchParams(location.search).get("next");
-      location.assign(next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
+      location.assign(safeNext(new URLSearchParams(location.search).get("next")));
     },
   });
 

@@ -83,7 +83,8 @@ need curl
 get_env() { sed -n "s/^$1=//p" .env | tail -n 1; }
 set_env() {
 	if grep -q "^$1=" .env; then
-		K="$1" V="$2" awk -F= '$1 == ENVIRON["K"] { print ENVIRON["K"] "=" ENVIRON["V"]; next } { print }' .env >.env.tmp
+		# The rewrite goes through a new file: created owner-only, or the secrets would be readable by everyone.
+		(umask 077 && K="$1" V="$2" awk -F= '$1 == ENVIRON["K"] { print ENVIRON["K"] "=" ENVIRON["V"]; next } { print }' .env >.env.tmp)
 		mv .env.tmp .env
 	else
 		printf '%s=%s\n' "$1" "$2" >>.env

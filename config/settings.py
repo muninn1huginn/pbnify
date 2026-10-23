@@ -64,6 +64,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.core.middleware.SecurityHeadersMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -390,6 +391,14 @@ CACHES = {
     if RATE_LIMIT_BACKEND == "redis" and not TESTING
     else {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
 }
+# The console's CSP (apps.core.middleware.SecurityHeadersMiddleware): its own files only, no inline script, never
+# framed by another site; previews are framed from 'self' and carry their own sandbox.
+CONSOLE_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+    "font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; "
+    "base-uri 'self'; form-action 'self'"
+)
+CONSOLE_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 # Browsers keep to HTTPS once they saw the console over it (ignored on plain HTTP, so harmless there).

@@ -41,6 +41,16 @@ def test_repeated_failures_lock_sign_in(staff, settings):
     r = sign_in(c)
     assert r.status_code == 429 and "Too many" in r.json()["detail"]  # even the right password waits
     assert sign_in(APIClient(), username="op").status_code == 429  # same address
+    events = list(AuditLog.objects.filter(kind="auth").values_list("details__action", flat=True))
+    assert events.count("login_failed") == settings.LOGIN_MAX_FAILURES and "login_locked" in events
+    failed = AuditLog.objects.filter(kind="auth", details__action="login_failed").first()
+    assert failed.details["username"] == "op" and failed.details["ip"] and failed.reason == "password"
+    assert "nope" not in str(failed.details), "never the password tried"
+    cache.clear()
+    sign_in(c)
+    c.post("/api/auth/logout/")
+    assert AuditLog.objects.filter(kind="auth", details__action="login", actor=staff).exists()
+    assert AuditLog.objects.filter(kind="auth", details__action="logout", actor=staff).exists()
 
 
 def test_authenticator_app_flow(staff):
@@ -102,3 +112,61 @@ def test_allowlist_uses_the_client_address(settings, rf):
     mw = IPAllowlistMiddleware(lambda request: "ok")
     assert mw(rf.get("/", REMOTE_ADDR="172.18.0.1", HTTP_X_FORWARDED_FOR="10.8.0.7")) == "ok"
     assert mw(rf.get("/", REMOTE_ADDR="172.18.0.1", HTTP_X_FORWARDED_FOR="10.8.0.7, 203.0.113.9")).status_code == 403
+
+
+def test_no_admin_route_answers_an_admin_without_the_second_factor(staff, settings):
+    """Every route but sign-in and the second factor's own setup refuses an admin who has only a password, however
+    the view lists its permissions (a view's permission_classes replace the defaults)."""
+    import re
+
+    from tests.test_isolation import OPEN, RULES
+
+    settings.REQUIRE_2FA = True
+    c = APIClient()
+    assert sign_in(c).json()["needs_2fa_setup"] is True
+    answered = []
+    for route, methods in RULES.items():
+        path = "/" + re.sub(r"\(\?P<\w+>[^)]+\)|<\w+:\w+>", "1", route).replace("^", "").replace("$", "")
+        for method, rule in methods.items():
+            if rule == OPEN:
+                continue
+            r = getattr(c, method)(path, {}, format="json")
+            if r.status_code != 403:
+                answered.append(f"{method.upper()} {path}: {r.status_code}")
+    assert not answered, answered
+
+
+def test_signing_in_and_accepting_an_invite_need_the_csrf_token(staff):
+    """Login CSRF: a third-party page must not sign a visitor in to an account it chose."""
+    c = APIClient(enforce_csrf_checks=True)
+    c.get("/api/auth/me/")
+    bare = c.post("/api/auth/login/", {"username": "op", "password": "pw-12345"}, format="json")
+    assert bare.status_code == 403 and "CSRF" in bare.json()["detail"]
+    token = c.cookies["csrftoken"].value
+    ok = c.post("/api/auth/login/", {"username": "op", "password": "pw-12345"}, format="json", HTTP_X_CSRFTOKEN=token)
+    assert ok.status_code == 200
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.api.accounts import _hash
+    from apps.core.models import Invite
+
+    Invite.objects.create(token_hash=_hash("t0ken"), created_by=staff, expires_at=timezone.now() + timedelta(days=1))
+    anon = APIClient(enforce_csrf_checks=True)
+    anon.get("/api/auth/me/")
+    body = {"username": "newcomer", "password": "a-long-pass-phrase-1"}
+    assert anon.post("/api/auth/invite/t0ken/", body, format="json").status_code == 403
+    assert not get_user_model().objects.filter(username="newcomer").exists()
+    r = anon.post("/api/auth/invite/t0ken/", body, format="json", HTTP_X_CSRFTOKEN=anon.cookies["csrftoken"].value)
+    assert r.status_code == 201, r.json()
+
+
+def test_console_responses_carry_its_policy_and_previews_keep_their_sandbox(staff, client):
+    page = client.get("/api/auth/me/")
+    csp = page["Content-Security-Policy"]
+    assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
+    assert "camera=()" in page["Permissions-Policy"]
+    from apps.api.preview import SANDBOX_CSP, _serve  # noqa: F401 - a preview sets its own policy first
+
+    assert SANDBOX_CSP.startswith("sandbox")

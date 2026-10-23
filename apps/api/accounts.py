@@ -25,7 +25,7 @@ from apps.core.models import AuditLog, Invite
 from apps.projects.access import can_manage, projects_for
 from apps.projects.models import Project, ProjectMember
 
-from .permissions import IsAdmin, SecondFactorDone
+from .permissions import IsAdmin, SecondFactorDone, enforce_csrf
 
 User = get_user_model()
 INVITE_DAYS = 7
@@ -159,6 +159,7 @@ def accept_invite(request, token: str):
                         status=status.HTTP_404_NOT_FOUND)  # fmt: skip
     if request.method == "GET":
         return Response({"role": invite.role, "email": invite.email})
+    enforce_csrf(request)
     username = str(request.data.get("username") or "").strip()
     password = str(request.data.get("password") or "")
     if not username or User.objects.filter(username__iexact=username).exists():

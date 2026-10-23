@@ -42,7 +42,8 @@
 ![Claude](https://img.shields.io/badge/Claude-API-D97757?logo=anthropic&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![Tests](https://img.shields.io/badge/pytest-557%20passed-0A9EDC?logo=pytest&logoColor=white)
+![Tests](https://img.shields.io/badge/pytest-560%20passed-0A9EDC?logo=pytest&logoColor=white)
+![OWASP](https://img.shields.io/badge/OWASP-Top%2010%20audited-000000?logo=owasp&logoColor=white)
 ![Scale](https://img.shields.io/badge/перевірено-20%20000%20сайтів-2EA44F)
 
 </div>
@@ -101,7 +102,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 
 | 🐍 Python | ⚛️ TypeScript | 🧩 Django-застосунки | ✅ Тести | 📈 Перевірено на |
 |:---:|:---:|:---:|:---:|:---:|
-| **32 тис.** рядків | **20 тис.** рядків | **20** | **557** | **20 000** сайтів |
+| **32 тис.** рядків | **20 тис.** рядків | **20** | **560** | **20 000** сайтів |
 
 </div>
 
@@ -405,7 +406,8 @@ flowchart LR
 <details>
 <summary><b>Платформа</b></summary>
 
-- 2FA (TOTP), обов'язкова в продакшні; блокування після 5 невдалих входів. Django admin — лише через той самий вхід.
+- 2FA (TOTP), обов'язкова в продакшні, у тому числі для кожного адмінського ендпоінта; блокування після 5 невдалих входів; кожен вхід, невдала спроба й блокування — в аудиті. Django admin — лише через той самий вхід.
+- Консоль має власну CSP без inline-скриптів (`frame-ancestors 'none'`) і Permissions-Policy; вхід і прийняття запрошення захищені від CSRF.
 - Сесії на 12 год. Продакшн не стартує з дефолтним `DJANGO_SECRET_KEY`. Консоль доступна лише з IP-allowlist.
 - Прев'ю відновлених сайтів відкривається в пісочниці (CSP `sandbox`, opaque origin) за короткоживучими підписаними URL.
 - Секрети в БД — Fernet із ротацією ключа (`FIELD_ENCRYPTION_KEY=новий,старий` + `rotate_encryption_key`).
@@ -576,7 +578,7 @@ docker compose exec web python manage.py createsuperuser
 ## ✅ Тести й якість
 
 ```bash
-uv run pytest                                   # 557 тестів
+uv run pytest                                   # 560 тестів
 uv run ruff check . && uv run ruff format --check .
 cd frontend && npx tsc --noEmit && npm run build
 ```
@@ -596,6 +598,7 @@ cd frontend && npx tsc --noEmit && npm run build
 | [`docs/SEO_OPTIMIZATION_PLAN.md`](docs/SEO_OPTIMIZATION_PLAN.md) | SEO: ключі, конкуренти, TF-IDF, QA |
 | [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) | Notification Center: події, правила, доставлення, безпека |
 | [`docs/RELEASE_AUDIT.md`](docs/RELEASE_AUDIT.md) · [`docs/CRAWLER_ACCEPTANCE_REPORT.md`](docs/CRAWLER_ACCEPTANCE_REPORT.md) | Crawler Access: аудит і приймання |
+| [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) | Аудит безпеки за OWASP Top 10 і API Top 10: знахідки, виправлення, залишкові ризики |
 
 ## 🗂 Структура репозиторію
 
@@ -605,7 +608,7 @@ config/                 налаштування, Celery, URL
 frontend/               React SPA (Vite, Mantine); бренд — frontend/public/brand
 ansible/                роль site_node; колекції — ansible/requirements.yml (ставляться при збірці образу)
 site_templates/         шаблони сайтів (editorial-classic, ai-editorial)
-tests/                  pytest (557)
+tests/                  pytest (560)
 e2e/                    браузерні тести (Playwright)
 docs/                   плани, звіти, документація модулів
 deploy/Caddyfile        HTTPS-проксі перед консоллю

@@ -12,5 +12,7 @@
 	encode zstd gzip
 	# Caddy sets X-Forwarded-For itself (it ignores one sent by the client); Django trusts it from this
 	# network only (TRUSTED_PROXIES).
-	reverse_proxy web:8000
+	reverse_proxy web:8000 {
+		header_down -Server # which server runs behind the proxy is nobody else's business
+	}
 }

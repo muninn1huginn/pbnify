@@ -72,3 +72,18 @@ class SecondFactorMiddleware:
         ):
             return HttpResponseRedirect("/")
         return self.get_response(request)
+
+
+class SecurityHeadersMiddleware:
+    """The console's own Content-Security-Policy and Permissions-Policy, on every response that did not set its
+    own (previews and media keep their stricter sandbox). The SPA is built to need no inline script: only its
+    styles are inline (Mantine), and data: images appear in the crawler templates' srcdoc previews."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        response.headers.setdefault("Content-Security-Policy", settings.CONSOLE_CSP)
+        response.headers.setdefault("Permissions-Policy", settings.CONSOLE_PERMISSIONS_POLICY)
+        return response
