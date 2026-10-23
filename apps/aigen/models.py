@@ -42,6 +42,9 @@ class PromptPreset(TimeStamped):
         LINK_HOMEPAGE = "link_homepage", "Link placement: home page"
         LINK_EXISTING_PAGE = "link_existing_page", "Link placement: existing page"
         LINK_NEW_PAGE = "link_new_page", "Link placement: new page"
+        # Publishing (apps.publishing)
+        PUBLISHING_ARTICLE = "publishing_article", "Publishing: a new article"
+        PUBLISHING_IDEAS = "publishing_ideas", "Publishing: article topics"
 
     slug = models.SlugField(max_length=64, unique=True)
     purpose = models.CharField(max_length=32, choices=Purpose.choices, unique=True)

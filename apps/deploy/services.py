@@ -24,11 +24,13 @@ class BuildFailed(Exception):
 
 def build(site, release: str | None = None, *, exclude_placement: int | None = None):
     """The site as it is deployed: its own build, the published content edits of a restored site (apps.cms.overlay),
-    then the link placements that are in the site (apps.linkplacement.overlay). A preview of a placement builds
-    without it (exclude_placement). An AI site's edits are in its approved release already."""
+    its published posts (apps.publishing.overlay), then the link placements that are in the site
+    (apps.linkplacement.overlay). A preview of a placement builds without it (exclude_placement). An AI site's
+    edits are in its approved release already."""
     from apps.aigen.services import build_for_deploy, has_generator
     from apps.cms.overlay import apply_published
     from apps.linkplacement.overlay import apply_live
+    from apps.publishing.overlay import apply_published as apply_posts
 
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
     if site.kind == Site.Kind.WAYBACK:
@@ -40,6 +42,8 @@ def build(site, release: str | None = None, *, exclude_placement: int | None = N
         result = build_for_deploy(site, release)
     else:
         result = build_site(site, release)
+    posts = apply_posts(site, result.path)  # before placements: a placement may go into a post
+    result.files = sorted(set(result.files) | set(posts.changed))
     applied = apply_live(site, result.path, exclude=exclude_placement)
     result.problems += applied.problems
     result.files = sorted(set(result.files) | set(applied.changed))

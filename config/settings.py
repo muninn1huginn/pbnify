@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     "apps.costs",
     "apps.cms",
     "apps.indexing",
+    "apps.publishing",
     "rest_framework",
     "apps.api",
 ]
@@ -217,6 +218,7 @@ CELERY_TASK_ROUTES = {
     "apps.aigen.tasks.*": {"queue": "generation"},
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
     "apps.indexing.tasks.*": {"queue": "monitoring"},  # DataForSEO calls, rate-limited per family
+    "apps.publishing.tasks.*": {"queue": "generation"},  # the writing jobs it starts are there too
     "apps.wayback.tasks.*": {"queue": "wayback"},
     "apps.crawlers.tasks.*": {"queue": "deploy"},  # applies and log reads need the deploy key
     "apps.notifications.tasks.*": {"queue": "notifications"},  # Telegram/SMTP never hold up other work
@@ -333,6 +335,11 @@ CELERY_BEAT_SCHEDULE = {
     "indexing-schedule": {
         "task": "apps.indexing.tasks.check_indexing",
         "schedule": 600.0,
+    },
+    # new articles on live sites (apps.publishing): plans, writing ahead, publishing on the date, the live check
+    "publishing-tick": {
+        "task": "apps.publishing.tasks.tick",
+        "schedule": 1800.0,
     },
     "domain-expiry-daily": {
         "task": "apps.monitoring.tasks.check_domain_expiry",

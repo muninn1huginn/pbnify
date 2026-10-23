@@ -95,7 +95,7 @@ def _new_page(root: Path, change: dict, pid: int, *, base_url: str, host: str) -
                 out.changed.append(page_rel)
         if missing:
             out.notes.append(f"{missing} page(s) have no {change['nav']} to link from")
-    sitemap = _page_sitemap(root, host)
+    sitemap = page_sitemap(root, host)
     if sitemap is None:
         out.notes.append("the site has no sitemap: the page is not listed in one")
     else:
@@ -107,7 +107,7 @@ def _new_page(root: Path, change: dict, pid: int, *, base_url: str, host: str) -
     return out
 
 
-def _page_sitemap(root: Path, host: str) -> str | None:
+def page_sitemap(root: Path, host: str) -> str | None:
     """The sitemap of pages a new URL goes in: robots.txt's, else a usual name; through an index to its first."""
     robots = root / "robots.txt"
     named = markup.sitemap_paths(robots.read_text(errors="replace"), host) if robots.is_file() else []

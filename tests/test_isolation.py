@@ -71,6 +71,14 @@ RULES: dict[str, dict[str, str]] = {
     "api/indexing/run/": {"post": ADMIN},
     "api/indexing/sites/<int:pk>/": {"get": THEIRS},
     "api/indexing/sites/<int:pk>/check/": {"post": THEIRS},
+    "api/publishing/": {"get": SCOPED},
+    "api/publishing/sites/<int:pk>/": {"get": THEIRS},
+    "api/publishing/sites/<int:pk>/plan/": {"put": ADMIN},
+    "api/publishing/posts/<int:pk>/": {"patch": ADMIN},
+    "api/publishing/posts/<int:pk>/approve/": {"post": ADMIN},
+    "api/publishing/posts/<int:pk>/publish-now/": {"post": ADMIN},
+    "api/publishing/posts/<int:pk>/skip/": {"post": ADMIN},
+    "api/publishing/posts/<int:pk>/write/": {"post": ADMIN},
     "api/costs/": {"get": ADMIN},
     "api/costs/budgets/<str:bucket>/": {"put": ADMIN},
     "api/costs/sync/": {"post": ADMIN},
@@ -408,7 +416,7 @@ def url_for(route: str, w) -> str:
     path = path.replace(r"(?P<version_pk>\d+)", "1").replace("^", "").replace("$", "")
     path = path.replace("<str:kind>", "registrar").replace("<str:channel>", "telegram")
     path = path.replace("<int:site_id>", str(w["site"].pk))
-    if kind == "indexing":
+    if kind in ("indexing", "publishing"):
         return path.replace("<int:pk>", str(w["site"].pk))
     return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
 
@@ -458,6 +466,8 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     assert alice.get("/api/monitoring/sites/").json()["count"] == 0 and mon["summary"]["sites"] == 0
     assert all(domain.name not in a["affected"] for a in mon["alerts"]), "nothing of Bob's"
     assert len(bob.get("/api/monitoring/").json()["alerts"]) == 2
+    Site.objects.filter(pk=site.pk).update(status=Site.Status.LIVE)  # Publishing lists live sites only
+    assert alice.get("/api/publishing/").json()["count"] == 0 and bob.get("/api/publishing/").json()["count"] == 1
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1
     for path in ("/api/domains/export/", "/api/jobs/export/"):  # CSV: the same rows as the list, no more
         alice_csv, bob_csv = (b"".join(c.get(path).streaming_content).decode().splitlines() for c in (alice, bob))
