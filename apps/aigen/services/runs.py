@@ -41,7 +41,7 @@ def can_approve(user) -> bool:
 
 def published_prompts() -> dict[str, PromptVersion]:
     out = {}
-    for preset in PromptPreset.objects.filter(is_active=True):
+    for preset in PromptPreset.objects.filter(is_active=True).exclude(purpose__startswith="link_"):
         version = preset.published()
         if version:
             out[preset.purpose] = version

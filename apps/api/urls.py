@@ -1,7 +1,19 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import accounts, aigen, costs, crawler_library, crawlers, files, monitoring, providers, seo, views
+from . import (
+    accounts,
+    aigen,
+    costs,
+    crawler_library,
+    crawlers,
+    files,
+    link_placement,
+    monitoring,
+    providers,
+    seo,
+    views,
+)
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
@@ -18,6 +30,9 @@ router.register("crawler/rollouts", crawlers.RolloutViewSet, basename="crawler-r
 router.register("crawler/experiments", crawlers.ExperimentViewSet, basename="crawler-experiment")
 router.register("crawler/sources", crawler_library.SourceViewSet, basename="crawler-source")
 router.register("crawler/templates", crawler_library.TemplateViewSet, basename="crawler-template")
+router.register("link-placement/acceptors", link_placement.AcceptorViewSet, basename="lp-acceptor")
+router.register("link-placement/plans", link_placement.PlanViewSet, basename="lp-plan")
+router.register("link-placement/placements", link_placement.PlacementViewSet, basename="lp-placement")
 
 urlpatterns = [
     path("auth/me/", views.me),
@@ -49,6 +64,11 @@ urlpatterns = [
     path("crawler/simulate/", crawler_library.simulate),
     path("crawler/sites/", crawlers.sites),
     path("crawler/overrides/bulk/", crawlers.bulk_overrides),
+    path("link-placement/meta/", link_placement.meta),
+    path("link-placement/donors/", link_placement.donor_sites),
+    path("link-placement/page-check/", link_placement.check_page),
+    path("link-placement/jobs/", link_placement.jobs),
+    path("link-placement/settings/", link_placement.module_settings),
     path("ai-generator/meta/", aigen.meta),
     path("ai-generator/sites/", aigen.site_ai_summary),
     path("ai-generator/sites/<int:site_id>/spec/", aigen.site_spec),

@@ -526,10 +526,10 @@ def release_approve(request, pk):
 
 def prompt_json(preset: PromptPreset) -> dict:
     """The prompt as it is used now, with the built-in text to restore and the placeholders that text fills."""
-    from apps.aigen.prompts import DEFAULTS
+    from apps.aigen.prompts import default_for
 
     current = preset.published()
-    _, _, default_system, default_template = DEFAULTS.get(preset.purpose, ("", "", "", ""))
+    _, _, default_system, default_template = default_for(preset.purpose) or ("", "", "", "")
     return {
         "id": preset.pk,
         "slug": preset.slug,

@@ -41,7 +41,7 @@ class Completion:
 class Request:
     """One structured-output call. `context` is what the fake provider answers from; Claude reads `prompt`."""
 
-    kind: str  # blueprint | content | translation | design | structure | test
+    kind: str  # blueprint | content | translation | design | structure | test | a registered kind (FAKE_ANSWERS)
     model: str
     system: str
     prompt: str
@@ -239,6 +239,14 @@ class ClaudeProvider(Provider):
 # --- fake -----------------------------------------------------------------------------------------------
 
 
+# Other apps' request kinds: kind → answer(context). Registered by the app that sends them (its AppConfig.ready).
+FAKE_ANSWERS: dict = {}
+
+
+def register_fake(kind: str, answer) -> None:
+    FAKE_ANSWERS[kind] = answer
+
+
 class FakeProvider(Provider):
     """Answers from the request context. `script` (class-level) holds failures to raise, in order."""
 
@@ -276,6 +284,7 @@ class FakeProvider(Provider):
             "design": fake_design,
             "structure": fake_structure,
             "test": lambda c: {"ok": True},
+            **FAKE_ANSWERS,
         }[r.kind](r.context)
         out = len(json.dumps(data)) // 4
         return Completion(

@@ -25,6 +25,7 @@ import {
   IconCoin,
   IconGauge,
   IconHeartbeat,
+  IconLink,
   IconLogout,
   IconMoon,
   IconPlugConnected,
@@ -60,6 +61,7 @@ import ServerFilesPage from "./pages/ServerFiles";
 import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 import PromptsPage from "./pages/aigen/Prompts";
+import LinkPlacementPage from "./pages/linkplacement";
 
 // admin: only admins see the item (the API refuses the rest anyway); section: a heading over a group of items
 const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean; section?: string }[] = [
@@ -67,6 +69,7 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
   { to: "/sites", label: "Sites", icon: IconWorldWww, section: "Network" },
   { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Network" },
   { to: "/crawler-access", label: "Crawler Access", icon: IconRobot, admin: true, section: "Network" },
+  { to: "/link-placement", label: "Link Placement", icon: IconLink, section: "Network" },
   { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
   { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true, section: "Infrastructure" },
   { to: "/jobs", label: "Jobs & Logs", icon: IconActivity, section: "Activity" },
@@ -204,6 +207,7 @@ function Shell() {
           <Route path="/sites/:id" element={<SiteDetailPage />} />
           <Route path="/ai-generator" element={<Navigate to="/sites" replace />} />
           <Route path="/monitoring" element={<MonitoringPage />} />
+          <Route path="/link-placement" element={<LinkPlacementPage />} />
           {isAdmin && <Route path="/costs" element={<CostsPage />} />}
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />

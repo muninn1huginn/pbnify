@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "apps.aigen",
     "apps.seo",
     "apps.crawlers",
+    "apps.linkplacement",
     "rest_framework",
     "apps.api",
 ]
@@ -238,6 +239,8 @@ AIGEN_QUEUE_POLL = int(os.environ.get("AIGEN_QUEUE_POLL", "30"))
 AIGEN_RUNS_PER_SITE_PER_DAY = int(os.environ.get("AIGEN_RUNS_PER_SITE_PER_DAY", "10"))
 AIGEN_PREVIEW_ROOT = Path(os.environ.get("AIGEN_PREVIEW_ROOT") or DATA_DIR / "aigen-previews")
 AIGEN_MEDIA_ROOT = Path(os.environ.get("AIGEN_MEDIA_ROOT") or DATA_DIR / "aigen-media")
+# Link Placement: each placement's base build and preview (apps.linkplacement.pipeline)
+LINK_PREVIEW_ROOT = Path(os.environ.get("LINK_PREVIEW_ROOT") or DATA_DIR / "link-previews")
 AIGEN_STOCK_PROVIDER = os.environ.get("AIGEN_STOCK_PROVIDER", "")  # "" = none configured | fake
 AIGEN_IMAGE_PROVIDER = os.environ.get("AIGEN_IMAGE_PROVIDER", "")  # "" = none configured | fake
 
@@ -252,6 +255,10 @@ SEO_BACKGROUND_PAGES = int(os.environ.get("SEO_BACKGROUND_PAGES", "200"))  # IDF
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
 CELERY_BEAT_SCHEDULE = {
+    "verify-link-placements": {
+        "task": "apps.linkplacement.tasks.verify_published",
+        "schedule": 86400.0,
+    },
     "reap-stale-jobs": {
         "task": "apps.core.tasks.reap_stale_jobs_task",
         "schedule": 300.0,

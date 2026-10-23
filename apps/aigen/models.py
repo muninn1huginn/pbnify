@@ -38,9 +38,13 @@ class PromptPreset(TimeStamped):
         DESIGN = "design", "Design tokens"
         STRUCTURE = "structure", "Page structure (SEO)"
         SEO_BRIEF = "seo_brief", "SEO brief"
+        # Link Placement Manager (apps.linkplacement), edited here like the others
+        LINK_HOMEPAGE = "link_homepage", "Link placement: home page"
+        LINK_EXISTING_PAGE = "link_existing_page", "Link placement: existing page"
+        LINK_NEW_PAGE = "link_new_page", "Link placement: new page"
 
     slug = models.SlugField(max_length=64, unique=True)
-    purpose = models.CharField(max_length=16, choices=Purpose.choices, unique=True)
+    purpose = models.CharField(max_length=32, choices=Purpose.choices, unique=True)
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
 

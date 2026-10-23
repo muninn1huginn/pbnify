@@ -1,9 +1,8 @@
 /** What every Crawler Access screen shares: the actions (as apps.crawlers.models.Action), their colours, the
  * queries and how to refresh them after a change. */
-import { Alert, Badge, Button, Group, Text } from "@mantine/core";
+import { Badge } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { Loading } from "../../components/common";
 import { api, type CrawlerAction, type CrawlerOverview, type CrawlerRule, type NetworkRule, type NetworkSource, type ResponseTemplate } from "../../api";
 
 export const ACTION_COLORS: Record<CrawlerAction, string> = {
@@ -96,16 +95,4 @@ export function templatesFor(templates: ResponseTemplate[] | undefined, overview
 }
 
 /** Until a query has data: its error with a retry, or the loader (never an endless spinner on a failed request). */
-export function QueryState({ query, what }: { query: { isError: boolean; error: Error | null; refetch: () => unknown }; what: string }) {
-  if (!query.isError) return <Loading />;
-  return (
-    <Alert color="red" variant="light" title={`Could not load ${what}`}>
-      <Group justify="space-between">
-        <Text size="sm">{query.error?.message}</Text>
-        <Button size="xs" variant="light" color="red" onClick={() => query.refetch()}>
-          Retry
-        </Button>
-      </Group>
-    </Alert>
-  );
-}
+export { QueryState } from "../../components/common";

@@ -43,16 +43,19 @@ def sites_for(user):
 
 
 def jobs_on(sites, domains):
-    """Jobs on these sites and domains."""
+    """Jobs on these sites and domains, and on the link placements these sites carry."""
     from apps.core.models import Job
     from apps.domains.models import Domain
+    from apps.linkplacement.models import Placement
     from apps.sites.models import Site
 
     site_ids = [str(pk) for pk in sites.values_list("pk", flat=True)]
     domain_ids = [str(pk) for pk in domains.values_list("pk", flat=True)]
+    placement_ids = [str(pk) for pk in Placement.objects.filter(donor_site__in=sites).values_list("pk", flat=True)]
     return Job.objects.filter(
         Q(content_type=ContentType.objects.get_for_model(Site), object_id__in=site_ids)
         | Q(content_type=ContentType.objects.get_for_model(Domain), object_id__in=domain_ids)
+        | Q(content_type=ContentType.objects.get_for_model(Placement), object_id__in=placement_ids)
     )
 
 

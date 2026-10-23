@@ -100,7 +100,7 @@ def test_sites_without_a_generator_build_and_launch_as_before(make_site, monkeyp
     site = make_site()
     called = []
     real = deploy.build_site
-    monkeypatch.setattr(deploy, "build_site", lambda s: called.append(s.pk) or real(s))
+    monkeypatch.setattr(deploy, "build_site", lambda s, *a: called.append(s.pk) or real(s, *a))
     job = create_job("launch_site", site)
     assert run_job(job.pk).status == Job.Status.SUCCEEDED
     assert called == [site.pk], "a site without an AI spec is built by the starter builder, unchanged"

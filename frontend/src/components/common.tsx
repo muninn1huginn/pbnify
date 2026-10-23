@@ -1,4 +1,4 @@
-import { Badge, Group, Loader, Pagination, Select, Text } from "@mantine/core";
+import { Alert, Badge, Button, Group, Loader, Pagination, Select, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 
 import { api, type Choice, type Me, type Meta, type Page, type Project } from "../api";
@@ -119,5 +119,20 @@ export function Pager({ count, page, onChange, size = 50 }: { count: number; pag
       </Text>
       {total > 1 && <Pagination total={total} value={page} onChange={onChange} size="sm" />}
     </Group>
+  );
+}
+
+/** A query that has not answered yet: loading, or the error with a retry. */
+export function QueryState({ query, what }: { query: { isError: boolean; error: Error | null; refetch: () => unknown }; what: string }) {
+  if (!query.isError) return <Loading />;
+  return (
+    <Alert color="red" variant="light" title={`Could not load ${what}`}>
+      <Group justify="space-between">
+        <Text size="sm">{query.error?.message}</Text>
+        <Button size="xs" variant="light" color="red" onClick={() => query.refetch()}>
+          Retry
+        </Button>
+      </Group>
+    </Alert>
   );
 }

@@ -18,15 +18,27 @@ class BuildFailed(Exception):
     pass
 
 
-def build_and_upload(site) -> str:
+def build(site, release: str | None = None, *, exclude_placement: int | None = None):
+    """The site as it is deployed: its own build, then the link placements that are in the site (see
+    apps.linkplacement.overlay). A preview of a placement builds without it (exclude_placement)."""
     from apps.aigen.services import build_for_deploy, has_generator
+    from apps.linkplacement.overlay import apply_live
 
+    release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
     if site.kind == Site.Kind.WAYBACK:
-        result = build_wayback(site)
+        result = build_wayback(site, release)
     elif has_generator(site):  # only the approved release, rebuilt and checked against its preview
-        result = build_for_deploy(site, timezone.now().strftime("%Y%m%d%H%M%S%f"))
+        result = build_for_deploy(site, release)
     else:
-        result = build_site(site)
+        result = build_site(site, release)
+    applied = apply_live(site, result.path, exclude=exclude_placement)
+    result.problems += applied.problems
+    result.files = sorted(set(result.files) | set(applied.changed))
+    return result
+
+
+def build_and_upload(site) -> str:
+    result = build(site)
     if result.problems:
         raise BuildFailed("; ".join(result.problems[:20]))
     deployer = get_deployer(site.server)

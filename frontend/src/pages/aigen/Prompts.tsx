@@ -13,6 +13,9 @@ const LABELS: Record<string, string> = {
   design: "Design",
   structure: "Page headings (SEO)",
   seo_brief: "SEO brief",
+  link_homepage: "Link placement: home page",
+  link_existing_page: "Link placement: page",
+  link_new_page: "Link placement: new page",
 };
 
 /** What each of the two texts is, per prompt; the SEO brief uses them for its two kinds of page. */

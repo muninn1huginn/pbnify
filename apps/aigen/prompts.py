@@ -216,6 +216,20 @@ DEFAULTS = {
 }
 
 
+# Other apps' prompts, edited in AI prompts like these: purpose → (slug, description, system, template). Kept apart
+# from DEFAULTS, which this app's migrations seed: each app seeds its own (apps.linkplacement's migration).
+REGISTERED: dict[str, tuple[str, str, str, str]] = {}
+
+
+def register_default(purpose: str, slug: str, description: str, system: str, template: str) -> None:
+    """Another app's prompt: its built-in text, shown in AI prompts to restore."""
+    REGISTERED[purpose] = (slug, description, system, template)
+
+
+def default_for(purpose: str) -> tuple[str, str, str, str] | None:
+    return DEFAULTS.get(purpose) or REGISTERED.get(purpose)
+
+
 class _Keep(dict):
     def __missing__(self, key):
         return "{" + key + "}"

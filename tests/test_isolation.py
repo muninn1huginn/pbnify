@@ -212,6 +212,28 @@ RULES: dict[str, dict[str, str]] = {
     "api/ai-generator/bulk/start/": {"post": SCOPED},
     "api/ai-generator/prompts/": {"get": ADMIN},
     "api/ai-generator/prompts/<int:pk>/": {"put": ADMIN},
+    # Link Placement: admins keep the acceptors (operators read the ones open to them); plans and placements are
+    # their author's, on sites they can see.
+    "api/link-placement/meta/": {"get": OPEN},
+    "api/link-placement/donors/": {"get": SCOPED},
+    "api/link-placement/page-check/": {"post": SCOPED},
+    "api/link-placement/jobs/": {"get": SCOPED},
+    "api/link-placement/settings/": {"get": ADMIN, "put": ADMIN},
+    "api/^link-placement/acceptors/$": {"get": SCOPED, "post": ADMIN},
+    "api/^link-placement/acceptors/(?P<pk>[^/.]+)/$": {"get": SCOPED, **{m: ADMIN for m in ("put", "patch", "delete")}},
+    "api/^link-placement/acceptors/(?P<pk>[^/.]+)/check/$": {"post": ADMIN},
+    "api/^link-placement/plans/$": {"get": SCOPED, "post": SCOPED},
+    "api/^link-placement/plans/(?P<pk>[^/.]+)/$": {m: THEIRS for m in ("get", "put", "patch", "delete")},
+    "api/^link-placement/plans/(?P<pk>[^/.]+)/run/$": {"post": THEIRS},
+    "api/^link-placement/plans/(?P<pk>[^/.]+)/import/$": {"post": THEIRS},
+    "api/^link-placement/placements/$": {"get": SCOPED, "post": SCOPED},
+    "api/^link-placement/placements/(?P<pk>[^/.]+)/$": {m: THEIRS for m in ("get", "put", "patch", "delete")},
+    **{
+        f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"post": THEIRS}
+        for a in ("prepare", "edit", "rebuild-preview", "submit", "send-back", "approve", "deploy", "rollback",
+                  "unpublish", "verify", "use-suggestion", "restore")
+    },  # fmt: skip
+    **{f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"get": THEIRS} for a in ("diff", "revisions")},
 }
 
 
@@ -243,6 +265,7 @@ def world(fakes):
     ai = bobs_ai(site, bob)
     return {
         "ai": ai,
+        "lp": bobs_placement(site, bob),
         "alice": alice, "bob": bob, "site": site, "domain": site.domain, "server": server,
         "project": Project.objects.get(owner=bob), "job": create_job("redeploy_site", site),
         "registrar": fakes["registrar"],
@@ -274,7 +297,22 @@ def bobs_ai(site, bob) -> dict:
     return {"run": run, "page": page, "release": release, "media": media}
 
 
+def bobs_placement(site, bob) -> dict:
+    """An acceptor open to everybody, Bob's anchor plan and a placement on his site."""
+    from apps.linkplacement.models import Acceptor, AnchorPlan, Placement
+
+    acceptor = Acceptor.objects.create(name="Shop", target_url="https://shop.example.com/")
+    plan = AnchorPlan.objects.create(name="Bob's plan", created_by=bob)
+    placement = Placement.objects.create(plan=plan, acceptor=acceptor, donor_site=site, anchor_text="shop",
+                                         placement_type="homepage", created_by=bob)  # fmt: skip
+    return {"acceptors": acceptor, "plans": plan, "placements": placement}
+
+
 def url_for(route: str, w) -> str:
+    if route.startswith("api/^link-placement/"):
+        target = w["lp"].get(route.replace("^", "").split("/")[2])
+        path = "/" + route.replace("(?P<pk>[^/.]+)", str(target.pk if target else 1))
+        return path.replace("^", "").replace("$", "")
     if route.startswith("api/ai-generator/"):
         kind = route.split("/")[2]
         target = {"runs": w["ai"]["run"], "pages": w["ai"]["page"], "releases": w["ai"]["release"],
@@ -293,7 +331,7 @@ def url_for(route: str, w) -> str:
 def snapshot(w) -> tuple:
     site = Site.objects.filter(pk=w["site"].pk).values().first()
     domain = Domain.objects.filter(pk=w["domain"].pk).values().first()
-    ai = tuple(type(o).objects.filter(pk=o.pk).values().first() for o in w["ai"].values())
+    ai = tuple(type(o).objects.filter(pk=o.pk).values().first() for o in [*w["ai"].values(), *w["lp"].values()])
     return site, domain, Project.objects.filter(pk=w["project"].pk).values().first(), w["job"].steps.count(), ai
 
 

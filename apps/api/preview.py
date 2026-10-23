@@ -133,6 +133,23 @@ def _aigen_root(release_id: int) -> Path:
     return Path(release.build_path)
 
 
+def link_preview_url(placement_id: int, *, before: bool = False) -> str:
+    """A preview of one link placement: the donor built with its current revision, or (before) without it."""
+    token = signing.dumps({"s": placement_id, "k": "linkbase" if before else "link"}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
+def _link_root(placement_id: int, which: str = "root") -> Path:
+    from apps.linkplacement.models import Placement
+
+    placement = Placement.objects.filter(pk=placement_id).first()
+    root = Path((placement.preview or {}).get(which) or "") if placement else None
+    allowed = Path(settings.LINK_PREVIEW_ROOT).resolve()
+    if root is None or not root.is_dir() or allowed not in root.resolve().parents:
+        raise Http404
+    return root
+
+
 def _wayback_root(site_id: int) -> Path:
     site = Site.objects.filter(pk=site_id).select_related("wayback_plan").first()
     plan = getattr(site, "wayback_plan", None) if site else None
@@ -165,4 +182,7 @@ def preview(request, token: str, path: str = ""):
         return _serve(request, _build_root(data["s"]), path, rewrite_root=True)
     if data["k"] == "aigen":
         return _serve(request, _aigen_root(data["s"]), path, rewrite_root=True)
+    if data["k"] in ("link", "linkbase"):
+        root = _link_root(data["s"], "base" if data["k"] == "linkbase" else "root")
+        return _serve(request, root, path, rewrite_root=True)
     raise Http404
