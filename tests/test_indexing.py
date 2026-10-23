@@ -140,6 +140,7 @@ def test_a_refusal_is_a_failed_check_without_alert_or_charge(live, google):
     ApiQuota.objects.create(bucket="dataforseo", monthly_limit=Decimal("0.001"))
     row = checks.check(live)
     assert row.state == S.FAILED and "budget" in row.error.lower() and not google.sent
+    assert row.pages_total == len(pages(live)), "the site's own pages are known without Google"
     account = DataForSeoAccount.current()
     account.is_active = False
     account.save()

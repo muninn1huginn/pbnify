@@ -53,7 +53,7 @@ function StateBadge({ check }: { check: Check | null }) {
   return check.error ? <Tooltip label={check.error} multiline maw={380}>{badge}</Tooltip> : badge;
 }
 
-/** Pages in the index out of the site's pages, as a bar; "?" when the release could not be read. */
+/** Of the site's pages, the ones in the index, with a bar; "—" when Google was not asked (a failed check). */
 function Coverage({ check }: { check: Check | null }) {
   if (!check || check.state === "failed") return <Text c="dimmed">—</Text>;
   const total = check.pages_total;
@@ -61,7 +61,7 @@ function Coverage({ check }: { check: Check | null }) {
   return (
     <Stack gap={2} miw={140}>
       <Text size="sm">
-        {check.pages_indexed} / {total ?? "?"}
+        {check.pages_indexed}
         {pct !== null && <Text span c="dimmed" size="xs">{` · ${pct}%`}</Text>}
         {check.truncated && (
           <Tooltip label={`Google has more than the ${check.depth} results read`}>
@@ -116,7 +116,7 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
           <Tabs.Panel value="pages">
             <Group justify="space-between" mb="xs">
               <Text size="sm" c="dimmed">
-                The pages of the live release and whether Google returned them.
+                {data.pages.length} pages on the site, {data.pages.filter((p) => p.indexed).length} of them in Google's index.
               </Text>
               <Switch size="xs" label="Only the ones not in the index" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.currentTarget.checked)} />
             </Group>
@@ -164,6 +164,7 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
                 <Table.Tr>
                   <Table.Th>Checked</Table.Th>
                   <Table.Th>State</Table.Th>
+                  <Table.Th>On the site</Table.Th>
                   <Table.Th>In the index</Table.Th>
                   <Table.Th>Google's count</Table.Th>
                   <Table.Th>Not on the site</Table.Th>
@@ -177,6 +178,7 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
                     <Table.Td>
                       <StateBadge check={c} />
                     </Table.Td>
+                    <Table.Td>{c.pages_total ?? "—"}</Table.Td>
                     <Table.Td>
                       <Coverage check={c} />
                     </Table.Td>
@@ -302,7 +304,8 @@ export default function IndexingPage() {
               <Table.Tr>
                 <Table.Th>Site</Table.Th>
                 <Table.Th>State</Table.Th>
-                <Table.Th>Pages in the index</Table.Th>
+                <Table.Th>Pages on the site</Table.Th>
+                <Table.Th>In Google's index</Table.Th>
                 <Table.Th>Google's count</Table.Th>
                 <Table.Th>Not on the site</Table.Th>
                 <Table.Th>Checked</Table.Th>
@@ -320,6 +323,7 @@ export default function IndexingPage() {
                   <Table.Td>
                     <StateBadge check={r.check} />
                   </Table.Td>
+                  <Table.Td>{r.check?.pages_total ?? "—"}</Table.Td>
                   <Table.Td>
                     <Coverage check={r.check} />
                   </Table.Td>

@@ -103,7 +103,8 @@ def check(site: Site) -> IndexCheck:
             raise dataforseo.SeoProviderError(f"{exc}; raise it in Costs or wait for the next month") from None
         found = _site_search(domain, depth)
     except dataforseo.SeoProviderError as exc:
-        return IndexCheck.objects.create(site=site, state=S.FAILED, depth=depth, error=str(exc)[:2000])
+        return IndexCheck.objects.create(site=site, state=S.FAILED, depth=depth, error=str(exc)[:2000],
+                                         pages_total=len(ours) if ours is not None else None)  # fmt: skip
     charges.charge("dataforseo", "index_check", found["cost"], ref=charges.new_ref("dataforseo:index"), site=site,
                    domain_name=domain, depth=depth)  # fmt: skip
 
