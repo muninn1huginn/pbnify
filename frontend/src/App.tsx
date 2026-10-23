@@ -4,23 +4,30 @@ import {
   Burger,
   Button,
   Center,
+  Divider,
+  em,
+  getBreakpointValue,
   Group,
   Indicator,
   Menu,
   NavLink,
   Paper,
+  ScrollArea,
   Text,
   Title,
   Tooltip,
   UnstyledButton,
   useMantineColorScheme,
+  useMantineTheme,
 } from "@mantine/core";
-import { useDisclosure, useLocalStorage } from "@mantine/hooks";
+import { useDisclosure, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import {
   IconActivity,
   IconAdjustments,
   IconBell,
   IconChevronDown,
+  IconChevronsLeft,
+  IconChevronsRight,
   IconMessageCode,
   IconCoin,
   IconGauge,
@@ -87,10 +94,19 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
   { to: "/settings", label: "Settings", icon: IconAdjustments, admin: true, section: "Platform" },
 ];
 
+const NAV_WIDTH = 210;
+const RAIL_WIDTH = 60;
+// A menu item folded to its icon: the icon centred, no label
+const RAIL_LINK = { root: { justifyContent: "center" }, section: { marginInlineEnd: 0 }, body: { display: "none" } };
+
 function Shell() {
   const [opened, { toggle, close }] = useDisclosure();
-  // On a wide screen the menu can be hidden for more room; the choice is remembered in this browser.
+  // On a wide screen the menu folds to its icons for more room (the button at its foot); remembered in this browser.
+  // A phone keeps the whole menu behind the header's burger.
   const [desktopOpened, setDesktopOpened] = useLocalStorage({ key: "pb-navbar-open", defaultValue: true, getInitialValueInEffect: false });
+  const theme = useMantineTheme();
+  const wide = useMediaQuery(`(min-width: ${em(getBreakpointValue("sm", theme.breakpoints))})`, true, { getInitialValueInEffect: false });
+  const rail = wide && !desktopOpened;
   const { pathname } = useLocation();
   const me = useMe();
   const qc = useQueryClient();
@@ -108,14 +124,11 @@ function Shell() {
   });
 
   return (
-    <AppShell header={{ height: 52 }} navbar={{ width: 210, breakpoint: "sm", collapsed: { mobile: !opened, desktop: !desktopOpened } }} padding="md">
+    <AppShell header={{ height: 52 }} navbar={{ width: rail ? RAIL_WIDTH : NAV_WIDTH, breakpoint: "sm", collapsed: { mobile: !opened } }} padding="md">
       <AppShell.Header>
         <Group h="100%" px={{ base: "sm", sm: "md" }} justify="space-between" wrap="nowrap" gap="xs">
           <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
-            <Tooltip label={desktopOpened ? "Hide the menu" : "Show the menu"} openDelay={400}>
-              <Burger opened={desktopOpened} onClick={() => setDesktopOpened((o) => !o)} visibleFrom="sm" size="sm" aria-label={desktopOpened ? "Hide the menu" : "Show the menu"} />
-            </Tooltip>
             <Link to="/" className="pb-header-brand" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               <span className="pb-header-mark" style={{ display: "inline-flex" }}>
                 <BrandMark size={30} animated={false} />
@@ -173,23 +186,46 @@ function Shell() {
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="xs">
-        {NAV.filter((n) => isAdmin || !n.admin).map((n, i, shown) => (
-          <Fragment key={n.to}>
-            {n.section && n.section !== shown[i - 1]?.section && (
-              <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" pt="md" pb={4}>
-                {n.section}
-              </Text>
-            )}
+        <AppShell.Section grow component={ScrollArea} scrollbars="y">
+          {NAV.filter((n) => isAdmin || !n.admin).map((n, i, shown) => (
+            <Fragment key={n.to}>
+              {n.section &&
+                n.section !== shown[i - 1]?.section &&
+                (rail ? (
+                  <Divider my="xs" />
+                ) : (
+                  <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" pt="md" pb={4}>
+                    {n.section}
+                  </Text>
+                ))}
+              <Tooltip label={n.label} position="right" withArrow disabled={!rail}>
+                <NavLink
+                  component={Link}
+                  to={n.to}
+                  label={rail ? undefined : n.label}
+                  aria-label={n.label}
+                  leftSection={<n.icon size={18} />}
+                  active={n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)}
+                  onClick={close}
+                  styles={rail ? RAIL_LINK : undefined}
+                />
+              </Tooltip>
+            </Fragment>
+          ))}
+        </AppShell.Section>
+        <AppShell.Section visibleFrom="sm" pt="xs" style={{ borderTop: "1px solid var(--app-shell-border-color)" }}>
+          <Tooltip label="Expand the menu" position="right" withArrow disabled={!rail}>
             <NavLink
-              component={Link}
-              to={n.to}
-              label={n.label}
-              leftSection={<n.icon size={18} />}
-              active={n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)}
-              onClick={close}
+              component="button"
+              label={rail ? undefined : "Collapse"}
+              aria-label={rail ? "Expand the menu" : "Collapse the menu"}
+              leftSection={rail ? <IconChevronsRight size={18} /> : <IconChevronsLeft size={18} />}
+              onClick={() => setDesktopOpened((o) => !o)}
+              c="dimmed"
+              styles={rail ? RAIL_LINK : undefined}
             />
-          </Fragment>
-        ))}
+          </Tooltip>
+        </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
         <Routes>
