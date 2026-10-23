@@ -8,14 +8,11 @@
 import { Extension, Node, mergeAttributes, type AnyExtension } from "@tiptap/core";
 import { Link } from "@mantine/tiptap";
 import Image from "@tiptap/extension-image";
-import Placeholder from "@tiptap/extension-placeholder";
 import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
-import Table from "@tiptap/extension-table";
-import TableCell from "@tiptap/extension-table-cell";
-import TableHeader from "@tiptap/extension-table-header";
-import TableRow from "@tiptap/extension-table-row";
+import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import Underline from "@tiptap/extension-underline";
+import { Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 
 export type SourceKind = "wayback" | "ai";
@@ -89,6 +86,11 @@ export function extensionsFor(kind: SourceKind, nodes: string[], placeholder: st
       codeBlock: has("codeBlock") ? {} : false,
       horizontalRule: has("horizontalRule") ? {} : false,
       strike: has("strike") ? {} : false,
+      // TipTap 3's kit brings these too: the link is Mantine's (configured below), underline is a restored page's
+      // only, and a trailing paragraph would add an empty <p> to every page that ends with something else.
+      link: false,
+      underline: false,
+      trailingNode: false,
     }),
     links,
     Placeholder.configure({ placeholder }),

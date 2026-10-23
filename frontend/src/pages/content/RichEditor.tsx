@@ -125,6 +125,7 @@ export default function RichEditor({
   const editor = useEditor({
     extensions,
     content: initial,
+    shouldRerenderOnTransaction: true, // the toolbar shows what is active at the cursor (TipTap 2's behaviour)
     onUpdate: ({ editor: e }) => {
       value.current = e.getHTML();
       onChange(value.current);
@@ -140,7 +141,7 @@ export default function RichEditor({
 
   const toVisual = () => {
     if (canonical(value.current) !== canonical(editor?.getHTML() ?? "") && lossy && !window.confirm("The visual editor cannot keep all of this page's markup: switching rewrites what it cannot show. Switch anyway?")) return;
-    editor?.commands.setContent(value.current, false);
+    editor?.commands.setContent(value.current, { emitUpdate: false });
     setMode("visual");
   };
   const toHtml = () => {
