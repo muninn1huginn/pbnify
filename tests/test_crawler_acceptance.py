@@ -1,4 +1,4 @@
-"""Regressions found by the Crawler Access functional acceptance run (CRAWLER_ACCEPTANCE_REPORT.md)."""
+"""Regressions found by the Crawler Access functional acceptance run."""
 
 import subprocess
 

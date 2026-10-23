@@ -220,9 +220,6 @@ flowchart LR
   вичерпанні, ledger токенів і вартості.
 - Промпти мають версії з тестом, публікацією, відкатом і аудитом (`/ai-prompts`).
 
-Детально: [`docs/AI_GENERATOR_RELEASE_REPORT.md`](docs/AI_GENERATOR_RELEASE_REPORT.md) ·
-[`docs/SEO_OPTIMIZATION_PLAN.md`](docs/SEO_OPTIMIZATION_PLAN.md)
-
 ## 🔔 Notification Center
 
 ```mermaid
@@ -661,11 +658,8 @@ cd frontend && npx tsc --noEmit && npm run build
 
 | Документ | Про що |
 |---|---|
-| [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) | Етапи, стан робіт, що перевірено на реальній інфраструктурі |
-| [`docs/AI_GENERATOR_IMPLEMENTATION_PLAN.md`](docs/AI_GENERATOR_IMPLEMENTATION_PLAN.md) · [`docs/AI_GENERATOR_RELEASE_REPORT.md`](docs/AI_GENERATOR_RELEASE_REPORT.md) | AI Generator: план і звіт |
-| [`docs/SEO_OPTIMIZATION_PLAN.md`](docs/SEO_OPTIMIZATION_PLAN.md) | SEO: ключі, конкуренти, TF-IDF, QA |
+| [`docs/TODO.md`](docs/TODO.md) | Що треба зробити: відкрите від найважливішого |
 | [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) | Notification Center: події, правила, доставлення, безпека |
-| [`docs/RELEASE_AUDIT.md`](docs/RELEASE_AUDIT.md) · [`docs/CRAWLER_ACCEPTANCE_REPORT.md`](docs/CRAWLER_ACCEPTANCE_REPORT.md) | Crawler Access: аудит і приймання |
 | [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) | Аудит безпеки за OWASP Top 10 і API Top 10: знахідки, виправлення, залишкові ризики |
 
 ## 🗂 Структура репозиторію
@@ -676,9 +670,9 @@ config/                 налаштування, Celery, URL
 frontend/               React SPA (Vite, Mantine); бренд — frontend/public/brand
 ansible/                роль site_node; колекції — ansible/requirements.yml (ставляться при збірці образу)
 site_templates/         шаблони сайтів (editorial-classic, ai-editorial)
-tests/                  pytest (560)
+tests/                  pytest ()
 e2e/                    браузерні тести (Playwright)
-docs/                   плани, звіти, документація модулів
+docs/                   що треба зробити (TODO), документація модулів, аудит безпеки
 deploy/Caddyfile        HTTPS-проксі перед консоллю
 docker-compose.yml      продакшн-стек
 deploy.sh               розгортання одним скриптом (цей хост чи інший, IP чи домен)
