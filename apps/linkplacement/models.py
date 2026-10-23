@@ -183,10 +183,20 @@ class Placement(TimeStamped):
 
     def set_status(self, status: str, *, error: str = "", **fields) -> None:
         """Write the status (and any other fields) without touching what a concurrent request changed."""
+        previous = self.status
         self.status, self.error = status, error[:4000]
         for k, v in fields.items():
             setattr(self, k, v)
         self.save(update_fields=["status", "error", "updated_at", *fields])
+        if status != previous and status in self.EVENTS:
+            from apps.notifications.events import emit
+
+            emit(self.EVENTS[status], obj=self, title=f"{self.donor_site} → {self.acceptor}: «{self.anchor_text}»",
+                 message=self.error[:1000], dedup_key=f"{self.EVENTS[status]}:{self.pk}")  # fmt: skip
+
+    # The states someone should hear about, as Notification Center events.
+    EVENTS = {Status.READY_FOR_REVIEW: "link_placement.ready_for_review",
+              Status.PUBLISHED: "link_placement.published", Status.FAILED: "link_placement.failed"}  # fmt: skip
 
     @classmethod
     def locked(cls, pk) -> "Placement":

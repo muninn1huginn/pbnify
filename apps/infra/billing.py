@@ -11,6 +11,7 @@ from django.utils import timezone
 from apps.core.http import ProviderError
 from apps.core.models import AuditLog
 from apps.core.ratelimit import RateLimited
+from apps.notifications.events import emit, resolve
 
 from .models import HostingProvider, Server
 
@@ -42,6 +43,11 @@ def sync_provider(provider: HostingProvider) -> dict:
         result["error"] = f"{type(exc).__name__}: {exc}"[:500]
     provider.billing = result
     provider.save(update_fields=["billing", "updated_at"])
+    if result["ok"]:
+        resolve("billing.sync_failed", obj=provider)
+    elif not result.get("unsupported"):
+        emit("billing.sync_failed", obj=provider, title=f"Billing sync failed: {provider.name}",
+             message=result.get("error", ""))  # fmt: skip
     return result
 
 

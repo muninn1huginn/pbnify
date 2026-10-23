@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from .models import Job, JobStep
 from .ratelimit import RateLimited
+from .signals import job_finished
 
 log = logging.getLogger(__name__)
 
@@ -139,6 +140,7 @@ def run_job(job_id: int) -> RunResult:
             job.finished_at = timezone.now()
             job.save(update_fields=["status", "error", "finished_at", "updated_at"])
             ctx.log(f"ERROR: {exc}")
+            _finished(job)
             return RunResult(job.status)
         step.status = JobStep.Status.DONE
         step.output = output
@@ -149,7 +151,19 @@ def run_job(job_id: int) -> RunResult:
     job.status = Job.Status.SUCCEEDED
     job.finished_at = timezone.now()
     job.save(update_fields=["status", "finished_at", "updated_at"])
+    _finished(job)
     return RunResult(job.status)
+
+
+def _finished(job: Job) -> None:
+    """Tell the apps on top (notifications) once the outcome is committed; their errors are logged, not raised."""
+
+    def send():
+        for receiver, result in job_finished.send_robust(sender=Job, job=job):
+            if isinstance(result, Exception):
+                log.error("job_finished receiver %s failed for job %s: %r", receiver, job.pk, result)
+
+    transaction.on_commit(send)
 
 
 def reset_step(job: Job, step_name: str | None = None) -> None:
@@ -195,4 +209,5 @@ def reap_stale_jobs(stale_after: float) -> list[int]:
             job.save(update_fields=["status", "error", "finished_at", "updated_at"])
             job.append_log(msg)
             reaped.append(job.pk)
+            _finished(job)
     return reaped

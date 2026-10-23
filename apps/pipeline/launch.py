@@ -18,6 +18,7 @@ from apps.dns.models import DnsRecord
 from apps.domains.models import Domain
 from apps.infra import services as infra
 from apps.infra.services import place_site
+from apps.notifications.events import emit
 from apps.projects.access import is_admin
 from apps.sites.models import BrandProfile, Site
 
@@ -103,6 +104,9 @@ def register_domain(ctx):
     domain.expires_at = info.expires_at or domain.expires_at
     domain.save()
     ctx.log(f"domain {domain.name} registered")
+    if not already_logged:
+        emit("domains.purchased", obj=domain, title=f"Domain purchased: {domain.name}",
+             message=f"{registrar.name}, {domain.purchase_price} USD", metadata={"job": ctx.job.pk})  # fmt: skip
     return {"purchase_logged_now": not already_logged}
 
 

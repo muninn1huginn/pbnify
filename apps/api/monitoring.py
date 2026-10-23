@@ -15,6 +15,8 @@ from rest_framework.response import Response
 from apps.domains.models import Domain
 from apps.monitoring.models import Alert, DailySiteStat
 from apps.monitoring.stats import SUMS, figures, totals
+from apps.notifications import catalog
+from apps.notifications.events import resolve
 from apps.projects.access import domains_for, is_admin, sites_for
 
 from .permissions import IsAdmin
@@ -134,5 +136,7 @@ def resolve_alert(request, pk: int):
         return Response({"detail": "No such open alert"}, status=status.HTTP_404_NOT_FOUND)
     alert.resolved_at = timezone.now()
     alert.save(update_fields=["resolved_at"])
+    if catalog.EVENT_TYPES.get(alert.event_type) and catalog.get(alert.event_type).incident:
+        resolve(alert.event_type, dedup_key=alert.key, message=f"Closed by hand by {request.user.username}")
     AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="alert_resolved", key=alert.key)
     return Response({"id": alert.pk, "resolved_at": alert.resolved_at})

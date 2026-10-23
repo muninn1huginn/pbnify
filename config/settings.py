@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     "apps.seo",
     "apps.crawlers",
     "apps.linkplacement",
+    "apps.notifications",
     "rest_framework",
     "apps.api",
 ]
@@ -202,6 +203,7 @@ CELERY_TASK_QUEUES = [
     Queue("generation"),
     Queue("deploy"),
     Queue("monitoring"),
+    Queue("notifications"),
 ]
 CELERY_TASK_ROUTES = {
     "apps.pipeline.tasks.*": {"queue": "provisioning"},
@@ -211,6 +213,7 @@ CELERY_TASK_ROUTES = {
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
     "apps.wayback.tasks.*": {"queue": "wayback"},
     "apps.crawlers.tasks.*": {"queue": "deploy"},  # applies and log reads need the deploy key
+    "apps.notifications.tasks.*": {"queue": "notifications"},  # Telegram/SMTP never hold up other work
 }
 # AI Generator (apps.aigen). Prices are USD per million tokens and only feed estimates and the ledger; the
 # provider's invoice is the truth. AIGEN_MODEL_PRICES_JSON replaces the table without a code change.
@@ -283,6 +286,19 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.monitoring.tasks.check_domain_expiry",
         "schedule": 86400.0,
     },
+    # Notification Center: outbox relay, due retries, escalation and Telegram links; digests; retention.
+    "notifications-sweep": {
+        "task": "apps.notifications.tasks.sweep_task",
+        "schedule": 60.0,
+    },
+    "notifications-digest": {
+        "task": "apps.notifications.tasks.digest_task",
+        "schedule": 900.0,
+    },
+    "notifications-purge-daily": {
+        "task": "apps.notifications.tasks.purge_task",
+        "schedule": 86400.0,
+    },
 }
 
 # --- External API rate limits (calls per minute, enforced across all workers via Redis) ---
@@ -295,12 +311,21 @@ API_RATE_LIMITS = {
     "metrics": int(os.environ.get("RATE_LIMIT_METRICS", "20")),
     "dataforseo": int(os.environ.get("RATE_LIMIT_DATAFORSEO", "30")),
     "competitors": int(os.environ.get("RATE_LIMIT_COMPETITORS", "60")),
+    # Telegram allows ~30 messages a second per bot and 20 a minute per group; the platform stays well under.
+    "telegram": int(os.environ.get("RATE_LIMIT_TELEGRAM", "60")),
 }
 RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "redis")  # redis | memory
 
-# --- Alerts ------------------------------------------------------------------
+# --- Notifications (apps.notifications) ---------------------------------------------
+# The bot token and SMTP account are set in Notifications → Channels (encrypted in the DB); TELEGRAM_BOT_TOKEN is
+# only a fallback until an admin saves one there.
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+# The console's own address, for links in Telegram messages and emails (deploy.sh's SITE_ADDRESS by default).
+_platform = os.environ.get("PLATFORM_URL") or os.environ.get("SITE_ADDRESS", "")
+PLATFORM_URL = _platform if not _platform or "://" in _platform else f"https://{_platform}"
+NOTIFICATIONS_EMAIL_BACKEND = os.environ.get(
+    "NOTIFICATIONS_EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
+)
 
 LOGGING = {
     "version": 1,

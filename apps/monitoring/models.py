@@ -66,6 +66,7 @@ class Alert(models.Model):
     """Grouped alert: one row per incident key (e.g. 'server:12:down'), not per site."""
 
     key = models.CharField(max_length=128, db_index=True)
+    event_type = models.CharField(max_length=64, blank=True, help_text="Its notification event (incident) type")
     severity = models.CharField(max_length=16, default="warning")
     message = models.TextField()
     affected = models.JSONField(default=list)

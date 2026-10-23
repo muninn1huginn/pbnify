@@ -84,6 +84,10 @@ services:
   worker-monitoring:
     <<: *app
     command: celery -A config worker -Q monitoring -c 8 -n monitoring@%h
+  # Telegram and SMTP calls with their retries: a slow or unreachable provider never holds up a business worker.
+  worker-notifications:
+    <<: *app
+    command: celery -A config worker -Q notifications -c 4 -n notifications@%h
   beat:
     <<: *app
     command: celery -A config beat -s /data/celerybeat-schedule

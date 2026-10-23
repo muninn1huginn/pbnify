@@ -162,7 +162,20 @@ def verify(placement: Placement) -> PlacementVerification:
     v.checked_at = timezone.now()
     v.save()
     Placement.objects.filter(pk=placement.pk).update(last_verified_at=v.checked_at)
+    _notify(placement, v)
     return v
+
+
+def _notify(placement: Placement, v: PlacementVerification) -> None:
+    """A published link that fails its live check is an incident until a check passes again."""
+    from apps.notifications.events import emit, resolve
+
+    if v.ok:
+        resolve("link_placement.verify_failed", obj=placement)
+    else:
+        failed = "; ".join(f"{c['code']}: {c.get('detail', '')}" for c in v.checks if not c["ok"])
+        emit("link_placement.verify_failed", obj=placement, message=failed[:1000],
+             title=f"Live check failed: {placement.donor_site} → «{placement.anchor_text}»")  # fmt: skip
 
 
 def _live_sitemap(fetcher: SiteFetcher, host: str) -> str | None:

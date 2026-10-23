@@ -21,6 +21,7 @@ import { useDisclosure, useLocalStorage } from "@mantine/hooks";
 import {
   IconActivity,
   IconAdjustments,
+  IconBell,
   IconMessageCode,
   IconCoin,
   IconGauge,
@@ -43,6 +44,7 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { post } from "./api";
 import { BrandMark, Wordmark } from "./components/Brand";
 import { Loading, useMe } from "./components/common";
+import { NotificationBell } from "./components/NotificationBell";
 import { ProjectProvider, ProjectSwitcher } from "./components/project";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import CostsPage from "./pages/costs";
@@ -62,6 +64,7 @@ import SiteDetailPage from "./pages/SiteDetail";
 import SitesPage from "./pages/Sites";
 import PromptsPage from "./pages/aigen/Prompts";
 import LinkPlacementPage from "./pages/linkplacement";
+import NotificationsPage from "./pages/notifications";
 
 // admin: only admins see the item (the API refuses the rest anyway); section: a heading over a group of items
 const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean; section?: string }[] = [
@@ -73,6 +76,7 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
   { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
   { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true, section: "Infrastructure" },
   { to: "/jobs", label: "Jobs & Logs", icon: IconActivity, section: "Activity" },
+  { to: "/notifications", label: "Notifications", icon: IconBell, section: "Activity" },
   { to: "/costs", label: "Costs", icon: IconCoin, admin: true, section: "Platform" },
   { to: "/ai-prompts", label: "AI prompts", icon: IconMessageCode, admin: true, section: "Platform" },
   { to: "/settings", label: "Settings", icon: IconAdjustments, admin: true, section: "Platform" },
@@ -116,67 +120,70 @@ function Shell() {
             <span className="pb-header-divider" />
             <ProjectSwitcher onPick={close} />
           </Group>
-          {/* Desktop: every action in sight. Phone: the same ones behind one account button. */}
-          <Group gap="xs" wrap="nowrap" visibleFrom="sm">
-            <Text size="sm" c="dimmed" visibleFrom="md">
-              {me.data?.username} · {role}
-            </Text>
-            {isAdmin && (
-              <Tooltip label="Django admin">
-                <ActionIcon variant="subtle" component="a" href="/admin/" target="_blank" aria-label="Django admin">
-                  <IconSettings size={18} />
+          <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+            <NotificationBell />
+            {/* Desktop: every action in sight. Phone: the same ones behind one account button. */}
+            <Group gap="xs" wrap="nowrap" visibleFrom="sm">
+              <Text size="sm" c="dimmed" visibleFrom="md">
+                {me.data?.username} · {role}
+              </Text>
+              {isAdmin && (
+                <Tooltip label="Django admin">
+                  <ActionIcon variant="subtle" component="a" href="/admin/" target="_blank" aria-label="Django admin">
+                    <IconSettings size={18} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+              <Tooltip label={otpOn ? "Two-factor authentication: on" : "Set up two-factor authentication"}>
+                <ActionIcon variant="subtle" color={otpOn ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)} aria-label="Two-factor authentication">
+                  <IconShieldLock size={18} />
                 </ActionIcon>
               </Tooltip>
-            )}
-            <Tooltip label={otpOn ? "Two-factor authentication: on" : "Set up two-factor authentication"}>
-              <ActionIcon variant="subtle" color={otpOn ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)} aria-label="Two-factor authentication">
-                <IconShieldLock size={18} />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={colorScheme === "dark" ? "Light theme" : "Dark theme"}>
-              <ActionIcon variant="subtle" onClick={toggleColorScheme} aria-label="Toggle colour scheme">
-                {colorScheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label="Log out">
-              <ActionIcon variant="subtle" onClick={() => logout.mutate()} aria-label="Log out">
-                <IconLogout size={18} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-          <Box hiddenFrom="sm" style={{ flexShrink: 0 }}>
-            <Menu position="bottom-end" width={240} shadow="md">
-              <Menu.Target>
-                <UnstyledButton aria-label="Account" style={{ flexShrink: 0 }}>
-                  <Indicator color="orange" size={9} offset={3} disabled={otpOn} withBorder>
-                    <Avatar size={32} radius="xl" color="forest" variant="light">
-                      {(me.data?.username ?? "?").slice(0, 1).toUpperCase()}
-                    </Avatar>
-                  </Indicator>
-                </UnstyledButton>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Label>
-                  {me.data?.username} · {role}
-                </Menu.Label>
-                <Menu.Item leftSection={<IconShieldLock size={16} />} color={otpOn ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)}>
-                  {otpOn ? "Two-factor: on" : "Set up two-factor"}
-                </Menu.Item>
-                <Menu.Item leftSection={colorScheme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />} onClick={toggleColorScheme}>
-                  {colorScheme === "dark" ? "Light theme" : "Dark theme"}
-                </Menu.Item>
-                {isAdmin && (
-                  <Menu.Item leftSection={<IconSettings size={16} />} component="a" href="/admin/" target="_blank">
-                    Django admin
+              <Tooltip label={colorScheme === "dark" ? "Light theme" : "Dark theme"}>
+                <ActionIcon variant="subtle" onClick={toggleColorScheme} aria-label="Toggle colour scheme">
+                  {colorScheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="Log out">
+                <ActionIcon variant="subtle" onClick={() => logout.mutate()} aria-label="Log out">
+                  <IconLogout size={18} />
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+            <Box hiddenFrom="sm" style={{ flexShrink: 0 }}>
+              <Menu position="bottom-end" width={240} shadow="md">
+                <Menu.Target>
+                  <UnstyledButton aria-label="Account" style={{ flexShrink: 0 }}>
+                    <Indicator color="orange" size={9} offset={3} disabled={otpOn} withBorder>
+                      <Avatar size={32} radius="xl" color="forest" variant="light">
+                        {(me.data?.username ?? "?").slice(0, 1).toUpperCase()}
+                      </Avatar>
+                    </Indicator>
+                  </UnstyledButton>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Label>
+                    {me.data?.username} · {role}
+                  </Menu.Label>
+                  <Menu.Item leftSection={<IconShieldLock size={16} />} color={otpOn ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)}>
+                    {otpOn ? "Two-factor: on" : "Set up two-factor"}
                   </Menu.Item>
-                )}
-                <Menu.Divider />
-                <Menu.Item leftSection={<IconLogout size={16} />} color="red" onClick={() => logout.mutate()}>
-                  Log out
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
-          </Box>
+                  <Menu.Item leftSection={colorScheme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />} onClick={toggleColorScheme}>
+                    {colorScheme === "dark" ? "Light theme" : "Dark theme"}
+                  </Menu.Item>
+                  {isAdmin && (
+                    <Menu.Item leftSection={<IconSettings size={16} />} component="a" href="/admin/" target="_blank">
+                      Django admin
+                    </Menu.Item>
+                  )}
+                  <Menu.Divider />
+                  <Menu.Item leftSection={<IconLogout size={16} />} color="red" onClick={() => logout.mutate()}>
+                    Log out
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            </Box>
+          </Group>
           <TwoFactorModal opened={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} enabled={otpOn} />
         </Group>
       </AppShell.Header>
@@ -211,6 +218,7 @@ function Shell() {
           {isAdmin && <Route path="/costs" element={<CostsPage />} />}
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           {isAdmin && <Route path="/servers" element={<ServersPage />} />}
           {isAdmin && <Route path="/servers/:id/files" element={<ServerFilesPage />} />}

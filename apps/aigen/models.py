@@ -233,6 +233,7 @@ class GenerationRun(TimeStamped):
         """Move to `to` if the state machine allows it (row-locked); raise otherwise."""
         with transaction.atomic():
             row = GenerationRun.objects.select_for_update().get(pk=self.pk)
+            previous = row.status
             if to != row.status and to not in self.TRANSITIONS[row.status]:
                 raise ValidationError(f"A run cannot go from {row.status} to {to}")
             row.status = to
@@ -240,7 +241,24 @@ class GenerationRun(TimeStamped):
             if to in self.FINAL or to == self.S.DRAFT_READY:
                 row.finished_at = timezone.now()
             row.save(update_fields=["status", "error", "finished_at", "updated_at"])
+            if to != previous:
+                row._notify(to)
         self.status, self.error, self.finished_at = row.status, row.error, row.finished_at
+
+    # The states someone should hear about, as Notification Center events.
+    EVENTS = {S.AWAITING_BLUEPRINT: "ai_generator.review_needed", S.AWAITING_STRUCTURE: "ai_generator.review_needed",
+              S.AWAITING_APPROVAL: "ai_generator.review_needed", S.DRAFT_READY: "ai_generator.draft_ready",
+              S.DEPLOYED: "ai_generator.deployed", S.PAUSED_BUDGET: "ai_generator.budget_paused",
+              S.FAILED: "ai_generator.failed"}  # fmt: skip
+
+    def _notify(self, to: str) -> None:
+        from apps.notifications.events import emit
+
+        event_type = self.EVENTS.get(to)
+        if event_type:
+            emit(event_type, obj=self, title=f"{self.site}: {self.Status(to).label}", message=self.error[:1000]
+                 if to == self.S.FAILED else "", dedup_key=f"{event_type}:{self.pk}:{to}",
+                 metadata={"run": self.pk, "status": to})  # fmt: skip
 
     @property
     def locales(self) -> list[str]:

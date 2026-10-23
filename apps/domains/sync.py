@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.core.http import ProviderError
 from apps.core.models import AuditLog
 from apps.core.ratelimit import RateLimited
+from apps.notifications.events import emit, resolve
 
 from .models import Domain, Registrar
 
@@ -67,6 +68,11 @@ def sync_registrar(registrar: Registrar) -> dict:
             AuditLog.record(AuditLog.Kind.CONFIG, registrar, action="domains_synced", changes=changes[:200])
     registrar.last_sync = result
     registrar.save(update_fields=["last_sync", "updated_at"])
+    if result["ok"]:
+        resolve("domains.sync_failed", obj=registrar)
+    elif not result.get("unsupported"):
+        emit("domains.sync_failed", obj=registrar, title=f"Registrar sync failed: {registrar.name}",
+             message=result.get("error", ""))  # fmt: skip
     return result
 
 

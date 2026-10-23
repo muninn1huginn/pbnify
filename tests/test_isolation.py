@@ -234,6 +234,23 @@ RULES: dict[str, dict[str, str]] = {
                   "unpublish", "verify", "use-suggestion", "restore")
     },  # fmt: skip
     **{f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"get": THEIRS} for a in ("diff", "revisions")},
+    # Notification Center: everyone has only their own notifications, preferences and delivery logs; channels,
+    # settings and resending are for admins.
+    "api/notifications/": {"get": SCOPED},
+    "api/notifications/meta/": {"get": OPEN},
+    "api/notifications/unread-count/": {"get": SCOPED},
+    "api/notifications/read/": {"post": SCOPED},
+    "api/notifications/<int:pk>/acknowledge/": {"post": THEIRS},
+    "api/notifications/preferences/": {"get": OPEN, "put": OPEN},
+    "api/notifications/telegram/link/": {"post": OPEN, "delete": OPEN},
+    "api/notifications/telegram/link/check/": {"post": OPEN},
+    "api/notifications/test/": {"post": OPEN},
+    "api/notifications/deliveries/": {"get": SCOPED},
+    "api/notifications/deliveries/resend/": {"post": ADMIN},
+    "api/notifications/channels/": {"get": ADMIN, "put": ADMIN},
+    "api/notifications/channels/<str:channel>/": {"get": ADMIN, "put": ADMIN},
+    "api/notifications/channels/<str:channel>/check/": {"post": ADMIN},
+    "api/notifications/settings/": {"get": ADMIN, "put": ADMIN},
 }
 
 
@@ -266,6 +283,7 @@ def world(fakes):
     return {
         "ai": ai,
         "lp": bobs_placement(site, bob),
+        "notification": bobs_notification(site, bob),
         "alice": alice, "bob": bob, "site": site, "domain": site.domain, "server": server,
         "project": Project.objects.get(owner=bob), "job": create_job("redeploy_site", site),
         "registrar": fakes["registrar"],
@@ -308,6 +326,15 @@ def bobs_placement(site, bob) -> dict:
     return {"acceptors": acceptor, "plans": plan, "placements": placement}
 
 
+def bobs_notification(site, bob):
+    """A critical notification of Bob's (acknowledging it is his alone)."""
+    from apps.notifications.models import Notification, NotificationEvent
+
+    event = NotificationEvent.objects.create(event_type="deploy.failed", source_module="deploy", severity="critical",
+                                             title="Deployment failed", deduplication_key="bob")  # fmt: skip
+    return Notification.objects.create(event=event, recipient=bob)
+
+
 def url_for(route: str, w) -> str:
     if route.startswith("api/^link-placement/"):
         target = w["lp"].get(route.replace("^", "").split("/")[2])
@@ -320,12 +347,14 @@ def url_for(route: str, w) -> str:
         path = "/" + route.replace("<int:site_id>", str(w["site"].pk)).replace("<int:version_pk>", "1")
         return path.replace("<int:pk>", str(target.pk if target else 1))
     target = {"sites": w["site"], "domains": w["domain"], "jobs": w["job"], "projects": w["project"],
-              "servers": w["server"], "users": w["bob"], "invites": None, "crawler": None}  # fmt: skip
+              "servers": w["server"], "users": w["bob"], "invites": None, "crawler": None,
+              "notifications": w["notification"]}  # fmt: skip
     kind = route.replace("^", "").split("/")[1]
     pk = target[kind].pk if target.get(kind) is not None else 1
     path = "/" + route.replace("(?P<pk>[^/.]+)", str(pk)).replace(r"(?P<server_pk>\d+)", str(pk))
     path = path.replace(r"(?P<version_pk>\d+)", "1").replace("^", "").replace("$", "")
-    return path.replace("<str:kind>", "registrar").replace("<int:pk>", str(w["registrar"].pk))
+    path = path.replace("<str:kind>", "registrar").replace("<str:channel>", "telegram")
+    return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
 
 
 def snapshot(w) -> tuple:

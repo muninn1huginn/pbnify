@@ -128,4 +128,16 @@ def collect_many(servers) -> dict[int, dict]:
     for server in servers:
         server.resources = results[server.pk]
         server.save(update_fields=["resources", "updated_at"])
+        _notify(server, results[server.pk])
     return results
+
+
+def _notify(server, result: dict) -> None:
+    """Short of disk or memory, a service down or unreadable: one incident per server until a snapshot is clean."""
+    from apps.notifications.events import emit, resolve
+
+    if result.get("ok"):
+        resolve("monitoring.server_resources", obj=server)
+    else:
+        emit("monitoring.server_resources", obj=server, title=f"Server {server.name}: resources need attention",
+             message="; ".join(result.get("warnings") or [])[:1000])  # fmt: skip

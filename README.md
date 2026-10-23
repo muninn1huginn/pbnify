@@ -87,7 +87,7 @@ flowchart LR
     SPA -->|REST /api| Django[Django + DRF<br/>no private SSH keys]
     Django --> PG[(PostgreSQL)]
     Django -->|enqueue| Redis[(Redis)]
-    Redis --> Workers[Celery workers<br/>provisioning · deploy · wayback<br/>generation · monitoring]
+    Redis --> Workers[Celery workers<br/>provisioning · deploy · wayback<br/>generation · monitoring · notifications]
     Beat[Celery beat] --> Redis
     Workers -->|API| Registrars[Registrars<br/>Hostinger · Namecheap · Dynadot]
     Workers -->|API| CF[Cloudflare<br/>DNS · Tunnel]
@@ -131,7 +131,8 @@ Launch продовжує з місця зупинки. Тимчасові зб�
 | `apps/sites` | Сайти, бренд-профілі, шаблони, контент-план і статті |
 | `apps/builder` | Статичний білдер сайтів із бренд-профілю (Jinja), i18n |
 | `apps/editorial` | Перевірені зовнішні джерела й партнери для редакційних посилань |
-| `apps/monitoring` | Аптайм-перевірки, алерти, строки доменів |
+| `apps/monitoring` | Аптайм-перевірки, SSL і ресурси серверів, алерти (доставляє Notification Center), строки доменів |
+| `apps/notifications` | Notification Center: події модулів → сповіщення в дзвіночку, Telegram і email за правилами кожного користувача; дедуплікація, групування, recovery, тихі години, дайджест, ескалація, retry з backoff і dead letter. Див. [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md) |
 | `apps/crawlers` | Crawler Access: єдиний реєстр User-Agent за категоріями, дії Allow / Log Only / 403 / 404 / 410 / 429 / 500 / 503, перевизначення для окремого сайту, генерація правил Caddy (пошукові системи ніколи не отримують відповідь замість сайту), застосування через `caddy validate` → health-check (як відвідувач і як пошукова система) → перевірка відповідей (статус і сторінка шаблону байт у байт) → автоматичний відкат, поступовий rollout (спершу один сервер, потім хвилі), A/B-експерименти з відтворюваним розподілом за seed і метриками з access-логів Caddy (запити, статуси, P50/P95, CPU/RAM, хибні блокування, повтори, показ шаблонів), журнал змін. **Network Sources** (`sources.py`): тестові IPv4/IPv6/CIDR (не ширші за /16 і /32), групи й призначення, імпорт/експорт CSV; самі нічого не блокують — лише обмежують *контрольований* A/B-тест і живлять симулятор (`simulate.py`). **Response Templates** (`templates.py`): HTML/CSS-сторінки для 403/404/410/429/500/503 із власними заголовками, незмінні версії й rollback, default на статус; тіло вбудовується в сніпет сайту (heredoc), тож валідація, відкат і rollout ті самі |
 | `apps/linkplacement` | Link Placement Manager: каталог акцепторів (адмін; оператор бачить активні й дозволені), анкор-плани, розміщення на головній, на наявній сторінці або новою сторінкою. Claude (промпти `link_*` в AI prompts, той самий провайдер, леджер і бюджет) повертає лише дані: блок 2–4 речення чи типізовані блоки нової сторінки; HTML будує й екранує платформа, посилання завжди `rel="sponsored"` з видимою позначкою. Ревізія розміщення — незмінна специфікація зміни, а не файл: `overlay.py` накладає її на кожну збірку донора (`deploy.services.build`), тож будь-який наступний деплой її зберігає. Правки — точкові вставки у вихідний HTML (`dom.py`), решта сторінки байт у байт; нова сторінка будується з внутрішньої сторінки самого сайту (його CSS, header, footer), лінк у footer (header — лише за згодою), запис у sitemap. Prepare → Preview (до/після) і diff → Approve точної ревізії → Deploy адміном (білд, upload, activate) → перевірка живого HTML; Rollback до релізу перед деплоєм або «вийняти з сайту» з передеплоєм; щоденна повторна перевірка. Дублікати (записи й живий HTML сторінки, зокрема посилання, вставлені вручну) — лише з підтвердженням оператора, яке записується в аудит; адреса перевіряється на живому сайті: наявна сторінка редагується, відсутню пропонується створити як нову за цією адресою. Прев'ю доводить мінімальність змін: кожна наявна сторінка відрізняється рівно одним вставленим фрагментом розміщення (head, стилі, header, footer незмінні), нова сторінка має стилі, viewport, header і footer свого шаблону; у меню — без дублікатів. CSV-імпорт у план із попередньою перевіркою кожного рядка, фонова підготовка з лімітом на сайт, відновлення будь-якої попередньої ревізії. Тип посилання: платне/афілійоване (`rel="sponsored"` і позначка) або незалежне редакційне (без `rel`) |
 | `apps/costs` | Один шар даних для Costs: рядок на сервер і на домен (`ledger.py`), дашборд і прогноз з них (`overview.py`) |
@@ -290,7 +291,8 @@ docker compose exec web python manage.py createsuperuser
 | `PBNIFY_DATA_DIR` | Каталог даних (ключі, архіви, збірки); старе `PBONICA_DATA_DIR` теж працює |
 | `CELERY_TASK_ALWAYS_EAGER`, `RATE_LIMIT_BACKEND` | Режим розробки без Celery/Redis |
 | `RATE_LIMIT_*`, `WAYBACK_*` | Ліміти зовнішніх API, налаштування відновлення |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Алерти в Telegram |
+| `PLATFORM_URL` | Адреса консолі для посилань у Telegram і email (порожньо — `SITE_ADDRESS`) |
+| `TELEGRAM_BOT_TOKEN` | Лише запасний варіант: бот і SMTP задаються в Notifications → Channels (зашифровано в БД) |
 | `SITE_ADDRESS`, `TLS_MODE`, `DEFAULT_SNI`, `CADDY_GLOBAL` | Адреса й сертифікат проксі (заповнює deploy.sh) |
 | `PBNIFY_SUBNET`, `PBNIFY_PROXY_IP` | Підмережа Compose і фіксована адреса Caddy в ній |
 

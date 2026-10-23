@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.deploy.services import probe, record_health
 from apps.domains.models import Domain
+from apps.infra.models import Server
 from apps.sites.models import Site
 
 from .alerts import open_alert, resolve_alert
@@ -16,6 +17,7 @@ from .models import SiteCheck
 
 log = logging.getLogger(__name__)
 CERT_EVERY = timedelta(hours=20)  # a certificate's expiry moves by days: read it about once a day
+SSL_WARN_DAYS, SSL_CRITICAL_DAYS = 14, 3  # Caddy renews at 30 days left: below 14 the renewal is failing
 
 
 def _record(site, result: dict) -> dict:
@@ -71,20 +73,38 @@ def check_all_sites():
             log.exception("recording the check of %s failed", site)
         totals[site.server_id] += 1
         if result["ok"]:
-            resolve_alert(f"site:{site.pk}:down")
+            resolve_alert(f"site:{site.pk}:down", event_type="monitoring.site_down")
         else:
             failed_by_server[site.server_id].append(site)
+        _check_certificate(site, result)
+    servers = Server.objects.in_bulk([pk for pk in totals if pk])
     for server_id, total in totals.items():
         failed = failed_by_server.get(server_id, [])
         server_key = f"server:{server_id}:down"
         if failed and len(failed) == total:
             open_alert(server_key, f"Server #{server_id}: all {total} sites are down",
-                       [s.domain.name for s in failed], "critical")  # fmt: skip
+                       [s.domain.name for s in failed], "critical", event_type="monitoring.server_down",
+                       obj=servers.get(server_id))  # fmt: skip
         else:
-            resolve_alert(server_key)
+            resolve_alert(server_key, event_type="monitoring.server_down")
             for site in failed:
-                open_alert(f"site:{site.pk}:down", f"Site {site.domain.name} is down", [site.domain.name])
+                open_alert(f"site:{site.pk}:down", f"Site {site.domain.name} is down", [site.domain.name],
+                           event_type="monitoring.site_down", obj=site)  # fmt: skip
     return {"checked": len(sites), "failed": sum(len(v) for v in failed_by_server.values())}
+
+
+def _check_certificate(site, result: dict) -> None:
+    """A certificate close to expiry means Caddy's renewal is failing: an alert until a check sees a fresh one."""
+    days = result.get("ssl_days_left")
+    if days is None:
+        return
+    key = f"site:{site.pk}:ssl"
+    if days <= SSL_WARN_DAYS:
+        severity = "critical" if days <= SSL_CRITICAL_DAYS else "warning"
+        open_alert(key, f"Certificate of {site.domain.name} expires in {days} day(s)", [site.domain.name], severity,
+                   event_type="ssl.expiring", obj=site)  # fmt: skip
+    else:
+        resolve_alert(key, event_type="ssl.expiring")
 
 
 @shared_task
@@ -103,5 +123,6 @@ def check_domain_expiry():
                 f"{len(names)} domains expire in ≤{days} days",
                 names,
                 severity,
+                event_type="domains.expiring",
             )
     SiteCheck.objects.filter(checked_at__lt=timezone.now() - timedelta(days=90)).delete()

@@ -1,54 +1,44 @@
-"""Grouped alerting: one incident key -> one open Alert -> one Telegram message."""
+"""Grouped alerting: one incident key -> one open Alert (the Monitoring page) -> one notification incident.
 
-import logging
+Delivery (in-app, Telegram, email) is the Notification Center's: the Alert's key is the incident's deduplication
+key, so a repeat is counted there too and resolving the alert sends the recovery.
+"""
 
-import httpx
-from django.conf import settings
 from django.utils import timezone
+
+from apps.notifications.events import emit, resolve
 
 from .models import Alert
 
-log = logging.getLogger(__name__)
 
-
-def open_alert(key: str, message: str, affected: list[str], severity: str = "warning") -> Alert:
+def open_alert(key: str, message: str, affected: list[str], severity: str = "warning", *, event_type: str,
+               obj=None) -> Alert:  # fmt: skip
     alert = Alert.objects.filter(key=key, resolved_at__isnull=True).first()
     if alert:
         if set(affected) != set(alert.affected):
             alert.affected = sorted(set(alert.affected) | set(affected))
             alert.save(update_fields=["affected"])
-        return alert
-    alert = Alert.objects.create(key=key, message=message, affected=sorted(affected), severity=severity)
-    alert.notified = send_telegram(f"[{severity.upper()}] {message}\n" + _summary(affected))
-    alert.save(update_fields=["notified"])
+    else:
+        alert = Alert.objects.create(key=key, event_type=event_type, message=message, affected=sorted(affected),
+                                     severity=severity)  # fmt: skip
+    # A repeat is counted on the open incident (no new message), so the notification can say "repeated 5×".
+    event = emit(event_type, obj=obj, dedup_key=key, severity=severity, title=message,
+                 message=_summary(affected), metadata={"alert": alert.pk, "affected": affected[:50]},
+                 target_url="" if obj is not None else "/monitoring")  # fmt: skip
+    if not alert.notified and event is not None:
+        alert.notified = True
+        alert.save(update_fields=["notified"])
     return alert
 
 
-def resolve_alert(key: str) -> None:
+def resolve_alert(key: str, *, event_type: str) -> None:
     for alert in Alert.objects.filter(key=key, resolved_at__isnull=True):
         alert.resolved_at = timezone.now()
         alert.save(update_fields=["resolved_at"])
-        send_telegram(f"[RESOLVED] {alert.message}")
+    if event_type:
+        resolve(event_type, dedup_key=key)
 
 
 def _summary(items: list[str], limit: int = 10) -> str:
     head = ", ".join(items[:limit])
     return head + (f" … (+{len(items) - limit})" if len(items) > limit else "")
-
-
-def send_telegram(text: str) -> bool:
-    if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID:
-        log.warning("ALERT (telegram not configured): %s", text)
-        return False
-    try:
-        httpx.post(
-            f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage",
-            json={"chat_id": settings.TELEGRAM_CHAT_ID, "text": text[:4000]},
-            timeout=15,
-        ).raise_for_status()
-        return True
-    except httpx.HTTPError as exc:
-        # Not the exception text: it carries the request URL, and the bot token is part of it.
-        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
-        log.warning("telegram send failed: %s", status)
-        return False

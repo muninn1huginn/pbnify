@@ -273,4 +273,9 @@ def assess_quality(plan: WaybackSnapshotPlan) -> dict:
     if plan.review_status != WaybackSnapshotPlan.Review.APPROVED:
         plan.review_status = WaybackSnapshotPlan.Review.NEEDS_REVIEW if reasons else WaybackSnapshotPlan.Review.PASSED
     plan.save(update_fields=["quality_report", "review_status", "updated_at"])
+    if plan.review_status == WaybackSnapshotPlan.Review.NEEDS_REVIEW:
+        from apps.notifications.events import emit
+
+        emit("wayback.needs_review", obj=plan, title=f"{plan.site}: restored site needs a manual review",
+             message="; ".join(reasons)[:1000], metadata={"score": score})  # fmt: skip
     return result

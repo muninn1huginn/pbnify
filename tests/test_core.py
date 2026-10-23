@@ -46,19 +46,21 @@ def test_validate_build_flags_broken_links_and_archive(tmp_path):
     assert any("archive.org" in p for p in problems)
 
 
-def test_telegram_failures_do_not_log_the_bot_token(settings, monkeypatch, caplog):
+def test_telegram_failures_do_not_log_the_bot_token(db, settings, monkeypatch, caplog):
     import httpx
 
-    from apps.monitoring import alerts
+    from apps.notifications.channels import PermanentError, telegram
+    from apps.notifications.models import NotificationChannelConfig
 
-    settings.TELEGRAM_BOT_TOKEN, settings.TELEGRAM_CHAT_ID = "123:SECRET", "1"
+    settings.TELEGRAM_BOT_TOKEN = "123:SECRET"
 
     def post(url, **kw):
         return httpx.Response(401, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(alerts.httpx, "post", post)
-    assert alerts.send_telegram("hi") is False
-    assert "SECRET" not in caplog.text and "401" in caplog.text
+    monkeypatch.setattr(telegram.httpx, "post", post)
+    with pytest.raises(PermanentError) as exc:
+        telegram.call(NotificationChannelConfig.of("telegram"), "getMe")
+    assert "SECRET" not in str(exc.value) and "SECRET" not in caplog.text and "token" in str(exc.value)
 
 
 def test_remote_calls_return_results_and_raise_declared_errors(settings, monkeypatch):

@@ -205,7 +205,8 @@ def test_uptime_card_and_check_now(api, make_site):
     assert run_job(job.pk).status == "succeeded"
     SiteCheck.objects.create(site=site, ok=False, response_ms=900, checked_at=timezone.now() - timedelta(days=3))
     SiteCheck.objects.create(site=site, ok=True, response_ms=100, ssl_days_left=60)
-    open_alert(f"site:{site.pk}:down", "Site glow.test is down", ["glow.test"])
+    open_alert(f"site:{site.pk}:down", "Site glow.test is down", ["glow.test"],
+               event_type="monitoring.site_down", obj=site)  # fmt: skip
     up = api.post(f"/api/sites/{site.pk}/health_check/").json()["overview"]["uptime"]  # adds an OK local probe
     assert up["last"]["ok"] is True
     assert up["windows"]["24h"]["checks"] == 2 and up["windows"]["24h"]["uptime_pct"] == 100.0
@@ -243,7 +244,8 @@ def test_delete_site_everywhere_but_keep_the_domain(api, make_site, settings):
     site.refresh_from_db()
     node = get_deployer(site.server).site_root("glow.test")
     assert node.exists() and (settings.BUILD_ROOT / "glow.test").exists()
-    open_alert(f"site:{site.pk}:down", "Site glow.test is down", ["glow.test"])
+    open_alert(f"site:{site.pk}:down", "Site glow.test is down", ["glow.test"],
+               event_type="monitoring.site_down", obj=site)  # fmt: skip
 
     assert api.delete(f"/api/sites/{site.pk}/").status_code == 400  # no confirmation
     busy = create_job("redeploy_site", site)
