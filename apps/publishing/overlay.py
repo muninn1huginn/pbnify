@@ -44,7 +44,14 @@ class Applied:
 
 
 def file_of(path: str) -> str:
+    """The build's file of an address: /x.html is x.html, /x/ is x/index.html."""
+    if path.endswith(".html"):
+        return path.lstrip("/")
     return path.strip("/") + "/index.html" if path.strip("/") else "index.html"
+
+
+def url_path(rel: str) -> str:
+    return "/" + rel.removesuffix("index.html")
 
 
 def registry(root: Path) -> dict:
@@ -68,6 +75,11 @@ def templates(root: Path) -> list[str]:
     return [f for _, _, f in best[:TEMPLATES]]
 
 
+def template_pages(root: Path) -> list[render.Template]:
+    """The templates' pages, each with its own address (its relative links and images are relative to it)."""
+    return [render.Template(url_path(rel), read(root, rel)) for rel in templates(root)]
+
+
 def listed(post: Post) -> render.Listed:
     when = post.published_at or post.publish_at
     return render.Listed(post.path, post.title, post.summary, when.date().isoformat(), post.cluster)
@@ -79,7 +91,7 @@ def apply_published(site, root: Path) -> Applied:
     posts = list(Post.objects.filter(site=site, status__in=Post.IN_SITE).order_by("-published_at", "-pk"))
     if plan is None or not posts or (root / REGISTRY).is_file():
         return out
-    models = [read(root, f) for f in templates(root)]
+    models = template_pages(root)
     failed: dict[int, str] = {}
     if not models:
         failed = {p.pk: "the site has no inner page with a main text to make it from" for p in posts}

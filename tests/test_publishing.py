@@ -421,10 +421,12 @@ FLAT = """<html><head><title>SendTo FTP Help</title></head>
 <p><img src="logo.gif"> | <a href="./">Home Page</a> | <a href="help.html">Help</a></p>
 <hr>
 <dl><dd><a href="#introduction">What is it</a></dd><dd><a href="#install">How to install</a></dd></dl>
-<p><b>What is it</b><a name="introduction"></a><br>SendTo FTP is an easy-to-use file transfer program for sending
-files from your local PC to a remote host, very handy and time saving for web page publishing and updating.</p>
-<p><b>How to install</b><br>To install it, unzip the downloaded file to a temporary folder and run Setup.exe, which
-creates a shortcut in your Windows Send To folder and replaces the files of an earlier version.</p>
+<p><font face="Arial" size="3"><b>What is it</b><a name="introduction"></a><br>SendTo FTP is an easy-to-use file
+transfer program for sending files from your local PC to a remote host, very handy and time saving for web page
+publishing and updating.</font></p>
+<p><font face="Arial" size="3"><b>How to install</b><br>To install it, unzip the downloaded file to a temporary
+folder and run Setup.exe, which creates a shortcut in your Windows Send To folder and replaces the files of an
+earlier version.</font></p>
 <hr>
 <p>Footer: <a href="kpalive.html">Keep It Alive</a> | <a href="contact.html">Contact</a></p>
 </body></html>"""
@@ -434,18 +436,57 @@ def test_a_page_with_its_text_right_in_body_carries_a_post_between_its_header_an
     from types import SimpleNamespace
 
     post = SimpleNamespace(
-        path="/articles/awake/", title="Keep a PC awake", meta_description="d" * 120, links=[],
-        blocks=[{"type": "paragraph", "level": 0, "text": "How to keep a PC awake.", "items": []}],
+        path="/awake.html", title="Keep a PC awake", meta_description="d" * 120, links=[],
+        blocks=[{"type": "heading", "level": 2, "text": "Why it sleeps", "items": []},
+                {"type": "paragraph", "level": 0, "text": "How to keep a PC awake.", "items": []}],
         published_at=timezone.now(), publish_at=None,
     )  # fmt: skip
-    page = render.post_page_any([FLAT], post, base_url="https://x.test", locale="en", related=[], related_heading="")
-    assert "<h1>Keep a PC awake</h1>" in page and "How to keep a PC awake." in page
-    assert "SendTo FTP is an easy-to-use" not in page, "the old text replaced"
-    assert '<a href="help.html">Help</a>' in page and '<a href="kpalive.html">Keep It Alive</a>' in page
+    template = render.Template("/sftp/help.html", FLAT)
+    page = render.post_page_any([template], post, base_url="https://x.test", locale="en", related=[],
+                                related_heading="")  # fmt: skip
+    assert "How to keep a PC awake." in page and "SendTo FTP is an easy-to-use" not in page, "the old text replaced"
+    assert '<a href="/sftp/help.html">Help</a>' in page and '<a href="/sftp/">Home Page</a>' in page, (
+        "its relative links still lead where they led: no link to itself, no 404"
+    )
+    assert '<img src="/sftp/logo.gif">' in page and '<a href="/sftp/kpalive.html">Keep It Alive</a>' in page
     assert "#introduction" not in page, "the old page's table of contents goes with its text"
-    assert "<title>Keep a PC awake</title>" in page
+    assert '<p><font face="Arial" size="3">How to keep a PC awake.</font></p>' in page, "written as its own"
+    assert '<h1><font face="Arial" size="4">Keep a PC awake</font></h1>' in page, "as large as its bold lines"
+    assert '<h2><font face="Arial" size="3">Why it sleeps</font></h2>' in page
+    assert "data-publishing-text" not in page and "<title>Keep a PC awake</title>" in page
 
-    newest = [render.Listed("/articles/awake/", "Keep a PC awake", "Short.", "2026-10-24")]
-    home = render.home_with_latest(FLAT, newest, style="list", heading="New", hub="/articles/", hub_title="Articles",
-                                   hub_link=False)  # fmt: skip
-    assert home.index('<a href="/articles/awake/">') < home.index("Footer:"), "after the text, before the footer"
+    newest = [render.Listed("/awake.html", "Keep a PC awake", "Short.", "2026-10-24")]
+    home = render.home_with_latest(FLAT, newest, style="list", heading="New", hub="/tips.html", hub_title="Tips",
+                                   hub_link=True)  # fmt: skip
+    assert home.index('<a href="/awake.html">') < home.index("Footer:"), "after the text, before the footer"
+    assert (
+        '<p><font face="Arial" size="3"><b>New</b><br>\n<a href="/awake.html">Keep a PC awake</a><br>\n'
+        '<a href="/tips.html">Tips</a></font></p>'
+    ) in home, "a bold line and lines of links, as the site writes"
+    assert "<h2" not in home and "<ul" not in home
+
+
+def test_posts_are_addressed_the_way_the_site_addresses_its_pages(plan, tmp_path):
+    from apps.publishing import site as site_info
+
+    tmp_path = tmp_path / "site"
+    tmp_path.mkdir()
+    (tmp_path / "help.html").write_text("x")
+    (tmp_path / "about.html").write_text("x")
+    (tmp_path / "index.html").write_text("x")
+    assert site_info.url_style(tmp_path) == "files"
+    hub = site_info.free_hub(tmp_path, "pclightning.com", "files")
+    assert hub.endswith(".html") and hub.count("/") == 1
+    names = {site_info.free_hub(tmp_path, f"site{i}.test", "dirs") for i in range(40)}
+    assert len(names) > 10, "the section's address differs from site to site"
+    plan.urls, plan.hub_path = PublishingPlan.Urls.FILES, "/tips.html"
+    assert plan.post_path("keep-awake") == "/keep-awake.html"
+    assert render.hub_path_of("/tips.html", 2) == "/tips-2.html" and render.hub_path_of("/tips/", 2) == "/tips/2/"
+    plan.urls, plan.hub_path = PublishingPlan.Urls.DIRS, "/tips/"
+    assert plan.post_path("keep-awake") == "/tips/keep-awake/"
+    (tmp_path / "guides").mkdir()
+    (tmp_path / "guides" / "index.html").write_text("x")
+    (tmp_path / "oil").mkdir()
+    (tmp_path / "oil" / "index.html").write_text("x")
+    (tmp_path / "help.html").unlink()
+    assert site_info.url_style(tmp_path) == "dirs"

@@ -41,9 +41,16 @@ class PublishingPlan(TimeStamped):
     country = models.CharField(max_length=2, blank=True, help_text="ISO 3166 for Google's results; empty: the locale's")
     model = models.CharField(max_length=64, blank=True, help_text="Empty: the Claude account's model")
     monthly_budget_usd = models.DecimalField(max_digits=8, decimal_places=2, default=5)
+
     # How the posts are linked: their own section (hub), the newest on the home page, the hub in a menu. The
     # wording is the site's language (Claude's, on the first research); the hub's address one free of these.
+    class Urls(models.TextChoices):
+        DIRS = "dirs", "/section/post/ (a site of folders)"
+        FILES = "files", "/post.html (a site of .html files)"
+
     hub_path = models.CharField(max_length=60, blank=True, help_text="Empty: chosen on the first publish")
+    urls = models.CharField(max_length=5, choices=Urls.choices, blank=True,
+                            help_text="The posts' addresses, the site's own way: chosen with the section")  # fmt: skip
     hub_title = models.CharField(max_length=80, blank=True)
     latest_heading = models.CharField(max_length=80, blank=True)
     # How the posts are linked differs from site to site (linking.varied: chosen when the plan is made), so the
@@ -63,6 +70,11 @@ class PublishingPlan(TimeStamped):
 
     def __str__(self):
         return f"{self.site} ({self.posts_per_month}/month)"
+
+    def post_path(self, slug: str) -> str:
+        """A post's address, as the site's own pages are addressed: in the section's folder, or a file at the
+        root like the pages of a site of .html files."""
+        return f"/{slug}.html" if self.urls == self.Urls.FILES else f"{self.hub_path}{slug}/"
 
 
 class TopicIdea(models.Model):

@@ -13,7 +13,10 @@ from apps.builder.files import html_files
 from apps.domains.models import domain_dir
 
 TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
-HUB_NAMES = ("blog", "articles", "posts", "journal", "notes", "news", "stories", "guides")
+# The section's address: one of many, by the domain, so the network's sites do not share it
+HUB_NAMES = ("blog", "articles", "posts", "journal", "notes", "news", "stories", "guides", "tips", "howto", "help",
+             "library", "resources", "learn", "insights", "knowledge", "read", "updates", "digest", "column",
+             "corner", "magazine", "advice", "faqs", "reviews", "explained", "basics", "handbook")  # fmt: skip
 MAX_PAGES = 60  # the site's pages offered to Claude for links
 
 
@@ -59,20 +62,29 @@ def link_targets(found: list[dict], *, exclude: set[str] = frozenset()) -> dict[
     return {p["path"]: p["title"] for p in found if p["title"] and p["path"] not in exclude}
 
 
-def free_hub(root: Path, domain: str) -> str:
-    """An address for the articles section the site does not use, chosen by the domain (sites differ)."""
+def url_style(root: Path) -> str:
+    """How the site addresses its pages: "files" (help.html, most of a 1999 site) or "dirs" (/help/)."""
+    files = [rel for rel in html_files(root) if rel != "404.html" and not rel.startswith(".")]
+    as_files = sum(1 for rel in files if not rel.endswith("index.html"))
+    return "files" if as_files * 2 > len(files) else "dirs"
+
+
+def free_hub(root: Path, domain: str, style: str) -> str:
+    """An address for the articles section the site does not use, chosen by the domain (sites differ), written
+    as the site writes its addresses."""
     start = int(hashlib.sha256(domain.encode()).hexdigest(), 16) % len(HUB_NAMES)
-    for name in HUB_NAMES[start:] + HUB_NAMES[:start]:
-        if not (root / name).exists():
-            return f"/{name}/"
-    n = 2
-    while (root / f"articles-{n}").exists():
-        n += 1
-    return f"/articles-{n}/"
+    names = list(HUB_NAMES[start:] + HUB_NAMES[:start]) + [f"articles-{n}" for n in range(2, 100)]
+    for name in names:
+        if not (root / name).exists() and not (root / f"{name}.html").exists():
+            return f"/{name}.html" if style == "files" else f"/{name}/"
+    raise ValueError("No free address for the articles section")
 
 
-def taken_slugs(root: Path, hub: str) -> set[str]:
-    folder = root / hub.strip("/")
+def taken_slugs(root: Path, plan) -> set[str]:
+    """Names a new post may not take: in the section's folder, or (posts as files) every page at the root."""
+    if plan.urls == "files":
+        return {p.stem for p in root.glob("*.html")} | {p.name for p in root.iterdir() if p.is_dir()}
+    folder = root / plan.hub_path.strip("/")
     return {p.name for p in folder.iterdir() if p.is_dir()} if folder.is_dir() else set()
 
 

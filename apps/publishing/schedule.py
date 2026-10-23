@@ -32,7 +32,7 @@ from apps.notifications.events import emit, resolve
 
 from .models import Post, PublishingPlan
 from .overlay import registry
-from .site import free_hub, live_build
+from .site import free_hub, live_build, url_style
 
 log = logging.getLogger(__name__)
 S = Post.Status
@@ -141,12 +141,13 @@ def publish_due(now=None) -> dict[int, int]:
 
 
 def ensure_hub(plan: PublishingPlan) -> None:
-    """The articles section's address, chosen once (free on the site) and kept: the posts' URLs start with it."""
+    """The articles section's address and the posts' way of addresses (the site's own), chosen once and kept."""
     if plan.hub_path:
         return
     with live_build(plan.site) as root:
-        hub = free_hub(root, plan.site.domain.name)
-    PublishingPlan.objects.filter(pk=plan.pk, hub_path="").update(hub_path=hub)
+        style = url_style(root)
+        hub = free_hub(root, plan.site.domain.name, style)
+    PublishingPlan.objects.filter(pk=plan.pk, hub_path="").update(hub_path=hub, urls=style)
     plan.refresh_from_db()
 
 

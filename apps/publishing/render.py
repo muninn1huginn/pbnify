@@ -14,6 +14,7 @@ import html
 import json
 import re
 from dataclasses import dataclass
+from urllib.parse import urljoin
 
 from apps.builder.dom import Edits, attr, class_attr, parse
 from apps.builder.regions import main_content, prose
@@ -79,11 +80,58 @@ def _with_links(blocks: list[dict], links: list[dict], placeholders: Links) -> l
     return out
 
 
+# --- the site's page a post is made from ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Template:
+    """One of the site's pages, with its own address: its relative links and images are relative to it."""
+
+    path: str  # its URL path, e.g. "/sftphelp.html" or "/guides/oil/"
+    text: str
+
+
+URL_ATTRS = ("href", "src", "action", "background", "poster")
+ABSOLUTE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//|/|#)", re.I)  # a scheme, another host, the root, an anchor
+
+
+def rebase(page: str, path: str) -> str:
+    """The page with its relative links and images made absolute from `path`, where it was: moved elsewhere (a
+    post at /tips/x.html made from /help.html), "./" and "logo.gif" still mean what they meant."""
+    root = parse(page)
+    edits = Edits(page)
+    for node in root.iter():
+        if node.tag.startswith("#"):
+            continue
+        changed = {}
+        for name in URL_ATTRS:
+            value = (node.attrs.get(name) or "").strip()
+            if value and not ABSOLUTE.match(value):
+                changed[name] = urljoin(path, value)
+        srcset = node.attrs.get("srcset")
+        if srcset:
+            parts = [p.strip().split(None, 1) for p in srcset.split(",") if p.strip()]
+            changed["srcset"] = ", ".join(" ".join([u if ABSOLUTE.match(u) else urljoin(path, u), *rest])
+                                          for u, *rest in parts)  # fmt: skip
+        if changed:
+            tag = page[node.start : node.inner_start]
+            for name, value in changed.items():
+                pattern = re.compile(rf"""(\s{re.escape(name)}\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)""", re.I)
+                tag = pattern.sub(lambda m, v=value: f'{m.group(1)}"{attr(v)}"', tag, count=1)
+            edits.replace(node.start, node.inner_start, tag)
+    return edits.apply()
+
+
 # --- a page whose text sits right in <body> (a 1999 FrontPage page, as Wayback restores it) ----------------
+# Such a site styles its text with <font> and bold lines, not with a stylesheet: the post's text is written the
+# way the page's own paragraphs are (shape), its headings as large as the site's own bold lines, so it reads
+# as one of its pages.
 
 TEXT_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "blockquote", "pre", "table", "div", "center"}
 NAV_LINKS = 0.4  # a block whose words are mostly links is the page's menu, not its text
 MIN_RUN_WORDS = 60
+MARK = "data-publishing-text"  # on the text's container while the page is made; removed before it is written
+HEADING_SIZE = {"h1": "4", "h2": "3", "h3": "3", "h4": "3"}  # <font size>: an old site's title and bold lines
 
 
 def _is_text(node) -> bool:
@@ -94,9 +142,9 @@ def _is_text(node) -> bool:
     return words > 0 and linked / words < NAV_LINKS
 
 
-def text_run(root) -> tuple[int, int] | None:
-    """(start, end) offsets of the longest run of text blocks right in <body> (by words), between the page's
-    header and footer (menus, rules, images break it). None when the page has a text container of its own."""
+def _best_run(root) -> list | None:
+    """The longest run of text blocks right in <body> (by words), between the page's header and footer (menus,
+    rules, images break it). None when the page has a text container of its own."""
     body = root.find("body")
     if body is None or main_content(root) is not body:
         return None
@@ -106,7 +154,7 @@ def text_run(root) -> tuple[int, int] | None:
         nonlocal best
         words = sum(n.words() for n in run)
         if run and words >= MIN_RUN_WORDS and (best is None or words > best[0]):
-            best = (words, run[0].start, run[-1].end)
+            best = (words, list(run))
 
     for child in body.children:
         if _is_text(child):
@@ -115,7 +163,18 @@ def text_run(root) -> tuple[int, int] | None:
             close()
             run = []
     close()
-    return (best[1], best[2]) if best else None
+    return best[1] if best else None
+
+
+def text_run(root) -> tuple[int, int] | None:
+    run = _best_run(root)
+    return (run[0].start, run[-1].end) if run else None
+
+
+def _shape(run) -> markup.Shape:
+    """How the page writes a paragraph: its longest one's attributes and inline wrappers (<font face>...)."""
+    paragraphs = [n for n in run if n.tag == "p"]
+    return markup.shape_of(max(paragraphs, key=lambda n: n.words())) if paragraphs else markup.Shape()
 
 
 def _in_page_menu(node) -> bool:
@@ -124,28 +183,56 @@ def _in_page_menu(node) -> bool:
     return bool(links) and all((a.attrs.get("href") or "").startswith("#") for a in links)
 
 
-def with_text_area(template: str) -> str:
-    """The page with the run of its text wrapped in a plain <div>, when the text sits right in <body>: the
-    container new_page replaces; the old page's table of contents goes with it. Any other page as it is."""
+def with_text_area(template: str) -> tuple[str, markup.Shape | None]:
+    """The page with the run of its text wrapped in a marked <div>, when the text sits right in <body>: the
+    container new_page replaces; the old page's table of contents goes with it. Its paragraphs' shape with it.
+    Any other page as it is (shape None)."""
     root = parse(template)
-    span = text_run(root)
-    if span is None:
-        return template
-    start, end = span
+    run = _best_run(root)
+    if run is None:
+        return template, None
+    start, end = run[0].start, run[-1].end
     edits = Edits(template)
     for child in root.find("body").children:
         if (child.end <= start or child.start >= end) and _in_page_menu(child):
             edits.remove(child)
-    edits.insert(start, "<div>\n")
+    edits.insert(start, f"<div {MARK}>\n")
     edits.insert(end, "\n</div>")
+    return edits.apply(), _shape(run)
+
+
+def _wrapped(inner: str, wrappers) -> str:
+    for tag, attrs in reversed(wrappers):
+        inner = f"<{tag}" + "".join(f' {k}="{attr(v)}"' for k, v in attrs) + f">{inner}</{tag}>"
+    return inner
+
+
+def styled_like(page: str, shape: markup.Shape) -> str:
+    """The made text written as the page writes its own: each paragraph and list item in the paragraphs'
+    wrappers, each heading in a <font> as large as the site's bold lines (in the same face)."""
+    root = parse(page)
+    box = next((n for n in root.iter() if MARK in n.attrs), None)
+    if box is None:
+        return page
+    face = next((dict(a).get("face") for t, a in shape.wrappers if t == "font" and dict(a).get("face")), None)
+    edits = Edits(page)
+    for node in box.iter():
+        inner = page[node.inner_start : node.inner_end]
+        if node.tag in ("p", "li") and shape.wrappers:
+            edits.set_inner(node, _wrapped(inner, shape.wrappers))
+        elif node.tag in HEADING_SIZE:
+            font = (("face", face),) if face else ()
+            edits.set_inner(node, _wrapped(inner, [("font", (*font, ("size", HEADING_SIZE[node.tag])))]))
+    edits.replace(box.start, box.inner_start, "<div>")
     return edits.apply()
 
 
-def _page(template: str, *, path: str, title: str, description: str, blocks: list[dict], base_url: str) -> str:
-    template = with_text_area(template)
+def _page(template: Template, *, path: str, title: str, description: str, blocks: list[dict], base_url: str) -> str:
+    text, shape = with_text_area(rebase(template.text, template.path))
     change = {"title": title, "meta_description": description, "path": path, "blocks": blocks,
               "anchor": NO_ANCHOR, "url": "", "rel": ""}  # fmt: skip
-    return markup.new_page(template, change, base_url)
+    page = markup.new_page(text, change, base_url)
+    return styled_like(page, shape) if shape is not None else page
 
 
 def _head_script(page: str, data: dict) -> str:
@@ -159,7 +246,9 @@ def _head_script(page: str, data: dict) -> str:
     return edits.apply()
 
 
-def post_page(template: str, post, *, base_url: str, locale: str, related: list[Listed], related_heading: str) -> str:
+def post_page(
+    template: Template, post, *, base_url: str, locale: str, related: list[Listed], related_heading: str
+) -> str:
     links = Links()
     published = (post.published_at or post.publish_at).date().isoformat()
     time = links.add(f'<time datetime="{published}">{html.escape(date_label(published, locale))}</time>')
@@ -178,7 +267,7 @@ def post_page(template: str, post, *, base_url: str, locale: str, related: list[
     })  # fmt: skip
 
 
-def post_page_any(templates: list[str], post, **kwargs) -> str:
+def post_page_any(templates: list[Template], post, **kwargs) -> str:
     """The post made from the first of the site's pages it can be made from (ValueError: none)."""
     error = ValueError("no page of the site to make it from")
     for template in templates:
@@ -190,10 +279,13 @@ def post_page_any(templates: list[str], post, **kwargs) -> str:
 
 
 def hub_path_of(hub: str, number: int) -> str:
-    return hub if number == 1 else f"{hub}{number}/"
+    """The section's page `number`: /tips/, /tips/2/ ... or, on a site of .html files, /tips.html, /tips-2.html."""
+    if number == 1:
+        return hub
+    return f"{hub.removesuffix('.html')}-{number}.html" if hub.endswith(".html") else f"{hub}{number}/"
 
 
-def hub_pages(template: str, posts: list[Listed], *, hub: str, title: str, base_url: str, locale: str) -> dict:
+def hub_pages(template: Template, posts: list[Listed], *, hub: str, title: str, base_url: str, locale: str) -> dict:
     """{path: page} of the articles section, HUB_PAGE_SIZE posts a page, newest first."""
     chunks = [posts[i : i + HUB_PAGE_SIZE] for i in range(0, len(posts), HUB_PAGE_SIZE)] or [[]]
     out = {}
@@ -227,10 +319,23 @@ def home_with_latest(page: str, posts: list[Listed], *, style: str, heading: str
     """The home page with its newest posts at the end of its main text, in its own classes: as a list, a paragraph
     for each (title and summary) or the newest one in a paragraph; with or without a heading and the section."""
     root = parse(page)
-    container = prose(main_content(root))
-    span = text_run(root)  # a page with its text right in <body>: after the text, before its footer
-    at = span[1] if span else container.inner_end
-    classes = markup.template_classes(container)
+    run = _best_run(root)
+    if run is not None:
+        parts = _latest_as_lines(posts, _shape(run), style=style, heading=heading, hub=hub, hub_title=hub_title,
+                                 hub_link=hub_link)  # fmt: skip
+        at = run[-1].end  # after the text, before the page's footer
+    else:
+        container = prose(main_content(root))
+        parts = _latest_in_classes(posts, markup.template_classes(container), style=style, heading=heading, hub=hub,
+                                   hub_title=hub_title, hub_link=hub_link)  # fmt: skip
+        at = container.inner_end
+    edits = Edits(page)
+    edits.insert(at, "\n" + "\n".join(parts) + "\n")
+    return edits.apply()
+
+
+def _latest_in_classes(posts, classes: dict, *, style, heading, hub, hub_title, hub_link) -> list[str]:
+    """A page styled by a stylesheet: a heading and a list or paragraphs, in the classes of its own."""
     p_open = f"<p{class_attr(classes.get('p', ''))}>"
     parts = [f"<h2{class_attr(classes.get('h2', ''))}>{html.escape(heading)}</h2>"] if heading else []
     if style == "list":
@@ -238,17 +343,34 @@ def home_with_latest(page: str, posts: list[Listed], *, style: str, heading: str
         if hub_link:
             items.append(f"<li>{link(hub, hub_title)}</li>")
         parts.append(f"<ul{class_attr(classes.get('ul', ''))}>{''.join(items)}</ul>")
+        return parts
+    if style == "single":
+        parts.append(f"{p_open}{html.escape(posts[0].summary)} {link(posts[0].path, posts[0].title)}</p>")
     else:
-        if style == "single":
-            p = posts[0]
-            parts.append(f"{p_open}{html.escape(p.summary)} {link(p.path, p.title)}</p>")
-        else:
-            parts += [f"{p_open}{link(p.path, p.title)} — {html.escape(p.summary)}</p>" for p in posts]
-        if hub_link:
-            parts.append(f"{p_open}{link(hub, hub_title)}</p>")
-    edits = Edits(page)
-    edits.insert(at, "\n" + "\n".join(parts) + "\n")
-    return edits.apply()
+        parts += [f"{p_open}{link(p.path, p.title)} — {html.escape(p.summary)}</p>" for p in posts]
+    if hub_link:
+        parts.append(f"{p_open}{link(hub, hub_title)}</p>")
+    return parts
+
+
+def _latest_as_lines(posts, shape: markup.Shape, *, style, heading, hub, hub_title, hub_link) -> list[str]:
+    """An old page styled by <font> and bold lines: paragraphs written as its own, the heading a bold line,
+    a list as lines of links."""
+    p_open = "<p" + "".join(f' {k}="{attr(v)}"' for k, v in shape.attrs) + ">"
+    bold = f"<b>{html.escape(heading)}</b>" if heading else ""
+    if style == "list":
+        lines = [link(p.path, p.title) for p in posts] + ([link(hub, hub_title)] if hub_link else [])
+        return [f"{p_open}{_wrapped('<br>\n'.join(([bold] if bold else []) + lines), shape.wrappers)}</p>"]
+    parts = [f"{p_open}{_wrapped(bold, shape.wrappers)}</p>"] if bold else []
+    if style == "single":
+        text = f"{html.escape(posts[0].summary)} {link(posts[0].path, posts[0].title)}"
+        parts.append(f"{p_open}{_wrapped(text, shape.wrappers)}</p>")
+    else:
+        parts += [f"{p_open}{_wrapped(f'{link(p.path, p.title)} — {html.escape(p.summary)}', shape.wrappers)}</p>"
+                  for p in posts]  # fmt: skip
+    if hub_link:
+        parts.append(f"{p_open}{_wrapped(link(hub, hub_title), shape.wrappers)}</p>")
+    return parts
 
 
 def strip_private(text: str) -> str:

@@ -31,6 +31,11 @@ MIN_IDEAS = 2  # a research runs when fewer are left
 MAX_FAILURES = 3  # posts failed to be written in a row: the plan stops writing until an admin looks
 
 
+def slug_of(path: str) -> str:
+    """The post's (or the section's) name in its address: /tips/oil/ and /oil.html are "oil"."""
+    return path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".html")
+
+
 def _post(ctx: StepContext) -> Post:
     return Post.objects.select_related("plan", "site__domain").get(pk=ctx.job.object_id)
 
@@ -166,11 +171,11 @@ def write_article(ctx, post):
     ensure_hub(plan)
     with live_build(post.site) as root:
         found = pages(root)
-        templates = [(root / t).read_text(encoding="utf-8", errors="replace") for t in overlay.templates(root)]
+        templates = overlay.template_pages(root)
         if not templates:
             raise research.NotConfigured("The site has no inner page with a main text to make an article from")
-        taken = taken_slugs(root, plan.hub_path)
-    probe = Post(pk=0, plan=plan, site=post.site, path=f"{plan.hub_path}probe/", title="Probe",
+        taken = taken_slugs(root, plan) | {slug_of(plan.hub_path)}
+    probe = Post(pk=0, plan=plan, site=post.site, path=plan.post_path("probe"), title="Probe",
                  publish_at=post.publish_at, blocks=[{"type": "paragraph", "level": 0, "text": "A probe.",
                                                       "items": []}])  # fmt: skip
     try:  # before Claude is paid: a site no article can be made on is the plan's problem, every post would fail
@@ -180,7 +185,7 @@ def write_article(ctx, post):
         raise research.NotConfigured(f"No page of the site can carry an article ({exc}): publishing cannot run "
                                      "on this site as it is") from exc  # fmt: skip
     others_on_site = Post.objects.filter(site=post.site).exclude(pk=post.pk).exclude(path="")  # its own: rewritten
-    taken |= {p.path.rstrip("/").rsplit("/", 1)[-1] for p in others_on_site}
+    taken |= {slug_of(p.path) for p in others_on_site}
     others = Post.objects.filter(plan=plan).exclude(pk=post.pk).exclude(title="")
     brief, cost = _brief(plan, post)
     add_cost(post, cost)
@@ -196,7 +201,7 @@ def write_article(ctx, post):
     answer = writing.ask_article(plan, brief, key=f"pub{post.pk}:j{ctx.job.pk}", notes=ctx.job.params.get("notes", ""))
     add_cost(post, answer["cost"])
     data = answer["data"]
-    path = f"{plan.hub_path}{clean_slug(answer['slug'], data['title'], taken)}/"
+    path = plan.post_path(clean_slug(answer["slug"], data["title"], taken))
     draft = Post(pk=post.pk, plan=plan, site=post.site, path=path, title=data["title"],
                  meta_description=data["meta_description"], blocks=data["blocks"], links=data["links"],
                  publish_at=post.publish_at)  # fmt: skip
