@@ -38,7 +38,8 @@ const STATUS_COLORS: Record<string, string> = {
 
 export function StatusBadge({ value, label }: { value: string; label?: string }) {
   return (
-    <Badge variant="light" color={STATUS_COLORS[value] ?? "gray"} radius="sm">
+    // Never cut to "awaiting appr…": the badge is as wide as its text, the column grows instead.
+    <Badge variant="light" color={STATUS_COLORS[value] ?? "gray"} radius="sm" style={{ flexShrink: 0, minWidth: "max-content" }}>
       {label ?? value.replace(/_/g, " ")}
     </Badge>
   );

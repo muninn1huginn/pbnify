@@ -11,41 +11,71 @@ import { SourceMark, usd, type DomainRow } from "./shared";
 
 type Ledger = { rows: DomainRow[]; totals: { domains: number; registered: number; yearly_cost: string; lapsing: number } };
 
+const dim = (text: string | null | undefined) => (
+  <Text size="xs" c="dimmed" lh={1.3}>
+    {text || "—"}
+  </Text>
+);
+
+// Related fields share a cell (the second one dimmed below), so the list fits without scrolling sideways; the CSV
+// still has each of them as a column of its own (extraCsv).
 const COLUMNS: Column<DomainRow>[] = [
   {
     key: "name",
     label: "Domain",
     value: (d) => d.name,
-    render: (d) =>
-      d.site_id ? (
-        <Anchor component={Link} to={`/sites/${d.site_id}`} size="sm" fw={600}>
-          {d.name}
-        </Anchor>
-      ) : (
-        <Text size="sm" fw={600}>
-          {d.name}
-        </Text>
-      ),
+    render: (d) => (
+      <div>
+        {d.site_id ? (
+          <Anchor component={Link} to={`/sites/${d.site_id}`} size="sm" fw={600}>
+            {d.name}
+          </Anchor>
+        ) : (
+          <Text size="sm" fw={600}>
+            {d.name}
+          </Text>
+        )}
+        {dim(d.project)}
+      </div>
+    ),
+    extraCsv: [{ label: "Project", value: (d) => d.project }],
   },
-  { key: "project", label: "Project", value: (d) => d.project },
-  { key: "registrar", label: "Registrar", value: (d) => d.registrar },
+  { key: "registrar", label: "Registrar", value: (d) => d.registrar, render: (d) => <Text size="sm">{d.registrar ?? "—"}</Text> },
   { key: "status", label: "Status", value: (d) => d.status, render: (d) => <StatusBadge value={d.status} /> },
-  { key: "site", label: "Site", value: (d) => d.site_status, render: (d) => (d.site_status ? <StatusBadge value={d.site_status} /> : <Text size="sm">—</Text>) },
-  { key: "server", label: "Server", value: (d) => d.server },
-  { key: "expires_at", label: "Expires", value: (d) => d.expires_at },
   {
-    key: "days_left",
-    label: "Days",
-    value: (d) => d.days_left,
-    align: "right",
+    key: "site",
+    label: "Site",
+    value: (d) => d.site_status,
     render: (d) =>
-      d.days_left == null ? (
-        <Text size="sm">—</Text>
+      d.site_status ? (
+        <div>
+          <StatusBadge value={d.site_status} />
+          {d.server ? dim(d.server) : null}
+        </div>
       ) : (
-        <Badge size="sm" variant="light" color={d.days_left < 0 ? "red" : d.lapsing && d.days_left <= 30 ? "red" : d.days_left <= 30 ? "orange" : d.lapsing ? "orange" : "gray"}>
-          {d.days_left} d
-        </Badge>
+        <Text size="sm">—</Text>
       ),
+    csv: "Site status",
+    extraCsv: [{ label: "Server", value: (d) => d.server }],
+  },
+  {
+    key: "expires_at",
+    label: "Expires",
+    value: (d) => d.expires_at,
+    render: (d) =>
+      d.expires_at ? (
+        <div style={{ whiteSpace: "nowrap" }}>
+          <Text size="sm">{d.expires_at}</Text>
+          {d.days_left != null && (
+            <Badge size="xs" variant="light" color={d.days_left < 0 || (d.lapsing && d.days_left <= 30) ? "red" : d.days_left <= 30 || d.lapsing ? "orange" : "gray"}>
+              {d.days_left} d
+            </Badge>
+          )}
+        </div>
+      ) : (
+        <Text size="sm">—</Text>
+      ),
+    extraCsv: [{ label: "Days left", value: (d) => d.days_left }],
   },
   {
     key: "auto_renew",
@@ -63,40 +93,46 @@ const COLUMNS: Column<DomainRow>[] = [
       ),
   },
   {
-    key: "renewal_price",
-    label: "Renewal",
-    value: (d) => d.renewal_price ?? d.purchase_price,
-    align: "right",
-    render: (d) => (
-      <Text size="sm">
-        {usd(d.renewal_price ?? d.purchase_price)}
-        {d.renewal_years && d.renewal_years > 1 ? ` / ${d.renewal_years} yr` : ""}
-      </Text>
-    ),
-    csv: "Renewal price",
-    extraCsv: [{ label: "Renewal years", value: (d) => d.renewal_years }],
-  },
-  {
     key: "yearly_cost",
     label: "Per year",
     value: (d) => d.yearly_cost,
     align: "right",
     render: (d) => (
-      <Text size="sm">
-        {usd(d.yearly_cost)}
-        <SourceMark source={d.price_source} />
-      </Text>
+      <div style={{ whiteSpace: "nowrap" }}>
+        <Text size="sm">
+          {usd(d.yearly_cost)}
+          <SourceMark source={d.price_source} />
+        </Text>
+        {d.renewal_price != null &&
+          dim(`renews ${usd(d.renewal_price)}${d.renewal_years && d.renewal_years > 1 ? ` / ${d.renewal_years} yr` : ""}`)}
+      </div>
     ),
+    extraCsv: [
+      { label: "Renewal price", value: (d) => d.renewal_price ?? d.purchase_price },
+      { label: "Renewal years", value: (d) => d.renewal_years },
+      { label: "Price from", value: (d) => d.price_source },
+    ],
   },
-  { key: "price_source", label: "Price from", value: (d) => d.price_source, render: (d) => <Text size="xs" c="dimmed">{d.price_source ?? "—"}</Text> },
-  { key: "purchase_price", label: "Bought for", value: (d) => d.purchase_price, align: "right", render: (d) => <Text size="sm">{usd(d.purchase_price)}</Text>, extraCsv: [{ label: "Bought on", value: (d) => d.purchased_at }] },
+  {
+    key: "purchase_price",
+    label: "Bought for",
+    value: (d) => d.purchase_price,
+    align: "right",
+    render: (d) => (
+      <div style={{ whiteSpace: "nowrap" }}>
+        <Text size="sm">{usd(d.purchase_price)}</Text>
+        {d.purchased_at ? dim(d.purchased_at) : null}
+      </div>
+    ),
+    extraCsv: [{ label: "Bought on", value: (d) => d.purchased_at }],
+  },
   {
     key: "synced_at",
     label: "Read",
     value: (d) => d.synced_at,
     render: (d) => (
       <Tooltip label={d.synced_at ? fmtDate(d.synced_at) : "Never read from the registrar"}>
-        <Text size="xs" c="dimmed">
+        <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
           {ago(d.synced_at)}
         </Text>
       </Tooltip>
@@ -175,7 +211,7 @@ export default function DomainsTab() {
       rowKey={(d) => d.id}
       initialSort={{ key: "expires_at", desc: false }}
       exportName="domains-costs"
-      minWidth={1400}
+      minWidth={1000}
       empty={rows.length ? "Nothing matches these filters" : "No domains yet"}
       toolbar={
         <>
