@@ -17,7 +17,7 @@ from rest_framework.response import Response
 
 from apps.costs import charges
 from apps.projects.access import is_admin, sites_for
-from apps.publishing import services
+from apps.publishing import research, services
 from apps.publishing.models import Post, PublishingPlan
 from apps.publishing.schedule import at_risk
 from apps.seo.dataforseo import SeoProviderError
@@ -159,6 +159,19 @@ class PlanSerializer(serializers.ModelSerializer):
 
     def validate_country(self, value):
         return value.upper()
+
+    def validate(self, attrs):
+        """A plan that reads Google needs a country Google has (the locale's when the plan names none)."""
+        plan = self.instance
+        enabled, mode = attrs.get("enabled", plan.enabled), attrs.get("research", plan.research)
+        if enabled and mode != PublishingPlan.Research.NONE:
+            try:
+                research.location(plan, attrs.get("country", plan.country))
+            except research.NotConfigured as exc:
+                raise serializers.ValidationError({"country": str(exc)}) from exc
+            except SeoProviderError:
+                pass  # DataForSEO cannot be asked now: the run falls back to Claude's topics
+        return attrs
 
 
 def _invalid(errors) -> Response:

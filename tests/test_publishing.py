@@ -385,3 +385,31 @@ def test_the_api(plan, admin):
     api.force_authenticate(operator)
     assert api.get("/api/publishing/").json()["count"] == 0, "only the sites they may see"
     assert api.post(f"/api/publishing/posts/{post.pk}/skip/").status_code == 403
+
+
+def test_a_country_comes_from_the_language_and_a_plan_without_one_stops_instead_of_failing(plan, admin, monkeypatch):
+    monkeypatch.setattr(research.dataforseo, "countries", lambda: {"US": 2840, "UA": 2804})
+    site = plan.site
+    Site.objects.filter(pk=site.pk).update(locale="en")
+    plan.refresh_from_db()
+    assert research.location(plan) == (2840, "en"), "a locale with no region: its language's country"
+    Site.objects.filter(pk=site.pk).update(locale="xx")
+    plan.refresh_from_db()
+    with pytest.raises(research.NotConfigured):
+        research.location(plan)
+
+    api = APIClient()
+    api.force_authenticate(admin)
+    r = api.put(f"/api/publishing/sites/{site.pk}/plan/", {"research": "serp"}, format="json")
+    assert r.status_code == 400 and "Set the plan's country" in r.json()["errors"]["country"][0]
+    assert api.put(f"/api/publishing/sites/{site.pk}/plan/", {"research": "serp", "country": "us"},
+                   format="json").status_code == 200  # fmt: skip
+
+    PublishingPlan.objects.filter(pk=plan.pk).update(research="serp", country="", hub_title="Blog")
+    post = Post.objects.create(plan=plan, site=site, publish_at=timezone.now())
+    schedule.write(post)
+    post.refresh_from_db()
+    plan.refresh_from_db()
+    assert post.status == S.PLANNED and post.error.startswith("Waiting: Set the plan's country"), post.error
+    assert "Set the plan's country" in plan.stalled and plan.failures == 0, "the plan's fault, not the post's"
+    assert schedule.start_writing() == 0

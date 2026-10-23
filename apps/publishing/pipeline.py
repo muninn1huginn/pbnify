@@ -7,6 +7,7 @@ rate limit waits and tries again.
 
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -74,14 +75,31 @@ def step(fn):
         except writing.BudgetExceeded as exc:
             Post.objects.filter(pk=post.pk).update(status=S.PLANNED, error=str(exc))
             raise
+        except research.NotConfigured as exc:  # the plan, not the post: it waits, the plan stops until changed
+            Post.objects.filter(pk=post.pk).update(status=S.PLANNED, error=f"Waiting: {exc}")
+            _stop(post.plan_id, str(exc))
+            raise
         except Exception as exc:
             if isinstance(exc, writing.ArticleRejected):
                 add_cost(post, exc.cost)
-            _failed(post, f"{fn.__name__}: {exc}")
+            _failed(post, f"{fn.__name__}: {message(exc)}")
             raise
 
     wrapped.__name__ = fn.__name__
     return wrapped
+
+
+def message(exc: Exception) -> str:
+    return "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+
+
+def _stop(plan_id: int, reason: str) -> None:
+    with transaction.atomic():
+        plan = PublishingPlan.objects.select_for_update().get(pk=plan_id)
+        if not plan.stalled:
+            plan.stalled = reason[:500]
+            plan.save(update_fields=["stalled", "updated_at"])
+            stall(plan)
 
 
 def _failed(post: Post, error: str) -> None:

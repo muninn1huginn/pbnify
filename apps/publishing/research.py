@@ -14,7 +14,6 @@ Every idea keeps its cluster: the posts of one cluster link each other (pipeline
 
 from decimal import Decimal
 
-from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F
 
@@ -33,16 +32,31 @@ MAX_DEPTH = 1  # a found phrase is explored once; what is found for it is not
 SIMILAR = 0.6  # shared words over all their words: at or above it, two phrases are about one thing
 
 
-def location(plan: PublishingPlan) -> tuple[int, str]:
-    """Google's location code and language for the site's results."""
+class NotConfigured(ValueError):
+    """The plan cannot be carried out as it is set: an admin has to change it (not a failure of a post)."""
+
+
+# A locale with no region ("en"): the country most of its searchers are in
+LANGUAGE_COUNTRY = {"en": "US", "uk": "UA", "pl": "PL", "de": "DE", "fr": "FR", "es": "ES", "it": "IT", "pt": "BR",
+                    "nl": "NL", "cs": "CZ", "sk": "SK", "ro": "RO", "hu": "HU", "tr": "TR", "sv": "SE", "da": "DK",
+                    "fi": "FI", "no": "NO", "nb": "NO", "el": "GR", "bg": "BG", "hr": "HR", "lt": "LT", "lv": "LV",
+                    "et": "EE", "ja": "JP", "ko": "KR"}  # fmt: skip
+
+
+def location(plan: PublishingPlan, country: str | None = None) -> tuple[int, str]:
+    """Google's location code and language for the site's results: the plan's country, the AI site's, the
+    locale's region, else the country of the locale's language. NotConfigured when none is one Google has."""
     locale = site_locale(plan.site)
+    lang = lang_of(locale)
     spec = getattr(plan.site, "ai_spec", None)
-    candidates = [plan.country, *(spec.countries if spec else []), locale.split("-")[-1] if "-" in locale else ""]
+    candidates = [plan.country if country is None else country, *(spec.countries if spec else []),
+                  locale.split("-")[-1] if "-" in locale else "", LANGUAGE_COUNTRY.get(lang, "")]  # fmt: skip
     codes = dataforseo.countries()
-    country = next((c.upper() for c in candidates if c and c.upper() in codes), None)
-    if country is None:
-        raise ValidationError("Set the plan's country: Google's results depend on it")
-    return codes[country], lang_of(locale)
+    found = next((c.upper() for c in candidates if c and c.upper() in codes), None)
+    if found is None:
+        raise NotConfigured(f"Set the plan's country (the site's language “{lang}” names none): Google's results "
+                            "depend on it")  # fmt: skip
+    return codes[found], lang
 
 
 def own_seeds(plan: PublishingPlan) -> list[str]:
