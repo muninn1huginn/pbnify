@@ -61,6 +61,10 @@ export function PlacementsTable({
       value: (p) => TYPE_LABELS[p.placement_type],
       sortable: true,
       render: (p) => (p.placement_type === "existing_page" ? `${TYPE_LABELS[p.placement_type]}: ${p.source_page_url}` : p.placement_type === "new_page" ? `New page: ${p.new_page_topic}` : "Homepage"),
+      extraCsv: [
+        { label: "Target URL", value: (p) => p.link.target_url },
+        { label: "Page", value: (p) => p.link.page },
+      ],
     },
     {
       key: "status",
@@ -82,23 +86,6 @@ export function PlacementsTable({
           )}
         </Group>
       ),
-    },
-    {
-      key: "kind",
-      label: "Link",
-      value: (p) => p.link.kind,
-      sortable: true,
-      render: (p) => (
-        <Badge variant="outline" color={p.link.paid ? "grape" : "gray"} radius="sm">
-          {p.link.kind}
-        </Badge>
-      ),
-      extraCsv: [
-        { label: "Target URL", value: (p) => p.link.target_url },
-        { label: "Page", value: (p) => p.link.page },
-        { label: "rel", value: (p) => p.link.rel },
-        { label: "Label", value: (p) => p.link.label },
-      ],
     },
     { key: "revision", label: "Rev.", value: (p) => p.revision ?? "", align: "right" },
     { key: "verified", label: "Checked", value: (p) => p.last_verified_at ?? "", render: (p) => ago(p.last_verified_at), sortable: true },

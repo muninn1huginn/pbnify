@@ -170,10 +170,12 @@ function Editor({ p, onSaved }: { p: PlacementDetail; onSaved: () => void }) {
         <Text size="sm">
           Link: <b>{change.anchor}</b> → {change.url}
         </Text>
-        <Badge variant="light">rel="{change.rel}"</Badge>
-        <Badge variant="light" color="grape">
-          {change.label}
-        </Badge>
+        {change.rel && <Badge variant="light">rel="{change.rel}"</Badge>}
+        {change.label && (
+          <Badge variant="light" color="grape">
+            {change.label}
+          </Badge>
+        )}
       </Group>
       {change.kind === "insert" ? (
         <>
@@ -309,11 +311,8 @@ export default function PlacementDrawer({ id, onClose }: { id: number | null; on
             {p.donor_domain} → <Anchor href={p.target_url} target="_blank" rel="noreferrer noopener" size="sm">{p.acceptor_name}</Anchor> «{p.anchor_text}»
           </Text>
           <Group gap={6} mt={4}>
-            <Badge variant="outline" color={p.link.paid ? "grape" : "gray"}>
-              {meta.data?.link_kinds.find((k) => k.value === p.link.kind)?.label ?? p.link.kind}
-            </Badge>
             <Code>{p.link.page || "—"}</Code>
-            <Code>{p.link.rel ? `rel="${p.link.rel}"` : "no rel"}</Code>
+            {p.link.rel && <Code>rel="{p.link.rel}"</Code>}
             {p.link.label && <Code>label “{p.link.label}”</Code>}
             {p.duplicate_confirmed_at && (
               <Badge variant="light" color="orange">
