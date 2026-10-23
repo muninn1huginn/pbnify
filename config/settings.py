@@ -258,6 +258,9 @@ SEO_BACKGROUND_PAGES = int(os.environ.get("SEO_BACKGROUND_PAGES", "200"))  # IDF
 
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
+# The daily pg_dump (the backup service), mounted read-only into worker-monitoring; empty = not checked (dev).
+BACKUP_DIR = os.environ.get("BACKUP_DIR", "/backups")
+BACKUP_MAX_AGE_HOURS = int(os.environ.get("BACKUP_MAX_AGE_HOURS", "26"))
 # Finished jobs (steps, logs) are deleted after this many days, the newest of each kind per object kept; 0 = never.
 JOB_RETENTION_DAYS = int(os.environ.get("JOB_RETENTION_DAYS", "180"))
 # The Dashboard's answer is reused this long (it polls every 30 s); 0 = always fresh (tests).
@@ -290,6 +293,10 @@ CELERY_BEAT_SCHEDULE = {
     "hosting-billing-daily": {
         "task": "apps.infra.tasks.sync_hosting_billing",
         "schedule": 86400.0,
+    },
+    "backups-check": {
+        "task": "apps.monitoring.tasks.check_backups",
+        "schedule": 3600.0,
     },
     "domain-expiry-daily": {
         "task": "apps.monitoring.tasks.check_domain_expiry",

@@ -138,3 +138,32 @@ def check_domain_expiry():
                 event_type="domains.expiring",
             )
     SiteCheck.objects.filter(checked_at__lt=timezone.now() - timedelta(days=90)).delete()
+
+
+@shared_task
+def check_backups() -> dict:
+    """Hourly: is there a database dump, not empty, from the last BACKUP_MAX_AGE_HOURS? A critical incident until
+    there is (a silent backup failure is found the day the backup is needed). Skipped where the dumps are not
+    mounted (dev, tests)."""
+    from pathlib import Path
+
+    from apps.notifications.events import emit, resolve
+
+    folder = Path(settings.BACKUP_DIR) if settings.BACKUP_DIR else None
+    if folder is None or not folder.is_dir():
+        return {"checked": False}
+    dumps = [(p.stat().st_mtime, p.stat().st_size, p.name) for p in folder.glob("*.dump")]
+    good = [d for d in dumps if d[1] > 0]
+    newest = max(good) if good else None
+    age_h = (timezone.now().timestamp() - newest[0]) / 3600 if newest else None
+    if newest and age_h <= settings.BACKUP_MAX_AGE_HOURS:
+        resolve("system.backup_missing", dedup_key="backups")
+        return {"checked": True, "ok": True, "newest": newest[2], "age_hours": round(age_h, 1)}
+    if newest:
+        why = f"the newest good dump, {newest[2]}, is {age_h:.0f} h old"
+    else:
+        why = f"no usable dump in {folder} ({len(dumps)} file(s), all empty)" if dumps else f"no dump in {folder}"
+    emit("system.backup_missing", dedup_key="backups", target_url="/monitoring",
+         title="No fresh database backup", message=f"The daily pg_dump is missing: {why}. See the backup service's "
+         "log (docker compose logs backup).")  # fmt: skip
+    return {"checked": True, "ok": False, "why": why}

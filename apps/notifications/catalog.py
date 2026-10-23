@@ -88,6 +88,8 @@ _TYPES = [
     EventType("billing.sync_failed", "Hosting billing sync failed", S.WARNING, recovery="billing.sync_recovered"),
     EventType("billing.sync_recovered", "Hosting billing sync works again", S.SUCCESS),
     EventType("system.test", "Test notification", S.INFO),
+    EventType("system.backup_missing", "No fresh database backup", S.CRITICAL, recovery="system.backup_ok"),
+    EventType("system.backup_ok", "Database backups are fresh again", S.SUCCESS),
 ]
 EVENT_TYPES: dict[str, EventType] = {t.key: t for t in _TYPES}
 assert all(t.module in MODULES for t in _TYPES), "every event type belongs to a known module"

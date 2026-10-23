@@ -674,3 +674,33 @@ def test_a_dead_server_reaches_everyone_whose_site_is_on_it(site, fakes, admin, 
     event = NotificationEvent.objects.get(event_type="monitoring.server_down")
     assert set(event.notifications.values_list("recipient", flat=True)) == {admin.pk, owner.pk}
     assert event.target_url == "/monitoring", "a page operators can open too (Servers is for admins)"
+
+
+def test_a_missing_or_empty_database_backup_is_a_critical_incident(admin, settings, tmp_path, commit):
+    import os
+
+    from apps.monitoring.tasks import check_backups
+
+    settings.BACKUP_DIR = str(tmp_path)
+    (tmp_path / "pbnify-2026-10-21.dump").write_bytes(b"")  # what a failed pg_dump left
+    with commit():
+        assert check_backups()["ok"] is False
+    incident = NotificationEvent.objects.get(event_type="system.backup_missing")
+    assert incident.severity == "critical" and "all empty" in incident.message
+    assert list(incident.notifications.values_list("recipient", flat=True)) == [admin.pk], "admins only"
+    with commit():
+        check_backups()  # still missing: the same incident, counted
+    incident.refresh_from_db()
+    assert incident.occurrences == 2
+    stale = tmp_path / "pbnify-2026-10-20.dump"
+    stale.write_bytes(b"PGDMP")
+    os.utime(stale, (time_now := timezone.now().timestamp() - 30 * 3600, time_now))
+    with commit():
+        assert "30 h old" in check_backups()["why"]
+    (tmp_path / "pbnify-2026-10-23.dump").write_bytes(b"PGDMP")
+    with commit():
+        assert check_backups()["ok"] is True
+    incident.refresh_from_db()
+    assert incident.resolved_at and NotificationEvent.objects.filter(event_type="system.backup_ok").exists()
+    settings.BACKUP_DIR = str(tmp_path / "absent")
+    assert check_backups() == {"checked": False}
