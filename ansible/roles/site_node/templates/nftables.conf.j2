@@ -5,13 +5,35 @@ table inet filter
 delete table inet filter
 
 table inet filter {
+  # SSH from anywhere but the platform: a few new connections a minute per address, so nobody can use up a
+  # shared limit and shut the platform out
+  set ssh_meter4 {
+    type ipv4_addr
+    flags dynamic
+    timeout 2m
+    size 65535
+  }
+  set ssh_meter6 {
+    type ipv6_addr
+    flags dynamic
+    timeout 2m
+    size 65535
+  }
+
   chain input {
     type filter hook input priority filter; policy drop;
     ct state established,related accept
     ct state invalid drop
     iif "lo" accept
     meta l4proto { icmp, ipv6-icmp } accept
-    tcp dport {{ ssh_port }} ct state new limit rate 15/minute accept
+{% if platform_sources_v4 %}
+    tcp dport {{ ssh_port }} ip saddr { {{ platform_sources_v4 | join(', ') }} } accept  # the platform
+{% endif %}
+{% if platform_sources_v6 %}
+    tcp dport {{ ssh_port }} ip6 saddr { {{ platform_sources_v6 | join(', ') }} } accept  # the platform
+{% endif %}
+    tcp dport {{ ssh_port }} ct state new add @ssh_meter4 { ip saddr limit rate 6/minute burst 6 packets } accept
+    tcp dport {{ ssh_port }} ct state new add @ssh_meter6 { ip6 saddr limit rate 6/minute burst 6 packets } accept
 {% if web_inbound | bool %}
     tcp dport { 80, 443 } accept
     udp dport 443 accept  # HTTP/3

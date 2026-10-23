@@ -63,15 +63,31 @@ def test_add_prepare_and_remove_an_own_server(api, own, fakes, monkeypatch):
 
 GOOD = """nft_drop=1
 nft_enabled=enabled
+fw_ports=22,80,443
+ssh_meter=2
 f2b_active=active
 f2b_sshd=yes
 ssh_password=no
 ssh_kbd=no
 ssh_root=without-password
+ssh_methods=publickey
+ssh_users=deploy,root
+ssh_forwarding=no
+ssh_weak=
+root_password=*
 updates_enabled=enabled
 updates_periodic=1
+updates_vendors=2
+auto_reboot=true
+reboot_waits_days=
+container=lxc
+time_synced=yes
+journal_capped=1
+sysctl=1,0,1,1,1,1,0
+caddy_admin=127.0.0.1:2019
 key_unrestricted=0
-listening=22,80,443
+foreign_keys=root ssh-ed25519 hetzner-console;admin ssh-rsa -
+listening=22,80,443,2019
 """
 
 
@@ -79,12 +95,76 @@ def test_audit_parses_the_probe():
     from apps.infra.security import failures, parse
 
     good = parse(GOOD)
-    assert good["ok"] and good["listening_ports"] == ["22", "80", "443"] and len(good["checks"]) == 10
+    assert good["ok"], failures(good)
+    assert good["listening_ports"] == ["22", "80", "443", "2019"] and good["firewall_ports"] == ["22", "80", "443"]
+    assert good["foreign_keys"] == ["root ssh-ed25519 hetzner-console", "admin ssh-rsa -"], "shown, not judged"
+    assert "sysctl" not in {c["key"] for c in good["checks"]}, "a container cannot set the kernel's values"
     assert not parse(GOOD.replace("key_unrestricted=0", "key_unrestricted=1"))["ok"]  # key usable from anywhere
     bad = parse(GOOD.replace("f2b_sshd=yes", "f2b_sshd=no").replace("ssh_password=no", "ssh_password=yes"))
     assert not bad["ok"]
     assert failures(bad) == ("fail2ban guards SSH: the sshd jail is not running (got no); "
                              "SSH passwords off: PasswordAuthentication must be no (got yes)")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "change, failing",
+    [
+        (("fw_ports=22,80,443", "fw_ports=22,80,443,3306"), "fw_ports"),  # a port nobody meant to open
+        (("fw_ports=22,80,443", "fw_ports="), "fw_ports"),  # no rules read at all
+        (("ssh_meter=2", "ssh_meter=0"), "ssh_meter"),
+        (("ssh_methods=publickey", "ssh_methods=any"), "ssh_methods"),
+        (("ssh_users=deploy,root", "ssh_users="), "ssh_users"),
+        (("ssh_forwarding=no", "ssh_forwarding=no,yes"), "ssh_forwarding"),
+        (("ssh_weak=", "ssh_weak=hmac-sha1"), "ssh_weak"),
+        (("root_password=*", "root_password=$"), "root_password"),
+        (("updates_vendors=2", "updates_vendors=0"), "updates_vendors"),
+        (("auto_reboot=true", "auto_reboot=false"), "auto_reboot"),
+        (("reboot_waits_days=", "reboot_waits_days=3"), "reboot_waits_days"),
+        (("time_synced=yes", "time_synced=no"), "time_synced"),
+        (("journal_capped=1", "journal_capped=0"), "journal_capped"),
+        (("caddy_admin=127.0.0.1:2019", "caddy_admin=127.0.0.1:2019,*:2019"), "caddy_admin"),
+        (("container=lxc", "container=none"), "sysctl"),  # a VM's own kernel: its values are checked
+    ],
+)
+def test_each_check_fails_on_its_own(change, failing):
+    from apps.infra.security import parse
+
+    result = parse(GOOD.replace(*change))
+    assert [c["key"] for c in result["checks"] if not c["ok"]] == [failing]
+
+
+def test_the_firewall_check_follows_the_ssh_port_and_the_tunnel():
+    from apps.infra.security import parse
+
+    assert parse(GOOD.replace("fw_ports=22,80,443", "fw_ports=2222,80,443"), ssh_port=2222)["ok"]
+    tunnel = GOOD.replace("fw_ports=22,80,443", "fw_ports=22") + "cloudflared=active\n"
+    assert parse(tunnel, tunnel=True)["ok"]
+    assert not parse(tunnel.replace("fw_ports=22", "fw_ports=22,80,443"), tunnel=True)["ok"], "no web ports"
+    vm = GOOD.replace("container=lxc", "container=none").replace("sysctl=1,0,1,1,1,1,0", "sysctl=1,1,0,0,0,0,1")
+    assert parse(vm)["ok"] and parse(vm.replace("container=none", "container="))["ok"]
+
+
+def test_the_daily_audit_alerts_on_drift_and_closes_it_once_fixed(own, monkeypatch):
+    from apps.infra import security, tasks
+    from apps.notifications.models import NotificationEvent
+
+    server = Server.objects.create(provider=own, name="lxc-1", ipv4="195.114.97.109", status="active")
+    Server.objects.create(provider=own, name="lxc-2", ipv4="195.114.97.110", status="provisioning")  # its job's
+    probed = []
+    out = {"probe": GOOD.replace("ssh_password=no", "ssh_password=yes")}
+    monkeypatch.setattr(security, "_ssh_root", lambda s, script: probed.append(s.name) or out["probe"])
+    assert tasks.audit_servers() == {"audited": 1, "failing": 1} and probed == ["lxc-1"]
+    event = NotificationEvent.objects.get(event_type="monitoring.server_insecure")
+    assert event.is_incident and "PasswordAuthentication" in event.message
+    tasks.audit_servers()
+    assert NotificationEvent.objects.filter(event_type="monitoring.server_insecure").count() == 1, "one incident"
+
+    out["probe"] = GOOD
+    assert tasks.audit_servers() == {"audited": 1, "failing": 0}
+    event.refresh_from_db()
+    assert event.resolved_at and NotificationEvent.objects.filter(event_type="monitoring.server_secure").exists()
+    server.refresh_from_db()
+    assert server.security["ok"]
 
 
 def test_adding_a_server_hardens_it_and_a_failed_audit_keeps_it_out(api, own, monkeypatch):

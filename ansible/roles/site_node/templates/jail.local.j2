@@ -7,6 +7,8 @@ bantime = 1h
 bantime.increment = true
 findtime = 10m
 maxretry = 5
+# The platform is never banned: a burst of failed logins from it (a key being rotated) must not lock it out.
+ignoreip = 127.0.0.1/8 ::1 {{ platform_sources | join(' ') }}
 
 [sshd]
 enabled = true

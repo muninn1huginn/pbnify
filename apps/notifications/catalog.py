@@ -55,6 +55,13 @@ _TYPES = [
         recovery="monitoring.server_resources_ok",
     ),  # fmt: skip
     EventType("monitoring.server_resources_ok", "Server's resources are back to normal", S.SUCCESS),
+    EventType(
+        "monitoring.server_insecure",
+        "Server fails its security audit",
+        S.CRITICAL,
+        recovery="monitoring.server_secure",
+    ),  # fmt: skip
+    EventType("monitoring.server_secure", "Server passes its security audit again", S.SUCCESS),
     EventType("monitoring.site_failover", "Site moved off a dead server", S.WARNING),
     EventType("monitoring.failover_blocked", "Sites of a dead server cannot be moved", S.CRITICAL),
     EventType("ssl.expiring", "Certificate expires soon", S.WARNING, recovery="ssl.renewed"),

@@ -10,6 +10,26 @@
            debian-archive-keyring, apt-transport-https, curl, python3-debian]
     state: present
 
+# A clock that drifts breaks certificates and makes the logs lie. A server with a time daemon of its own keeps
+# it (systemd-timesyncd would replace chrony or ntp); a container takes the host's clock.
+- name: Time daemons already installed
+  ansible.builtin.shell: >-
+    dpkg-query -W -f='${Status}\n' chrony ntp ntpsec openntpd systemd-timesyncd 2>/dev/null | grep -c 'ok installed' || true
+  register: time_daemons
+  changed_when: false
+
+- name: "Time: systemd-timesyncd"
+  ansible.builtin.apt:
+    name: systemd-timesyncd
+    state: present
+  when: time_daemons.stdout | int == 0 and ansible_virtualization_type not in container_types
+
+- name: "Time: synchronised over NTP"
+  ansible.builtin.command: timedatectl set-ntp true
+  changed_when: false
+  failed_when: false  # a time daemon timedated does not drive (classic ntp) runs by itself
+  when: ansible_virtualization_type not in container_types
+
 - name: Caddy apt repository (deb822, key fetched and pinned by apt)
   ansible.builtin.deb822_repository:
     name: caddy-stable
@@ -39,9 +59,15 @@
   register: platform_source
   changed_when: false
 
-- name: Allowed sources for the platform key
+- name: Allowed sources for the platform key (and the addresses the firewall and fail2ban let in freely)
   ansible.builtin.set_fact:
-    platform_key_sources: "{{ ([platform_source.stdout | trim] + ssh_key_extra_sources) | select | unique | join(',') }}"
+    platform_sources: "{{ ([platform_source.stdout | trim] + ssh_key_extra_sources) | select | unique }}"
+
+- name: The same, as the key option and per address family
+  ansible.builtin.set_fact:
+    platform_key_sources: "{{ platform_sources | join(',') }}"
+    platform_sources_v4: "{{ platform_sources | reject('search', ':') | list }}"
+    platform_sources_v6: "{{ platform_sources | select('search', ':') | list }}"
 
 - name: Deploy user authorized key (platform only, no forwarding or pty)
   ansible.posix.authorized_key:
@@ -123,6 +149,12 @@
     validate: /usr/sbin/sshd -t -f %s
   notify: restart ssh
 
+- name: "Root's password locked (\"*\": no password matches; keys still log in whether sshd uses PAM or not)"
+  ansible.builtin.user:
+    name: root
+    password: "*"
+  when: lock_root_password | bool
+
 - name: "SSH: drop the drop-in from before the rename (same content, now 10-pbnify.conf)"
   ansible.builtin.file:
     path: /etc/ssh/sshd_config.d/10-pbonica.conf
@@ -171,6 +203,25 @@
       APT::Periodic::AutocleanInterval "7";
     mode: "0644"
 
+- name: "Automatic updates: Caddy and cloudflared too, and a reboot when an update waits for one"
+  ansible.builtin.template:
+    src: unattended-upgrades.conf.j2
+    dest: /etc/apt/apt.conf.d/52pbnify-unattended-upgrades
+    mode: "0644"
+
+- name: "Journal: limited in size"
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: "Journal: at most journal_max_use, a month"
+  ansible.builtin.template:
+    src: journald.conf.j2
+    dest: /etc/systemd/journald.conf.d/90-pbnify.conf
+    mode: "0644"
+  notify: restart journald
+
 - name: unattended-upgrades enabled
   ansible.builtin.service:
     name: unattended-upgrades
@@ -191,7 +242,7 @@
     - { key: net.ipv4.conf.all.accept_source_route, value: "0" }
     - { key: net.ipv6.conf.all.accept_redirects, value: "0" }
     - { key: net.ipv4.icmp_echo_ignore_broadcasts, value: "1" }
-  when: ansible_virtualization_type not in ["lxc", "docker", "container", "podman", "openvz"]
+  when: ansible_virtualization_type not in container_types
 
 - name: "Kernel: drop the sysctl file from before the rename (same settings, now 90-pbnify.conf)"
   ansible.builtin.file:

@@ -319,6 +319,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.infra.tasks.sync_hosting_billing",
         "schedule": 86400.0,
     },
+    # every active server's security audit again: drift (a config changed by hand, an update) is alerted on
+    "servers-security-audit": {
+        "task": "apps.infra.tasks.audit_servers",
+        "schedule": 86400.0,
+        "options": {"queue": "provisioning"},  # the admin key is there
+    },
     "backups-check": {
         "task": "apps.monitoring.tasks.check_backups",
         "schedule": 3600.0,

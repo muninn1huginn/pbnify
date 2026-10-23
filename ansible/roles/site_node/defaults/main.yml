@@ -8,3 +8,13 @@ web_inbound: true
 cloudflared_token: ""
 # Extra addresses the platform key may be used from (e.g. a second platform IP); the connecting one is always in.
 ssh_key_extra_sources: []
+# Users besides the admin login and the deploy user who may log in over SSH (AllowUsers).
+ssh_allow_users_extra: []
+# Root's password is locked: logins are by key, and a password handed over to add the server stays useless.
+lock_root_password: true
+# A pending kernel or library update reboots the server at this time (its own clock), when one waits.
+auto_reboot: true
+auto_reboot_time: "04:30"
+journal_max_use: 500M
+# Containers share the host's kernel and clock: no sysctl, no time daemon of their own.
+container_types: [lxc, docker, container, podman, openvz, systemd-nspawn]

@@ -4,9 +4,21 @@ KbdInteractiveAuthentication no
 PermitEmptyPasswords no
 PermitRootLogin prohibit-password
 PubkeyAuthentication yes
+AuthenticationMethods publickey
+# Only the platform's admin login and the deploy user (and any listed in ssh_allow_users_extra)
+AllowUsers {{ ([ansible_user, deploy_user] + ssh_allow_users_extra) | unique | join(' ') }}
 MaxAuthTries 3
 LoginGraceTime 30
 X11Forwarding no
 AllowAgentForwarding no
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+PermitTunnel no
+PermitUserEnvironment no
+DebianBanner no
 ClientAliveInterval 300
 ClientAliveCountMax 2
+# No SHA-1, CBC or MD5; every one of these is in OpenSSH 7.4+ and in the platform's paramiko
+KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha256
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256

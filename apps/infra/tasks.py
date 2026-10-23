@@ -24,6 +24,22 @@ def audit_server(server_id: int) -> dict:
     return audit(Server.objects.select_related("provider").get(pk=server_id))
 
 
+@shared_task
+def audit_servers() -> dict:
+    """Daily, on the provisioning worker (it holds the admin key): every active server audited again, so a server
+    whose protection drifted (a changed config, an update) is noticed and alerted on."""
+    from .models import HostingProvider, Server
+    from .security import audit_many
+
+    servers = (
+        Server.objects.select_related("provider")
+        .filter(status=Server.Status.ACTIVE)
+        .exclude(provider__api_type=HostingProvider.ApiType.FAKE)
+    )
+    results = audit_many(servers)
+    return {"audited": len(results), "failing": sum(1 for r in results.values() if not r["ok"])}
+
+
 @shared_task(acks_late=True)
 def collect_resources(server_ids: list[int]) -> int:
     """Resource snapshots of these servers, in the background on the provisioning worker (it holds the admin

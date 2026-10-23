@@ -394,6 +394,8 @@ export interface Server {
     error?: string;
     checks?: { key: string; label: string; ok: boolean; value: string; hint?: string }[];
     listening_ports?: string[];
+    firewall_ports?: string[];
+    foreign_keys?: string[];
   };
   /** Last "Collect stats" snapshot (apps.infra.resources); bytes throughout */
   resources: ServerResources;

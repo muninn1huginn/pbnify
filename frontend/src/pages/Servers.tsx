@@ -175,9 +175,10 @@ function AddServer({
           <Text size="sm" mb={6}>
             The platform logs in with this key: enter the password above to install it, or add it yourself to{" "}
             <b>~{form.ssh_user === "root" ? "root" : form.ssh_user}/.ssh/authorized_keys</b> (Debian 12+ or Ubuntu 24.04+). Adding the
-            server then sets it up right away: nftables firewall (only SSH, 80, 443 open), fail2ban on SSH, keys-only SSH,
-            automatic security updates, Caddy and the deploy user. An independent audit follows; the server takes sites
-            only once every check passes.
+            server then sets it up right away: nftables firewall (only SSH, 80, 443 open; SSH rate-limited per address
+            except for the platform), fail2ban on SSH, keys-only SSH for this login and the deploy user alone, root&apos;s
+            password locked, automatic updates with a nightly reboot when one waits, time sync, Caddy and the deploy user.
+            An independent audit follows, and again every day; the server takes sites only once every check passes.
           </Text>
           <Group gap={6} wrap="nowrap" align="flex-start">
             <Code block style={{ flex: 1, wordBreak: "break-all", whiteSpace: "pre-wrap" }}>
@@ -422,7 +423,12 @@ function StateBadge({ server }: { server: Server }) {
           {c.ok ? "" : ` — ${c.hint}`}
         </Text>
       ))}
-      {sec.listening_ports && <Text size="xs">Listening: {sec.listening_ports.join(", ")} (firewall allows 22, 80, 443)</Text>}
+      {sec.listening_ports && <Text size="xs">Listening: {sec.listening_ports.join(", ")} (firewall lets in {sec.firewall_ports?.join(", ") || "22, 80, 443"})</Text>}
+      {!!sec.foreign_keys?.length && (
+        <Text size="xs" c="orange">
+          Other SSH keys (not the platform's): {sec.foreign_keys.join("; ")}
+        </Text>
+      )}
       {sec.checked_at && <Text size="xs">Audited {fmtDate(sec.checked_at)}</Text>}
       {sec.fake && <Text size="xs">Test node: nothing to audit</Text>}
     </Stack>

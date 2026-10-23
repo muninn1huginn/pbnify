@@ -327,7 +327,7 @@ flowchart LR
 | `apps/costs` | Реєстр витрат (`Charge`: кожна покупка й кожен платний виклик API) і бюджети; регулярні рахунки серверів, доменів і проксі; огляд, вкладка Usage, прогноз |
 | `apps/editorial` | Перевірені зовнішні джерела й партнери для редакційних посилань |
 | `frontend/` | SPA (Vite, Mantine): Dashboard, Sites, Monitoring, Crawler Access, Link Placement, Servers, Providers, Jobs, Notifications, Costs, AI prompts, Settings |
-| `ansible/roles/site_node` | Нода: оновлення, nftables, fail2ban, SSH лише ключі, автооновлення безпеки, Caddy, deploy-користувач, cloudflared |
+| `ansible/roles/site_node` | Нода: оновлення, nftables (SSH з лімітом на адресу, платформа без ліміту), fail2ban, SSH лише ключі й лише для своїх користувачів, без SHA-1/CBC, заблокований пароль root, автооновлення (і Caddy, cloudflared) з нічним перезавантаженням, синхронізація часу, обмежений журнал, Caddy, deploy-користувач, cloudflared |
 
 <details>
 <summary><b>Crawler Access — детально</b></summary>
@@ -466,7 +466,8 @@ IP; якщо вона збігається з `PLATFORM_PUBLIC_IP`, переві
 <details>
 <summary><b>Сервери</b></summary>
 
-- nftables (вхідне — лише SSH і веб; з тунелем — лише SSH), fail2ban, SSH тільки ключі, автооновлення безпеки.
+- nftables (вхідне — лише SSH і веб; з тунелем — лише SSH; SSH з лімітом на кожну адресу, платформа без ліміту), fail2ban (платформу не банить), SSH тільки ключі, тільки адмін-логін і deploy (`AllowUsers`), без пересилання портів і слабких алгоритмів, пароль root заблокований, автооновлення безпеки й Caddy/cloudflared з перезавантаженням о 04:30 за потреби, NTP, журнал до 500 МБ.
+- Аудит після налаштування і щодня (beat `servers-security-audit`): кожен пункт вище, відкриті порти фаєрвола, адмін-API Caddy лише на localhost, оновлення, що довго чекає перезавантаження; сторонні SSH-ключі показуються. Провал — інцидент `monitoring.server_insecure`.
 - Ключ платформи працює лише з адреси платформи (`from=…,restrict`); незалежний аудит після кожного налаштування.
 - Два ключі: **deploy** (користувач `deploy`) і **admin** (root/sudo, лише на `worker-provisioning`). Консоль
   приватних ключів не має. Ключі хостів перевіряються (trust on first use), а при видаленні сервера забуваються.

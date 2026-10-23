@@ -1,0 +1,10 @@
+// Managed by PBNify. Besides Debian's security updates (the package's own 50unattended-upgrades): Caddy, which
+// faces the internet, and cloudflared come from their own repositories and are kept up to date too.
+Unattended-Upgrade::Origins-Pattern {
+	"site=dl.cloudsmith.io";
+	"site=pkg.cloudflare.com";
+};
+// A kernel or library update counts only after a reboot: done at a quiet hour (the server's time) when one waits.
+Unattended-Upgrade::Automatic-Reboot "{{ 'true' if auto_reboot | bool else 'false' }}";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+Unattended-Upgrade::Automatic-Reboot-Time "{{ auto_reboot_time }}";
