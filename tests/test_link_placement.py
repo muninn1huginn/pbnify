@@ -79,20 +79,44 @@ def blocks_in(page: str, url: str = "https://leaf.example/shop/", anchor: str = 
 def test_the_block_goes_after_its_section_disclosed_escaped_and_once():
     out, how = markup.insert_block(PAGE, CHANGE)
     assert how == "heading"
-    block = out[out.index("<aside") : out.index("</aside>") + 8]
+    block = out[out.index('<p class="fineprint">') : out.index("one of them.</p>") + 16]
     assert out.index(block) > out.index("grassy") and out.index(block) < out.index("Black tea")
     assert '<p class="fineprint"><small>Advertisement</small></p>' in block
     assert '<a href="https://leaf.example/?a=1&amp;b=2" rel="sponsored noopener">Leaf &amp; Co</a>' in block
-    assert "Tea lovers compare shops" in block and block.startswith("<aside>"), "no marker: nothing says whose"
+    assert "<p>Tea lovers compare shops" in block, "a paragraph like the one before it (<p>, no class)"
+    assert "aside" not in block and "data-" not in block, "nothing of its own: no wrapper, no marker"
     assert len(markup.placement_blocks(parse(out), CHANGE)) == 1, "recognised by its link and anchor"
     again, how = markup.insert_block(out, CHANGE)
     assert again == out and how == "present", "applying twice changes nothing"
 
 
+LEGACY = """<html><head><meta name="GENERATOR" content="Microsoft FrontPage Express 2.0"><title>Old</title></head>
+<body bgcolor="#FFFFFF">
+<p align="left"><font color="#800000" size="3" face="Arial">This web site is the home of two utility programs that
+are free to download and to use, with no registration.</font> <a href="why.html"><font size="3">Why free</font></a></p>
+<p><font face="Arial Narrow" onmouseover="steal()" id="x1">Looking for a new place to host your site?</font></p>
+</body></html>"""
+
+
+def test_the_paragraph_takes_the_form_of_the_one_before_it():
+    """A placement must not stand out from the page: a 2003 page sets its font in each paragraph with <font>, so
+    ours does too; only presentational attributes are copied (never an id or a handler)."""
+    change = {**CHANGE, "section": {"id": "end"}, "label": "", "rel": "", "classes": {}}
+    out, how = markup.insert_block(LEGACY, change)
+    block = out[out.index("Looking for") :]
+    assert '<p><font face="Arial Narrow">Tea lovers compare shops: <a href="https://leaf.example/?a=1&amp;b=2">' in out
+    assert "steal" not in block.split("</p>")[1] and 'id="x1"' not in block.split("</p>")[1]
+    assert "aside" not in out and len(markup.placement_blocks(parse(out), change)) == 1
+    assert markup.insert_block(out, change) == (out, "present"), "applying twice changes nothing"
+    first = markup.shape_of(parse(LEGACY).find("p"))
+    assert first.attrs == (("align", "left"),) and first.wrappers == (
+        ("font", (("color", "#800000"), ("size", "3"), ("face", "Arial"))),)  # fmt: skip
+
+
 def test_a_renamed_section_falls_back_to_the_end_of_the_main_text():
     change = {**CHANGE, "section": {"id": "section-9", "heading": "Gone"}}
     out, how = markup.insert_block(PAGE, change)
-    assert how == "end" and out.index("<aside") > out.index("It is strong.")
+    assert how == "end" and out.index("Tea lovers compare") > out.index("It is strong.")
 
 
 def test_claudes_text_never_becomes_markup():
@@ -297,7 +321,7 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     assert detail["preview"]["available"] and detail["preview"]["url"].startswith("/preview/")
     assert node_file(settings, site) == before, "preparing changes nothing on the server"
     diff = api(operator).get(f"/api/link-placement/placements/{placement.pk}/diff/").json()
-    added = [line for f in diff["files"] for line in f["lines"] if line.startswith("+") and "<aside" in line]
+    added = [line for f in diff["files"] for line in f["lines"] if line.startswith("+") and "Leaf shop</a>" in line]
     assert len(added) == 1 and "Leaf shop</a>" in added[0]
     assert api(operator).get(detail["preview"]["url"]).status_code == 200
 
@@ -788,7 +812,7 @@ def test_link_metadata_and_editorial_links(live_site, acceptor, operator, admin,
     assert out["status"] == "published", out["error"]
     page = node_file(settings, live_site, "guides/green-tea/index.html")
     assert (
-        '<a href="https://wiki.example/tea">tea history</a>' in page and "<small>" not in page.split("<aside")[1][:300]
+        '<a href="https://wiki.example/tea">tea history</a>' in page and "<small>" not in page
     )
     assert out["link"]["rel"] == "" and out["link"]["page"] == "/guides/green-tea/" and not out["link"]["paid"]
 

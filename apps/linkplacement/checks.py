@@ -79,7 +79,7 @@ def _link_checks(out: list, tree: Node, change: dict) -> None:
 
 
 def _layout_checks(out: list, root: Path, base: Path, change: dict, pid: int, changed: list[str]) -> None:
-    ours = ["<loc>"] + ([markup.placement_block(change)] if change["kind"] == "insert" else []) + (
+    ours = ["<loc>"] + ([markup.link_html(change)] if change["kind"] == "insert" else []) + (
         [f'href="{change["path"]}"'] if change.get("path") else [])  # fmt: skip
     rewritten = []
     for rel in sorted(set(changed))[:MAX_FILES]:

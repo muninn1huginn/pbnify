@@ -161,34 +161,73 @@ def disclosure(change: dict) -> str:
     return f"<p{class_attr(label_class)}><small>{html.escape(change['label'])}</small></p>"
 
 
-def placement_block(change: dict) -> str:
-    """The block a placement inserts: the label of a paid link first, then the text with the link.
+# What a paragraph of the site is made of, copied for ours: presentational attributes only (never an id, a name,
+# a data-* or an on* handler), and the inline wrappers that carry its font (<font face>, <span class>...).
+SHAPE_ATTRS = {"class", "align", "style", "dir", "lang", "face", "size", "color"}
+INLINE_WRAPPERS = {"font", "span", "em", "i", "b", "strong", "small", "big", "u", "tt"}
 
-    Nothing in it says where it came from (no marker attribute: a public page must not tell which sites belong
-    together). It is recognised by what it is: this exact HTML, or its link and anchor (placement_blocks)."""
-    cls = change.get("classes") or {}
-    label = disclosure(change)
-    body = (
-        f"<p{class_attr(cls.get('p', ''))}>{linked(change['text'], change['anchor'], change['url'], change['rel'])}</p>"
-    )
-    return f"<aside{class_attr(cls.get('wrap', ''))}>{label}{body}</aside>"
+
+@dataclass(frozen=True)
+class Shape:
+    attrs: tuple[tuple[str, str], ...] = ()  # the <p>'s own
+    wrappers: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()  # (tag, attrs), outermost first
+
+
+def _kept(attrs: dict) -> tuple[tuple[str, str], ...]:
+    return tuple((k, v) for k, v in attrs.items() if k in SHAPE_ATTRS and v is not None)
+
+
+def shape_of(p: Node | None) -> Shape:
+    """A paragraph's form, for a new one to look like it: its attributes, and the inline wrapper that holds most of
+    its text (a 2003 page sets its font with <font face=Arial> in every paragraph; a template, with a class)."""
+    if p is None:
+        return Shape()
+    wrappers = []
+    node, total = p, len(p.text()) or 1
+    while node.children and node.children[0].tag in INLINE_WRAPPERS and len(node.children[0].text()) * 2 >= total:
+        node = node.children[0]
+        wrappers.append((node.tag, _kept(node.attrs)))
+    return Shape(_kept(p.attrs), tuple(wrappers))
+
+
+def _open(tag: str, attrs: tuple[tuple[str, str], ...]) -> str:
+    return f"<{tag}" + "".join(f' {k}="{attr(v)}"' for k, v in attrs) + ">"
+
+
+def placement_block(change: dict, shape: Shape | None = None) -> str:
+    """The paragraph a placement inserts (a paid link's label first), in the form of the site's own paragraph next
+    to it: the same tag, attributes and inline wrappers, so nothing sets it apart from the text around it. No
+    marker, no wrapper of its own: it is recognised by its link and anchor (placement_blocks)."""
+    if shape is None:  # no paragraph of the site's to follow: the class the analysis saw in the section
+        cls = (change.get("classes") or {}).get("p", "")
+        shape = Shape((("class", cls),) if cls else ())
+    body = linked(change["text"], change["anchor"], change["url"], change["rel"])
+    for tag, attrs in reversed(shape.wrappers):
+        body = f"{_open(tag, attrs)}{body}</{tag}>"
+    return f"{disclosure(change)}{_open('p', shape.attrs)}{body}</p>"
+
+
+def link_html(change: dict) -> str:
+    """The placement's link exactly as written in its paragraph."""
+    return linked(change["anchor"], change["anchor"], change["url"], change["rel"])
 
 
 def placement_blocks(root: Node, change: dict) -> list[Node]:
-    """The blocks of this placement in a page: the <aside> around each link to its URL with its anchor."""
+    """The paragraphs of this placement in a page: the block around each link to its URL with its anchor."""
     out = []
     for a in root.find_all("a"):
         if a.attrs.get("href") != change["url"] or a.text() != change["anchor"]:
             continue
-        aside = next((n for n in a.ancestors() if n.tag == "aside"), None)
-        if aside is not None and all(aside is not b for b in out):
-            out.append(aside)
+        block = next((n for n in a.ancestors() if n.tag in BLOCK_TAGS or n.tag in ("li", "div", "td")), None)
+        if block is not None and all(block is not b for b in out):
+            out.append(block)
     return out
 
 
-def place(main: Node, section: dict) -> tuple[int, str]:
-    """(offset, how it was found) where the block goes: after the section's last block. The section is found by
-    its heading first (a rebuild may renumber sections), then by id; else the end of the main text."""
+def place(main: Node, section: dict) -> tuple[int, str, Node | None]:
+    """(offset, how it was found, the paragraph it follows) where the block goes: after the section's last block.
+    The section is found by its heading first (a rebuild may renumber sections), then by id; else the end of the
+    main text. The paragraph is the one whose form the block takes."""
     found = sections(main)
     wanted = norm(section.get("heading") or "")
     match = next((s for s in found if wanted and s.heading is not None and norm(s.heading.text()) == wanted), None)
@@ -197,9 +236,12 @@ def place(main: Node, section: dict) -> tuple[int, str]:
         match = next((s for s in found if s.id == section.get("id")), None)
         how = "id"
     if match is None or section.get("id") == "end":
-        return main.inner_end, "end"
-    last = match.blocks[-1] if match.blocks else match.heading
-    return last.end, how
+        at, how, blocks = main.inner_end, "end", [b for s in found for b in s.blocks]
+    else:
+        last = match.blocks[-1] if match.blocks else match.heading
+        at, blocks = last.end, match.blocks
+    paragraphs = [b for b in blocks if b.tag == "p"] or [p for p in main.find_all("p") if p.end <= at]
+    return at, how, (paragraphs[-1] if paragraphs else None)
 
 
 def classes_near(main: Node, section: dict) -> dict:
@@ -211,13 +253,14 @@ def classes_near(main: Node, section: dict) -> dict:
 
 
 def insert_block(page: str, change: dict) -> tuple[str, str]:
-    """(new page, how the place was found). Already placed (the block is there as built): the page as it is."""
-    block = placement_block(change)
-    if block in page:
-        return page, "present"
+    """(new page, how the place was found). Already placed (the block is there as built: once inserted it is the
+    paragraph its form is taken from, so the same block comes out): the page as it is."""
     root = parse(page)
     main = main_content(root)
-    at, how = place(main, change.get("section") or {})
+    at, how, neighbour = place(main, change.get("section") or {})
+    block = placement_block(change, shape_of(neighbour) if neighbour is not None else None)
+    if block in page:
+        return page, "present"
     edits = Edits(page)
     edits.insert(at, block)
     return edits.apply(), how
