@@ -197,7 +197,7 @@ def delete_site(site, user, *, everything: bool = False) -> dict:
 
     active = Job.objects.filter(
         content_type__model="site", object_id=str(site.pk),
-        status__in=[Job.Status.PENDING, Job.Status.RUNNING, Job.Status.WAITING],
+        status__in=Job.ACTIVE,
     )  # fmt: skip
     if active.exists():
         raise SiteBusy(f"Job #{active.first().pk} is still running for this site; wait or cancel it first")

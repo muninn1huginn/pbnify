@@ -18,6 +18,7 @@ https://10.0.60.11 і запушено в `main`.
 | Cost Center: реєстр витрат `Charge` (покупки, сервери, кожен виклик Claude і DataForSEO), бюджети на 4 види, API в Overview, вкладка Usage, вартість проксі | `0f3e273` | README → «Infrastructure Cost Center» |
 | Content Manager: один редактор для Wayback і AI-сторінок (TipTap + HTML), ревізії, прев'ю, публікація без слідів на сайтах | див. `git log -- apps/cms` | README → «Content Manager» |
 | Domain Health & Renewal у Costs → Domains: RDAP-перевірка, продовження, автопродовження, алерти з урахуванням автопродовження | див. `git log -- apps/domains` | README → «Infrastructure Cost Center» |
+| Автоперенос: сервер лежить N годин → його сайти переносяться (move_site) на сервер, який вибрав би запуск; старі копії прибираються, коли сервер повернеться. Вимкнено, доки не задано N | див. `git log -- apps/infra/failover.py` | README → Модулі |
 
 ## Пул проксі для завантажень з Web Archive
 

@@ -57,14 +57,25 @@ def switch_server(ctx):
 
 
 def cleanup_old_server(ctx):
+    """The site off the old server. After a failover the old server is down: its tunnel (Cloudflare's API) still
+    stops routing the site, and the files are removed when the server answers again (apps.infra.failover)."""
     site = _site(ctx)
     old = Server.objects.select_related("provider").get(pk=ctx.output_of("move_validate")["from_server_id"])
-    get_deployer(old).remove(site.domain.name)
+    out = {"removed_from": old.name}
+    try:
+        get_deployer(old).remove(site.domain.name)
+    except Exception as exc:
+        if not ctx.job.params.get("failover"):
+            raise
+        from apps.infra.failover import leave_behind
+
+        leave_behind(old, site.domain.name)
+        out = {"left_on": old.name, "why": f"{type(exc).__name__}: removed when the server is back"}
     if old.uses_tunnel:
         from apps.infra.tunnel import sync_ingress
 
         sync_ingress(old)  # the site is no longer on it: drop its hostnames from that tunnel
-    return {"removed_from": old.name}
+    return out
 
 
 @register_pipeline("move_site")

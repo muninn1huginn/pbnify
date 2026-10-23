@@ -457,6 +457,7 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     for server in [*alice.get("/api/servers/").json()["results"], one]:
         assert not {"ipv4", "ipv6", "ssh_host", "ssh_user", "security", "monthly_cost"} & set(server)
     assert set(alice.get("/api/servers/placement_policy/").json()) <= {
-        "max_sites_per_subnet24", "max_sites_per_asn", "max_sites_per_provider", "updated_at"}  # fmt: skip
+        "max_sites_per_subnet24", "max_sites_per_asn", "max_sites_per_provider", "failover_after_hours",
+        "updated_at"}  # fmt: skip
     assert all(set(r) <= {"id", "name", "api_type"} for r in alice.get("/api/meta/").json()["registrars"])
     assert all(set(u) == {"id", "username"} for u in alice.get("/api/users/directory/").json())

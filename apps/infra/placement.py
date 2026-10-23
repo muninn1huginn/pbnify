@@ -99,6 +99,24 @@ def describe_server(server: Server, site=None, policy: PlacementPolicy | None = 
     }
 
 
+def rank_servers(site, policy: PlacementPolicy, *, exclude=(), extra_load: dict[int, int] | None = None,
+                 dns=None) -> list[tuple]:
+    """Active servers with room, best first: (breaks a rule, footprint penalty, load, created, server, footprint).
+    exclude: servers that may not take the site; extra_load: sites already on their way to a server (not yet on
+    it); dns: only servers this DNS account can point at (a tunnel serves only its own account's domains)."""
+    extra_load = extra_load or {}
+    ranked = []
+    for server in Server.objects.with_free_capacity().select_related("provider").exclude(pk__in=list(exclude)):
+        load = server.site_count + extra_load.get(server.pk, 0)
+        if load >= server.capacity or (dns is not None and tunnel_conflict(server, dns)):
+            continue
+        fp = footprint(server, site.pk)
+        ranked.append((bool(broken_rules(fp, policy, server)), fp.penalty, load / server.capacity, server.created_at,
+                       server, fp))  # fmt: skip
+    ranked.sort(key=lambda r: r[:4])
+    return ranked
+
+
 @dataclass
 class Choice:
     server: Server | None
@@ -116,12 +134,7 @@ def choose(site, policy: PlacementPolicy | None = None) -> Choice:
     if site.server_id:
         why = "deployed here; use Change server to move it" if site.current_release else "set for this site"
         return Choice(site.server, None, why)
-    ranked = []
-    for server in Server.objects.with_free_capacity().select_related("provider"):
-        fp = footprint(server, site.pk)
-        ranked.append((bool(broken_rules(fp, policy, server)), fp.penalty, server.site_count / server.capacity,
-                       server.created_at, server, fp))  # fmt: skip
-    ranked.sort(key=lambda r: r[:4])
+    ranked = rank_servers(site, policy)
     if ranked and not ranked[0][0]:
         server, fp = ranked[0][4], ranked[0][5]
         return Choice(server, None, f"smallest footprint among servers with room: {fp.text()}; "

@@ -12,7 +12,7 @@ from apps.core.models import Job
 from apps.sites.models import Site
 
 DEPLOY_JOBS = ("launch_site", "redeploy_site")
-ACTIVE = (Job.Status.PENDING, Job.Status.RUNNING, Job.Status.WAITING)
+ACTIVE = Job.ACTIVE
 PUBLISH_JOB = "link_placement_publish"
 
 

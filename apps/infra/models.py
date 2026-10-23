@@ -129,6 +129,10 @@ class Server(TimeStamped):
     provisioned_at = models.DateTimeField(null=True, blank=True, help_text="When the Ansible role was applied")
     security = models.JSONField(default=dict, blank=True, help_text="Last security audit (apps.infra.security)")
     resources = models.JSONField(default=dict, blank=True, help_text="Last resource snapshot (apps.infra.resources)")
+    pending_removals = models.JSONField(
+        default=list, blank=True,
+        help_text="Sites moved off this server while it was down, removed once it answers (apps.infra.failover)",
+    )  # fmt: skip
     file_roots = models.JSONField(
         default=list, blank=True, help_text="Directories the file manager may open; empty: the sites root"
     )
@@ -164,6 +168,10 @@ class PlacementPolicy(models.Model):
     max_sites_per_provider = models.PositiveSmallIntegerField(
         null=True, blank=True, help_text="Most sites at one hosting provider"
     )
+    failover_after_hours = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text="Move a server's sites to other servers once all of them have been down this long (empty: never)",
+    )  # fmt: skip
     updated_at = models.DateTimeField(auto_now=True)
 
     @classmethod

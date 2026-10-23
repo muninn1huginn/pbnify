@@ -74,6 +74,8 @@ class Job(TimeStamped):
         FAILED = "failed", "Failed"
         CANCELLED = "cancelled", "Cancelled"
 
+    ACTIVE = (Status.PENDING, Status.RUNNING, Status.WAITING)  # not finished: something is still happening
+
     job_type = models.CharField(max_length=64, db_index=True)
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
     object_id = models.CharField(max_length=64)

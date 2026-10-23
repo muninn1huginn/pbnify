@@ -578,7 +578,7 @@ class SiteViewSet(viewsets.ModelViewSet):
         {"analyze": true} starts a fresh analysis right away. Raises SiteBusy while a wayback job runs."""
         busy = Job.objects.filter(
             content_type__model="site", object_id=str(site.pk), job_type__startswith="wayback",
-            status__in=[Job.Status.PENDING, Job.Status.RUNNING, Job.Status.WAITING],
+            status__in=Job.ACTIVE,
         ).exists()  # fmt: skip
         if busy:
             raise SiteBusy("a wayback job is still running")

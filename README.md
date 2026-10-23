@@ -318,7 +318,7 @@ flowchart LR
 | `apps/cms` | Content Manager: один редактор для Wayback і AI-сторінок, ревізії, злиття зі збереженням байтів, накладання на збірку |
 | `apps/linkplacement` | Link Placement Manager: акцептори, анкор-плани, розміщення, ревізії, overlay на збірку, перевірки |
 | `apps/crawlers` | Crawler Access: правила, мережеві джерела, шаблони відповідей, A/B, rollout |
-| `apps/monitoring` | Аптайм, SSL, ресурси серверів, алерти, денні агрегати |
+| `apps/monitoring` | Аптайм, SSL, ресурси серверів, алерти, денні агрегати; автоперенос сайтів з мертвого сервера (`apps/infra/failover.py`, Servers → Placement rules, вимкнено за замовчуванням) |
 | `apps/notifications` | Notification Center: події, правила, канали, доставлення |
 | `apps/costs` | Реєстр витрат (`Charge`: кожна покупка й кожен платний виклик API) і бюджети; регулярні рахунки серверів, доменів і проксі; огляд, вкладка Usage, прогноз |
 | `apps/editorial` | Перевірені зовнішні джерела й партнери для редакційних посилань |

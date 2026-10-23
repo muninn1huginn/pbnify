@@ -236,7 +236,13 @@ function AddServer({
   );
 }
 
-type Policy = { max_sites_per_subnet24: number | null; max_sites_per_asn: number | null; max_sites_per_provider: number | null };
+type Policy = {
+  max_sites_per_subnet24: number | null;
+  max_sites_per_asn: number | null;
+  max_sites_per_provider: number | null;
+  /** move a dead server's sites to other servers after this many hours down (null: never) */
+  failover_after_hours: number | null;
+};
 
 /** Limits that keep the network spread out; automatic placement never breaks them (a hand pick may, with a warning). */
 function PlacementRules() {
@@ -280,6 +286,16 @@ function PlacementRules() {
         {field("max_sites_per_asn", "Sites per ASN", "Most sites in one network (e.g. AS24940 Hetzner)")}
         {field("max_sites_per_provider", "Sites per provider", "Most sites at one hosting provider")}
       </SimpleGrid>
+      <NumberInput
+        label="Move sites off a dead server after, hours"
+        description="When every site on a server has been down this long, each one is moved to the server placement would pick (a tunnel server only takes its Cloudflare account's domains). At most once a day per site; the old copy is removed when the server is back. Empty: never."
+        placeholder="Off"
+        min={1}
+        max={168}
+        maw={520}
+        value={value.failover_after_hours ?? ""}
+        onChange={(v) => setForm({ ...value, failover_after_hours: v === "" ? null : Number(v) })}
+      />
     </Stack>
   );
 }

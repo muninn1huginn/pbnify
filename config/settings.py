@@ -294,6 +294,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.domains.tasks.sync_registrars",
         "schedule": 86400.0,
     },
+    "failover-leftovers": {
+        "task": "apps.pipeline.tasks.remove_failover_leftovers",
+        "schedule": 3600.0,
+    },
     "domain-health-daily": {
         "task": "apps.domains.tasks.check_domain_health",
         "schedule": 86400.0,

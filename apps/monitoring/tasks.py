@@ -102,6 +102,14 @@ def check_all_sites():
             for site in failed:
                 open_alert(f"site:{site.pk}:down", f"Site {site.domain.name} is down", [site.domain.name],
                            event_type="monitoring.site_down", obj=site)  # fmt: skip
+    from apps.infra.failover import run as failover
+
+    try:
+        moved = failover()  # a server down for PlacementPolicy.failover_after_hours: its sites go elsewhere
+        if moved.get("moved") or moved.get("blocked"):
+            log.warning("failover: %s", moved)
+    except Exception:  # noqa: BLE001 - the probes' results are recorded whatever failover does
+        log.exception("failover failed")
     return {"checked": len(sites), "failed": sum(len(v) for v in failed_by_server.values())}
 
 
