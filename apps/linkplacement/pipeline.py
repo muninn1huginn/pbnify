@@ -205,16 +205,6 @@ def generate_content(ctx, placement):
     answer = writing.ask(placement, found, key=f"lp{placement.pk}:j{ctx.job.pk}",
                          notes=ctx.job.params.get("notes", ""))  # fmt: skip
     data = answer["data"]
-    if placement.placement_type != T.NEW_PAGE and (not data["fits"] or data["relevance"] < cfg.min_relevance):
-        suggestion = {"relevance": data["relevance"], "reason": data["reason"],
-                      "alternative_page": data.get("alternative_page", ""),
-                      "new_page_topic": data.get("new_page_topic", "")}  # fmt: skip
-        why = (
-            f"The page does not fit the acceptor (relevance {data['relevance']} < {cfg.min_relevance}): "
-            f"{data['reason']}"
-        )
-        placement.set_status(S.FAILED, error=why, suggestion=suggestion)
-        return {"halt": why, "suggestion": suggestion}
     change = writing.change_from(placement, found, data, answer["ctx"], cfg)
     analysis = {k: data.get(k) for k in ("reason", "relevance", "section_id")}
     analysis["sections"] = [{"id": s["id"], "heading": s["heading"], "words": s["words"]}

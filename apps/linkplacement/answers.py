@@ -96,11 +96,9 @@ def _common(data: dict, ctx: dict) -> list[str]:
 
 
 def check_insert(data: dict, ctx: dict) -> list[str]:
-    """Problems with a passage answer (empty = it can be used). A passage that does not fit is not checked
-    further: no link will be inserted."""
+    """Problems with a passage answer (empty = it can be used). The passage is checked whatever the relevance:
+    the link goes on the chosen page."""
     problems = _common(data, ctx)
-    if not data.get("fits"):
-        return problems
     text = (data.get("suggested_text") or "").strip()
     count = text.count(ctx["anchor"])
     if count != 1:

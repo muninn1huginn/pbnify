@@ -482,7 +482,7 @@ def jobs(request):
     return Response(rows)
 
 
-SETTINGS_FIELDS = ("link_rel", "disclosure_labels", "min_relevance", "max_parallel", "max_per_site", "default_nav",
+SETTINGS_FIELDS = ("link_rel", "disclosure_labels", "max_parallel", "max_per_site", "default_nav",
                    "model", "new_page_words", "daily_verify")  # fmt: skip
 
 
@@ -498,8 +498,8 @@ def module_settings(request):
             cfg.full_clean()
         except ValidationError as exc:
             return _bad(exc)
-        if not 0 < cfg.max_parallel <= 20 or not 0 < cfg.max_per_site <= cfg.max_parallel or cfg.min_relevance > 100:
-            return _bad("max_parallel: 1–20; max_per_site: 1 to max_parallel; min_relevance: 0–100")
+        if not 0 < cfg.max_parallel <= 20 or not 0 < cfg.max_per_site <= cfg.max_parallel:
+            return _bad("max_parallel: 1–20; max_per_site: 1 to max_parallel")
         cfg.save()
         services.audit("settings", cfg, actor=request.user, **{f: getattr(cfg, f) for f in SETTINGS_FIELDS})
     return Response({f: getattr(cfg, f) for f in SETTINGS_FIELDS})

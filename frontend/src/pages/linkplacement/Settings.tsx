@@ -29,7 +29,6 @@ function Form({ initial }: { initial: LpSettings }) {
       <Stack>
         <TextInput label="rel of placed links" description="Must include sponsored" value={form.link_rel} onChange={(e) => set("link_rel", e.currentTarget.value)} />
         <Group grow>
-          <NumberInput label="Minimum relevance" description="0–100: below it Claude suggests another place" min={0} max={100} value={form.min_relevance} onChange={(v) => set("min_relevance", Number(v))} />
           <NumberInput label="Prepared at once" description="Placements Claude works on at the same time" min={1} max={20} value={form.max_parallel} onChange={(v) => set("max_parallel", Number(v))} />
           <NumberInput label="Of them on one site" description="The rest of that site's wait their turn" min={1} max={form.max_parallel} value={form.max_per_site} onChange={(v) => set("max_per_site", Number(v))} />
         </Group>

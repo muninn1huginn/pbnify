@@ -288,7 +288,6 @@ class LinkPlacementSettings(TimeStamped):
     disclosure_labels = models.JSONField(
         default=dict, blank=True, help_text='{"sponsored": {"uk": "Реклама"}}: overrides the built-in labels'
     )
-    min_relevance = models.PositiveSmallIntegerField(default=60, help_text="0–100: below it, no link is inserted")
     max_parallel = models.PositiveSmallIntegerField(default=2, help_text="Placements Claude works on at once")
     max_per_site = models.PositiveSmallIntegerField(default=1, help_text="Of them, on one site at once")
     default_nav = models.CharField(max_length=8, choices=Placement.Nav.choices, default=Placement.Nav.FOOTER)

@@ -382,16 +382,14 @@ def test_new_page_placement(live_site, acceptor, operator, admin, settings):
     assert checks["navigation"] and checks["sitemap"] and checks["html"]
 
 
-def test_a_page_that_does_not_fit_gets_no_link_but_a_suggestion(live_site, acceptor, operator):
+def test_a_page_far_from_the_acceptor_still_gets_the_link(live_site, acceptor, operator):
     placement = new_placement(operator, live_site, acceptor)
-    FakeProvider.script = [lambda r: {**answers.fake_insert(r.context), "fits": False, "relevance": 15,
+    FakeProvider.script = [lambda r: {**answers.fake_insert(r.context), "fits": False, "relevance": 5,
                                       "new_page_topic": "Choosing tea online"}]  # fmt: skip
     detail = prepare(operator, placement)
-    assert detail["status"] == "failed" and "does not fit" in detail["error"]
-    assert detail["current"] is None and detail["suggestion"]["new_page_topic"] == "Choosing tea online"
-    r = api(operator).post(f"/api/link-placement/placements/{placement.pk}/use-suggestion/", {"use": "new_page"})
-    assert r.status_code == 200 and r.json()["placement_type"] == "new_page"
-    assert r.json()["status"] == "ready_for_review", r.json()["error"]
+    assert detail["status"] == "ready_for_review", detail["error"]
+    assert detail["current"]["analysis"]["relevance"] == 5, "the relevance is shown to the editor"
+    assert detail["suggestion"] == {}
 
 
 def test_a_wrong_answer_is_asked_again_then_fails(live_site, acceptor, operator):

@@ -7,8 +7,11 @@ RULES = """Rules that always apply:
 - Say only what the acceptor's description supports. No invented facts, numbers, prices, awards, guarantees, \
 reviews or quotes. No medical, legal or financial promises.
 - Write in the page's language, in the style and register of the page, as plain text: no HTML, no Markdown.
-- Rate honestly how well the acceptor fits the page's topic (relevance 0–100). Below {min_relevance} the link \
-would look unnatural: set fits to false and suggest a better place instead of forcing it."""
+- The link goes on this page whatever its topic: never decline. When the topics are far apart, find a bridge \
+from what the page is about to the acceptor (its readers, a related need, a broader theme) so the passage still \
+reads naturally.
+- Rate honestly how well the acceptor fits the page's topic (relevance 0–100), for the editor; fits is always \
+true."""
 
 INSERT_SYSTEM = f"""You add one short sponsored passage to an existing page of a website, in the place where it \
 fits the page's content best. You change nothing else on the page. A human editor reviews the result.
@@ -20,8 +23,8 @@ Passage rules:
 - section_id is the id of the section the passage follows, from the list given ("end" for the end of the text).
 - placement_type, anchor_text and target_url repeat what you were given; disclosure_required is \
 {{disclosure_required}}.
-- When fits is false: alternative_page is the path of a page from the list that suits the acceptor better (or \
-empty), new_page_topic a topic for a new page of this site that would carry the link naturally."""
+- alternative_page and new_page_topic: when another page from the list or a new page would suit the acceptor \
+better, say so for the editor (or leave them empty). The passage is written for this page either way."""
 
 HOMEPAGE_TEMPLATE = """Placement: the site's home page ({placement_type})
 Site: {site_name} ({domain}) — {site_topic}

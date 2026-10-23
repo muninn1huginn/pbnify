@@ -89,7 +89,6 @@ def values(placement: Placement, found: dict, cfg: LinkPlacementSettings, notes:
         "disclosure": label,
         "link_rules": PAID_RULES.format(disclosure=label) if placement.paid else EDITORIAL_RULES,
         "disclosure_required": "true" if placement.paid else "false",
-        "min_relevance": cfg.min_relevance,
         "acceptor_name": acceptor.name,
         "acceptor_url": acceptor.target_url,
         "acceptor_topic": acceptor.topic,

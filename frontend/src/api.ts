@@ -1442,7 +1442,6 @@ export interface LpJob extends LpJobInfo {
 export interface LpSettings {
   link_rel: string;
   disclosure_labels: Record<string, Record<string, string>>;
-  min_relevance: number;
   max_parallel: number;
   max_per_site: number;
   default_nav: LpNav;
