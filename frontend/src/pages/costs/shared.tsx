@@ -61,6 +61,13 @@ export type DomainRow = {
   purchased_at: string | null;
   synced_at: string | null;
   lapsing: boolean;
+  /** the registry check (apps/domains/health.py); null: never checked */
+  health: "ok" | "warning" | "critical" | "unknown" | null;
+  health_problems: { code: string; severity: "critical" | "warning"; message: string }[];
+  health_checked_at: string | null;
+  registry_statuses: string[];
+  can_renew: boolean;
+  can_set_auto_renew: boolean;
 };
 
 export type SyncState = {
@@ -102,7 +109,7 @@ export type Overview = {
     spent_month: string;
     billed_month_to_date: string | null;
   };
-  quality: { unpriced_servers: string[]; unpriced_proxies: string[]; unpriced_domains: number; estimated_domains: number; never_synced_domains: number };
+  quality: { unpriced_servers: string[]; unpriced_proxies: string[]; at_risk_domains: string[]; unchecked_domains: number; unpriced_domains: number; estimated_domains: number; never_synced_domains: number };
   providers: { provider: string; provider_id: number; servers: number; sites: number; monthly: string; idle_servers: number; idle_monthly: string }[];
   proxies: { id: number; name: string; api_type: string; purposes: string[]; monthly_cost: string; unpriced: boolean }[];
   projects: { project: string; project_id: number | null; sites: number; servers_monthly: string; domains_monthly: string; api_30d: string; monthly: string; per_site: string | null; share_pct: number | null }[];

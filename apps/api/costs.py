@@ -8,15 +8,20 @@ one thing.
 from datetime import date
 from decimal import Decimal
 
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
 from apps.core.models import ApiQuota, AuditLog
+from apps.core.paid import PaidOperationBlocked
 from apps.costs import ledger
 from apps.costs.charges import BUCKETS, spent
 from apps.costs.overview import build
 from apps.costs.usage import month_usage
+from apps.domains import renewal
+from apps.domains.models import Domain
 
 from .permissions import IsAdmin
 
@@ -63,9 +68,86 @@ def domains(request):
     """Every domain on the platform, with expiry, auto-renew and what keeping it costs."""
     rows = ledger.domain_rows()
     registered = [r for r in rows if r["registered"]]
-    return Response({"rows": rows, "totals": {"domains": len(rows), "registered": len(registered),
-                                              "yearly_cost": _sum(registered, "yearly_cost"),
-                                              "lapsing": sum(1 for r in rows if r["lapsing"])}})  # fmt: skip
+    totals = {"domains": len(rows), "registered": len(registered), "yearly_cost": _sum(registered, "yearly_cost"),
+              "lapsing": sum(1 for r in rows if r["lapsing"]),
+              "at_risk": sum(1 for r in rows if r["health"] == "critical")}  # fmt: skip
+    return Response({"rows": rows, "totals": totals})
+
+
+# --- Domain Health & Renewal: actions on the rows of the Domains tab ------------------------------------------------
+
+
+def _guarded(fn):
+    try:
+        return fn()
+    except PermissionDenied as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+    except (ValidationError, PaidOperationBlocked) as exc:
+        detail = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _years(request) -> int:
+    years = request.data.get("years", 1)
+    if not isinstance(years, int):
+        raise ValidationError("years is a whole number")
+    return years
+
+
+@api_view(["POST"])
+@permission_classes([IsAdmin])
+def domain_renew(request, pk: int):
+    """{"years": 1}: renew at the registrar (a job; paid: PAID_OPERATIONS_ENABLED, the registrar's switch, budget)."""
+    domain = get_object_or_404(Domain.objects.select_related("registrar"), pk=pk)
+    return _guarded(lambda: Response({"job": renewal.start_renewal(domain, _years(request), request.user).pk}))
+
+
+@api_view(["POST"])
+@permission_classes([IsAdmin])
+def domains_renew(request):
+    """{"ids": [...], "years": 1}: renew several (one job each); the ones refused say why, the rest go ahead."""
+    ids = request.data.get("ids") or []
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids) or not 0 < len(ids) <= 200:
+        return Response({"detail": "ids: 1 to 200 domain ids"}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        years = _years(request)
+    except ValidationError as exc:
+        return Response({"detail": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+    jobs, refused = {}, {}
+    for domain in Domain.objects.filter(pk__in=ids).select_related("registrar"):
+        try:
+            jobs[domain.name] = renewal.start_renewal(domain, years, request.user).pk
+        except (ValidationError, PaidOperationBlocked, PermissionDenied) as exc:
+            refused[domain.name] = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+    return Response({"jobs": jobs, "refused": refused})
+
+
+@api_view(["POST"])
+@permission_classes([IsAdmin])
+def domain_auto_renew(request, pk: int):
+    """{"on": true}: switch auto-renew at the registrar (free), where its API can."""
+    domain = get_object_or_404(Domain.objects.select_related("registrar"), pk=pk)
+    on = request.data.get("on")
+    if not isinstance(on, bool):
+        return Response({"detail": "on is true or false"}, status=status.HTTP_400_BAD_REQUEST)
+    return _guarded(lambda: Response({"auto_renew": renewal.set_auto_renew(domain, on, request.user).auto_renew}))
+
+
+@api_view(["POST"])
+@permission_classes([IsAdmin])
+def domains_check(request):
+    """{"ids": [...]}: ask the registry about these domains now (up to 50); without ids, every domain in the
+    background (the daily check, started now)."""
+    from apps.domains import health
+    from apps.domains.tasks import check_domain_health
+
+    ids = request.data.get("ids")
+    if not ids:
+        check_domain_health.delay()
+        return Response({"started": True})
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids) or len(ids) > 50:
+        return Response({"detail": "ids: up to 50 domain ids"}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"health": {d.name: health.check(d) for d in Domain.objects.filter(pk__in=ids)}})
 
 
 @api_view(["POST"])

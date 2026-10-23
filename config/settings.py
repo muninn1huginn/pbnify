@@ -294,6 +294,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.domains.tasks.sync_registrars",
         "schedule": 86400.0,
     },
+    "domain-health-daily": {
+        "task": "apps.domains.tasks.check_domain_health",
+        "schedule": 86400.0,
+    },
     "hosting-billing-daily": {
         "task": "apps.infra.tasks.sync_hosting_billing",
         "schedule": 86400.0,
@@ -333,6 +337,8 @@ API_RATE_LIMITS = {
     "competitors": int(os.environ.get("RATE_LIMIT_COMPETITORS", "60")),
     # Telegram allows ~30 messages a second per bot and 20 a minute per group; the platform stays well under.
     "telegram": int(os.environ.get("RATE_LIMIT_TELEGRAM", "60")),
+    # Registries' RDAP servers limit clients (often ~10/s, some far less); a daily check of every domain fits
+    "rdap": int(os.environ.get("RATE_LIMIT_RDAP", "60")),
 }
 RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "redis")  # redis | memory
 

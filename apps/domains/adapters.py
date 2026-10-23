@@ -74,6 +74,9 @@ class RegistrarAdapter:
     # Where the registrar points a domain by default; used when a deleted domain's original name servers
     # are unknown (it was set up before they were recorded).
     default_nameservers: list[str] = []
+    # What its API can do for a domain we own (Costs offers only these actions).
+    can_renew = False
+    can_set_auto_renew = False
 
     def __init__(self, registrar):
         self.registrar = registrar
@@ -95,6 +98,10 @@ class RegistrarAdapter:
     def renew(self, domain: str, *, years: int = 1) -> DomainInfo:
         raise NotImplementedError
 
+    def set_auto_renew(self, domain: str, on: bool) -> None:
+        raise NotImplementedError(f"{type(self).__name__.removesuffix('Registrar')}'s API cannot switch auto-renew: "
+                                  "do it in the registrar's panel")  # fmt: skip
+
     def get_info(self, domain: str) -> DomainInfo:
         raise NotImplementedError
 
@@ -108,6 +115,8 @@ class RegistrarAdapter:
 
 class FakeRegistrar(RegistrarAdapter):
     """In-memory registrar for dev/CI. Domains ending in '.taken' are unavailable."""
+
+    can_renew = can_set_auto_renew = True
 
     _owned: dict[str, DomainInfo] = {}
     default_nameservers = ["ns1.fake-registrar.test", "ns2.fake-registrar.test"]
@@ -135,6 +144,9 @@ class FakeRegistrar(RegistrarAdapter):
         info.expires_at = (info.expires_at or date.today()) + timedelta(days=365 * years)
         return info
 
+    def set_auto_renew(self, domain, on):
+        self._owned.setdefault(domain, DomainInfo(True)).auto_renew = on
+
     def get_info(self, domain):
         return self._owned.get(domain, DomainInfo(False))
 
@@ -147,7 +159,7 @@ class FakeRegistrar(RegistrarAdapter):
 
 
 class NamecheapRegistrar(RegistrarAdapter):
-    """Namecheap XML API.
+    """Namecheap XML API. Renews; auto-renew is switched in Namecheap's panel (its API has no call for it).
 
     credentials: {"api_user": "...", "api_key": "...", "username": "<defaults to api_user>",
                   "client_ip": "<public IP of this platform, whitelisted in Namecheap>",
@@ -155,6 +167,8 @@ class NamecheapRegistrar(RegistrarAdapter):
                   PostalCode, Country, Phone (+NNN.NNNNNNNN), EmailAddress, [OrganizationName]}}
     API access must be enabled in the Namecheap account and client_ip added to its whitelist.
     """
+
+    can_renew = True
 
     NS = {"nc": "http://api.namecheap.com/xml.response"}
 
@@ -314,12 +328,14 @@ class NamecheapRegistrar(RegistrarAdapter):
 
 
 class DynadotRegistrar(RegistrarAdapter):
-    """Dynadot API3 (JSON). credentials: {"api_key": "...", "sandbox": false}
+    """Dynadot API3 (JSON). credentials: {"api_key": "...", "sandbox": false}. Renews and switches auto-renew.
 
     Dynadot marks API3 for retirement in favour of its signed RESTful API; API3 is used here because its
     commands are fully documented. Verify against the sandbox before production use.
     Name servers must exist in the Dynadot account before set_ns accepts them, so they are added first.
     """
+
+    can_renew = can_set_auto_renew = True
 
     @property
     def base(self) -> str:
@@ -405,6 +421,9 @@ class DynadotRegistrar(RegistrarAdapter):
     def renew(self, domain, *, years=1):
         self._call("renew", domain=domain, duration=str(years), currency="USD")
         return self.get_info(domain)
+
+    def set_auto_renew(self, domain, on):
+        self._call("set_renew_option", domain=domain, renew_option="auto" if on else "donot")
 
 
 class HostingerRegistrar(RegistrarAdapter):

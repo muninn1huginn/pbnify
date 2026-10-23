@@ -1,15 +1,48 @@
-import { Anchor, Badge, Checkbox, Select, Text, TextInput, Tooltip } from "@mantine/core";
+import {
+  Anchor,
+  Badge,
+  Button,
+  Checkbox,
+  Group,
+  Select,
+  Text,
+  TextInput,
+  Tooltip,
+} from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../../api";
 import { Loading, StatusBadge, ago, fmtDate } from "../../components/common";
 import DataTable, { type Column } from "../../components/DataTable";
-import { SourceMark, usd, type DomainRow } from "./shared";
+import {
+  CheckAllButton,
+  HealthBadge,
+  ProblemsList,
+  RenewModal,
+  RowActions,
+  renewalPrice,
+} from "./DomainHealth";
+import { SourceMark, plural, usd, type DomainRow } from "./shared";
 
-type Ledger = { rows: DomainRow[]; totals: { domains: number; registered: number; yearly_cost: string; lapsing: number } };
+type Ledger = {
+  rows: DomainRow[];
+  totals: {
+    domains: number;
+    registered: number;
+    yearly_cost: string;
+    lapsing: number;
+    at_risk: number;
+  };
+};
+
+const HEALTH_FILTER = [
+  { value: "problems", label: "Health problems" },
+  { value: "critical", label: "At risk" },
+  { value: "unchecked", label: "Not checked" },
+];
 
 const dim = (text: string | null | undefined) => (
   <Text size="xs" c="dimmed" lh={1.3}>
@@ -27,7 +60,12 @@ const COLUMNS: Column<DomainRow>[] = [
     render: (d) => (
       <div>
         {d.site_id ? (
-          <Anchor component={Link} to={`/sites/${d.site_id}`} size="sm" fw={600}>
+          <Anchor
+            component={Link}
+            to={`/sites/${d.site_id}`}
+            size="sm"
+            fw={600}
+          >
             {d.name}
           </Anchor>
         ) : (
@@ -40,8 +78,18 @@ const COLUMNS: Column<DomainRow>[] = [
     ),
     extraCsv: [{ label: "Project", value: (d) => d.project }],
   },
-  { key: "registrar", label: "Registrar", value: (d) => d.registrar, render: (d) => <Text size="sm">{d.registrar ?? "—"}</Text> },
-  { key: "status", label: "Status", value: (d) => d.status, render: (d) => <StatusBadge value={d.status} /> },
+  {
+    key: "registrar",
+    label: "Registrar",
+    value: (d) => d.registrar,
+    render: (d) => <Text size="sm">{d.registrar ?? "—"}</Text>,
+  },
+  {
+    key: "status",
+    label: "Status",
+    value: (d) => d.status,
+    render: (d) => <StatusBadge value={d.status} />,
+  },
   {
     key: "site",
     label: "Site",
@@ -67,7 +115,17 @@ const COLUMNS: Column<DomainRow>[] = [
         <div style={{ whiteSpace: "nowrap" }}>
           <Text size="sm">{d.expires_at}</Text>
           {d.days_left != null && (
-            <Badge size="xs" variant="light" color={d.days_left < 0 || (d.lapsing && d.days_left <= 30) ? "red" : d.days_left <= 30 || d.lapsing ? "orange" : "gray"}>
+            <Badge
+              size="xs"
+              variant="light"
+              color={
+                d.days_left < 0 || (d.lapsing && d.days_left <= 30)
+                  ? "red"
+                  : d.days_left <= 30 || d.lapsing
+                    ? "orange"
+                    : "gray"
+              }
+            >
               {d.days_left} d
             </Badge>
           )}
@@ -83,8 +141,21 @@ const COLUMNS: Column<DomainRow>[] = [
     value: (d) => d.auto_renew,
     render: (d) =>
       d.registered ? (
-        <Tooltip label={d.lapsing ? "Expires within 90 days and will lapse" : d.auto_renew ? "Renews at the registrar on its own" : "Renew it by hand at the registrar"} disabled={!d.lapsing && d.auto_renew}>
-          <Badge size="sm" variant="light" color={d.auto_renew ? "teal" : "red"}>
+        <Tooltip
+          label={
+            d.lapsing
+              ? "Expires within 90 days and will lapse"
+              : d.auto_renew
+                ? "Renews at the registrar on its own"
+                : "Renew it by hand at the registrar"
+          }
+          disabled={!d.lapsing && d.auto_renew}
+        >
+          <Badge
+            size="sm"
+            variant="light"
+            color={d.auto_renew ? "teal" : "red"}
+          >
             {d.auto_renew ? "on" : "off"}
           </Badge>
         </Tooltip>
@@ -104,11 +175,16 @@ const COLUMNS: Column<DomainRow>[] = [
           <SourceMark source={d.price_source} />
         </Text>
         {d.renewal_price != null &&
-          dim(`renews ${usd(d.renewal_price)}${d.renewal_years && d.renewal_years > 1 ? ` / ${d.renewal_years} yr` : ""}`)}
+          dim(
+            `renews ${usd(d.renewal_price)}${d.renewal_years && d.renewal_years > 1 ? ` / ${d.renewal_years} yr` : ""}`,
+          )}
       </div>
     ),
     extraCsv: [
-      { label: "Renewal price", value: (d) => d.renewal_price ?? d.purchase_price },
+      {
+        label: "Renewal price",
+        value: (d) => d.renewal_price ?? d.purchase_price,
+      },
       { label: "Renewal years", value: (d) => d.renewal_years },
       { label: "Price from", value: (d) => d.price_source },
     ],
@@ -131,7 +207,11 @@ const COLUMNS: Column<DomainRow>[] = [
     label: "Read",
     value: (d) => d.synced_at,
     render: (d) => (
-      <Tooltip label={d.synced_at ? fmtDate(d.synced_at) : "Never read from the registrar"}>
+      <Tooltip
+        label={
+          d.synced_at ? fmtDate(d.synced_at) : "Never read from the registrar"
+        }
+      >
         <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
           {ago(d.synced_at)}
         </Text>
@@ -149,7 +229,10 @@ const EXPIRING = [
 
 export default function DomainsTab() {
   const [params, setParams] = useSearchParams();
-  const { data, isLoading } = useQuery({ queryKey: ["costs", "domains"], queryFn: () => api<Ledger>("/costs/domains/") });
+  const { data, isLoading } = useQuery({
+    queryKey: ["costs", "domains"],
+    queryFn: () => api<Ledger>("/costs/domains/"),
+  });
   const q = params.get("q") ?? "";
   const registrar = params.get("registrar") ?? "";
   const project = params.get("project") ?? "";
@@ -158,6 +241,9 @@ export default function DomainsTab() {
   const expiring = params.get("expiring") ?? "";
   const unpriced = params.get("unpriced") === "1";
   const lapsing = params.get("lapsing") === "1";
+  const healthFilter = params.get("health") ?? "";
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [renewing, setRenewing] = useState<DomainRow[] | null>(null);
   const set = (key: string, value: string | null | boolean) =>
     setParams(
       (p) => {
@@ -175,72 +261,252 @@ export default function DomainsTab() {
     const projects = new Map<string, string>();
     const statuses = new Set<string>();
     for (const r of rows) {
-      if (r.registrar_id != null) registrars.set(String(r.registrar_id), r.registrar ?? "");
-      if (r.project_id != null) projects.set(String(r.project_id), r.project ?? "");
+      if (r.registrar_id != null)
+        registrars.set(String(r.registrar_id), r.registrar ?? "");
+      if (r.project_id != null)
+        projects.set(String(r.project_id), r.project ?? "");
       statuses.add(r.status);
     }
-    const sorted = (m: Map<string, string>) => [...m].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+    const sorted = (m: Map<string, string>) =>
+      [...m]
+        .map(([value, label]) => ({ value, label }))
+        .sort((a, b) => a.label.localeCompare(b.label));
     return {
       registrars: sorted(registrars),
       projects: sorted(projects),
       statuses: [
         { value: "registered", label: "Registered" },
         { value: "all", label: "All statuses" },
-        ...[...statuses].sort().map((s) => ({ value: s, label: s.replace(/_/g, " ") })),
+        ...[...statuses]
+          .sort()
+          .map((s) => ({ value: s, label: s.replace(/_/g, " ") })),
       ],
     };
   }, [rows]);
 
   const filtered = rows.filter(
     (d) =>
-      (status === "all" || (status === "registered" ? d.registered : d.status === status)) &&
+      (status === "all" ||
+        (status === "registered" ? d.registered : d.status === status)) &&
       (!registrar || String(d.registrar_id) === registrar) &&
       (!project || String(d.project_id) === project) &&
       (!autoRenew || d.auto_renew === (autoRenew === "on")) &&
-      (!expiring || (d.days_left != null && d.days_left >= 0 && d.days_left <= Number(expiring))) &&
+      (!expiring ||
+        (d.days_left != null &&
+          d.days_left >= 0 &&
+          d.days_left <= Number(expiring))) &&
       (!unpriced || d.yearly_cost == null) &&
       (!lapsing || d.lapsing) &&
-      (!q || `${d.name} ${d.project ?? ""} ${d.server ?? ""}`.toLowerCase().includes(q.toLowerCase())),
+      (!healthFilter ||
+        (healthFilter === "unchecked"
+          ? d.registered && !d.health
+          : healthFilter === "critical"
+            ? d.health === "critical"
+            : d.health === "critical" || d.health === "warning")) &&
+      (!q ||
+        `${d.name} ${d.project ?? ""} ${d.server ?? ""}`
+          .toLowerCase()
+          .includes(q.toLowerCase())),
   );
+
+  const toggle = (id: number) =>
+    setSelected((s) =>
+      s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id),
+    );
+  const columns: Column<DomainRow>[] = [
+    {
+      key: "select",
+      label: "",
+      value: () => "",
+      csv: false,
+      sortable: false,
+      width: 32,
+      render: (d) =>
+        d.registered ? (
+          <Checkbox
+            size="xs"
+            checked={selected.has(d.id)}
+            onChange={() => toggle(d.id)}
+            aria-label={`Select ${d.name}`}
+          />
+        ) : null,
+    },
+    ...COLUMNS.slice(0, 3),
+    {
+      key: "health",
+      label: "Health",
+      value: (d) => d.health ?? "",
+      render: (d) => <HealthBadge d={d} />,
+      extraCsv: [
+        {
+          label: "Health problems",
+          value: (d) => d.health_problems.map((p) => p.message).join("; "),
+        },
+      ],
+    },
+    ...COLUMNS.slice(3),
+    {
+      key: "actions",
+      label: "",
+      value: () => "",
+      csv: false,
+      sortable: false,
+      width: 40,
+      render: (d) => <RowActions d={d} onRenew={(row) => setRenewing([row])} />,
+    },
+  ];
+  const chosen = rows.filter((d) => selected.has(d.id));
 
   if (isLoading || !data) return <Loading />;
   return (
-    <DataTable
-      rows={filtered}
-      columns={COLUMNS}
-      rowKey={(d) => d.id}
-      initialSort={{ key: "expires_at", desc: false }}
-      exportName="domains-costs"
-      minWidth={1000}
-      empty={rows.length ? "Nothing matches these filters" : "No domains yet"}
-      toolbar={
-        <>
-          <TextInput placeholder="Search domain, project, server" value={q} onChange={(e) => set("q", e.currentTarget.value)} w={220} leftSection={<IconSearch size={14} />} />
-          <Select w={160} placeholder="All registrars" clearable data={options.registrars} value={registrar || null} onChange={(v) => set("registrar", v)} />
-          <Select w={160} placeholder="All projects" clearable searchable data={options.projects} value={project || null} onChange={(v) => set("project", v)} />
-          <Select w={150} data={options.statuses} value={status} allowDeselect={false} onChange={(v) => set("status", v === "registered" ? null : v)} />
-          <Select
-            w={140}
-            placeholder="Auto-renew"
-            clearable
-            data={[
-              { value: "on", label: "Auto-renew on" },
-              { value: "off", label: "Auto-renew off" },
-            ]}
-            value={autoRenew || null}
-            onChange={(v) => set("auto_renew", v)}
-          />
-          <Select w={170} placeholder="Any expiry" clearable data={EXPIRING} value={expiring || null} onChange={(v) => set("expiring", v)} />
-          <Checkbox label="Without a price" checked={unpriced} onChange={(e) => set("unpriced", e.currentTarget.checked)} mb={8} />
-          <Checkbox label="Will lapse" checked={lapsing} onChange={(e) => set("lapsing", e.currentTarget.checked)} mb={8} />
-        </>
-      }
-      footer={(rs) => ({
-        name: `${rs.length} domains`,
-        auto_renew: `${rs.filter((d) => d.registered && !d.auto_renew).length} off`,
-        yearly_cost: usd(rs.reduce((a, d) => a + Number(d.yearly_cost ?? 0), 0)),
-        purchase_price: usd(rs.reduce((a, d) => a + Number(d.purchase_price ?? 0), 0)),
-      })}
-    />
+    <>
+      <ProblemsList rows={rows} />
+      {chosen.length > 0 && (
+        <Group
+          mb="sm"
+          gap="sm"
+          p="xs"
+          style={{
+            background: "var(--mantine-primary-color-light)",
+            borderRadius: 6,
+          }}
+        >
+          <Text size="sm" fw={600}>
+            {plural(chosen.length, "domain")} selected
+          </Text>
+          <Button size="xs" color="teal" onClick={() => setRenewing(chosen)}>
+            Renew… (
+            {usd(chosen.reduce((a, d) => a + (renewalPrice(d, 1) ?? 0), 0))} a
+            year)
+          </Button>
+          <Button
+            size="xs"
+            variant="subtle"
+            onClick={() => setSelected(new Set())}
+          >
+            Clear
+          </Button>
+        </Group>
+      )}
+      <DataTable
+        rows={filtered}
+        columns={columns}
+        rowKey={(d) => d.id}
+        initialSort={{ key: "expires_at", desc: false }}
+        exportName="domains-costs"
+        minWidth={1000}
+        empty={rows.length ? "Nothing matches these filters" : "No domains yet"}
+        toolbar={
+          <>
+            <TextInput
+              placeholder="Search domain, project, server"
+              value={q}
+              onChange={(e) => set("q", e.currentTarget.value)}
+              w={220}
+              leftSection={<IconSearch size={14} />}
+            />
+            <Select
+              w={160}
+              placeholder="All registrars"
+              clearable
+              data={options.registrars}
+              value={registrar || null}
+              onChange={(v) => set("registrar", v)}
+            />
+            <Select
+              w={160}
+              placeholder="All projects"
+              clearable
+              searchable
+              data={options.projects}
+              value={project || null}
+              onChange={(v) => set("project", v)}
+            />
+            <Select
+              w={150}
+              data={options.statuses}
+              value={status}
+              allowDeselect={false}
+              onChange={(v) => set("status", v === "registered" ? null : v)}
+            />
+            <Select
+              w={140}
+              placeholder="Auto-renew"
+              clearable
+              data={[
+                { value: "on", label: "Auto-renew on" },
+                { value: "off", label: "Auto-renew off" },
+              ]}
+              value={autoRenew || null}
+              onChange={(v) => set("auto_renew", v)}
+            />
+            <Select
+              w={170}
+              placeholder="Any expiry"
+              clearable
+              data={EXPIRING}
+              value={expiring || null}
+              onChange={(v) => set("expiring", v)}
+            />
+            <Checkbox
+              label="Without a price"
+              checked={unpriced}
+              onChange={(e) => set("unpriced", e.currentTarget.checked)}
+              mb={8}
+            />
+            <Checkbox
+              label="Will lapse"
+              checked={lapsing}
+              onChange={(e) => set("lapsing", e.currentTarget.checked)}
+              mb={8}
+            />
+            <Select
+              w={160}
+              placeholder="Any health"
+              clearable
+              data={HEALTH_FILTER}
+              value={healthFilter || null}
+              onChange={(v) => set("health", v)}
+            />
+            <CheckAllButton />
+            {filtered.some((d) => d.lapsing && d.can_renew) && (
+              <Button
+                size="xs"
+                variant="light"
+                color="teal"
+                mb={2}
+                onClick={() =>
+                  setSelected(
+                    new Set(
+                      filtered
+                        .filter((d) => d.lapsing && d.can_renew)
+                        .map((d) => d.id),
+                    ),
+                  )
+                }
+              >
+                Select the lapsing ones
+              </Button>
+            )}
+          </>
+        }
+        footer={(rs) => ({
+          name: `${rs.length} domains`,
+          auto_renew: `${rs.filter((d) => d.registered && !d.auto_renew).length} off`,
+          yearly_cost: usd(
+            rs.reduce((a, d) => a + Number(d.yearly_cost ?? 0), 0),
+          ),
+          purchase_price: usd(
+            rs.reduce((a, d) => a + Number(d.purchase_price ?? 0), 0),
+          ),
+        })}
+      />
+      {renewing && (
+        <RenewModal
+          domains={renewing}
+          onClose={() => (setRenewing(null), setSelected(new Set()))}
+        />
+      )}
+    </>
   );
 }

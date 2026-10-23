@@ -206,6 +206,8 @@ def build(today: date | None = None) -> dict:
             "unpriced_domains": sum(1 for r in domains if r["yearly_cost"] is None),
             "estimated_domains": sum(1 for r in domains if r["price_source"] == "purchase"),
             "never_synced_domains": sum(1 for r in domains if r["synced_at"] is None and r["registrar"]),
+            "at_risk_domains": [r["name"] for r in domains if r["health"] == "critical"],
+            "unchecked_domains": sum(1 for r in domains if not r["health_checked_at"]),
         },
         "providers": [
             {**p, "monthly": money(p["monthly"]), "idle_monthly": money(p["idle_monthly"])}

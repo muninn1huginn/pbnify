@@ -7,13 +7,12 @@ from decimal import Decimal
 from django.db.models import Count
 from django.utils import timezone
 
+from apps.domains.adapters import ADAPTERS
 from apps.domains.models import Domain
 from apps.domains.sync import yearly
 from apps.infra.models import HostingProvider, Server
 from apps.sites.models import Site
 
-REGISTERED = (Domain.Status.PURCHASED, Domain.Status.CONFIGURED, Domain.Status.LIVE)
-LAPSE_WINDOW = 90  # days: an expiry this close with auto-renew off is a domain about to be lost
 BILLING_APIS = (HostingProvider.ApiType.VULTR, HostingProvider.ApiType.DIGITALOCEAN)
 CENT = Decimal("0.01")
 
@@ -61,12 +60,11 @@ def domain_rows(today: date | None = None) -> list[dict]:
     # Only what a row shows: a few thousand domains with every column (JSON included) cost more than the page.
     fields = ("name", "status", "source", "project__name", "registrar__name", "site__status", "site__server__name",
               "expires_at", "auto_renew", "renewal_price", "renewal_years", "purchase_price", "purchased_at",
-              "registrar_synced_at")  # fmt: skip
+              "registrar_synced_at", "registrar__api_type", "health")  # fmt: skip
     for d in Domain.objects.select_related("registrar", "project", "site__server").only(*fields).order_by("name"):
         site = getattr(d, "site", None)
         per_year = yearly(d)
-        registered = d.status in REGISTERED
-        days_left = (d.expires_at - today).days if d.expires_at else None
+        registered, days_left = d.registered, d.days_left(today)
         rows.append({
             "id": d.pk, "name": d.name, "status": d.status, "source": d.source, "registered": registered,
             "project_id": d.project_id, "project": d.project.name if d.project else None,
@@ -79,7 +77,8 @@ def domain_rows(today: date | None = None) -> list[dict]:
             "price_source": "registrar" if d.renewal_price is not None else "purchase" if d.purchase_price else None,
             "purchase_price": money(d.purchase_price), "purchased_at": d.purchased_at,
             "synced_at": d.registrar_synced_at,
-            "lapsing": registered and not d.auto_renew and days_left is not None and 0 <= days_left <= LAPSE_WINDOW,
+            "lapsing": d.lapsing(today),
+            **_health(d),
         })  # fmt: skip
     return rows
 
@@ -91,6 +90,16 @@ def proxy_rows() -> list[dict]:
     return [{"id": p.pk, "name": p.name, "api_type": p.api_type, "is_active": p.is_active, "purposes": p.purposes,
              "monthly_cost": money(p.monthly_cost), "unpriced": p.is_active and not p.monthly_cost}
             for p in EgressProxy.objects.order_by("name")]  # fmt: skip
+
+
+def _health(d: Domain) -> dict:
+    """The registry check (apps.domains.health) and what the registrar's API lets Costs do with the domain."""
+    h = d.health or {}
+    adapter = ADAPTERS.get(d.registrar.api_type) if d.registrar_id else None
+    return {"health": h.get("state"), "health_problems": h.get("problems", []),
+            "health_checked_at": h.get("checked_at"), "registry_statuses": h.get("statuses", []),
+            "can_renew": bool(adapter and adapter.can_renew and d.registered),
+            "can_set_auto_renew": bool(adapter and adapter.can_set_auto_renew and d.registered)}  # fmt: skip
 
 
 def renewal_cost(row: dict) -> Decimal | None:

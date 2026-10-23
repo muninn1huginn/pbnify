@@ -58,6 +58,10 @@ _TYPES = [
     EventType("ssl.renewed", "Certificate renewed", S.SUCCESS),
     EventType("domains.expiring", "Domains expire soon", S.WARNING),
     EventType("domains.purchased", "Domain purchased", S.SUCCESS),
+    EventType("domains.renewed", "Domain renewed", S.SUCCESS),
+    EventType("domains.at_risk", "Domain at risk: hold, redemption, wrong delegation or expired", S.CRITICAL,
+              recovery="domains.recovered"),  # fmt: skip
+    EventType("domains.recovered", "Domain is healthy again", S.SUCCESS),
     EventType("domains.sync_failed", "Registrar sync failed", S.WARNING, recovery="domains.sync_recovered"),
     EventType("domains.sync_recovered", "Registrar sync works again", S.SUCCESS),
     EventType("deploy.failed", "Deployment failed", S.CRITICAL, recovery="deploy.recovered"),

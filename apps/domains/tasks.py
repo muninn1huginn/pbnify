@@ -7,3 +7,11 @@ def sync_registrars() -> dict:
     from .sync import sync_all
 
     return {name: r.get("updated", 0) for name, r in sync_all().items()}
+
+
+@shared_task
+def check_domain_health() -> dict:
+    """Daily, after the registrar sync: every registered domain as the registry sees it (apps.domains.health)."""
+    from .health import check_all
+
+    return check_all()

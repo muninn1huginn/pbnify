@@ -23,7 +23,6 @@ STAGES = [
     ("https", "HTTPS", ("health_check",)),
     ("live", "Live", ()),
 ]
-REGISTERED = {Domain.Status.PURCHASED, Domain.Status.CONFIGURED, Domain.Status.LIVE}
 
 
 def _provider(obj) -> dict | None:
@@ -33,7 +32,7 @@ def _provider(obj) -> dict | None:
 
 
 def _domain(domain: Domain) -> dict:
-    days_left = (domain.expires_at - timezone.localdate()).days if domain.expires_at else None
+    days_left = domain.days_left()
     return {
         "name": domain.name, "status": domain.status, "source": domain.source,
         "registrar": _provider(domain.registrar),
@@ -81,7 +80,7 @@ def _server(site: Site) -> dict | None:
 
 def _launch_path(site: Site, domain: Domain, dns: dict) -> list[dict]:
     done = {
-        "domain": domain.status in REGISTERED or domain.source == Domain.Source.OWNED,
+        "domain": domain.registered or domain.source == Domain.Source.OWNED,
         "dns": bool(domain.dns_zone_id and dns["records"]),
         "server": site.server_id is not None,
         "release": bool(site.current_release),

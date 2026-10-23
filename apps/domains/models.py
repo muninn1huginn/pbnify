@@ -1,9 +1,11 @@
 import re
+from datetime import date
 from pathlib import Path
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from apps.core.crypto import EncryptedJSONField
 from apps.core.models import TimeStamped
@@ -66,6 +68,10 @@ class Domain(TimeStamped):
         SUSPENDED = "suspended", "Suspended"
         EXPIRED = "expired", "Expired"
 
+    # Owned by us at a registrar: what costs money, expires and can be lost.
+    REGISTERED = (Status.PURCHASED, Status.CONFIGURED, Status.LIVE)
+    LAPSE_WINDOW = 90  # days: an expiry this close with auto-renew off is a domain about to be lost
+
     class Source(models.TextChoices):
         MANUAL = "manual", "Manual"
         CSV = "csv", "CSV import"
@@ -119,6 +125,9 @@ class Domain(TimeStamped):
     )
     purchase_approved_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
+    health = models.JSONField(
+        default=dict, blank=True, help_text="Last registry check (apps.domains.health): state, problems, RDAP data"
+    )
 
     class Meta:
         ordering = ["name"]
@@ -129,6 +138,24 @@ class Domain(TimeStamped):
     def save(self, *args, **kwargs):
         self.name = self.name.strip().lower().rstrip(".")
         super().save(*args, **kwargs)
+
+    # --- lifecycle: the one definition Costs, Monitoring and the health check share -------------------------
+    @property
+    def registered(self) -> bool:
+        return self.status in self.REGISTERED
+
+    def days_left(self, today: date | None = None) -> int | None:
+        return (self.expires_at - (today or timezone.localdate())).days if self.expires_at else None
+
+    def lapsing(self, today: date | None = None) -> bool:
+        """Registered, auto-renew off and expiring within LAPSE_WINDOW: lost unless someone renews it."""
+        left = self.days_left(today)
+        return self.registered and not self.auto_renew and left is not None and 0 <= left <= self.LAPSE_WINDOW
+
+    def expired(self, today: date | None = None) -> bool:
+        """Registered and past its expiry (auto-renew included: then the renewal did not happen)."""
+        left = self.days_left(today)
+        return self.registered and left is not None and left < 0
 
 
 class DomainCheck(models.Model):

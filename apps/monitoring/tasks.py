@@ -121,12 +121,15 @@ def _check_certificate(site, result: dict) -> None:
 
 @shared_task
 def check_domain_expiry():
+    """Domains that will be lost unless someone renews them (Domain.lapsing: auto-renew off). One with auto-renew
+    on renews itself; if it did not, it is past its expiry and the health check reports it (domains.at_risk)."""
     today = timezone.localdate()
     for days, severity in ((7, "critical"), (30, "warning")):
         soon = Domain.objects.filter(
             expires_at__lte=today + timedelta(days=days),
             expires_at__gte=today,
-            status__in=[Domain.Status.LIVE, Domain.Status.CONFIGURED, Domain.Status.PURCHASED],
+            status__in=Domain.REGISTERED,
+            auto_renew=False,
         )
         names = list(soon.values_list("name", flat=True))
         if names:

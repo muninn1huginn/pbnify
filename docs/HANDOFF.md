@@ -17,6 +17,7 @@ https://10.0.60.11 і запушено в `main`.
 | README оновлено повністю | `2abe006` | [`../README.md`](../README.md) |
 | Cost Center: реєстр витрат `Charge` (покупки, сервери, кожен виклик Claude і DataForSEO), бюджети на 4 види, API в Overview, вкладка Usage, вартість проксі | `0f3e273` | README → «Infrastructure Cost Center» |
 | Content Manager: один редактор для Wayback і AI-сторінок (TipTap + HTML), ревізії, прев'ю, публікація без слідів на сайтах | див. `git log -- apps/cms` | README → «Content Manager» |
+| Domain Health & Renewal у Costs → Domains: RDAP-перевірка, продовження, автопродовження, алерти з урахуванням автопродовження | див. `git log -- apps/domains` | README → «Infrastructure Cost Center» |
 
 ## Пул проксі для завантажень з Web Archive
 

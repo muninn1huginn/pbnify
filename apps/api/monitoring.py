@@ -27,7 +27,6 @@ from .permissions import IsAdmin
 
 PERIODS = (7, 30, 90)
 EXPIRY_DAYS = 90  # how far ahead the expiry list looks
-REGISTERED = [Domain.Status.PURCHASED, Domain.Status.CONFIGURED, Domain.Status.LIVE]
 
 
 def _pct(ok: int, n: int) -> float | None:
@@ -158,7 +157,7 @@ def summary(user, days: int, project: int | None) -> dict:
     expiring = [
         {"kind": "domain", "name": d.name, "date": d.expires_at, "days_left": (d.expires_at - today).days,
          "auto_renew": d.auto_renew, "site_id": getattr(getattr(d, "site", None), "id", None)}
-        for d in domains.filter(status__in=REGISTERED, expires_at__isnull=False, expires_at__lte=soon)
+        for d in domains.filter(status__in=Domain.REGISTERED, expires_at__isnull=False, expires_at__lte=soon)
         .select_related("site").order_by("expires_at")
     ] + [
         {"kind": "ssl", "name": name, "date": None, "days_left": health["ssl_days_left"], "auto_renew": True,

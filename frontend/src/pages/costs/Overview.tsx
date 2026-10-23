@@ -278,6 +278,19 @@ function QualityCard({ q }: { q: Overview["quality"] }) {
     ),
     q.estimated_domains > 0 && <>{plural(q.estimated_domains, "domain")} priced by the purchase price (est.): the registrar's API gives no renewal price</>,
     q.never_synced_domains > 0 && <>{plural(q.never_synced_domains, "domain")} never read from the registrar: run Sync</>,
+    q.at_risk_domains.length > 0 && (
+      <>
+        <Text span c="red.7" fw={600}>
+          {plural(q.at_risk_domains.length, "domain")} at risk
+        </Text>{" "}
+        ({q.at_risk_domains.slice(0, 3).join(", ")}
+        {q.at_risk_domains.length > 3 ? "…" : ""}):{" "}
+        <Anchor component={Link} to="/costs?tab=domains&health=critical" size="sm">
+          see why
+        </Anchor>
+      </>
+    ),
+    q.unchecked_domains > 0 && <>{plural(q.unchecked_domains, "domain")} not checked with the registry yet: Domains → Check health</>,
   ].filter(Boolean);
   return (
     <Card withBorder padding="md">
@@ -369,7 +382,10 @@ export default function OverviewTab({ data }: { data: Overview }) {
       {data.lapsing.length > 0 && (
         <Alert color="red" variant="light" icon={<IconAlertTriangle size={18} />} title={`${plural(data.lapsing.length, "domain")} will lapse`}>
           <Text size="sm" mb={6}>
-            They expire within 90 days with auto-renew off at the registrar: renew them there, or switch auto-renew on.
+            They expire within 90 days with auto-renew off.{" "}
+            <Anchor component={Link} to="/costs?tab=domains&lapsing=1" size="sm">
+              Renew them or switch auto-renew on in Domains
+            </Anchor>
           </Text>
           <Table verticalSpacing={2} fz="sm" withRowBorders={false}>
             <Table.Tbody>
