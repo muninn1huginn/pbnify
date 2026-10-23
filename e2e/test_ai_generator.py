@@ -44,6 +44,21 @@ def field(page: Page, label: str):
     return page.get_by_role("textbox", name=re.compile(f"^{re.escape(label)}"))
 
 
+def png(path, width=64, height=48, rgb=(120, 80, 40)):
+    """A small solid-colour PNG to upload (any real image would do)."""
+    import struct
+    import zlib
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    body = chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + body)
+    return str(path)
+
+
 def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     """Run once per fresh stand (reset.sh): the second deploy of kava.test is a redeploy and takes the same path."""
     page = admin
@@ -69,6 +84,7 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     # Settings: the main fields, the rest folded away; saving generates nothing
     field(page, "Site name").fill("Kava Lab")
     field(page, "Topic").fill("кава вдома")
+    field(page, "Language").fill("uk-UA")  # the form starts from "en"
     page.get_by_label("Audience").fill("дорослі, що варять каву вдома")
     countries = page.get_by_role("textbox", name=re.compile("^Countries"))
     countries.fill("UA")
@@ -88,7 +104,7 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     page.get_by_role("tab", name=re.compile("Keywords")).click()
     page.get_by_label("Paste a list").fill("кава вдома;1300\nяк зварити каву;480")
     page.get_by_role("button", name="Add the pasted keywords").click()
-    expect(page.get_by_text("2 keywords")).to_be_visible()
+    expect(page.get_by_text("2 keywords").first).to_be_visible()
 
     # Design: the look in words and the header buttons with their own links
     page.get_by_role("tab", name=re.compile("Design")).click()
@@ -113,6 +129,7 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     expect(page.get_by_text("12 / 12").first).to_be_visible()
 
     # open the about page in Ukrainian, edit it, see the diff
+    page.get_by_role("tab", name=re.compile("Content")).click()  # the pages table
     page.get_by_role("button", name="Open about uk-UA").click()
     drawer = page.get_by_role("dialog")
     expect(drawer.get_by_text(re.compile("^QA score"))).to_be_visible()
@@ -201,9 +218,9 @@ def test_many_sites_from_a_csv_estimate_start_and_cancel_as_a_group(admin: Page)
     box.fill(header + "chai.test,Chai,чай,uk-UA,en-US,5,10\nsik.test,Sik,соки,uk-UA,,5,10\n")
     page.get_by_role("button", name="Check").click()
     page.get_by_role("button", name="Save 2 specs").click()
-    expect(page.get_by_role("checkbox", name="chai.test")).to_be_visible()
-    page.get_by_role("checkbox", name="chai.test").check()
-    page.get_by_role("checkbox", name="sik.test").check()
+    expect(page.get_by_role("checkbox", name="chai.test", exact=True)).to_be_visible()
+    page.get_by_role("checkbox", name="chai.test", exact=True).check()
+    page.get_by_role("checkbox", name="sik.test", exact=True).check()
     expect(page.get_by_role("button", name="Generate drafts")).to_be_disabled()  # an estimate first
     page.get_by_role("button", name="Estimate 2 sites").click()
     expect(page.get_by_text(re.compile(r"chai.test: \$[\d.]+ · 10 URLs"))).to_be_visible()
@@ -222,7 +239,7 @@ def test_many_sites_from_a_csv_estimate_start_and_cancel_as_a_group(admin: Page)
         expect(page.get_by_text("cancelled", exact=True).first).to_be_visible()
 
 
-def test_media_library_rights_and_an_image_on_a_page(admin: Page):
+def test_media_library_rights_and_an_image_on_a_page(admin: Page, tmp_path):
     """After the first test: kava.test has a run. Upload, confirm rights, put the image on a page."""
     page = admin
     page.on("dialog", lambda d: d.accept())
@@ -232,7 +249,8 @@ def test_media_library_rights_and_an_image_on_a_page(admin: Page):
     library = page.locator(".mantine-Card-root").filter(has_text="Media library")
     library.get_by_role("textbox", name="Licence", exact=True).click()
     page.get_by_role("option", name="Our own work").click()
-    library.locator('input[type="file"]').set_input_files(os.environ.get("AIGEN_E2E_IMAGE", "cup.png"))
+    image = os.environ.get("AIGEN_E2E_IMAGE") or png(tmp_path / "cup.png")
+    library.locator('input[type="file"]').set_input_files(image)
     library.get_by_role("button", name="Add to the library").click()
     card = library.locator(".mantine-Card-root").filter(has_text="cup.png").first  # the newest first
     expect(card.get_by_text("pending")).to_be_visible()
@@ -252,6 +270,7 @@ def test_media_library_rights_and_an_image_on_a_page(admin: Page):
     ).to_be_visible()
 
     # the image on the about page: no alt = a blocker; with alt it passes and shows in the preview
+    page.get_by_role("tab", name=re.compile("Content")).click()  # the pages table
     page.get_by_role("button", name="Open about uk-UA").click()
     drawer = page.get_by_role("dialog")
     drawer.get_by_role("tab", name="Edit").click()

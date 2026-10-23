@@ -40,6 +40,11 @@ if [ "$branch" != main ]; then
 	git switch --quiet main # detached after a rollback
 fi
 git merge --quiet --ff-only "$sha" || { echo "main cannot fast-forward to $sha (local commits?)" >&2 && result failed 1; }
+# the checkout may hold a newer commit of main already (a later run, a push from this host): that one is deployed
+if [ "$(git rev-parse HEAD)" != "$sha" ]; then
+	echo "main is at $(git rev-parse --short HEAD), newer than ${sha:0:12}: deploying that"
+	sha=$(git rev-parse HEAD)
+fi
 
 say "Dumping the database"
 mkdir -p "$DUMPS"

@@ -15,8 +15,13 @@ def test_files_button_has_its_own_column_centred_and_whole(page: Page, width):
     cell = button.locator("xpath=ancestor::td")
     index = cell.evaluate("td => td.cellIndex")
     header = page.locator("thead th").nth(index)
-    assert header.inner_text().strip() == "Files", "the button is in the Files column"
+    assert header.inner_text().strip() == "Content · Files", "the button is in the Content · Files column"
     assert page.locator("thead th").nth(index - 1).inner_text().strip() == "Server", "right after Server"
-    box, cell_box = button.bounding_box(), cell.bounding_box()
-    assert abs((box["x"] + box["width"] / 2) - (cell_box["x"] + cell_box["width"] / 2)) <= 1, "centred in its cell"
+    # the cell's buttons (Content, Files) together, centred in it
+    left, right = button.locator("xpath=..").evaluate(
+        "g => { const r = [...g.children].map(c => c.getBoundingClientRect());"
+        " return [Math.min(...r.map(b => b.left)), Math.max(...r.map(b => b.right))]; }"
+    )
+    cell_box = cell.bounding_box()
+    assert abs((left + right) / 2 - (cell_box["x"] + cell_box["width"] / 2)) <= 1, "centred in its cell"
     assert button.evaluate("e => e.scrollWidth <= e.clientWidth"), "the label is not cut"

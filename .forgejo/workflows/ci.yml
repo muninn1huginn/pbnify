@@ -155,15 +155,12 @@ jobs:
   e2e:
     name: Browser tests (Playwright)
     needs: changes
-    # whenever the app or its frontend changed (and nightly, by hand, "[full ci]"); the image and the deploy do not
-    # wait for them
+    # whenever the app or its frontend changed (and nightly, by hand, "[full ci]"); the image and the deploy wait for them
     if: ${{ needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true' }}
     runs-on: docker
     container:
       image: node:24.21.0-bookworm # node for the actions; Python 3.12 from uv, Chromium from Playwright
     timeout-minutes: 40
-    # known stale tests (a column renamed, AI Generator flows) fail on main as well: reported, not blocking yet
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: build the frontend
@@ -233,7 +230,7 @@ jobs:
   image:
     name: Image (build, Trivy, SBOM, registry, signature)
     # Built only when every check that ran passed (a check skipped because its part did not change is fine)
-    needs: [changes, python, frontend, secrets, shell]
+    needs: [changes, python, frontend, e2e, secrets, shell]
     if: >-
       ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.changes.outputs.docker == 'true'
       && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
@@ -324,7 +321,7 @@ jobs:
 
   deploy:
     name: Production deploy over SSH (+ Telegram)
-    needs: [changes, python, frontend, secrets, shell, image]
+    needs: [changes, python, frontend, e2e, secrets, shell, image]
     # after green checks, on a push to main, and only when the deploy is switched on; a change the image does
     # not contain (docs) deploys nothing
     if: >-
