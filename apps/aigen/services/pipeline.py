@@ -28,7 +28,7 @@ from ..validation import (
     unique_slugs,
 )
 from .design import adapt_design
-from .prompting import blueprint_request, output_tokens, page_key, page_request
+from .prompting import blueprint_request, output_tokens, page_key, page_request, with_source_media
 from .revisions import new_revision, qa_run
 from .runs import batch_mode
 
@@ -143,6 +143,10 @@ def accept(
     run: GenerationRun, page: GeneratedPage, data: dict | None, *, model: str, author=None, note: str = ""
 ) -> bool:
     """Turn an answer into the page's next revision; a bad answer counts as a failed attempt."""
+    primary = run.snapshot["spec"]["primary_locale"]
+    if isinstance(data, dict) and page.locale != primary:
+        source = run.pages.filter(logical_id=page.logical_id, locale=primary).select_related("current_revision").first()
+        data = with_source_media(source.current_revision.content if source and source.current_revision else {}, data)
     problems = ["The answer was not valid JSON"] if data is None else check_content(data)
     if problems:
         GeneratedPage.objects.filter(pk=page.pk).update(
@@ -152,7 +156,7 @@ def accept(
         if page.attempts >= settings.AIGEN_PAGE_ATTEMPTS:
             GeneratedPage.objects.filter(pk=page.pk).update(status=P.QA_FAILED)
         return False
-    version = run_prompt(run, "content" if page.locale == run.snapshot["spec"]["primary_locale"] else "translation")
+    version = run_prompt(run, "content" if page.locale == primary else "translation")
     new_revision(
         page, data, author_kind=PageRevision.Author.AI, author=author, model=model, prompt_version=version, note=note
     )
@@ -275,3 +279,9 @@ def _parse_custom_id(custom_id: str, run) -> tuple[int, str]:
 @register_pipeline("aigen_run")
 def aigen_run_steps():
     return [("plan", plan), ("seo", seo), ("content", content)]
+
+
+@register_pipeline("aigen_translate")
+def aigen_translate_steps():
+    """A language added to a written draft: only its pages are left to write (services.locales)."""
+    return [("content", content)]

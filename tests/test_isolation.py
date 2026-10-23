@@ -79,8 +79,10 @@ RULES: dict[str, dict[str, str]] = {
     "api/sites/<int:site_id>/content/": {"get": THEIRS},
     "api/sites/<int:site_id>/content/page/": {"get": THEIRS, "put": THEIRS},
     "api/sites/<int:site_id>/content/revisions/": {"get": THEIRS},
-    **{f"api/sites/<int:site_id>/content/{a}/": {"post": THEIRS}
-       for a in ("restore", "discard", "revert", "publish", "preview")},
+    **{
+        f"api/sites/<int:site_id>/content/{a}/": {"post": THEIRS}
+        for a in ("restore", "discard", "revert", "publish", "preview")
+    },
     "api/monitoring/alerts/<int:pk>/resolve/": {"post": ADMIN},
     "api/providers/": {"get": SCOPED, "post": ADMIN},
     "api/providers/<str:kind>/<int:pk>/": {"patch": ADMIN, "delete": ADMIN},
@@ -201,7 +203,18 @@ RULES: dict[str, dict[str, str]] = {
     "api/ai-generator/runs/<int:pk>/usage/": {"get": THEIRS},
     **{
         f"api/ai-generator/runs/<int:pk>/{a}/": {"post": THEIRS}
-        for a in ("pause", "resume", "cancel", "continue", "build-preview", "redesign", "deploy", "approve-pages")
+        for a in (
+            "pause",
+            "resume",
+            "cancel",
+            "continue",
+            "build-preview",
+            "redesign",
+            "deploy",
+            "approve-pages",
+            "locale-estimate",
+            "add-locale",
+        )
     },
     "api/ai-generator/pages/<int:pk>/": {"get": THEIRS, "patch": THEIRS},
     **{f"api/ai-generator/pages/<int:pk>/{a}/": {"post": THEIRS} for a in ("regenerate", "approve", "reject")},
@@ -242,8 +255,20 @@ RULES: dict[str, dict[str, str]] = {
     "api/^link-placement/placements/(?P<pk>[^/.]+)/$": {m: THEIRS for m in ("get", "put", "patch", "delete")},
     **{
         f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"post": THEIRS}
-        for a in ("prepare", "edit", "rebuild-preview", "submit", "send-back", "approve", "deploy", "rollback",
-                  "unpublish", "verify", "use-suggestion", "restore")
+        for a in (
+            "prepare",
+            "edit",
+            "rebuild-preview",
+            "submit",
+            "send-back",
+            "approve",
+            "deploy",
+            "rollback",
+            "unpublish",
+            "verify",
+            "use-suggestion",
+            "restore",
+        )
     },  # fmt: skip
     **{f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"get": THEIRS} for a in ("diff", "revisions")},
     # Notification Center: everyone has only their own notifications, preferences and delivery logs; channels,
@@ -322,8 +347,15 @@ def bobs_ai(site, bob) -> dict:
     release = SiteRelease.objects.create(run=run, number=1, manifest={"pages": []}, content_hash="x")
     from apps.aigen.models import MediaAsset
 
-    media = MediaAsset.objects.create(site=site, source_kind="upload", filename="a.png", path="/nonexistent",
-                                      sha256="0" * 64, mime="image/png", license="own")
+    media = MediaAsset.objects.create(
+        site=site,
+        source_kind="upload",
+        filename="a.png",
+        path="/nonexistent",
+        sha256="0" * 64,
+        mime="image/png",
+        license="own",
+    )
     return {"run": run, "page": page, "release": release, "media": media}
 
 
@@ -354,8 +386,12 @@ def url_for(route: str, w) -> str:
         return path.replace("^", "").replace("$", "")
     if route.startswith("api/ai-generator/"):
         kind = route.split("/")[2]
-        target = {"runs": w["ai"]["run"], "pages": w["ai"]["page"], "releases": w["ai"]["release"],
-                  "media": w["ai"]["media"]}.get(kind)
+        target = {
+            "runs": w["ai"]["run"],
+            "pages": w["ai"]["page"],
+            "releases": w["ai"]["release"],
+            "media": w["ai"]["media"],
+        }.get(kind)
         path = "/" + route.replace("<int:site_id>", str(w["site"].pk)).replace("<int:version_pk>", "1")
         return path.replace("<int:pk>", str(target.pk if target else 1))
     target = {"sites": w["site"], "domains": w["domain"], "jobs": w["job"], "projects": w["project"],

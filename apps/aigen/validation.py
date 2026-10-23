@@ -542,6 +542,27 @@ CONTENT_SCHEMA = {
 }
 
 
+# A translation also localizes the page's images: their alt texts and captions, in the source's order (the images
+# themselves are the source's, copied over by the pipeline).
+TRANSLATION_SCHEMA = {
+    **CONTENT_SCHEMA,
+    "properties": {
+        **CONTENT_SCHEMA["properties"],
+        "media": {
+            "type": "array",
+            "description": "One item per image of the source, in its order",
+            "items": {
+                "type": "object",
+                "properties": {"alt": {"type": "string"}, "caption": {"type": "string"}},
+                "required": ["alt", "caption"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": [*CONTENT_SCHEMA["required"], "media"],
+}
+
+
 def check_content(data: dict) -> list[str]:
     """Shape errors that make content unusable (QA judges the rest)."""
     problems = []

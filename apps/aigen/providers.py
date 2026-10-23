@@ -280,7 +280,7 @@ class FakeProvider(Provider):
         data = {
             "blueprint": fake_blueprint,
             "content": fake_content,
-            "translation": fake_content,
+            "translation": fake_translation,
             "design": fake_design,
             "structure": fake_structure,
             "test": lambda c: {"ok": True},
@@ -376,6 +376,13 @@ def fake_blueprint(ctx: dict) -> dict:
         "pages": pages,
         "navigation": [p["id"] for p in pages if p["page_type"] == "category"][:5],
     }
+
+
+def fake_translation(ctx: dict) -> dict:
+    locale = ctx.get("locale", "en")
+    media = [{"alt": f"[{locale}] {m['alt']}", "caption": m["caption"] and f"[{locale}] {m['caption']}"}
+             for m in ctx.get("media") or []]  # fmt: skip
+    return {**fake_content(ctx), "media": media}
 
 
 def fake_content(ctx: dict) -> dict:

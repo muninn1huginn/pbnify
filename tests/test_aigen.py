@@ -32,7 +32,7 @@ from apps.aigen.validation import (
 )
 from apps.builder.look import Look
 from apps.core.jobs import create_job, run_job
-from apps.core.models import Job
+from apps.core.models import AuditLog, Job
 from apps.sites.models import Site
 
 pytestmark = pytest.mark.django_db
@@ -586,6 +586,126 @@ def test_untranslated_pages_are_left_out_with_their_hreflang(spec_for, admin):
     ).items()
     about_uk = open(f"{release.build_path}/{run.pages.get(logical_id='about', locale='uk-UA').slug}/index.html").read()
     assert "hreflang" not in about_uk
+
+
+def deployed(run, user):
+    release = build(run, user)
+    services.approve_release(release, user, release.content_hash)
+    run.refresh_from_db()
+    assert services.deploy(run, user).status == Job.Status.SUCCEEDED
+    run.refresh_from_db()
+    return release
+
+
+def test_a_language_added_to_a_live_site_is_translated_reviewed_and_deployed(spec_for, admin):
+    spec = spec_for()
+    run = run_for(spec, admin)
+    live = deployed(run, admin)
+    assert run.status == R.DEPLOYED
+    before = {p.pk: (p.current_revision_id, p.approved_revision_id, p.slug) for p in run.pages.all()}
+    FakeProvider.calls.clear()
+
+    est = services.locale_estimate(run, "pl-PL")
+    assert est["pages"] == 10 and not est["problems"] and Decimal(est["usd"]) > 0
+    run = services.add_locale(run, "pl-PL", admin)
+    assert run.status == R.DRAFT_READY, run.error
+    assert run.locales == ["uk-UA", "pl-PL"]
+    spec.refresh_from_db()
+    assert spec.extra_locales == ["pl-PL"], "the drafts after this one have it too"
+    assert [r.kind for r in FakeProvider.calls] == ["translation"] * 10, "only the new pages are written"
+    pl = run.pages.filter(locale="pl-PL")
+    assert pl.count() == 10 and all(p.current_revision_id for p in pl)
+    assert {p.pk: (p.current_revision_id, p.approved_revision_id, p.slug) for p in run.pages.filter(locale="uk-UA")} \
+        == before, "the primary language is not touched"  # fmt: skip
+    live.refresh_from_db()
+    assert live.status == SiteRelease.Status.DEPLOYED, "the live site stays as it is until the new release"
+    assert AuditLog.objects.filter(details__action="aigen_locale_added", details__locale="pl-PL").exists()
+
+    services.approve_pages([(p, p.current_revision_id) for p in pl], admin)
+    release = services.build_preview(run, admin)
+    assert not release.problems, release.problems
+    assert release.manifest["locales"] == ["uk-UA", "pl-PL"]
+    home = open(f"{release.build_path}/index.html").read()
+    assert 'hreflang="pl-PL" href="https://ai.test/pl-pl/"' in home
+    assert '<a href="/pl-pl/" hreflang="pl-PL" lang="pl-PL">PL</a>' in home, "the language switcher"
+    pl_home = open(f"{release.build_path}/pl-pl/index.html").read()
+    assert '<html lang="pl-PL">' in pl_home and 'hreflang="uk-UA" href="https://ai.test/"' in pl_home
+    sitemap = next(k for k in release.build_files if k.endswith(".xml"))
+    assert "https://ai.test/pl-pl/" in open(f"{release.build_path}/{sitemap}").read()
+    services.approve_release(release, admin, release.content_hash)
+    run.refresh_from_db()
+    assert services.deploy(run, admin).status == Job.Status.SUCCEEDED
+    release.refresh_from_db()
+    assert release.status == SiteRelease.Status.DEPLOYED
+
+
+def test_a_language_is_refused_twice_over_a_page_or_while_writing(spec_for, admin):
+    run = run_for(spec_for(extra_locales=["en-US"]), admin)
+    assert "has uk-UA already" in " ".join(services.locale_estimate(run, "uk-UA")["problems"])
+    assert "has en-us already" in " ".join(services.locale_estimate(run, "en-us")["problems"]).lower()
+    assert "BCP 47" in " ".join(services.locale_estimate(run, "polish")["problems"])
+    about = run.pages.get(logical_id="about", locale="uk-UA")
+    GeneratedPage.objects.filter(pk=about.pk).update(slug="de")
+    assert "/de/ is taken" in " ".join(services.locale_estimate(run, "de")["problems"])
+    with pytest.raises(ValidationError, match="taken"):
+        services.add_locale(run, "de", admin)
+    GenerationRun.objects.filter(pk=run.pk).update(status=R.GENERATING)
+    run.refresh_from_db()
+    with pytest.raises(ValidationError, match="once it is ready"):
+        services.add_locale(run, "pl-PL", admin)
+    assert not run.pages.filter(locale="pl-PL").exists()
+
+
+def test_a_language_raises_the_runs_cap_when_it_needs_to(spec_for, admin, monkeypatch):
+    run = run_for(spec_for(budget_cap_usd=Decimal("20")), admin)
+    GenerationRun.objects.filter(pk=run.pk).update(cost_usd=Decimal("19.99"))
+    run.refresh_from_db()
+    est = services.locale_estimate(run, "pl-PL")
+    assert Decimal(est["budget_cap_usd"]) > Decimal("20"), "the cap covers what is spent and the new pages"
+    run = services.add_locale(run, "pl-PL", admin)
+    assert run.status == R.DRAFT_READY, run.error
+    assert Decimal(run.snapshot["spec"]["budget_cap_usd"]) > Decimal("20")
+
+
+def test_a_translation_localizes_the_images_alt_text_and_caption(spec_for, admin):
+    from apps.aigen import media
+    from apps.aigen.services import with_source_media
+
+    run = run_for(spec_for(), admin)
+    asset = media.ingest(run.site, _jpeg(), "a.jpg", admin, source_kind="upload", license="own")
+    media.review(asset, admin, approve=True)
+    _with_image(run, admin, asset)
+    FakeProvider.calls.clear()
+    run = services.add_locale(run, "en-US", admin)
+    sent = next(r for r in FakeProvider.calls if r.context.get("id") == "about")
+    assert '"media": [{"alt": "Чашка кави", "caption": "Ранок"}]' in sent.prompt, "the texts, not the files"
+    assert "media" in sent.schema["required"]
+    about = run.pages.get(logical_id="about", locale="en-US")
+    assert about.current_revision.content["media"] == [
+        {"asset": asset.pk, "placement": "hero", "alt": "[en-US] Чашка кави", "caption": "[en-US] Ранок"}
+    ]
+    assert not [i for i in about.qa["issues"] if i["code"] == "media"]
+    # an answer without the images still keeps them, with the source's texts
+    source = {"media": [{"asset": 1, "placement": "inline", "alt": "Кава", "caption": ""}]}
+    assert with_source_media(source, {"title": "T"})["media"] == [
+        {"asset": 1, "placement": "inline", "alt": "Кава", "caption": ""}
+    ]
+    assert "media" not in with_source_media({}, {"title": "T", "media": [{"alt": "x", "caption": ""}]})
+
+
+def test_a_language_is_added_through_the_api(spec_for, admin):
+    from rest_framework.test import APIClient
+
+    run = run_for(spec_for(), admin)
+    api = APIClient()
+    api.force_authenticate(admin)
+    est = api.post(f"/api/ai-generator/runs/{run.pk}/locale-estimate/", {"locale": "de"}, format="json").json()
+    assert est["pages"] == 10 and est["problems"] == []
+    r = api.post(f"/api/ai-generator/runs/{run.pk}/add-locale/", {"locale": "de"}, format="json")
+    assert r.status_code == 200, r.json()
+    assert r.json()["locales"] == ["uk-UA", "de"] and r.json()["status"] == R.DRAFT_READY
+    again = api.post(f"/api/ai-generator/runs/{run.pk}/add-locale/", {"locale": "de"}, format="json")
+    assert again.status_code == 400 and "already" in again.json()["detail"]
 
 
 def approve_all_without_blockers(run, user):

@@ -42,7 +42,7 @@
 ![Claude](https://img.shields.io/badge/Claude-API-D97757?logo=anthropic&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![Tests](https://img.shields.io/badge/pytest-560%20passed-0A9EDC?logo=pytest&logoColor=white)
+![Tests](https://img.shields.io/badge/pytest-643%20passed-0A9EDC?logo=pytest&logoColor=white)
 ![OWASP](https://img.shields.io/badge/OWASP-Top%2010%20audited-000000?logo=owasp&logoColor=white)
 ![Scale](https://img.shields.io/badge/перевірено-20%20000%20сайтів-2EA44F)
 
@@ -104,7 +104,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 
 | 🐍 Python | ⚛️ TypeScript | 🧩 Django-застосунки | ✅ Тести | 📈 Перевірено на |
 |:---:|:---:|:---:|:---:|:---:|
-| **32 тис.** рядків | **20 тис.** рядків | **20** | **560** | **20 000** сайтів |
+| **32 тис.** рядків | **20 тис.** рядків | **20** | **643** | **20 000** сайтів |
 
 </div>
 
@@ -219,6 +219,10 @@ flowchart LR
 - Від 40 сторінок генерація йде через Message Batches (удвічі дешевше). Є бюджет на запуск, пауза при
   вичерпанні, ledger токенів і вартості.
 - Промпти мають версії з тестом, публікацією, відкатом і аудитом (`/ai-prompts`).
+- **Мову можна додати до вже створеного сайту** (Content → ⋯ → Add a language). Спершу показується оцінка
+  вартості, потім Claude перекладає всі сторінки, меню, метадані, alt-тексти й підписи зображень. Сторінки
+  основної мови не змінюються. Нові проходять QA і погодження, а з наступним релізом сайт отримує `/<lang>/`,
+  перемикач мов, hreflang і sitemap.
 
 ## 🔔 Notification Center
 
@@ -643,7 +647,7 @@ docker compose exec web python manage.py createsuperuser
 ## ✅ Тести й якість
 
 ```bash
-uv run pytest                                   # 560 тестів
+uv run pytest                                   # 643 тести
 uv run ruff check . && uv run ruff format --check .
 cd frontend && npx tsc --noEmit && npm run build
 ```
@@ -670,7 +674,7 @@ config/                 налаштування, Celery, URL
 frontend/               React SPA (Vite, Mantine); бренд — frontend/public/brand
 ansible/                роль site_node; колекції — ansible/requirements.yml (ставляться при збірці образу)
 site_templates/         шаблони сайтів (editorial-classic, ai-editorial)
-tests/                  pytest (638)
+tests/                  pytest (643)
 e2e/                    браузерні тести (Playwright)
 docs/                   що треба зробити (TODO), документація модулів, аудит безпеки
 deploy/Caddyfile        HTTPS-проксі перед консоллю

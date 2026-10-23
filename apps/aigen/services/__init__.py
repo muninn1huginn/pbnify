@@ -12,13 +12,14 @@ handed to the platform's own launch/redeploy jobs, whose build step rebuilds it 
 
 The pieces: runs (settings → snapshot → estimate → a run), prompting (the requests to Claude), pipeline
 (the run's steps), revisions (new revisions and their QA), design, editorial (what operators do to a
-draft) and release (preview → approval → deploy). What every step stands on - money, the ledger, the
-run's guard - is apps.aigen.runtime, which the SEO app uses too.
+draft), release (preview → approval → deploy) and locales (a language added to a written site). What every
+step stands on - money, the ledger, the run's guard - is apps.aigen.runtime, which the SEO app uses too.
 """
 
 from ..runtime import *  # noqa: F403
 from .design import *  # noqa: F403
 from .editorial import *  # noqa: F403
+from .locales import *  # noqa: F403
 from .pipeline import *  # noqa: F403
 from .prompting import *  # noqa: F403
 from .release import *  # noqa: F403

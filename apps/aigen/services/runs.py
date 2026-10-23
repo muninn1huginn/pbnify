@@ -203,8 +203,8 @@ def start_run(spec: GenerationSpec, user, idempotency_key: str) -> GenerationRun
     return run
 
 
-def launch(run: GenerationRun, user=None) -> None:
-    job = create_job("aigen_run", run, user=user)
+def launch(run: GenerationRun, user=None, *, job_type: str = "aigen_run") -> None:
+    job = create_job(job_type, run, user=user)
     GenerationRun.objects.filter(pk=run.pk).update(job=job)
     run.job = job
     enqueue_job(job, queue="generation")

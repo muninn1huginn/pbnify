@@ -395,6 +395,10 @@ def run_action(request, pk, action):
             services.build_preview(run, user)
         elif action == "redesign":
             services.redesign(run, user)
+        elif action == "locale-estimate":
+            return Response(services.locale_estimate(run, str(request.data.get("locale") or "")[:35]))
+        elif action == "add-locale":
+            services.add_locale(run, str(request.data.get("locale") or "")[:35], user)
         elif action == "deploy":
             job = services.deploy(run, user)
             return Response({"job": job.pk, "job_type": job.job_type, "status": job.status, "error": job.error})

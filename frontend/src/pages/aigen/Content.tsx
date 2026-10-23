@@ -26,7 +26,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { post, put, type AiBlueprint, type AiEstimate, type AiPage, type AiRelease, type AiRun, type AiRunDetail } from "../../api";
+import { post, put, type AiBlueprint, type AiEstimate, type AiLocaleEstimate, type AiPage, type AiRelease, type AiRun, type AiRunDetail } from "../../api";
 import { fmtDate } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { PageDrawer } from "./PageDrawer";
@@ -152,8 +152,77 @@ export function ContentSection({ siteId, runs, run, canApprove, onPickRun }: { s
   );
 }
 
+/** Statuses in which a written draft takes one more language. */
+const TRANSLATABLE = ["draft_ready", "awaiting_approval", "ready_to_deploy", "deployed"];
+
+/** One more language for a written site: the estimate first, then Claude translates every page into it. */
+function AddLanguage({ run, onDone }: { run: AiRunDetail; onDone: () => void }) {
+  const [locale, setLocale] = useState("");
+  const [estimate, setEstimate] = useState<AiLocaleEstimate | null>(null);
+  const act = useRunAction(run, { "add-locale": "Translating the pages" });
+  const estimateIt = useMutation({
+    mutationFn: () => post<AiLocaleEstimate>(`/ai-generator/runs/${run.id}/locale-estimate/`, { locale: locale.trim() }),
+    onSuccess: setEstimate,
+    onError: notifyError,
+  });
+  return (
+    <Stack>
+      <Text size="sm" c="dimmed">
+        Claude translates every page, the menu, the descriptions and the images' alt texts into the new language. The site gets /{locale.trim().toLowerCase() || "lang"}/, a language switcher and hreflang. The pages
+        already written stay as they are; the new ones are checked and approved like any page, and go live with the next release.
+      </Text>
+      <Group align="flex-end">
+        <TextInput
+          label="Language (BCP 47)"
+          placeholder="pl-PL"
+          description={`The site has ${run.locales.join(", ")}`}
+          value={locale}
+          onChange={(e) => {
+            setLocale(e.currentTarget.value);
+            setEstimate(null);
+          }}
+          w={220}
+        />
+        <Button variant="light" onClick={() => estimateIt.mutate()} loading={estimateIt.isPending} disabled={!locale.trim()}>
+          Estimate the cost
+        </Button>
+      </Group>
+      {estimate && (
+        <Stack gap="sm">
+          <Group gap="xs">
+            <Badge size="lg" variant="light">
+              {estimate.pages} pages
+            </Badge>
+            <Badge size="lg" variant="light" color="grape">
+              ≈ {money(estimate.usd)}
+            </Badge>
+            <Badge size="lg" variant="light" color="gray">
+              cap {money(estimate.budget_cap_usd)}
+            </Badge>
+          </Group>
+          {estimate.problems.length > 0 && (
+            <Alert color="red" variant="light">
+              <List size="sm">
+                {estimate.problems.map((p) => (
+                  <List.Item key={p}>{p}</List.Item>
+                ))}
+              </List>
+            </Alert>
+          )}
+          <Group>
+            <Button onClick={() => act.mutate({ action: "add-locale", body: { locale: estimate.locale } }, { onSuccess: onDone })} loading={act.isPending} disabled={estimate.problems.length > 0}>
+              Add {estimate.locale}
+            </Button>
+          </Group>
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
 function RunCard({ run, runs, onPickRun, onStartOver }: { run: AiRunDetail; runs: AiRun[]; onPickRun: (id: number) => void; onStartOver: () => void }) {
   const act = useRunAction(run, { pause: "Pausing after the current call", resume: "Resumed", cancel: "Cancelled" });
+  const [addLanguage, setAddLanguage] = useState(false);
   const [cap, setCap] = useState<number | string>(Number(run.budget_cap_usd) * 2);
   const done = run.pages.filter((p) => p.current_revision).length;
   const approved = run.pages.filter((p) => p.is_approved).length;
@@ -201,6 +270,9 @@ function RunCard({ run, runs, onPickRun, onStartOver }: { run: AiRunDetail; runs
               </Button>
             </Menu.Target>
             <Menu.Dropdown>
+              <Menu.Item onClick={() => setAddLanguage(true)} disabled={!TRANSLATABLE.includes(run.status) || runs[0]?.id !== run.id}>
+                Add a language…
+              </Menu.Item>
               <Menu.Item onClick={onStartOver} disabled={running}>
                 Generate a new draft…
               </Menu.Item>
@@ -231,6 +303,9 @@ function RunCard({ run, runs, onPickRun, onStartOver }: { run: AiRunDetail; runs
           <Button onClick={() => act.mutate({ action: "resume", body: { budget_cap_usd: cap } })}>Raise and resume</Button>
         </Group>
       )}
+      <Modal opened={addLanguage} onClose={() => setAddLanguage(false)} title="Add a language" size="lg">
+        <AddLanguage run={run} onDone={() => setAddLanguage(false)} />
+      </Modal>
     </Card>
   );
 }

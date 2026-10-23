@@ -1011,6 +1011,17 @@ export type AiEstimate = {
   within_budget: boolean;
   problems: Record<string, string>;
 };
+/** What adding a language to a written draft would cost, and why it cannot be added. */
+export type AiLocaleEstimate = {
+  is_estimate: true;
+  locale: string;
+  pages: number;
+  mode: string;
+  usd: string;
+  spent_usd: string;
+  budget_cap_usd: string;
+  problems: string[];
+};
 export type AiBlueprint = {
   tagline: string;
   description: string;

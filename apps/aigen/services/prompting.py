@@ -19,6 +19,7 @@ from ..runtime import common_values, run_prompt
 from ..validation import (
     BLUEPRINT_SCHEMA,
     CONTENT_SCHEMA,
+    TRANSLATION_SCHEMA,
 )
 
 
@@ -138,13 +139,14 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
     if source is None or source.current_revision is None:
         return None
     version = run_prompt(run, "translation")
+    content = translation_source(source.current_revision.content)
     values = {
         **common_values(snap),
         "locale": page.locale,
         "source_locale": primary,
         "operator_notes": notes,
-        "source": json.dumps(source.current_revision.content, ensure_ascii=False),
-        "seo": brief(page),
+        "source": json.dumps(content, ensure_ascii=False),
+        "seo": brief(page) if own_keywords(page) else "",
     }
     ctx = {
         **plan,
@@ -154,6 +156,7 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
         "topic": snap["spec"]["topic"],
         "length": snap["spec"]["length"],
         "slug": source.slug,
+        "media": content.get("media") or [],
         **fake_context(page),
     }
     return Request(
@@ -161,10 +164,36 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
         model=snap["model"],
         system=version.system,
         prompt=prompts.fill(version.template, values),
-        schema=CONTENT_SCHEMA,
+        schema=TRANSLATION_SCHEMA,
         max_tokens=settings.AIGEN_MAX_TOKENS,
         context=ctx,
     )
+
+
+def translation_source(content: dict) -> dict:
+    """The source page as Claude sees it: its images are their alt texts and captions, nothing to change."""
+    media = [{"alt": m.get("alt") or "", "caption": m.get("caption") or ""} for m in content.get("media") or []]
+    return {**content, "media": media} if media else {k: v for k, v in content.items() if k != "media"}
+
+
+def own_keywords(page: GeneratedPage) -> bool:
+    """A translation follows an SEO brief only for its own keywords (the target market's): the site's terms are
+    in the source language."""
+    return PageSeo.objects.filter(page=page).exclude(keywords=[]).exists()
+
+
+def with_source_media(source: dict, data: dict) -> dict:
+    """A translation's answer with the source's images: each keeps its file and placement and takes the alt text
+    and caption Claude localized (the source's own when Claude left one out)."""
+    localized = data.get("media") if isinstance(data.get("media"), list) else []
+    media = []
+    for i, m in enumerate(source.get("media") or []):
+        text = localized[i] if i < len(localized) and isinstance(localized[i], dict) else {}
+        alt = str(text.get("alt") or "").strip() or m.get("alt", "")
+        caption = (str(text.get("caption") or "").strip() or m["caption"]) if m.get("caption") else ""
+        media.append({**m, "alt": alt, "caption": caption})
+    out = {k: v for k, v in data.items() if k != "media"}
+    return {**out, "media": media} if media else out
 
 
 def page_key(run, page) -> str:

@@ -94,13 +94,19 @@ Localization rules:
 - Keep the meaning, the number and order of blocks, and every block's type. Translate naturally for the target \
 market; do not add new facts.
 - Return a slug in Latin letters for the target language.
-- Keep claims as in the source, translated."""
+- Keep claims as in the source, translated.
+- "media" lists the page's images in the source's order: return one item per image, in the same order, with \
+its alt text and caption localized. An alt text describes the image for someone who cannot see it; an empty \
+caption stays empty.
+- Title, meta_description and slug are what people search for in the target market: use the words they use \
+there, not a word-for-word translation. If an SEO brief is given, follow it."""
 
 TRANSLATION_TEMPLATE = """Target language: {locale}
 Site: {brand_name} — {topic}
 Source language: {source_locale}
 Source page (JSON):
 {source}
+{seo}
 {operator_notes}"""
 
 DESIGN_SYSTEM = """You design a website: do everything the operator's design instructions ask. Where they say \
