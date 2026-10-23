@@ -81,7 +81,8 @@ services:
     command: celery -A config worker -Q generation -c 4 -n generation@%h
   worker-wayback:
     <<: *app
-    command: celery -A config worker -Q wayback -c 2 -n wayback@%h
+    # Restores at once. Each one uses the whole proxy pool, so more than ~the number of proxies gains little.
+    command: celery -A config worker -Q wayback -c ${WAYBACK_WORKERS:-2} -n wayback@%h
   worker-monitoring:
     <<: *app
     command: celery -A config worker -Q monitoring -c 8 -n monitoring@%h

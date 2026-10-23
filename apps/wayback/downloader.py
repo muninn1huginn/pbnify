@@ -27,7 +27,11 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from django.conf import settings
 
+from apps.infra import egress
+from apps.infra.egress import AsyncPool
+
 from .cdx import (
+    PURPOSE,
     ArchiveUnavailable,
     Capture,
     ResponseTooLarge,
@@ -104,7 +108,7 @@ class Found:
     capture: object | None
 
 
-async def fetch_file(client: httpx.AsyncClient, task: FileTask, root: Path, scope: Scope) -> Outcome:
+async def fetch_file(client: AsyncPool, task: FileTask, root: Path, scope: Scope) -> Outcome:
     url = raw_url(task.timestamp, task.original_url)
     try:
         for _ in range(MAX_REDIRECTS + 1):
@@ -155,8 +159,13 @@ async def fetch_file(client: httpx.AsyncClient, task: FileTask, root: Path, scop
 class Engine:
     """The async network side, running in its own thread; talks to the caller only through queues."""
 
-    def __init__(self, root: Path, scope: Scope, lookup_timestamp: str, concurrency: int):
-        self.root, self.scope, self.lookup_timestamp, self.concurrency = root, scope, lookup_timestamp, concurrency
+    def __init__(self, root: Path, scope: Scope, lookup_timestamp: str, concurrency: int, routes=None):
+        self.root, self.scope, self.lookup_timestamp = root, scope, lookup_timestamp
+        # Read here, in the caller's (synchronous) thread: the event loop's thread may not touch the database.
+        self.routes = routes if routes is not None else egress.routes_for(PURPOSE)
+        # More addresses carry more requests at once: the per-address budgets, not the workers, are the limit.
+        self.concurrency = min(settings.WAYBACK_MAX_CONCURRENCY, concurrency * len(self.routes))
+        self.sent: Counter[str] = Counter()  # requests per route, after close()
         self.results: queue.Queue = queue.Queue()
         self._ready = threading.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -183,10 +192,11 @@ class Engine:
     async def _main(self):
         self._loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue()
-        async with new_client() as client:
+        async with new_client(self.routes) as client:
             self._workers = [asyncio.create_task(self._worker(client)) for _ in range(self.concurrency)]
             self._ready.set()
             await asyncio.gather(*self._workers, return_exceptions=True)
+            self.sent = client.sent
 
     async def _worker(self, client):
         while True:
@@ -363,6 +373,8 @@ def run_download(plan: WaybackSnapshotPlan, *, on_progress=None) -> dict:
     scope = scope_for(plan)
     discovered: Counter[str] = Counter(plan.discovered_subdomains or {})
     index = LocalIndex.of(plan, scope)
+    routes = egress.routes_for(PURPOSE)  # once per run: every pass shares the pool
+    sent: Counter[str] = Counter()
     phases = [False, True] if settings.WAYBACK_ONLY_REFERENCED_IMAGES else [None]
     for images in phases:
         if images:
@@ -371,16 +383,25 @@ def run_download(plan: WaybackSnapshotPlan, *, on_progress=None) -> dict:
             tasks = _pending_tasks(plan, images=images)
             if not tasks:
                 break
-            _download_pass(plan, scope, root, tasks, discovered, on_progress, index)
+            sent += _download_pass(plan, scope, root, tasks, discovered, on_progress, index, routes)
     plan.discovered_subdomains = dict(discovered.most_common(50))
     plan.save(update_fields=["discovered_subdomains", "updated_at"])
     counts = {s: plan.files.filter(status=s).count() for s in WaybackFile.Status.values}
-    return {"files": counts, "dir": str(root), "discovered_subdomains": plan.discovered_subdomains}
+    return {"files": counts, "dir": str(root), "discovered_subdomains": plan.discovered_subdomains,
+            "requests_by_route": dict(sent)}  # fmt: skip
 
 
 def _download_pass(
-    plan, scope: Scope, root: Path, tasks: list[FileTask], discovered: Counter, on_progress, index: LocalIndex
-) -> None:
+    plan,
+    scope: Scope,
+    root: Path,
+    tasks: list[FileTask],
+    discovered: Counter,
+    on_progress,
+    index: LocalIndex,
+    routes: list,
+) -> Counter:
+    """One pass over the pending files; returns the requests sent per route."""
     known = set(plan.files.values_list("file_id", flat=True))
     # Same bytes under different URLs (WordPress ?ver= copies, mirrored images): fetch one, copy the rest.
     # Pages and stylesheets are always fetched: their links are read relative to their own URL.
@@ -395,7 +416,7 @@ def _download_pass(
     waiting: dict[str, list[FileTask]] = {}  # digest -> same-bytes tasks waiting for it
     lookup_budget = settings.WAYBACK_MAX_REQUISITE_LOOKUPS - plan.files.filter(origin="requisite").count()
     progress = Progress(total=len(tasks))
-    engine = Engine(root, scope, plan.target_timestamp, settings.WAYBACK_CONCURRENCY).start()
+    engine = Engine(root, scope, plan.target_timestamp, settings.WAYBACK_CONCURRENCY, routes).start()
     outstanding = 0
     buffer: list[Outcome] = []
     last_flush = time.monotonic()
@@ -505,4 +526,5 @@ def _download_pass(
         raise
     flush()
     engine.close()
-    log.info("wayback %s: pass finished %s", plan.source_host, progress.line())
+    log.info("wayback %s: pass finished %s via %s", plan.source_host, progress.line(), dict(engine.sent))
+    return engine.sent

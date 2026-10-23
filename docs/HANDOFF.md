@@ -1,6 +1,6 @@
 # Передача робіт: стан на 2026-10-23
 
-Що зроблено за сесію, що в процесі й що лишилось. Усе зроблене, крім розділу «В процесі», задеплоєно на
+Що зроблено за сесію, що в процесі й що лишилось. Усе зроблене задеплоєно на
 https://10.0.60.11 і запушено в `main`.
 
 ## Зроблено й задеплоєно
@@ -16,14 +16,14 @@ https://10.0.60.11 і запушено в `main`.
 | Живі сайти: немає маркерів платформи (`data-lp`, `pbnify-placement`), немає `<aside>`, абзац копіює форму сусіднього; заголовки безпеки рандомізовані на сайт | `d029537`, `9f6bf2d` | [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) |
 | README оновлено повністю | `2abe006` | [`../README.md`](../README.md) |
 
-## В процесі: пул проксі для завантажень з Web Archive
+## Пул проксі для завантажень з Web Archive
 
-**Гілка:** `wip/egress-proxies` (не в `main`, не задеплоєно).
+**Стан:** влито в `main`, задеплоєно. Бракує лише перевірки на справжньому проксі (див. нижче).
 
 **Навіщо.** Відновлення впирається в ліміт запитів до archive.org (~1 запит/с з однієї IP): завантаження —
 93 % часу. Кожен проксі — окрема IP зі своїм лімітом, тож 5 проксі дають ~5× швидкість.
 
-### Архітектура (зроблено в гілці)
+### Архітектура
 
 ```
 routes_for("archive_org")  ──▶  [Route(proxy 1), Route(proxy 2), …]  або  [Route(direct)]
@@ -70,40 +70,22 @@ archive_get(pool, url) ──▶ 429 / збій проксі ──▶ pool.rest
 - **Залежність:** `httpx[socks]` (`socksio`) у `pyproject.toml`/`uv.lock`.
 - **Без проксі поведінка не змінилась.** Тести Wayback (71) зелені.
 
-### Що лишилось доробити (по кроках)
+### Консоль і API
 
-1. **API провайдерів** (`apps/api/providers.py`):
-   - додати `"proxy": EgressProxy` у `KINDS`;
-   - `CREDENTIAL_FIELDS["http"|"https"|"socks5"]` = `host` (не секрет, обов'язкове), `port` (не секрет,
-     обов'язкове), `username`, `password` (секрет);
-   - `EDITABLE["proxy"] = ["is_active", "purposes", "requests_per_minute"]`;
-   - у `_serialize` для `proxy` повертати `purposes` і `requests_per_minute`;
-   - у `_usage()` додати ключ `"proxy": {}`;
-   - у `_health` для `proxy` — `ok`/`failing` за `last_check`;
-   - `provider_check` уже працює через `adapter().verify()`.
-2. **UI** (`frontend/src/pages/Providers.tsx`, `frontend/src/api.ts`):
-   - `ProviderKind` += `"proxy"`; `SECTIONS`, `KIND_LABEL`, `KIND_ICON` (наприклад, `IconWorldShare`);
-   - фільтр видів (рядок з `["registrar","dns","hosting"]`) і `SegmentedControl` видів;
-   - `EditModal`: для `proxy` не показувати `paid_operations_enabled`; показати `MultiSelect` призначень і
-     `NumberInput` для `requests_per_minute`;
-   - картка-зведення секції (близько рядка 325): кількість активних проксі.
-3. **Тести** (`tests/test_egress.py`):
-   - `routes_for`: без проксі → `direct`; з активними → по маршруту на проксі; неактивні й неповні
-     пропускаються;
-   - `AsyncPool.acquire` чергує маршрути й поважає `per_minute`; маршрут на відпочинку пропускається;
-   - `archive_get` через `MockTransport`: 429 відправляє на відпочинок лише один маршрут, наступний запит іде
-     іншим;
-   - `proxy_url` кодує логін і пароль; `scrub` їх прибирає;
-   - `EgressProxy.clean`: порт, хост, невідоме призначення;
-   - правила доступу в `tests/test_isolation.py`, якщо з'являться нові маршрути (з `KINDS` нові не
-     з'являються).
-4. **docker-compose.** `worker-wayback`: `-c ${WAYBACK_WORKERS:-2}`, щоб паралельних відновлень могло бути
-   стільки, скільки проксі. Додати в `.env.example`.
-5. **Документація.** Розділ у README («Провайдери» → проксі; «Конфігурація» → `WAYBACK_MAX_CONCURRENCY`,
-   `WAYBACK_WORKERS`).
-6. **Перевірка.** Повний `pytest`, `ruff`, `tsc`/`npm run build`, деплой; додати 1 проксі в консолі → Check
-   (вихідна IP ≠ IP платформи) → відновити тестовий сайт → у лозі задачі `requests_by_route`.
-7. **Влити гілку в `main`.**
+- Providers → **Proxies**: четвертий вид провайдера (`KINDS["proxy"]` у `apps/api/providers.py`). Поля
+  `host`, `port`, `username`, `password` (пароль write-only), призначення (`purposes`) і `requests_per_minute`.
+- Операторам (не адмінам) проксі в списку провайдерів не показуються.
+- Помилки Check проходять через `scrub()`: логін і пароль проксі не потрапляють у `last_check`.
+- `WAYBACK_WORKERS` (docker-compose, 2 за замовчуванням) — скільки відновлень іде одночасно.
+- Тести: `tests/test_egress.py`.
+
+### Що лишилось
+
+1. **Перевірка на справжньому проксі.** Додати проксі в консолі → Check (вихідна IP ≠ IP платформи) → відновити
+   тестовий сайт → у лозі задачі `requests_by_route`.
+2. **`PLATFORM_PUBLIC_IP` у `.env` порожній.** Без нього Check не може відрізнити проксі, що нічого не
+   проксіює (вихідна IP = IP платформи). Заповнити.
+3. Коли проксі буде кілька, підняти `WAYBACK_WORKERS` у `.env` приблизно до їх кількості.
 
 ## Відкриті питання (поза проксі)
 
