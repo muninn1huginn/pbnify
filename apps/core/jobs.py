@@ -10,9 +10,11 @@ import logging
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from .models import Job, JobStep
@@ -187,8 +189,6 @@ def reap_stale_jobs(stale_after: float) -> list[int]:
     Under Celery a lost worker's task is redelivered (acks_late) and simply resumes; this covers the
     cases where nothing will ever pick it up again (killed process, purged queue, eager/dev runs).
     """
-    from datetime import timedelta
-
     cutoff = timezone.now() - timedelta(seconds=stale_after)
     reaped = []
     for job in Job.objects.filter(status=Job.Status.RUNNING).filter(
@@ -211,3 +211,29 @@ def reap_stale_jobs(stale_after: float) -> list[int]:
             reaped.append(job.pk)
             _finished(job)
     return reaped
+
+
+PURGE_BATCH = 1000
+
+
+def purge_finished_jobs(days: int) -> int:
+    """Delete finished jobs (with their steps and logs) older than `days`, in batches so no long lock is held.
+
+    The newest job of each kind on each object is always kept, whatever its age: a site's last launch or restore
+    stays on its page. Running and waiting jobs are never touched."""
+    if days <= 0:
+        return 0
+    cutoff = timezone.now() - timedelta(days=days)
+    newer = Job.objects.filter(content_type=OuterRef("content_type"), object_id=OuterRef("object_id"),
+                               job_type=OuterRef("job_type"), created_at__gt=OuterRef("created_at"))  # fmt: skip
+    old = Job.objects.filter(
+        status__in=[Job.Status.SUCCEEDED, Job.Status.FAILED, Job.Status.CANCELLED], finished_at__lt=cutoff
+    ).filter(Exists(newer))
+    deleted = 0
+    while ids := list(old.values_list("pk", flat=True)[:PURGE_BATCH]):
+        with transaction.atomic():
+            JobStep.objects.filter(job_id__in=ids).delete()
+            deleted += Job.objects.filter(pk__in=ids).delete()[0]
+    if deleted:
+        log.info("purged %d finished jobs older than %d days", deleted, days)
+    return deleted

@@ -1,13 +1,14 @@
 import { ActionIcon, Anchor, Badge, Button, Card, Group, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconBell, IconCalendarDue, IconCheck, IconClockQuestion, IconHeartbeat, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDebouncedValue } from "@mantine/hooks";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api, post, qs } from "../api";
+import { api, post, qs, type Page } from "../api";
 import type { CsvColumn } from "../lib/csv";
 import { StateBar, VIZ_CSS } from "../components/charts";
-import { CsvButton } from "../components/Export";
+import { CsvButton, CsvLink } from "../components/Export";
 import { Loading, Pager, ago, fmtDate, useMe } from "../components/common";
 import { notifyOk } from "../components/notify";
 import { useCurrentProject } from "../components/project";
@@ -45,24 +46,9 @@ type Monitoring = {
     expiring_30: number;
   };
   alerts: AlertRow[];
-  sites: SiteRow[];
   expiring: Expiring[];
 };
 
-const siteCsv = (days: number): CsvColumn<SiteRow>[] => [
-  { label: "Site", value: (s) => s.domain },
-  { label: "Site status", value: (s) => s.status },
-  { label: "Server", value: (s) => s.server },
-  { label: "Up", value: (s) => s.up },
-  { label: "HTTP status", value: (s) => s.status_code },
-  { label: "Response ms", value: (s) => s.response_ms },
-  { label: `Uptime % (${days} d)`, value: (s) => s.uptime_pct },
-  { label: "Checks", value: (s) => s.checks },
-  { label: "Avg response ms", value: (s) => s.avg_response_ms },
-  { label: "Certificate days left", value: (s) => s.ssl_days_left },
-  { label: "Problems", value: (s) => s.problems.join("; ") },
-  { label: "Checked", value: (s) => s.checked_at },
-];
 const ALERT_CSV: CsvColumn<AlertRow>[] = [
   { label: "Severity", value: (a) => a.severity },
   { label: "Alert", value: (a) => a.message },
@@ -178,9 +164,18 @@ export default function MonitoringPage() {
   const [sort, setSort] = useState("problems");
   const [showResolved, setShowResolved] = useState(false);
   const [page, setPage] = useState(1);
+  const [debouncedQ] = useDebouncedValue(q, 300);
   const { data, isLoading } = useQuery({
     queryKey: ["monitoring", days, project],
     queryFn: () => api<Monitoring>(`/monitoring/${qs({ days, project })}`),
+    refetchInterval: 60_000,
+  });
+  // The site list is filtered, sorted and paged by the server: thousands of sites never travel at once.
+  const filters = { days, project, state: state === "all" ? "" : state, q: debouncedQ, sort };
+  const sitesPage = useQuery({
+    queryKey: ["monitoring", "sites", filters, page],
+    queryFn: () => api<Page<SiteRow>>(`/monitoring/sites/${qs({ ...filters, page })}`),
+    placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["monitoring"] });
@@ -193,20 +188,8 @@ export default function MonitoringPage() {
   if (isLoading || !data) return <Loading />;
   const sum = data.summary;
   const alerts = data.alerts.filter((a) => showResolved || !a.resolved_at);
-  const rows = data.sites
-    .filter((s) => (state === "all" ? true : state === "down" ? s.up === false : state === "up" ? s.up === true : s.up == null))
-    .filter((s) => !q || `${s.domain} ${s.server}`.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) =>
-      sort === "name"
-        ? a.domain.localeCompare(b.domain)
-        : sort === "uptime"
-          ? (a.uptime_pct ?? 101) - (b.uptime_pct ?? 101)
-          : sort === "slow"
-            ? (b.avg_response_ms ?? -1) - (a.avg_response_ms ?? -1)
-            : Number(a.up !== false) - Number(b.up !== false) || (a.uptime_pct ?? 101) - (b.uptime_pct ?? 101) || a.domain.localeCompare(b.domain),
-    );
-  // Filter and sort over every site; render one page of them (thousands of rows with a day strip each are slow).
-  const shown = rows.slice((page - 1) * PAGE, page * PAGE);
+  const shown = sitesPage.data?.results ?? [];
+  const matching = sitesPage.data?.count ?? 0;
 
   return (
     <Stack>
@@ -354,7 +337,7 @@ export default function MonitoringPage() {
           ]}
         />
         <div style={{ marginLeft: "auto" }}>
-          <CsvButton name="monitoring" columns={siteCsv(data.days)} rows={rows} />
+          <CsvLink href={`/api/monitoring/sites/export/${qs(filters)}`} />
         </div>
       </Group>
 
@@ -432,11 +415,11 @@ export default function MonitoringPage() {
                   </Table.Td>
                 </Table.Tr>
               ))}
-              {rows.length === 0 && (
+              {sitesPage.isSuccess && matching === 0 && (
                 <Table.Tr>
                   <Table.Td colSpan={7}>
                     <Text size="sm" c="dimmed" ta="center" py="md">
-                      {data.sites.length ? "No sites match these filters" : "No placed sites yet: monitoring starts once a site is on a server"}
+                      {sum.sites ? "No sites match these filters" : "No placed sites yet: monitoring starts once a site is on a server"}
                     </Text>
                   </Table.Td>
                 </Table.Tr>
@@ -445,7 +428,7 @@ export default function MonitoringPage() {
           </Table>
         </Table.ScrollContainer>
       </Card>
-      {rows.length > PAGE && <Pager count={rows.length} page={page} onChange={setPage} size={PAGE} />}
+      {matching > PAGE && <Pager count={matching} page={page} onChange={setPage} size={PAGE} />}
 
       <Card withBorder padding="md">
         <Group justify="space-between" mb="xs">

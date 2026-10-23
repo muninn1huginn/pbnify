@@ -4,21 +4,24 @@ Alerts are platform-wide (one per incident: a site, a whole server, a batch of e
 sees those that touch their own sites and domains, with only their own names in the affected list.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 
-from django.db.models import Q
+from django.db.models import Case, Count, ExpressionWrapper, F, FilteredRelation, FloatField, Q, Sum, Value, When
+from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.domains.models import Domain
 from apps.monitoring.models import Alert, DailySiteStat
-from apps.monitoring.stats import SUMS, figures, totals
+from apps.monitoring.stats import totals
 from apps.notifications import catalog
 from apps.notifications.events import resolve
 from apps.projects.access import domains_for, is_admin, sites_for
 
+from .export import csv_response
 from .permissions import IsAdmin
 
 PERIODS = (7, 30, 90)
@@ -47,42 +50,105 @@ def _alerts(user, site_ids: set[int], names: set[str], since):
     return out
 
 
-def build(user, days: int, project: int | None) -> dict:
+def _window(days: int) -> tuple[int, date, list[date]]:
+    """Whole local days, read from the daily sums: a page reads days × sites rows, never the raw checks."""
     days = days if days in PERIODS else 7
-    now = timezone.now()
-    since = now - timedelta(days=days)
-    sites = sites_for(user).exclude(status="archived")
+    start = timezone.localdate() - timedelta(days=days - 1)
+    return days, start, [start + timedelta(days=i) for i in range(days)]
+
+
+def _scope(user, project: int | None):
+    """The sites the page watches (placed on a server, not archived) and the domains, as this user sees them."""
+    sites = sites_for(user).exclude(status="archived").filter(server__isnull=False)
     domains = domains_for(user)
     if project is not None:
         sites = sites.filter(domain__project_id=project)
         domains = domains.filter(project_id=project)
-    watched = list(sites.filter(server__isnull=False).select_related("domain", "server")
-                   .only("status", "last_health", "domain__name", "server__name").order_by("domain__name"))  # fmt: skip
-    ids = [s.pk for s in watched]
-    # Whole days, from the daily sums: a page reads days × sites rows, never the raw checks.
-    start = timezone.localdate(now) - timedelta(days=days - 1)
-    stats = DailySiteStat.objects.filter(site__in=sites.filter(server__isnull=False), day__gte=start)
-    per_site = {r["site_id"]: figures(r) for r in stats.values("site_id").annotate(**SUMS).order_by()}
-    daily: dict[int, dict] = {}
-    for site_id, day, n, ok in stats.values_list("site_id", "day", "checks", "ok"):
-        daily.setdefault(site_id, {})[day] = _pct(ok, n)
-    dates = [start + timedelta(days=i) for i in range(days)]
-    rows = []
-    for s in watched:
-        health = s.last_health or {}
-        agg = per_site.get(s.pk, {})
-        rows.append({
-            "id": s.pk, "domain": s.domain.name, "status": s.status, "server": s.server.name,
-            "up": health.get("ok"), "status_code": health.get("status_code"), "response_ms": health.get("response_ms"),
-            "ssl_days_left": health.get("ssl_days_left"), "problems": health.get("problems", []),
-            "checked_at": health.get("checked_at"),
-            "uptime_pct": _pct(agg.get("ok", 0), agg.get("n", 0)), "checks": agg.get("n", 0),
-            "avg_response_ms": round(agg["ms"]) if agg.get("ms") is not None else None,
-            "daily": [daily.get(s.pk, {}).get(d) for d in dates],
-        })  # fmt: skip
+    return sites, domains
 
-    total = totals(stats)
-    today = timezone.localdate(now)
+
+# The state filter, on the last check stored on the site (last_health.ok).
+STATES = {"down": Q(last_health__ok=False), "up": Q(last_health__ok=True), "unchecked": Q(last_health__ok__isnull=True)}
+
+
+def site_rows(sites, start: date):
+    """Sites with their uptime and response time over the window computed in SQL, so filtering, sorting and paging
+    happen in the database whatever the number of sites."""
+    # The window is part of the join (not a filter on the sums), so only its days are read, through (site, day).
+    return (
+        sites.select_related("domain", "server")
+        .only("status", "last_health", "domain__name", "server__name")
+        .annotate(w=FilteredRelation("daily_stats", condition=Q(daily_stats__day__gte=start)))
+        .annotate(n=Coalesce(Sum("w__checks"), 0), ok_n=Coalesce(Sum("w__ok"), 0), ms_sum=Sum("w__response_ms_sum"),
+                  ms_count=Sum("w__response_ms_count"))
+        .annotate(
+            uptime=Case(When(n=0, then=Value(None)), default=100.0 * F("ok_n") / F("n"), output_field=FloatField()),
+            avg_ms=ExpressionWrapper(1.0 * F("ms_sum") / NullIf(F("ms_count"), 0), output_field=FloatField()),
+            is_down=Case(When(last_health__ok=False, then=Value(0)), default=Value(1)),
+        )
+    )  # fmt: skip
+
+
+ORDERS = {
+    "problems": [F("is_down").asc(), F("uptime").asc(nulls_last=True), F("domain__name").asc()],
+    "uptime": [F("uptime").asc(nulls_last=True), F("domain__name").asc()],
+    "slow": [F("avg_ms").desc(nulls_last=True), F("domain__name").asc()],
+    "name": [F("domain__name").asc()],
+}
+
+
+class Listed:
+    """The site list for the paginator: rows with their sums, counted without them (the filters need no sums, and
+    a count over the aggregated query would compute every site's sums a second time)."""
+
+    ordered = True
+
+    def __init__(self, rows, plain):
+        self.rows, self.plain = rows, plain
+
+    def count(self) -> int:
+        return self.plain.count()
+
+    def __getitem__(self, key):
+        return self.rows[key]
+
+
+def filtered(user, params) -> tuple[int, date, list[date], Listed]:
+    """Monitoring's site list with the page's filters (state, q, sort), for the list and its CSV alike."""
+    days, start, dates = _window(int(params.get("days", "7")) if str(params.get("days", "")).isdigit() else 7)
+    project = params.get("project", "")
+    sites, _ = _scope(user, int(project) if project.isdigit() else None)
+    if params.get("state") in STATES:
+        sites = sites.filter(STATES[params["state"]])
+    if params.get("q"):
+        sites = sites.filter(Q(domain__name__icontains=params["q"]) | Q(server__name__icontains=params["q"]))
+    rows = site_rows(sites, start).order_by(*ORDERS.get(params.get("sort", ""), ORDERS["problems"]))
+    return days, start, dates, Listed(rows, sites)
+
+
+def _row(s, daily: dict | None = None, dates: list[date] | None = None) -> dict:
+    health = s.last_health or {}
+    out = {
+        "id": s.pk, "domain": s.domain.name, "status": s.status, "server": s.server.name,
+        "up": health.get("ok"), "status_code": health.get("status_code"), "response_ms": health.get("response_ms"),
+        "ssl_days_left": health.get("ssl_days_left"), "problems": health.get("problems", []),
+        "checked_at": health.get("checked_at"), "uptime_pct": _pct(s.ok_n, s.n), "checks": s.n,
+        "avg_response_ms": round(s.avg_ms) if s.avg_ms is not None else None,
+    }  # fmt: skip
+    if dates is not None:
+        out["daily"] = [(daily or {}).get(d) for d in dates]
+    return out
+
+
+def summary(user, days: int, project: int | None) -> dict:
+    """The page's head: counts, uptime over the window, alerts and what expires soon (no per-site rows)."""
+    days, start, dates = _window(days)
+    since = timezone.now() - timedelta(days=days)
+    sites, domains = _scope(user, project)
+    counts = sites.aggregate(total=Count("id"), up=Count("id", filter=STATES["up"]),
+                             down=Count("id", filter=STATES["down"]))  # fmt: skip
+    total = totals(DailySiteStat.objects.filter(site__in=sites, day__gte=start))
+    today = timezone.localdate()
     soon = today + timedelta(days=EXPIRY_DAYS)
     expiring = [
         {"kind": "domain", "name": d.name, "date": d.expires_at, "days_left": (d.expires_at - today).days,
@@ -90,22 +156,24 @@ def build(user, days: int, project: int | None) -> dict:
         for d in domains.filter(status__in=REGISTERED, expires_at__isnull=False, expires_at__lte=soon)
         .select_related("site").order_by("expires_at")
     ] + [
-        {"kind": "ssl", "name": r["domain"], "date": None, "days_left": r["ssl_days_left"], "auto_renew": True,
-         "site_id": r["id"]}
-        for r in rows if r["ssl_days_left"] is not None and r["ssl_days_left"] <= 30
+        {"kind": "ssl", "name": name, "date": None, "days_left": health["ssl_days_left"], "auto_renew": True,
+         "site_id": pk}
+        for pk, name, health in sites.filter(last_health__ssl_days_left__lte=30)
+        .values_list("pk", "domain__name", "last_health")
     ]  # fmt: skip
     expiring.sort(key=lambda e: e["days_left"])
-    names = {s.domain.name for s in watched} | set(domains.values_list("name", flat=True))
-    alerts = _alerts(user, set(ids), names, since)
-    known = [r for r in rows if r["up"] is not None]
+    admin = is_admin(user)
+    site_ids = set() if admin else set(sites.values_list("pk", flat=True))
+    names = set() if admin else set(domains.values_list("name", flat=True))
+    alerts = _alerts(user, site_ids, names, since)
     return {
         "days": days,
         "dates": dates,
         "summary": {
-            "sites": len(rows),
-            "up": sum(1 for r in known if r["up"]),
-            "down": sum(1 for r in known if not r["up"]),
-            "unchecked": len(rows) - len(known),
+            "sites": counts["total"],
+            "up": counts["up"],
+            "down": counts["down"],
+            "unchecked": counts["total"] - counts["up"] - counts["down"],
             "uptime_pct": _pct(total["ok"], total["n"]),
             "avg_response_ms": round(total["ms"]) if total["ms"] is not None else None,
             "checks": total["n"],
@@ -113,9 +181,12 @@ def build(user, days: int, project: int | None) -> dict:
             "expiring_30": sum(1 for e in expiring if e["days_left"] <= 30),
         },
         "alerts": alerts,
-        "sites": rows,
         "expiring": expiring,
     }
+
+
+class SitePages(PageNumberPagination):
+    page_size = 50
 
 
 @api_view(["GET"])
@@ -123,7 +194,36 @@ def monitoring(request):
     days = request.query_params.get("days", "7")
     project = request.query_params.get("project", "")
     project_id = int(project) if project.isdigit() else None
-    return Response(build(request.user, int(days) if days.isdigit() else 7, project_id))
+    return Response(summary(request.user, int(days) if days.isdigit() else 7, project_id))
+
+
+@api_view(["GET"])
+def monitoring_sites(request):
+    """One page of the site list (?state=down|up|unchecked, q, sort=problems|uptime|slow|name, page), each row with
+    its daily uptime strip; the strip is read for this page's sites only."""
+    _, start, dates, rows = filtered(request.user, request.query_params)
+    pager = SitePages()
+    page = pager.paginate_queryset(rows, request)
+    daily: dict[int, dict] = {}
+    stats = DailySiteStat.objects.filter(site_id__in=[s.pk for s in page], day__gte=start)
+    for site_id, day, n, ok in stats.values_list("site_id", "day", "checks", "ok"):
+        daily.setdefault(site_id, {})[day] = _pct(ok, n)
+    return pager.get_paginated_response([_row(s, daily.get(s.pk), dates) for s in page])
+
+
+@api_view(["GET"])
+def monitoring_sites_export(request):
+    """The site list as CSV with the same filters: every matching site, not only the page."""
+    days, _, _, rows = filtered(request.user, request.query_params)
+    columns = [
+        ("Site", lambda r: r["domain"]), ("Site status", lambda r: r["status"]), ("Server", lambda r: r["server"]),
+        ("Up", lambda r: r["up"]), ("HTTP status", lambda r: r["status_code"]),
+        ("Response ms", lambda r: r["response_ms"]), (f"Uptime % ({days} d)", lambda r: r["uptime_pct"]),
+        ("Checks", lambda r: r["checks"]), ("Avg response ms", lambda r: r["avg_response_ms"]),
+        ("Certificate days left", lambda r: r["ssl_days_left"]),
+        ("Problems", lambda r: "; ".join(r["problems"])), ("Checked", lambda r: r["checked_at"]),
+    ]  # fmt: skip
+    return csv_response("monitoring", columns, (_row(s) for s in rows.rows.iterator(chunk_size=500)))
 
 
 @api_view(["POST"])

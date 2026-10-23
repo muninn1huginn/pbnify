@@ -50,6 +50,8 @@ urlpatterns = [
     path("meta/", views.meta),
     path("dashboard/", views.dashboard),
     path("monitoring/", monitoring.monitoring),
+    path("monitoring/sites/", monitoring.monitoring_sites),
+    path("monitoring/sites/export/", monitoring.monitoring_sites_export),
     path("costs/", costs.costs),
     path("costs/budgets/<str:bucket>/", costs.budget),
     path("costs/sync/", costs.sync),

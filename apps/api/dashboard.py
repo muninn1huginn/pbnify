@@ -3,7 +3,9 @@
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
@@ -55,6 +57,22 @@ def _unresolved_failures(jobs, since, limit=8) -> list[Job]:
     failed = (jobs.filter(status=Job.Status.FAILED, finished_at__gte=since).exclude(Exists(fixed))
               .select_related("content_type").order_by("-finished_at"))  # fmt: skip
     return [j for j in failed[:50] if j.target is not None][:limit]
+
+
+def cached_build(days: int, user, project: int | None) -> dict:
+    """build(), kept DASHBOARD_CACHE_SECONDS: every open Dashboard asks every 30 s and the answer is ~30 queries.
+    Admins see the same platform, so they share one entry; an operator's is their own."""
+    from apps.projects.access import is_admin
+
+    ttl = settings.DASHBOARD_CACHE_SECONDS
+    if not ttl:
+        return build(days, user, project)
+    key = f"dashboard:{'admin' if is_admin(user) else user.pk}:{project or ''}:{days}"
+    data = cache.get(key)
+    if data is None:
+        data = build(days, user, project)
+        cache.set(key, data, ttl)
+    return data
 
 
 def build(days: int, user=None, project: int | None = None) -> dict:

@@ -257,6 +257,10 @@ SEO_BACKGROUND_PAGES = int(os.environ.get("SEO_BACKGROUND_PAGES", "200"))  # IDF
 
 # A RUNNING job without a heartbeat for this long is considered interrupted (worker lost).
 JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
+# Finished jobs (steps, logs) are deleted after this many days, the newest of each kind per object kept; 0 = never.
+JOB_RETENTION_DAYS = int(os.environ.get("JOB_RETENTION_DAYS", "180"))
+# The Dashboard's answer is reused this long (it polls every 30 s); 0 = always fresh (tests).
+DASHBOARD_CACHE_SECONDS = int(os.environ.get("DASHBOARD_CACHE_SECONDS", "0" if TESTING else "20"))
 CELERY_BEAT_SCHEDULE = {
     "verify-link-placements": {
         "task": "apps.linkplacement.tasks.verify_published",
@@ -265,6 +269,10 @@ CELERY_BEAT_SCHEDULE = {
     "reap-stale-jobs": {
         "task": "apps.core.tasks.reap_stale_jobs_task",
         "schedule": 300.0,
+    },
+    "purge-old-jobs-daily": {
+        "task": "apps.core.tasks.purge_old_jobs_task",
+        "schedule": 86400.0,
     },
     "uptime-check-hourly": {
         "task": "apps.monitoring.tasks.check_all_sites",

@@ -64,6 +64,8 @@ RULES: dict[str, dict[str, str]] = {
     "api/meta/": {"get": SCOPED},
     "api/dashboard/": {"get": SCOPED},
     "api/monitoring/": {"get": SCOPED},
+    "api/monitoring/sites/": {"get": SCOPED},
+    "api/monitoring/sites/export/": {"get": SCOPED},
     "api/costs/": {"get": ADMIN},
     "api/costs/budgets/<str:bucket>/": {"put": ADMIN},
     "api/costs/sync/": {"post": ADMIN},
@@ -399,7 +401,8 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     Alert.objects.create(key=f"site:{site.pk}:down", message="down", affected=[domain.name])
     Alert.objects.create(key="domains:expiring:30d:x", message="expiring", affected=[domain.name, "mine.test"])
     mon = alice.get("/api/monitoring/").json()
-    assert mon["sites"] == [] and all(domain.name not in a["affected"] for a in mon["alerts"]), "nothing of Bob's"
+    assert alice.get("/api/monitoring/sites/").json()["count"] == 0 and mon["summary"]["sites"] == 0
+    assert all(domain.name not in a["affected"] for a in mon["alerts"]), "nothing of Bob's"
     assert len(bob.get("/api/monitoring/").json()["alerts"]) == 2
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1
     for path in ("/api/domains/export/", "/api/jobs/export/"):  # CSV: the same rows as the list, no more

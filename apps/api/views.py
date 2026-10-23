@@ -192,12 +192,12 @@ def meta(request):
 
 @api_view(["GET"])
 def dashboard(request):
-    from .dashboard import build
+    from .dashboard import cached_build
 
     days = request.query_params.get("days", "30")
     project = request.query_params.get("project", "")
     project = int(project) if project.isdigit() else None
-    return Response(build(int(days) if days.isdigit() else 30, request.user, project))
+    return Response(cached_build(int(days) if days.isdigit() else 30, request.user, project))
 
 
 # --- domains ----------------------------------------------------------------------

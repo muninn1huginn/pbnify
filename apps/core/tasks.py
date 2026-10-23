@@ -12,6 +12,16 @@ def run_job_task(self, job_id: int):
 
 
 @shared_task
+def purge_old_jobs_task():
+    """Daily: the job history is kept JOB_RETENTION_DAYS (0 = forever)."""
+    from django.conf import settings
+
+    from .jobs import purge_finished_jobs
+
+    return purge_finished_jobs(settings.JOB_RETENTION_DAYS)
+
+
+@shared_task
 def reap_stale_jobs_task():
     from django.conf import settings
 

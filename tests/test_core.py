@@ -130,3 +130,34 @@ def test_encryption_key_rotation(settings, db):
     settings.FIELD_ENCRYPTION_KEY = old  # and the old key alone no longer can
     with pytest.raises(ImproperlyConfigured):
         Registrar.objects.get(pk=reg.pk)
+
+
+def test_old_finished_jobs_are_purged_but_the_newest_of_each_kind_stays(make_site):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.core.jobs import create_job, purge_finished_jobs
+    from apps.core.models import Job, JobStep
+
+    site = make_site()
+    long_ago = timezone.now() - timedelta(days=400)
+
+    def job(kind, status, age_days):
+        j = create_job(kind, site)
+        when = timezone.now() - timedelta(days=age_days)
+        Job.objects.filter(pk=j.pk).update(status=status, created_at=when, finished_at=when)
+        return j.pk
+
+    old = job("redeploy_site", "succeeded", 400)
+    old_failed = job("redeploy_site", "failed", 300)
+    newest_redeploy = job("redeploy_site", "succeeded", 1)
+    only_launch = job("launch_site", "failed", 400)  # the newest (and only) launch: kept, however old
+    stuck = create_job("move_site", site)  # never finished: untouched
+    Job.objects.filter(pk=stuck.pk).update(status="waiting", created_at=long_ago)
+    steps_before = JobStep.objects.filter(job_id__in=[old, old_failed]).count()
+    assert steps_before > 0
+    assert purge_finished_jobs(180) == 2
+    assert set(Job.objects.values_list("pk", flat=True)) == {newest_redeploy, only_launch, stuck.pk}
+    assert not JobStep.objects.filter(job_id__in=[old, old_failed]).exists()
+    assert purge_finished_jobs(0) == 0, "0 keeps everything"

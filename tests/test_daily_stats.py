@@ -63,7 +63,7 @@ def test_pages_read_the_sums_not_the_raw_checks(make_site, admin_api, fakes):
     site.save()
     checks(site, [(0, True, 100), (0, False, 300), (1, True, 200), (10, False, 50)])
     mon = admin_api.get("/api/monitoring/?days=7").json()
-    row = mon["sites"][0]
+    row = admin_api.get("/api/monitoring/sites/?days=7").json()["results"][0]
     assert row["checks"] == 3 and row["uptime_pct"] == 66.67 and row["avg_response_ms"] == 200
     assert row["daily"][-1] == 50.0 and row["daily"][-2] == 100.0
     assert mon["summary"]["checks"] == 3
@@ -71,4 +71,4 @@ def test_pages_read_the_sums_not_the_raw_checks(make_site, admin_api, fakes):
     assert dash["kpis"]["uptime"]["checks"] == 3 and dash["daily"][-1]["uptime_pct"] == 50.0
     # The raw history no longer matters to these pages: deleting it changes nothing they show.
     SiteCheck.objects.all().delete()
-    assert admin_api.get("/api/monitoring/?days=7").json()["sites"][0]["uptime_pct"] == 66.67
+    assert admin_api.get("/api/monitoring/sites/?days=7").json()["results"][0]["uptime_pct"] == 66.67

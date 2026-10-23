@@ -479,7 +479,7 @@ def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):
     Alert.objects.create(key=f"site:{site.pk}:down", message="Site watch.test is down", affected=["watch.test"])
 
     r = api.get("/api/monitoring/?days=7").json()
-    row = r["sites"][0]
+    row = api.get("/api/monitoring/sites/?days=7").json()["results"][0]
     assert (row["domain"], row["up"], row["uptime_pct"], row["checks"]) == ("watch.test", False, 75.0, 4)
     assert len(row["daily"]) == 7 and row["daily"][-1] == 75.0
     assert r["summary"]["down"] == 1 and r["summary"]["open_alerts"] == 1 and r["summary"]["expiring_30"] == 2
@@ -488,6 +488,44 @@ def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):
     alert = r["alerts"][0]["id"]
     assert api.post(f"/api/monitoring/alerts/{alert}/resolve/").status_code == 200
     assert api.get("/api/monitoring/").json()["summary"]["open_alerts"] == 0
+
+
+def test_monitoring_site_list_filters_sorts_and_pages_in_the_database(api, make_site, fakes):
+    from django.utils import timezone
+
+    from apps.infra.models import Server
+    from apps.monitoring.models import DailySiteStat
+
+    server = Server.objects.create(provider=fakes["hosting"], name="mon-2", ipv4="203.0.113.10", status="active")
+    today = timezone.localdate()
+    plan = {"down.test": ({"ok": False, "problems": ["HTTP 502"]}, 10, 5, 900),
+            "fast.test": ({"ok": True}, 10, 10, 100), "slow.test": ({"ok": True}, 10, 9, 700),
+            "new.test": ({}, 0, 0, 0)}  # fmt: skip
+    for name, (health, n, ok, ms) in plan.items():
+        site = make_site(name, status=Domain.Status.LIVE)
+        Site.objects.filter(pk=site.pk).update(server=server, status="live", last_health=health)
+        if n:
+            DailySiteStat.objects.create(site=site, day=today, checks=n, ok=ok, response_ms_sum=ms * n,
+                                         response_ms_count=n)  # fmt: skip
+
+    def names(**params):
+        query = "&".join(f"{k}={v}" for k, v in params.items())
+        return [r["domain"] for r in api.get(f"/api/monitoring/sites/?{query}").json()["results"]]
+
+    assert names() == ["down.test", "slow.test", "fast.test", "new.test"], "problems first, then lowest uptime"
+    assert names(sort="slow") == ["down.test", "slow.test", "fast.test", "new.test"]
+    assert names(sort="uptime") == ["down.test", "slow.test", "fast.test", "new.test"]
+    assert names(sort="name") == ["down.test", "fast.test", "new.test", "slow.test"]
+    assert names(state="down") == ["down.test"] and names(state="unchecked") == ["new.test"]
+    assert names(state="up", sort="name") == ["fast.test", "slow.test"] and names(q="fast") == ["fast.test"]
+    page = api.get("/api/monitoring/sites/?state=up").json()
+    assert page["count"] == 2 and page["results"][0]["daily"][-1] == 90.0 and page["results"][0]["uptime_pct"] == 90.0
+    head = api.get("/api/monitoring/?days=7").json()["summary"]
+    assert (head["sites"], head["up"], head["down"], head["unchecked"]) == (4, 2, 1, 1)
+    csv = b"".join(api.get("/api/monitoring/sites/export/?state=up&sort=name").streaming_content).decode()
+    lines = csv.splitlines()
+    assert lines[0].lstrip("\ufeff").startswith("Site,Site status,Server,Up") and len(lines) == 3
+    assert lines[1].startswith("fast.test")
 
 
 def test_costs_recurring_spend_renewals_and_budgets(api, make_site, fakes):
@@ -519,3 +557,25 @@ def test_costs_recurring_spend_renewals_and_budgets(api, make_site, fakes):
     assert api.put("/api/costs/budgets/servers/", {"limit": "-1"}, format="json").status_code == 400
     api.put("/api/costs/budgets/domains/", {"limit": None}, format="json")
     assert set(ApiQuota.objects.values_list("bucket", flat=True)) == {"servers"}
+
+
+def test_dashboard_answers_are_reused_briefly_per_scope(api, make_site, settings):
+    from django.core.cache import cache
+
+    from apps.projects.models import Project
+
+    settings.DASHBOARD_CACHE_SECONDS = 20
+    cache.clear()
+    operator = get_user_model().objects.create_user("lena", password="pw-12345", is_staff=True)
+    mine = APIClient()
+    mine.force_authenticate(operator)
+    make_site("one.test")
+    assert api.get("/api/dashboard/?days=7").json()["kpis"]["sites_total"] == 1
+    site = make_site("two.test")
+    assert api.get("/api/dashboard/?days=7").json()["kpis"]["sites_total"] == 1, "the cached answer"
+    assert api.get("/api/dashboard/?days=30").json()["kpis"]["sites_total"] == 2, "another period: its own entry"
+    site.domain.project = Project.objects.create(name="Lena's", owner=operator)
+    site.domain.save()
+    assert mine.get("/api/dashboard/?days=7").json()["kpis"]["sites_total"] == 1, "an operator: their own entry"
+    cache.clear()  # the entry expired
+    assert api.get("/api/dashboard/?days=7").json()["kpis"]["sites_total"] == 2
