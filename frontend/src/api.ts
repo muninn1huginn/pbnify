@@ -461,12 +461,25 @@ export interface ServerResources {
 /** The file manager opened at a directory of a server (admins). */
 export const filesLink = (serverId: number, path?: string | null) => `/servers/${serverId}/files${path ? qs({ path }) : ""}`;
 
+export interface TrafficMover {
+  id: number;
+  domain: string;
+  views: number;
+  views_before: number;
+  /** -0.8 = fell 80 %; null: nothing the week before */
+  change: number | null;
+  googlebot: number;
+  googlebot_before: number;
+}
+
 export interface Dashboard {
+  /** the period's traffic per day, for the chart */
+  traffic_daily: TrafficDayPoint[];
+  /** the last whole week against the one before */
+  movers: { falling: TrafficMover[]; rising: TrafficMover[] };
   days: number;
   daily: {
     date: string;
-    jobs_succeeded: number;
-    jobs_failed: number;
     uptime_pct: number | null;
     avg_response_ms: number | null;
     sites_live: number;
@@ -482,7 +495,9 @@ export interface Dashboard {
     jobs_before: { ok: number; failed: number; success_pct: number | null };
     jobs_active: number;
     jobs_waiting: number;
-    traffic: { pageviews: number; pageviews_before: number; visitors_per_day: number; visitors_per_day_before: number };
+    traffic: { pageviews: number; pageviews_before: number; visitors_per_day: number; visitors_per_day_before: number; googlebot: number; googlebot_before: number };
+    /** pages in Google: each live site's latest successful index check */
+    index: { pages: number; sites_checked: number; sites_in_google: number };
   };
   attention: {
     alerts: { severity: string; message: string; opened_at: string }[];

@@ -431,7 +431,7 @@ def test_dashboard_series_kpis_and_attention(api, make_site):
     SiteCheck.objects.create(site=site, ok=False, response_ms=300)
 
     d = api.get("/api/dashboard/?days=7").json()
-    assert d["days"] == 7 and len(d["daily"]) == 7 and d["daily"][-1]["jobs_failed"] == 2
+    assert d["days"] == 7 and len(d["daily"]) == 7 and len(d["traffic_daily"]) == 7
     assert d["daily"][-1]["uptime_pct"] == 50.0 and d["kpis"]["uptime"]["avg_response_ms"] == 200
     assert [j["id"] for j in d["attention"]["failed_jobs"]] == [other.pk]  # the fixed failure is not news
     assert d["kpis"]["sites_live"] == 1 and d["daily"][-1]["sites_live"] == 1

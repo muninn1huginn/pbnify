@@ -6,7 +6,7 @@ from itertools import accumulate
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -19,6 +19,7 @@ from apps.monitoring.models import Alert, DailySiteStat
 from apps.monitoring.stats import SUMS, figures, totals
 from apps.notifications.events import open_incidents
 from apps.sites.models import Site
+from apps.traffic import report as traffic_report
 from apps.traffic.models import TrafficDay
 from apps.wayback.models import WaybackSnapshotPlan
 
@@ -54,14 +55,44 @@ def _jobs(qs) -> dict:
 
 
 def _traffic(days_qs, period: Q, before: Q, days: int) -> dict:
-    """Page views and visitors a day, this period and the one before (apps.traffic)."""
+    """Page views, visitors a day and verified Googlebot, this period and the one before (apps.traffic)."""
     agg = days_qs.aggregate(
         views_now=Sum("pageviews", filter=period), people_now=Sum("visitors", filter=period),
         views_before=Sum("pageviews", filter=before), people_before=Sum("visitors", filter=before),
+        gb_now=Sum("googlebot", filter=period), gb_before=Sum("googlebot", filter=before),
     )  # fmt: skip
     return {"pageviews": agg["views_now"] or 0, "pageviews_before": agg["views_before"] or 0,
             "visitors_per_day": round((agg["people_now"] or 0) / days),
-            "visitors_per_day_before": round((agg["people_before"] or 0) / days)}  # fmt: skip
+            "visitors_per_day_before": round((agg["people_before"] or 0) / days),
+            "googlebot": agg["gb_now"] or 0, "googlebot_before": agg["gb_before"] or 0}  # fmt: skip
+
+
+SLOW_CACHE_SECONDS = 600  # the parts that move hourly or slower: movers and the index
+
+
+def _slow(key: str, compute):
+    """A part of the Dashboard kept longer than the page (DASHBOARD_CACHE_SECONDS): its data changes once an hour
+    (traffic) or a week (index checks), and it reads weeks of rows. Not kept when the page is not (tests)."""
+    if not settings.DASHBOARD_CACHE_SECONDS:
+        return compute()
+    data = cache.get(key)
+    if data is None:
+        data = compute()
+        cache.set(key, data, SLOW_CACHE_SECONDS)
+    return data
+
+
+def _index(sites) -> dict:
+    """Pages in Google: each site's latest successful index check, summed (one query, through (site, -checked_at))."""
+    from apps.indexing.models import IndexCheck
+
+    latest = (IndexCheck.objects.filter(site=OuterRef("pk")).exclude(state=IndexCheck.State.FAILED)
+              .order_by("-checked_at").values("pages_indexed")[:1])  # fmt: skip
+    agg = sites.annotate(indexed=Subquery(latest)).aggregate(
+        pages=Sum("indexed"), checked=Count("id", filter=Q(indexed__isnull=False)),
+        in_google=Count("id", filter=Q(indexed__gt=0)),
+    )  # fmt: skip
+    return {"pages": agg["pages"] or 0, "sites_checked": agg["checked"], "sites_in_google": agg["in_google"]}
 
 
 def _unresolved_failures(jobs, since, limit=8) -> list[Job]:
@@ -117,6 +148,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         all_jobs = jobs_on(all_sites, all_domains)
         stats = DailySiteStat.objects.filter(site__in=all_sites)
     days = days if days in PERIODS else 30
+    scope = f"{'admin' if admin else user.pk}:{project or ''}"  # the slow parts' cache key
     now = timezone.now()
     today = timezone.localdate(now)  # days are local (TIME_ZONE), as TruncDate and DailySiteStat count them
     start = today - timedelta(days=days - 1)
@@ -125,11 +157,6 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     since, since_prev = _midnight(start), _midnight(prev_start)
 
     # --- daily series ---------------------------------------------------------------------------
-    jobs_rows = (
-        all_jobs.filter(finished_at__gte=since, status__in=[Job.Status.SUCCEEDED, Job.Status.FAILED])
-        .annotate(d=TruncDate("finished_at")).values("d", "status").annotate(n=Count("id"))
-    )  # fmt: skip
-    jobs_by_day = {(r["d"], r["status"]): r["n"] for r in jobs_rows}
     checks_by_day = {r["day"]: figures(r) for r in stats.filter(day__gte=start).values("day").annotate(**SUMS)
                      .order_by()}  # fmt: skip
     # Live sites per day: those live before the window, plus the ones that went live each day (summed in SQL).
@@ -143,8 +170,6 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         c = checks_by_day.get(d)
         daily.append({
             "date": d.isoformat(),
-            "jobs_succeeded": jobs_by_day.get((d, Job.Status.SUCCEEDED), 0),
-            "jobs_failed": jobs_by_day.get((d, Job.Status.FAILED), 0),
             "uptime_pct": round(100 * c["ok"] / c["n"], 2) if c and c["n"] else None,
             "avg_response_ms": round(c["ms"]) if c and c["ms"] is not None else None,
             "sites_live": live_before + live_by_day[i],
@@ -168,6 +193,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         "jobs_active": all_jobs.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
         "jobs_waiting": all_jobs.filter(status=Job.Status.WAITING).count(),
         "traffic": _traffic(TrafficDay.objects.filter(site__in=all_sites), period, before, days),
+        "index": _slow(f"dashboard:index:{scope}", lambda: _index(all_sites.filter(status=Site.Status.LIVE))),
     }
 
     # --- what needs a person ----------------------------------------------------------------------
@@ -236,6 +262,8 @@ def build(days: int, user=None, project: int | None = None) -> dict:
     return {
         "days": days,
         "daily": daily,
+        "traffic_daily": [{**d, "date": d["date"].isoformat()} for d in traffic_report.by_day(all_sites, dates)],
+        "movers": _slow(f"dashboard:movers:{scope}", lambda: traffic_report.movers(all_sites, today)),
         "kpis": kpis,
         "attention": attention,
         "sites_by_status": dict(all_sites.order_by().values_list("status").annotate(n=Count("id"))),

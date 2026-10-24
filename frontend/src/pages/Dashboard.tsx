@@ -4,9 +4,10 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { api, post, qs, type Dashboard, type Me } from "../api";
+import { api, post, qs, type Dashboard, type Me, type TrafficMover } from "../api";
+import { TrafficChart } from "./traffic/parts";
 import { BrandMark, CountUp, Orbits, Stars } from "../components/Brand";
-import { ChartCard, Delta, HBars, LegendKey, LineChart, Meter, Sparkline, StackedColumns, VIZ_CSS } from "../components/charts";
+import { ChartCard, Delta, HBars, LineChart, Meter, Sparkline, VIZ_CSS } from "../components/charts";
 import { Loading, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 import { useCurrentProject } from "../components/project";
 
@@ -155,6 +156,80 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
   );
 }
 
+function MoverRow({ m }: { m: TrafficMover }) {
+  const pct = m.change === null ? "new" : `${m.change > 0 ? "+" : ""}${Math.round(m.change * 100)}%`;
+  const gb = m.googlebot - m.googlebot_before;
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="xs">
+      <Anchor component={Link} to={`/sites/${m.id}?tab=traffic`} size="sm" fw={500} truncate style={{ minWidth: 0 }}>
+        {m.domain}
+      </Anchor>
+      <Group gap={6} wrap="nowrap">
+        <Text size="xs" c="dimmed" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {m.views_before} → {m.views}
+        </Text>
+        <Badge size="sm" variant="light" color={m.change !== null && m.change < 0 ? "red" : "teal"} style={{ fontVariantNumeric: "tabular-nums" }}>
+          {pct}
+        </Badge>
+        {gb !== 0 && (
+          <Tooltip label={`Verified Googlebot: ${m.googlebot_before} → ${m.googlebot}`} withArrow>
+            <Text size="xs" c={gb < 0 ? "red" : "teal"}>
+              G{gb > 0 ? "+" : ""}
+              {gb}
+            </Text>
+          </Tooltip>
+        )}
+      </Group>
+    </Group>
+  );
+}
+
+/** The week's biggest falls and rises in page views: where to look before an alert says so. */
+function Movers({ movers }: { movers: Dashboard["movers"] }) {
+  const empty = !movers.falling.length && !movers.rising.length;
+  return (
+    <Card withBorder h="100%">
+      <Group justify="space-between" mb={4}>
+        <Text fw={600}>Biggest moves</Text>
+        <Anchor component={Link} to="/traffic" size="sm">
+          Traffic
+        </Anchor>
+      </Group>
+      <Text size="xs" c="dimmed" mb="sm">
+        Page views, last week against the one before
+      </Text>
+      {empty ? (
+        <Text size="sm" c="dimmed">
+          No site moved 30 % or more (sites with 30+ views a week)
+        </Text>
+      ) : (
+        <Stack gap="sm">
+          {movers.falling.length > 0 && (
+            <Stack gap={4}>
+              <Text size="xs" fw={600} c="red">
+                FALLING
+              </Text>
+              {movers.falling.map((m) => (
+                <MoverRow key={m.id} m={m} />
+              ))}
+            </Stack>
+          )}
+          {movers.rising.length > 0 && (
+            <Stack gap={4}>
+              <Text size="xs" fw={600} c="teal">
+                RISING
+              </Text>
+              {movers.rising.map((m) => (
+                <MoverRow key={m.id} m={m} />
+              ))}
+            </Stack>
+          )}
+        </Stack>
+      )}
+    </Card>
+  );
+}
+
 export default function DashboardPage() {
   const meta = useMeta();
   const navigate = useNavigate();
@@ -171,7 +246,6 @@ export default function DashboardPage() {
   const k = data.kpis;
   const daily = data.daily;
   const { sites: used, capacity, servers: serverCount } = data.server_totals;
-  const jobsTable = daily.map((d) => [d.date, d.jobs_succeeded, d.jobs_failed]);
   const a = data.attention;
   const attentionCount =
     a.sites_down_total + a.alerts.length + a.servers_insecure.length + a.failed_jobs.length + a.reviews.length + a.domains_expiring.length + a.googlebot_gone.length;
@@ -251,84 +325,64 @@ export default function DashboardPage() {
         </Grid.Col>
         <Grid.Col span={{ base: 12, md: 8 }}>
           <SimpleGrid cols={{ base: 2, sm: 3 }} h="100%">
-            <Tile label="Uptime" value={k.uptime.uptime_pct === null ? "—" : `${k.uptime.uptime_pct}%`}>
-              <Text size="xs" c="dimmed">
-                {k.uptime.checks} checks
-              </Text>
-              <Delta now={k.uptime.uptime_pct} before={k.uptime_before.uptime_pct} unit=" pp" digits={2} />
-            </Tile>
-            <Tile label="Avg response" value={k.uptime.avg_response_ms === null ? "—" : `${k.uptime.avg_response_ms} ms`}>
-              <Delta now={k.uptime.avg_response_ms} before={k.uptime_before.avg_response_ms} unit=" ms" upIsGood={false} />
-            </Tile>
-            <Tile label="Job success" value={k.jobs.success_pct === null ? "—" : `${k.jobs.success_pct}%`} to="/jobs?status=failed">
-              <Text size="xs" c="dimmed">
-                {k.jobs.ok} succeeded · {k.jobs.failed} failed · {k.jobs_active} running{k.jobs_waiting ? ` · ${k.jobs_waiting} waiting` : ""}
-              </Text>
-              <Delta now={k.jobs.success_pct} before={k.jobs_before.success_pct} unit=" pp" digits={1} />
-            </Tile>
             <Tile label="Visitors a day" value={k.traffic.visitors_per_day} to="/traffic">
               <Text size="xs" c="dimmed">
-                {k.traffic.pageviews.toLocaleString()} page views
+                estimated people, averaged
               </Text>
               <Delta now={k.traffic.visitors_per_day} before={k.traffic.visitors_per_day_before} />
             </Tile>
-            {data.is_admin && (
-              <>
-                <Tile label="Server capacity" value={`${used} / ${capacity}`} to="/servers">
-                  <Box mt={6}>
-                    <Meter value={used} max={capacity} />
-                  </Box>
-                  <Text size="xs" c="dimmed" mt={4}>
-                    sites on {serverCount} servers
-                  </Text>
-                </Tile>
-                <Tile label="Servers / month" value={`$${data.monthly_cost}`} to="/servers">
-                  <Text size="xs" c="dimmed">
-                    {data.spend.length ? data.spend.map((s) => `${s.bucket} $${s.spent}${s.limit ? ` of $${s.limit}` : ""}`).join(" · ") : "no paid operations this month"}
-                  </Text>
-                </Tile>
-              </>
-            )}
+            <Tile label="Googlebot ✓" value={k.traffic.googlebot} to="/traffic?sort=googlebot_last">
+              <Text size="xs" c="dimmed">
+                verified visits in {data.days} days
+              </Text>
+              <Delta now={k.traffic.googlebot} before={k.traffic.googlebot_before} />
+            </Tile>
+            <Tile label="Pages in Google" value={k.index.pages} to="/indexing">
+              <Text size="xs" c="dimmed">
+                {k.index.sites_checked ? `${k.index.sites_in_google} of ${k.index.sites_checked} checked sites in the index` : "no index check yet"}
+              </Text>
+            </Tile>
+            <Tile label="Uptime" value={k.uptime.uptime_pct === null ? "—" : `${k.uptime.uptime_pct}%`} to="/monitoring">
+              <Text size="xs" c="dimmed">
+                {k.uptime.avg_response_ms === null ? `${k.uptime.checks} checks` : `answers in ${k.uptime.avg_response_ms} ms on average`}
+              </Text>
+              <Delta now={k.uptime.uptime_pct} before={k.uptime_before.uptime_pct} unit=" pp" digits={2} />
+            </Tile>
+            <Tile label="Job success" value={k.jobs.success_pct === null ? "—" : `${k.jobs.success_pct}%`} to="/jobs?status=failed">
+              <Text size="xs" c="dimmed">
+                {k.jobs.failed} failed · {k.jobs_active} running{k.jobs_waiting ? ` · ${k.jobs_waiting} waiting` : ""}
+              </Text>
+              <Delta now={k.jobs.success_pct} before={k.jobs_before.success_pct} unit=" pp" digits={1} />
+            </Tile>
+            <Tile label="Page views" value={k.traffic.pageviews} to="/traffic">
+              <Text size="xs" c="dimmed">
+                by estimated people in {data.days} days
+              </Text>
+              <Delta now={k.traffic.pageviews} before={k.traffic.pageviews_before} />
+            </Tile>
           </SimpleGrid>
         </Grid.Col>
       </Grid>
 
       <Grid {...rise(3)}>
-        <Grid.Col span={{ base: 12, lg: 7 }}>
-          <ChartCard
-            title="Jobs per day"
-            subtitle="Finished launches, restores, deploys and server setups"
-            legend={
-              <>
-                <LegendKey color="var(--viz-accent)" label="Succeeded" />
-                <LegendKey color="var(--viz-critical)" label="Failed" />
-              </>
-            }
-            table={{ columns: ["Day", "Succeeded", "Failed"], rows: jobsTable }}
-          >
-            <StackedColumns
-              days={daily.map((d) => ({ date: d.date, values: { ok: d.jobs_succeeded, failed: d.jobs_failed } }))}
-              series={[
-                { key: "ok", label: "succeeded", color: "var(--viz-accent)" },
-                { key: "failed", label: "failed", color: "var(--viz-critical)" },
-              ]}
-              height={236}
-            />
-          </ChartCard>
+        <Grid.Col span={{ base: 12, lg: 8 }}>
+          <TrafficChart series={data.traffic_daily} />
         </Grid.Col>
-        <Grid.Col span={{ base: 12, lg: 5 }}>
-          <Stack gap="md">
-            <ChartCard title="Uptime" subtitle="Share of health checks that passed, per day" table={{ columns: ["Day", "Uptime %"], rows: daily.map((d) => [d.date, d.uptime_pct ?? "—"]) }}>
-              <LineChart label="Uptime per day" points={daily.map((d) => ({ date: d.date, value: d.uptime_pct }))} format={(v) => `${+v.toFixed(1)}%`} domain={[Math.min(90, ...daily.flatMap((d) => (d.uptime_pct === null ? [] : [Math.floor(d.uptime_pct)]))), 100]} height={110} />
-            </ChartCard>
-            <ChartCard title="Response time" subtitle="Average per day" table={{ columns: ["Day", "ms"], rows: daily.map((d) => [d.date, d.avg_response_ms ?? "—"]) }}>
-              <LineChart label="Average response time per day" points={daily.map((d) => ({ date: d.date, value: d.avg_response_ms }))} format={(v) => `${Math.round(v)} ms`} height={110} />
-            </ChartCard>
-          </Stack>
+        <Grid.Col span={{ base: 12, lg: 4 }}>
+          <Movers movers={data.movers} />
         </Grid.Col>
       </Grid>
 
-      <SimpleGrid cols={{ base: 1, md: 2 }} {...rise(4)}>
+      <SimpleGrid cols={{ base: 1, md: 3 }} {...rise(4)}>
+        <ChartCard title="Uptime" subtitle="Health checks that passed, per day" table={{ columns: ["Day", "Uptime %", "Avg ms"], rows: daily.map((d) => [d.date, d.uptime_pct ?? "—", d.avg_response_ms ?? "—"]) }}>
+          <LineChart
+            label="Uptime per day"
+            points={daily.map((d) => ({ date: d.date, value: d.uptime_pct }))}
+            format={(v) => `${+v.toFixed(1)}%`}
+            domain={[Math.min(90, ...daily.flatMap((d) => (d.uptime_pct === null ? [] : [Math.floor(d.uptime_pct)]))), 100]}
+            height={150}
+          />
+        </ChartCard>
         <ChartCard title="Sites by status" table={{ columns: ["Status", "Sites"], rows: Object.entries(data.sites_by_status).map(([s, n]) => [labelOf(meta.data?.site_statuses, s), n]) }}>
           <HBars
             items={Object.entries(data.sites_by_status)
@@ -351,11 +405,30 @@ export default function DashboardPage() {
         {data.is_admin && (
           <Grid.Col span={{ base: 12, lg: 7 }}>
             <Card withBorder>
-              <Group justify="space-between" mb="xs">
+              <Group justify="space-between" mb={4}>
                 <Text fw={600}>{serverCount > data.servers.length ? "Busiest servers" : "Servers"}</Text>
                 <Anchor component={Link} to="/servers" size="sm">
                   {serverCount > data.servers.length ? `All ${serverCount} servers` : "Servers"}
                 </Anchor>
+              </Group>
+              <Group gap="lg" mb="sm" align="flex-end">
+                <Box w={200}>
+                  <Text size="xs" c="dimmed">
+                    Capacity: {used} / {capacity} sites
+                  </Text>
+                  <Meter value={used} max={capacity} />
+                </Box>
+                <div>
+                  <Text size="xs" c="dimmed">
+                    Servers / month
+                  </Text>
+                  <Text fw={600}>${data.monthly_cost}</Text>
+                </div>
+                {data.spend.length > 0 && (
+                  <Text size="xs" c="dimmed">
+                    {data.spend.map((x) => `${x.bucket} $${x.spent}${x.limit ? ` of $${x.limit}` : ""}`).join(" · ")}
+                  </Text>
+                )}
               </Group>
               {data.servers.length === 0 ? (
                 <Text size="sm" c="dimmed">

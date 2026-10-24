@@ -529,7 +529,7 @@ def test_the_sites_list_and_the_dashboard_show_it(live, admin_api):
     emit("traffic.googlebot_gone", obj=live, title="gone")
     d = admin_api.get("/api/dashboard/?days=7").json()
     assert d["kpis"]["traffic"] == {"pageviews": 30, "pageviews_before": 99, "visitors_per_day": 2,
-                                    "visitors_per_day_before": 0}  # fmt: skip
+                                    "visitors_per_day_before": 0, "googlebot": 6, "googlebot_before": 0}  # fmt: skip
     assert d["attention"]["googlebot_gone"] == [{"id": live.pk, "domain": live.domain.name}]
 
 
@@ -671,3 +671,39 @@ def test_the_bot_ranges_and_the_platforms_address_are_refreshed_and_kept_when_a_
     broken = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"prefixes": []})))
     out = ranges.refresh(broken)
     assert "only 0 prefixes" in out["googlebot"] and len(BotRanges.objects.get(name="googlebot").cidrs) == 7
+
+
+def test_the_weeks_biggest_movers_leave_out_quiet_sites_and_weeks_with_lost_log(make_site):
+    from apps.sites.models import Site
+
+    names = ["falls.test", "rises.test", "new.test", "quiet.test", "gapped.test", "steady.test"]
+    sites = {n: make_site(n) for n in names}
+
+    def week(site, before, now, gap=False):
+        days_of(site, {8: {"pageviews": before, "googlebot": 4}, 1: {"pageviews": now, "googlebot": 1, "gap": gap}})
+
+    week(sites["falls.test"], 100, 20)
+    week(sites["rises.test"], 40, 120)
+    week(sites["new.test"], 0, 50)
+    week(sites["quiet.test"], 10, 0)  # under 30 views a week: noise, not a fall
+    week(sites["gapped.test"], 100, 5, gap=True)  # lost log is not a fall
+    week(sites["steady.test"], 100, 110)
+    m = report.movers(Site.objects.all())
+    assert [x["domain"] for x in m["falling"]] == ["falls.test"]
+    assert m["falling"][0] == {"id": sites["falls.test"].pk, "domain": "falls.test", "views": 20, "views_before": 100,
+                               "change": -0.8, "googlebot": 1, "googlebot_before": 4}  # fmt: skip
+    assert [x["domain"] for x in m["rising"]] == ["new.test", "rises.test"], "new first, then by how much"
+
+
+def test_the_dashboard_tells_traffic_googlebot_movers_and_pages_in_google(live, admin_api):
+    from apps.indexing.models import IndexCheck
+    from apps.sites.models import Site
+
+    Site.objects.filter(pk=live.pk).update(status=Site.Status.LIVE)
+    IndexCheck.objects.create(site=live, state="indexed", pages_indexed=7)
+    IndexCheck.objects.create(site=live, state="failed", pages_indexed=0)  # a failed check is no news
+    days_of(live, {0: {"pageviews": 30, "googlebot": 5}, 1: {"pageviews": 10}})
+    d = admin_api.get("/api/dashboard/?days=7").json()
+    assert d["kpis"]["index"] == {"pages": 7, "sites_checked": 1, "sites_in_google": 1}
+    assert d["kpis"]["traffic"]["googlebot"] == 5 and d["traffic_daily"][-1]["pageviews"] == 30
+    assert set(d["movers"]) == {"falling", "rising"}
