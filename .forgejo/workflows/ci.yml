@@ -99,8 +99,8 @@ jobs:
           apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip
           pip install -q --break-system-packages "uv==$UV_VERSION"
           uv sync --frozen --python 3.12 --all-groups # ops too: the Ansible and compose tests use it
-          # the collections are not in git (ansible/requirements.yml pins them), as in the Dockerfile
-          uv run ansible-galaxy collection install -r ansible/requirements.yml -p ansible/collections
+          # the collections are not in git (ansible/requirements.yml pins them), as in the Dockerfile (three tries: Galaxy now and then answers 500)
+          for i in 1 2 3; do uv run ansible-galaxy collection install -r ansible/requirements.yml -p ansible/collections && break; [ "$i" = 3 ] && exit 1; sleep $((i * 10)); done
       - name: Caddy (the redirect and crawler tests validate and serve real configs with it)
         env:
           CADDY_VERSION: 2.11.7
