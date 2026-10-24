@@ -281,7 +281,13 @@ export default function DashboardPage() {
                     "All systems normal"
                   )}{" "}
                   · <CountUp value={k.sites_live} /> live ·{" "}
-                  {k.uptime.uptime_pct === null ? "no checks yet" : <>uptime <CountUp value={`${k.uptime.uptime_pct}%`} /></>}
+                  {k.uptime.uptime_pct === null ? (
+                    "no checks yet"
+                  ) : (
+                    <>
+                      uptime <CountUp value={`${k.uptime.uptime_pct}%`} />
+                    </>
+                  )}
                 </Text>
               </Group>
             </div>
@@ -373,8 +379,13 @@ export default function DashboardPage() {
         </Grid.Col>
       </Grid>
 
-      <SimpleGrid cols={{ base: 1, md: 3 }} {...rise(4)}>
-        <ChartCard title="Uptime" subtitle="Health checks that passed, per day" table={{ columns: ["Day", "Uptime %", "Avg ms"], rows: daily.map((d) => [d.date, d.uptime_pct ?? "—", d.avg_response_ms ?? "—"]) }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} {...rise(4)}>
+        <ChartCard
+          h="100%"
+          title="Uptime"
+          subtitle="Health checks that passed, per day"
+          table={{ columns: ["Day", "Uptime %", "Avg ms"], rows: daily.map((d) => [d.date, d.uptime_pct ?? "—", d.avg_response_ms ?? "—"]) }}
+        >
           <LineChart
             label="Uptime per day"
             points={daily.map((d) => ({ date: d.date, value: d.uptime_pct }))}
@@ -383,7 +394,11 @@ export default function DashboardPage() {
             height={150}
           />
         </ChartCard>
-        <ChartCard title="Sites by status" table={{ columns: ["Status", "Sites"], rows: Object.entries(data.sites_by_status).map(([s, n]) => [labelOf(meta.data?.site_statuses, s), n]) }}>
+        <ChartCard
+          h="100%"
+          title="Sites by status"
+          table={{ columns: ["Status", "Sites"], rows: Object.entries(data.sites_by_status).map(([s, n]) => [labelOf(meta.data?.site_statuses, s), n]) }}
+        >
           <HBars
             items={Object.entries(data.sites_by_status)
               .sort((a, b) => b[1] - a[1])
@@ -391,7 +406,11 @@ export default function DashboardPage() {
             onPick={(s) => navigate(`/sites?status=${s}`)}
           />
         </ChartCard>
-        <ChartCard title="Domains by status" table={{ columns: ["Status", "Domains"], rows: Object.entries(data.domains_by_status).map(([s, n]) => [labelOf(meta.data?.domain_statuses, s), n]) }}>
+        <ChartCard
+          h="100%"
+          title="Domains by status"
+          table={{ columns: ["Status", "Domains"], rows: Object.entries(data.domains_by_status).map(([s, n]) => [labelOf(meta.data?.domain_statuses, s), n]) }}
+        >
           <HBars
             items={Object.entries(data.domains_by_status)
               .sort((a, b) => b[1] - a[1])
@@ -399,11 +418,34 @@ export default function DashboardPage() {
             onPick={(s) => navigate(`/sites?domain_status=${s}`)}
           />
         </ChartCard>
+        <Card withBorder h="100%">
+          <Group justify="space-between" mb="xs">
+            <Text fw={600}>Recent jobs</Text>
+            <Anchor component={Link} to="/jobs" size="sm">
+              All jobs
+            </Anchor>
+          </Group>
+          <Stack gap={6}>
+            {data.recent_jobs.map((j) => (
+              <Group key={j.id} justify="space-between" wrap="nowrap" gap="xs">
+                <div style={{ minWidth: 0 }}>
+                  <Anchor component={Link} to={`/jobs/${j.id}`} size="sm">
+                    {j.job_type.replace(/_/g, " ")} #{j.id}
+                  </Anchor>
+                  <Text size="xs" c="dimmed" truncate>
+                    {j.object} · {fmtDate(j.created_at)}
+                  </Text>
+                </div>
+                <StatusBadge value={j.status} />
+              </Group>
+            ))}
+          </Stack>
+        </Card>
       </SimpleGrid>
 
       <Grid {...rise(5)}>
         {data.is_admin && (
-          <Grid.Col span={{ base: 12, lg: 7 }}>
+          <Grid.Col span={12}>
             <Card withBorder>
               <Group justify="space-between" mb={4}>
                 <Text fw={600}>{serverCount > data.servers.length ? "Busiest servers" : "Servers"}</Text>
@@ -490,31 +532,6 @@ export default function DashboardPage() {
             </Card>
           </Grid.Col>
         )}
-        <Grid.Col span={{ base: 12, lg: data.is_admin ? 5 : 12 }}>
-          <Card withBorder h="100%">
-            <Group justify="space-between" mb="xs">
-              <Text fw={600}>Recent jobs</Text>
-              <Anchor component={Link} to="/jobs" size="sm">
-                All jobs
-              </Anchor>
-            </Group>
-            <Stack gap={6}>
-              {data.recent_jobs.map((j) => (
-                <Group key={j.id} justify="space-between" wrap="nowrap" gap="xs">
-                  <div style={{ minWidth: 0 }}>
-                    <Anchor component={Link} to={`/jobs/${j.id}`} size="sm">
-                      {j.job_type.replace(/_/g, " ")} #{j.id}
-                    </Anchor>
-                    <Text size="xs" c="dimmed" truncate>
-                      {j.object} · {fmtDate(j.created_at)}
-                    </Text>
-                  </div>
-                  <StatusBadge value={j.status} />
-                </Group>
-              ))}
-            </Stack>
-          </Card>
-        </Grid.Col>
       </Grid>
     </Stack>
   );

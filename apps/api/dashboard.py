@@ -302,6 +302,6 @@ def build(days: int, user=None, project: int | None = None) -> dict:
                 "object": j.object_repr,
                 "created_at": j.created_at,
             }
-            for j in all_jobs.order_by("-created_at")[:8]
+            for j in all_jobs.order_by("-created_at")[:5]
         ],  # fmt: skip
     }

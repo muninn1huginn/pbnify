@@ -42,7 +42,10 @@ export function ChartCard({
   legend,
   table,
   children,
+  h,
 }: {
+  /** "100%": as tall as its row (cards side by side end level) */
+  h?: string;
   title: string;
   subtitle?: string;
   legend?: ReactNode;
@@ -51,7 +54,7 @@ export function ChartCard({
 }) {
   const [view, setView] = useState("chart");
   return (
-    <Box className="viz" p="md" style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "var(--mantine-color-body)" }}>
+    <Box className="viz" p="md" h={h} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "var(--mantine-color-body)" }}>
       <Group justify="space-between" align="flex-start" mb={6} gap="xs">
         <div>
           <Text fw={600}>{title}</Text>
