@@ -6,7 +6,6 @@ import "@fontsource/vt323/400.css";
 import "./landing.css";
 
 import { useEffect } from "react";
-import { Link } from "react-router-dom";
 
 import DesktopSection from "./desktop/DesktopSection";
 import { EasterEggs } from "./EasterEggs";
@@ -26,30 +25,11 @@ function Page() {
     document.title = "PBNIFY.NET — welcome, operator";
     return () => void (document.title = before);
   }, []);
-  // the scroll as a CSS variable (one passive listener, one write a frame): parallax and rotation read it
-  useEffect(() => {
-    if (!fx.loops) return void document.documentElement.style.removeProperty("--rl-sy");
-    let frame = 0;
-    const on = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => document.documentElement.style.setProperty("--rl-sy", String(scrollY)));
-    };
-    on();
-    addEventListener("scroll", on, { passive: true });
-    return () => {
-      removeEventListener("scroll", on);
-      cancelAnimationFrame(frame);
-      document.documentElement.style.removeProperty("--rl-sy");
-    };
-  }, [fx.loops]);
   return (
     <div className="rl" data-fx={fx.level} data-lite={fx.lite || undefined}>
       <a className="rl-skip" href="#modules">
         Skip to the modules
       </a>
-      <Link to="/login" className="rl-btn rl-login">
-        <span aria-hidden>🔑</span> LOGIN
-      </Link>
       <RetroBackground />
       <ParticleLayer>
         <EasterEggs>
