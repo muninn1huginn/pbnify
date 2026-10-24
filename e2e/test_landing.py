@@ -85,13 +85,23 @@ def test_windows_drag_minimize_close_and_reset(visitor):
     term.fill("rm -rf /")
     term.press("Enter")
     expect(pg.locator(".rl-term-out")).to_contain_text("'rm' is not recognized")  # nothing runs
+    term.fill("<img src=x onerror=alert(1)>")
+    term.press("Enter")
+    expect(pg.locator(".rl-term-out img")).to_have_count(0)  # what is typed is text, never markup
+
+    facts = pg.locator('[data-win="download"]')
+    expect(facts).to_contain_text("Fact 1 of 8")
+    facts.get_by_role("button", name="Next fact").click()
+    expect(facts).to_contain_text("Fact 2 of 8")
     assert not pg.errors
 
 
 def test_a_module_opens_its_dialog_with_the_way_to_its_page(visitor):
     pg = visitor()
     pg.locator("#modules").scroll_into_view_if_needed()
-    pg.locator("#modules").get_by_role("button", name="PUBLISH.EXE").click()
+    # the cards float: reached with the keyboard (which must work anyway), not by aiming at a moving target
+    pg.locator("#modules").get_by_role("button", name="PUBLISH.EXE").focus()
+    pg.keyboard.press("Enter")
     dialog = pg.get_by_role("dialog", name="Publishing")
     expect(dialog).to_be_visible()
     expect(dialog.get_by_role("link", name="Open module")).to_have_attribute("href", "/publishing")
@@ -135,8 +145,24 @@ def test_it_does_not_grow_while_it_runs(visitor):
     for _ in range(6):  # sections scrolled through, dialogs opened and closed
         for section in ("desktop", "modules", "terminal"):
             pg.locator(f"#{section}").scroll_into_view_if_needed()
-        pg.locator("#modules").get_by_role("button", name="INDEX.EXE").click()
+        pg.locator("#modules").get_by_role("button", name="INDEX.EXE").focus()
+        pg.keyboard.press("Enter")
         pg.keyboard.press("Escape")
     pg.wait_for_timeout(1500)
     assert pg.evaluate(nodes) - start < 60, "no pile of leftover elements"
+    assert not pg.errors
+
+
+def test_five_quick_clicks_on_the_globe_bring_the_laser_cat(visitor):
+    pg = visitor()
+    globe = pg.locator(".rl-globe")
+    box = globe.bounding_box()
+    for _ in range(5):
+        pg.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(pg.locator(".rl-cat")).to_be_visible()
+    expect(pg.locator(".rl-lasers line")).to_have_count(2)  # one beam an eye
+    expect(pg.locator(".rl-logo[data-destroyed]")).to_have_count(1)  # the globe is gone…
+    expect(pg.locator(".rl-cat")).to_have_count(0, timeout=4000)
+    expect(pg.locator(".rl-logo[data-destroyed]")).to_have_count(0, timeout=4000)  # …and back
+    expect(pg.get_by_role("dialog")).to_have_count(0)  # no message on the clicks any more
     assert not pg.errors
