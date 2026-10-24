@@ -131,9 +131,13 @@ def test_the_live_terminal_keeps_clear_of_its_edge_and_lets_the_reader_scroll_up
     assert out.locator(".rl-crt-line").first.bounding_box()["y"] - out.bounding_box()["y"] >= 24, (
         "the first line clear of the glass's top"
     )
-    pg.wait_for_function(
-        "(el => el.scrollHeight > el.clientHeight)(document.querySelector('.rl-crt-out'))", timeout=30000
-    )
+    # polled from here: wait_for_function evals its predicate in the page, which the CSP (no unsafe-eval) refuses
+    for _ in range(300):
+        if out.evaluate("el => el.scrollHeight > el.clientHeight"):
+            break
+        pg.wait_for_timeout(100)
+    else:
+        raise AssertionError("the output never outgrew its box")
     out.evaluate("el => el.scrollTo({ top: 0 })")
     pg.wait_for_timeout(600)
     assert out.evaluate("el => el.scrollTop") == 0, "the reader's scroll is kept while it types"
