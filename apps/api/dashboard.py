@@ -52,14 +52,23 @@ def _jobs(qs) -> dict:
 
 
 def _unresolved_failures(jobs, since, limit=8) -> list[Job]:
-    """Recent failed jobs that still matter: not fixed by a later successful run of the same job on the same
-    object, and whose object (site, server...) still exists."""
+    """Recent failed jobs that still matter: not dismissed, not fixed by a later successful run of the same job on
+    the same object, and whose object (site, server...) still exists and still needs it (a skipped post does not:
+    the target's failures_moot)."""
     fixed = Job.objects.filter(content_type=OuterRef("content_type"), object_id=OuterRef("object_id"),
                                job_type=OuterRef("job_type"), status=Job.Status.SUCCEEDED,
                                created_at__gt=OuterRef("created_at"))  # fmt: skip
-    failed = (jobs.filter(status=Job.Status.FAILED, finished_at__gte=since).exclude(Exists(fixed))
+    failed = (jobs.filter(status=Job.Status.FAILED, finished_at__gte=since, dismissed_at=None).exclude(Exists(fixed))
               .select_related("content_type").order_by("-finished_at"))  # fmt: skip
-    return [j for j in failed[:50] if j.target is not None][:limit]
+    return [j for j in failed[:50] if j.target is not None and not getattr(j.target, "failures_moot", False)][:limit]
+
+
+GENERATION = "dashboard:generation"
+
+
+def forget_cached() -> None:
+    """Every cached Dashboard is stale: what an operator just did (a failure dismissed) shows on the next ask."""
+    cache.set(GENERATION, timezone.now().timestamp(), None)
 
 
 def cached_build(days: int, user, project: int | None) -> dict:
@@ -70,7 +79,7 @@ def cached_build(days: int, user, project: int | None) -> dict:
     ttl = settings.DASHBOARD_CACHE_SECONDS
     if not ttl:
         return build(days, user, project)
-    key = f"dashboard:{'admin' if is_admin(user) else user.pk}:{project or ''}:{days}"
+    key = f"dashboard:{cache.get(GENERATION, 0)}:{'admin' if is_admin(user) else user.pk}:{project or ''}:{days}"
     data = cache.get(key)
     if data is None:
         data = build(days, user, project)

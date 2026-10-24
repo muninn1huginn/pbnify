@@ -490,3 +490,14 @@ def test_posts_are_addressed_the_way_the_site_addresses_its_pages(plan, tmp_path
     (tmp_path / "oil" / "index.html").write_text("x")
     (tmp_path / "help.html").unlink()
     assert site_info.url_style(tmp_path) == "dirs"
+
+
+def test_a_skipped_posts_failed_write_is_off_the_dashboard(plan):
+    from apps.api.dashboard import build
+
+    post = Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now() + timedelta(days=30))
+    job = create_job(schedule.WRITE_JOB, post)
+    Job.objects.filter(pk=job.pk).update(status="failed", finished_at=timezone.now(), error="pick_topic: no country")
+    assert [j["id"] for j in build(30)["attention"]["failed_jobs"]] == [job.pk]
+    Post.objects.filter(pk=post.pk).update(status=S.SKIPPED)
+    assert build(30)["attention"]["failed_jobs"] == []

@@ -343,7 +343,7 @@ class JobListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Job
         fields = ["id", "job_type", "status", "object_repr", "object_id", "target_model", "error", "created_at",
-                  "finished_at"]  # fmt: skip
+                  "finished_at", "dismissed_at"]  # fmt: skip
 
 
 class JobDetailSerializer(JobListSerializer):

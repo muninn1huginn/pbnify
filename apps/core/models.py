@@ -90,6 +90,9 @@ class Job(TimeStamped):
     heartbeat_at = models.DateTimeField(
         null=True, blank=True, help_text="Last sign of life from the worker running this job"
     )
+    dismissed_at = models.DateTimeField(
+        null=True, blank=True, help_text="A failure an operator has seen and dealt with: off the Dashboard"
+    )
 
     class Meta:
         ordering = ["-created_at"]

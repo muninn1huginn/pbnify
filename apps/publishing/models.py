@@ -162,6 +162,11 @@ class Post(TimeStamped):
     def in_site(self) -> bool:
         return self.status in self.IN_SITE
 
+    @property
+    def failures_moot(self) -> bool:
+        """Taken out by an admin: why its jobs failed no longer needs anyone (the Dashboard's failed jobs)."""
+        return self.status == self.Status.SKIPPED
+
     def content_hash(self) -> str:
         content = [self.title, self.meta_description, self.summary, self.blocks, self.links, self.path]
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()

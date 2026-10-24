@@ -689,10 +689,26 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
                 {"detail": "Only failed or waiting jobs can be retried"}, status=status.HTTP_400_BAD_REQUEST
             )
         reset_step(job, request.data.get("step"))
+        if job.dismissed_at:  # failing again shows again
+            Job.objects.filter(pk=job.pk).update(dismissed_at=None)
         queue = "wayback" if job.job_type.startswith("wayback") else "provisioning"
         enqueue_job(job, queue=queue)
         job.refresh_from_db()
         return Response(s.JobDetailSerializer(job).data)
+
+    @action(detail=True, methods=["post"])
+    def dismiss(self, request, pk=None):
+        """A failure seen and dealt with: off the Dashboard's failed jobs (still in the Jobs list)."""
+        from .dashboard import forget_cached
+
+        job = self.get_object()
+        if job.status != Job.Status.FAILED:
+            return Response({"detail": "Only failed jobs can be dismissed"}, status=status.HTTP_400_BAD_REQUEST)
+        if job.dismissed_at is None:
+            job.dismissed_at = timezone.now()
+            job.save(update_fields=["dismissed_at", "updated_at"])
+            forget_cached()
+        return Response(s.JobListSerializer(job).data)
 
 
 class ServerPagination(PageNumberPagination):

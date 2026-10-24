@@ -75,8 +75,13 @@ def lookup(name: str) -> RdapDomain:
     return RdapDomain(
         found=True,
         statuses=sorted({str(s).lower() for s in data.get("status") or []}),
-        nameservers=sorted({str(ns.get("ldhName", "")).lower().rstrip(".") for ns in data.get("nameservers") or []
-                            if ns.get("ldhName")}),  # fmt: skip
+        nameservers=sorted(
+            {
+                str(ns.get("ldhName", "")).lower().rstrip(".")
+                for ns in data.get("nameservers") or []
+                if ns.get("ldhName")
+            }
+        ),  # fmt: skip
         expires_at=_date(expiry),
         server=base,
     )

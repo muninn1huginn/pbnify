@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
@@ -434,6 +436,27 @@ def test_dashboard_series_kpis_and_attention(api, make_site):
     assert [j["id"] for j in d["attention"]["failed_jobs"]] == [other.pk]  # the fixed failure is not news
     assert d["kpis"]["sites_live"] == 1 and d["daily"][-1]["sites_live"] == 1
     assert api.get("/api/dashboard/?days=11").json()["days"] == 30  # only 7/30/90
+
+
+def test_a_dismissed_failure_leaves_the_dashboard_until_it_fails_again(api, make_site):
+    from django.utils import timezone
+
+    from apps.core.models import Job
+
+    site = make_site("dismiss.test")
+    job = create_job("redeploy_site", site)
+    Job.objects.filter(pk=job.pk).update(status="failed", finished_at=timezone.now(), error="rsync: gone")
+    failed = lambda: [j["id"] for j in api.get("/api/dashboard/").json()["attention"]["failed_jobs"]]  # noqa: E731
+    assert failed() == [job.pk]
+    assert api.post(f"/api/jobs/{job.pk}/dismiss/").json()["dismissed_at"]
+    assert failed() == []
+    assert [j["id"] for j in api.get("/api/jobs/?status=failed").json()["results"]] == [job.pk]  # still a failure
+    with patch("apps.api.views.enqueue_job"):
+        api.post(f"/api/jobs/{job.pk}/retry/")
+    Job.objects.filter(pk=job.pk).update(status="failed", finished_at=timezone.now())
+    assert failed() == [job.pk]  # retried and failed again: news again
+    ok = create_job("redeploy_site", site)
+    assert api.post(f"/api/jobs/{ok.pk}/dismiss/").status_code == 400  # only failures
 
 
 def test_new_look_gives_the_site_a_new_seed(api, make_site):

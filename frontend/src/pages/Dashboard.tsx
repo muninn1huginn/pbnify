@@ -1,10 +1,10 @@
-import { Alert, Anchor, Badge, Box, Card, Grid, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Box, Button, Card, CloseButton, Grid, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from "@mantine/core";
 import { IconArrowDownRight, IconArrowUpRight, IconBell, IconBolt, IconCalendarDue, IconCircleCheck, IconEye, IconShieldCheck, IconShieldExclamation, IconWorldOff } from "@tabler/icons-react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { api, qs, type Dashboard, type Me } from "../api";
+import { api, post, qs, type Dashboard, type Me } from "../api";
 import { BrandMark, CountUp, Orbits, Stars } from "../components/Brand";
 import { ChartCard, HBars, LegendKey, LineChart, Meter, Sparkline, StackedColumns, VIZ_CSS } from "../components/charts";
 import { Loading, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
@@ -53,8 +53,8 @@ function Tile({ label, value, children, to }: { label: string; value: ReactNode;
   );
 }
 
-type Issue = { key: string; node: ReactNode };
-type IssueKind = { key: string; title: string; color: string; icon: ReactNode; total: number; to: string; items: Issue[] };
+type Issue = { key: string; node: ReactNode; onDismiss?: () => void };
+type IssueKind = { key: string; title: string; color: string; icon: ReactNode; total: number; to: string; items: Issue[]; onDismissAll?: () => void };
 
 /** One group of problems of a kind: its count, the first few, and the page that lists them all. */
 function IssueGroup({ g }: { g: IssueKind }) {
@@ -76,21 +76,47 @@ function IssueGroup({ g }: { g: IssueKind }) {
       </Group>
       <Stack gap={4}>
         {shown.map((i) => (
-          <Text key={i.key} size="sm" style={{ wordBreak: "break-word" }} lineClamp={2}>
-            {i.node}
-          </Text>
+          <Group key={i.key} gap={4} wrap="nowrap" align="flex-start">
+            <Text size="sm" style={{ wordBreak: "break-word", flex: 1 }} lineClamp={2}>
+              {i.node}
+            </Text>
+            {i.onDismiss && (
+              <Tooltip label="Dismiss: dealt with, off the Dashboard" withArrow>
+                <CloseButton size="sm" aria-label="Dismiss" onClick={i.onDismiss} />
+              </Tooltip>
+            )}
+          </Group>
         ))}
       </Stack>
-      {g.total > shown.length && (
-        <Anchor component={Link} to={g.to} size="xs" mt={6} display="inline-block">
-          See all {g.total} →
-        </Anchor>
-      )}
+      <Group justify="space-between" mt={6}>
+        {g.total > shown.length ? (
+          <Anchor component={Link} to={g.to} size="xs">
+            See all {g.total} →
+          </Anchor>
+        ) : (
+          <span />
+        )}
+        {g.onDismissAll && g.items.length > 1 && (
+          <Button variant="subtle" color="gray" size="compact-xs" onClick={g.onDismissAll}>
+            Dismiss all
+          </Button>
+        )}
+      </Group>
     </Card>
   );
 }
 
 function Attention({ a }: { a: Dashboard["attention"] }) {
+  const client = useQueryClient();
+  // dismissed ones go at once; the Dashboard is asked again when the server has them
+  const [gone, setGone] = useState<number[]>([]);
+  const dismiss = useMutation({
+    mutationFn: (ids: number[]) => Promise.all(ids.map((id) => post(`/jobs/${id}/dismiss/`))),
+    onMutate: (ids) => setGone((g) => [...g, ...ids]),
+    onError: (_e, ids) => setGone((g) => g.filter((id) => !ids.includes(id))),
+    onSettled: () => client.invalidateQueries({ queryKey: ["dashboard"] }),
+  });
+  const failed = a.failed_jobs.filter((j) => !gone.includes(j.id));
   const link = (to: string, text: ReactNode) => (
     <Anchor component={Link} to={to} fw={600}>
       {text}
@@ -108,8 +134,13 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
       items: a.alerts.map((x, i) => ({ key: `alert-${i}`, node: x.message })),
     },
     {
-      key: "jobs", title: "Failed jobs", color: "red", icon: <IconBolt size={16} />, total: a.failed_jobs.length, to: "/jobs?status=failed",
-      items: a.failed_jobs.map((j) => ({ key: `job-${j.id}`, node: <>{link(`/jobs/${j.id}`, `${j.job_type.replace(/_/g, " ")} #${j.id}`)} · {j.object}{j.error ? `: ${j.error}` : ""}</> })),
+      key: "jobs", title: "Failed jobs", color: "red", icon: <IconBolt size={16} />, total: failed.length, to: "/jobs?status=failed",
+      items: failed.map((j) => ({
+        key: `job-${j.id}`,
+        node: <>{link(`/jobs/${j.id}`, `${j.job_type.replace(/_/g, " ")} #${j.id}`)} · {j.object}{j.error ? `: ${j.error}` : ""}</>,
+        onDismiss: () => dismiss.mutate([j.id]),
+      })),
+      onDismissAll: () => dismiss.mutate(failed.map((j) => j.id)),
     },
     {
       key: "servers", title: "Server audits failing", color: "orange", icon: <IconShieldExclamation size={16} />, total: a.servers_insecure.length, to: "/servers",

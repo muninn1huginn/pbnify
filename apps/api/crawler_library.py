@@ -391,4 +391,3 @@ def simulate(request):
             return _bad(str(exc))
     return Response({"site": site.domain.name, "scope": list(policy.scope) if policy.scope is not None else None,
                      "rows": sim.simulate(policy, agents, addresses)})  # fmt: skip
-

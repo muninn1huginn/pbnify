@@ -150,6 +150,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^jobs/export/$": {"get": SCOPED},
     "api/^jobs/(?P<pk>[^/.]+)/$": {"get": THEIRS},
     "api/^jobs/(?P<pk>[^/.]+)/retry/$": {"post": THEIRS},
+    "api/^jobs/(?P<pk>[^/.]+)/dismiss/$": {"post": THEIRS},
     # Servers are shared infrastructure: operators read a brief view (no addresses) and change nothing.
     "api/^servers/$": {"get": SCOPED, "post": ADMIN},
     "api/^servers/deploy_key/$": {"get": ADMIN},
