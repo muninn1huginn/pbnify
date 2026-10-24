@@ -1,5 +1,5 @@
 import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
-import { IconEdit, IconFolder } from "@tabler/icons-react";
+import { IconEdit, IconFolder, IconTag } from "@tabler/icons-react";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -7,10 +7,11 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CsvLink } from "../components/Export";
 import { BulkCsvModal } from "./aigen/BulkCsv";
-import { api, filesLink, post, qs, type Domain, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
+import { api, filesLink, post, qs, type Domain, type DomainPick, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta } from "../components/common";
 import { useCurrentProject } from "../components/project";
 import { notifyOk } from "../components/notify";
+import { BulkTagsModal, ManageTagsModal, TagBadges, TagFilter } from "../components/tags";
 
 export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string } }) {
   const meta = useMeta();
@@ -213,12 +214,15 @@ export default function SitesPage() {
   const domainStatus = params.get("domain_status") ?? "";
   const hasSite = params.get("has_site") ?? "";
   const expiring = params.get("expiring_days") ?? "";
+  const tags = params.get("tags") ?? "";
   const project = useCurrentProject().id ?? "";
   const isAdmin = useMe().data?.role === "admin";
   const [q, setQ] = useState("");
   const [debouncedQ] = useDebouncedValue(q, 300);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<Domain[]>([]);
+  const [selected, setSelected] = useState<DomainPick[]>([]);
+  const [tagging, setTagging] = useState(false);
+  const [managingTags, setManagingTags] = useState(false);
   const [newOpened, newModal] = useDisclosure();
   const [addOpened, addModal] = useDisclosure();
   const [csvOpened, csvModal] = useDisclosure();
@@ -237,18 +241,22 @@ export default function SitesPage() {
     setPage(1);
   };
 
+  // one set of filters for the page, the CSV and "select all"
+  const filters = { q: debouncedQ, site_status: siteStatus, site_kind: kind, status: domainStatus, has_site: hasSite, expiring_days: expiring, tags, project };
   const { data, isLoading } = useQuery({
-    queryKey: ["domains", "with-sites", debouncedQ, siteStatus, kind, domainStatus, hasSite, expiring, project, page],
-    queryFn: () =>
-      api<Page<Domain>>(
-        `/domains/${qs({ q: debouncedQ, site_status: siteStatus, site_kind: kind, status: domainStatus, has_site: hasSite, expiring_days: expiring, project, page })}`,
-      ),
+    queryKey: ["domains", "with-sites", filters, page],
+    queryFn: () => api<Page<Domain>>(`/domains/${qs({ ...filters, page })}`),
     placeholderData: keepPreviousData,
   });
   const rows = data?.results ?? [];
-  const isSelected = (d: Domain) => selected.some((x) => x.id === d.id);
-  const toggle = (d: Domain) => setSelected(isSelected(d) ? selected.filter((x) => x.id !== d.id) : [...selected, d]);
+  const isSelected = (d: DomainPick) => selected.some((x) => x.id === d.id);
+  const toggle = (d: DomainPick) => setSelected(isSelected(d) ? selected.filter((x) => x.id !== d.id) : [...selected, d]);
   const allSelected = rows.length > 0 && rows.every(isSelected);
+  const total = data?.count ?? 0;
+  const selectAll = useMutation({
+    mutationFn: () => api<DomainPick[]>(`/domains/matching/${qs(filters)}`),
+    onSuccess: setSelected,
+  });
   const siteIds = selected.flatMap((d) => (d.site ? [d.site.id] : []));
   const purchasable = selected.filter((d) => ["candidate", "checked"].includes(d.status)).length;
   const refresh = () => {
@@ -375,21 +383,37 @@ export default function SitesPage() {
           onChange={(v) => setFilter("domain_status", v)}
           w={160}
         />
+        <TagFilter value={tags} onChange={(v) => setFilter("tags", v)} />
+        {isAdmin && (
+          <Button size="xs" variant="subtle" color="gray" leftSection={<IconTag size={14} />} onClick={() => setManagingTags(true)}>
+            Manage tags
+          </Button>
+        )}
         {expiring && (
           <Button size="xs" variant="light" color="orange" onClick={() => setFilter("expiring_days", null)}>
             Expiring in ≤{expiring} days ✕
           </Button>
         )}
         <div style={{ marginLeft: "auto" }}>
-          <CsvLink href={`/api/domains/export/${qs({ q: debouncedQ, site_status: siteStatus, site_kind: kind, status: domainStatus, has_site: hasSite, expiring_days: expiring, project })}`} />
+          <CsvLink href={`/api/domains/export/${qs(filters)}`} />
         </div>
       </Group>
+      <ManageTagsModal opened={managingTags} onClose={() => setManagingTags(false)} />
+      <BulkTagsModal opened={tagging} onClose={() => setTagging(false)} ids={selected.map((d) => d.id)} />
       {selected.length > 0 && (
         <Card withBorder padding="sm" bg="var(--mantine-primary-color-light)">
           <Group align="end">
             <Text size="sm" fw={600}>
               {selected.length} selected{siteIds.length !== selected.length ? ` (${siteIds.length} with a site)` : ""}
             </Text>
+            {allSelected && total > selected.length && (
+              <Button size="xs" variant="subtle" onClick={() => selectAll.mutate()} loading={selectAll.isPending}>
+                Select all {total} matching
+              </Button>
+            )}
+            <Button size="xs" variant="light" color="gray" leftSection={<IconTag size={14} />} onClick={() => setTagging(true)}>
+              Tags
+            </Button>
             <Button size="xs" onClick={() => bulk.mutate("launch")} disabled={!siteIds.length} loading={bulk.isPending && bulk.variables === "launch"}>
               Launch
             </Button>
@@ -517,6 +541,7 @@ export default function SitesPage() {
                         {d.site.brand_name}
                       </Text>
                     )}
+                    <TagBadges tags={d.tags} onPick={(t) => setFilter("tags", String(t.id))} />
                   </Table.Td>
                   <Table.Td>
                     {d.site ? (

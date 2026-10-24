@@ -4,8 +4,9 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import mixins, serializers, status, viewsets
@@ -21,7 +22,7 @@ from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
 from apps.deploy import tasks as deploy_tasks
 from apps.deploy.services import BuildFailed, SiteBusy, UndeployFailed
-from apps.domains.models import Domain, Registrar
+from apps.domains.models import Domain, Registrar, Tag
 from apps.infra import tasks as infra_tasks
 from apps.infra.models import Server
 from apps.pipeline.launch import approve_purchase
@@ -161,6 +162,9 @@ class IdsSerializer(serializers.Serializer):
     ids = serializers.ListField(child=serializers.IntegerField(), min_length=1, max_length=5000)
 
 
+MATCHING_MAX = 5000  # IdsSerializer's limit: what a bulk action takes at once
+
+
 def _ids(request) -> list[int]:
     ser = IdsSerializer(data=request.data)
     ser.is_valid(raise_exception=True)
@@ -223,8 +227,12 @@ class DomainViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "patch", "delete"]
 
     def get_queryset(self):
-        qs = domains_for(self.request.user).select_related(
-            "registrar", "site__server", "site__brand", "site__ai_spec", "site__wayback_plan", "project"
+        qs = (
+            domains_for(self.request.user)
+            .select_related(
+                "registrar", "site__server", "site__brand", "site__ai_spec", "site__wayback_plan", "project"
+            )
+            .prefetch_related("tags")
         )
         qs = qs.order_by("name")
         p = self.request.query_params
@@ -242,6 +250,11 @@ class DomainViewSet(viewsets.ModelViewSet):
             qs = qs.filter(project_id=int(p["project"]))
         if p.get("has_site") in ("true", "false"):
             qs = qs.filter(site__isnull=p["has_site"] == "false")
+        if p.get("tags") == "none":
+            qs = qs.filter(tags=None)
+        elif p.get("tags"):  # any of them
+            ids = [int(t) for t in p["tags"].split(",") if t.isdigit()]
+            qs = qs.filter(pk__in=Domain.tags.through.objects.filter(tag_id__in=ids).values("domain_id"))
         if p.get("q"):
             q = p["q"].strip()
             qs = qs.filter(Q(name__icontains=q.lower()) | Q(site__brand__brand_name__icontains=q))
@@ -261,6 +274,7 @@ class DomainViewSet(viewsets.ModelViewSet):
             ("Brand", lambda d: getattr(getattr(_site(d), "brand", None), "brand_name", None)),
             ("Server", lambda d: getattr(getattr(_site(d), "server", None), "name", None)),
             ("Live since", lambda d: getattr(_site(d), "went_live_at", None)), ("Added", lambda d: d.created_at),
+            ("Tags", lambda d: ", ".join(t.name for t in d.tags.all())),
         ], rows.iterator(chunk_size=500))  # fmt: skip
 
     def perform_create(self, serializer):
@@ -308,6 +322,38 @@ class DomainViewSet(viewsets.ModelViewSet):
                 jobs.append(job)
         return Response({"jobs": s.JobListSerializer(jobs, many=True).data, "kept": kept})
 
+    @action(detail=False, methods=["get"])
+    def matching(self, request):
+        """Every row the current filters match, a few fields each (up to MATCHING_MAX): "select all" across pages,
+        for the bulk actions."""
+        rows = self.get_queryset().select_related(None).prefetch_related(None)
+        rows = rows.values("id", "name", "status", "site__id", "site__kind", "site__status")[:MATCHING_MAX]
+        return Response([{"id": r["id"], "name": r["name"], "status": r["status"],
+                          "site": {"id": r["site__id"], "kind": r["site__kind"], "status": r["site__status"]}
+                          if r["site__id"] else None} for r in rows])  # fmt: skip
+
+    @action(detail=False, methods=["post"])
+    def tag(self, request):
+        """{"ids", "add": [names], "remove": [tag ids]}: on the domains among ids this user may see. A name not yet
+        a tag becomes one (Tag.named)."""
+        domains = list(domains_for(request.user).filter(pk__in=_ids(request)).values_list("pk", flat=True))
+        add, remove = request.data.get("add") or [], request.data.get("remove") or []
+        if not isinstance(add, list) or not isinstance(remove, list) or not (add or remove):
+            return Response({"detail": "add: tag names, remove: tag ids (lists)"}, status=400)
+        through = Domain.tags.through
+        try:
+            with transaction.atomic():
+                tags = [Tag.named(name, request.user) for name in add]
+                through.objects.bulk_create([through(domain_id=d, tag_id=t.pk) for d in domains for t in tags],
+                                            ignore_conflicts=True)  # fmt: skip
+                gone = Tag.visible_to(request.user).filter(pk__in=[int(t) for t in remove if str(t).isdigit()])
+                through.objects.filter(domain_id__in=domains, tag__in=gone).delete()
+        except DjangoValidationError as exc:
+            return Response({"add": exc.messages}, status=400)
+        return Response(
+            {"domains": len(domains), "tags": s.TagSerializer(Tag.visible_to(request.user), many=True).data}
+        )
+
     @action(detail=False, methods=["post"])
     def approve_purchase(self, request):
         """Buying domains spends the platform's money: admins only. Operators work with domains already owned."""
@@ -321,6 +367,43 @@ class DomainViewSet(viewsets.ModelViewSet):
             approve_purchase(domain, request.user, domain.purchase_price or max_price)
             n += 1
         return Response({"approved": n})
+
+
+class TagViewSet(viewsets.ModelViewSet):
+    """The tags, each with how many of the domains this user may see carry it. Anyone may make one (also by
+    tagging, see DomainViewSet.tag); renaming, recolouring and deleting change it for everyone: admins."""
+
+    serializer_class = s.TagSerializer
+    pagination_class = None
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    def get_permissions(self):
+        if self.action in ("partial_update", "destroy"):
+            return [AdminWrites()]
+        return super().get_permissions()
+
+    def get_queryset(self):
+        return Tag.visible_to(self.request.user)
+
+    def list(self, request, *args, **kwargs):
+        """With "count": how many of the domains this user may see carry each."""
+        counts = dict(Domain.tags.through.objects.filter(domain__in=domains_for(request.user).values("pk"))
+                      .values_list("tag_id").annotate(n=Count("domain_id")).order_by())  # fmt: skip
+        return Response([{**s.TagSerializer(t).data, "count": counts.get(t.pk, 0)} for t in self.get_queryset()])
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        before = {"name": serializer.instance.name, "color": serializer.instance.color}
+        tag = serializer.save()
+        AuditLog.record(AuditLog.Kind.CONFIG, tag, actor=self.request.user, action="tag_updated", before=before,
+                        after={"name": tag.name, "color": tag.color})  # fmt: skip
+
+    def perform_destroy(self, instance):
+        AuditLog.record(AuditLog.Kind.CONFIG, None, actor=self.request.user, action="tag_deleted",
+                        tag=instance.name, domains=instance.domains.count())  # fmt: skip
+        instance.delete()
 
 
 # --- sites ------------------------------------------------------------------------

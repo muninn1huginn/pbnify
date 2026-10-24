@@ -22,6 +22,7 @@ from . import (
 
 router = DefaultRouter(trailing_slash=True)
 router.register("domains", views.DomainViewSet, basename="domain")
+router.register("tags", views.TagViewSet, basename="tag")
 router.register("sites", views.SiteViewSet, basename="site")
 router.register("jobs", views.JobViewSet, basename="job")
 router.register("servers", views.ServerViewSet, basename="server")

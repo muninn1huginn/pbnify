@@ -5,6 +5,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from apps.core.crypto import EncryptedJSONField
@@ -55,6 +56,64 @@ class Registrar(TimeStamped):
         from .adapters import get_registrar_adapter
 
         return get_registrar_adapter(self)
+
+
+class Tag(TimeStamped):
+    """A label on domains (and so on their sites): a niche, a language, a client. One name space for everyone, but
+    an operator sees only the tags on domains they may see and the ones they made (a tag may name a client)."""
+
+    class Color(models.TextChoices):  # Mantine's palette, as the console draws them
+        GRAY = "gray"
+        RED = "red"
+        PINK = "pink"
+        GRAPE = "grape"
+        VIOLET = "violet"
+        INDIGO = "indigo"
+        BLUE = "blue"
+        CYAN = "cyan"
+        TEAL = "teal"
+        GREEN = "green"
+        LIME = "lime"
+        YELLOW = "yellow"
+        ORANGE = "orange"
+
+    NAME_MAX = 40
+    name = models.CharField(max_length=NAME_MAX)
+    color = models.CharField(max_length=16, choices=Color.choices, default=Color.BLUE)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(Lower("name"), name="tag_name_unique")]
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def clean_name(cls, name) -> str:
+        """The one form of a name: spaces collapsed, within NAME_MAX; ValidationError when nothing is left."""
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValidationError("A tag needs a name")
+        if len(name) > cls.NAME_MAX:
+            raise ValidationError(f"A tag name is at most {cls.NAME_MAX} characters")
+        return name
+
+    @classmethod
+    def named(cls, name, user=None) -> "Tag":
+        """The tag of this name (any case), made if there is none."""
+        name = cls.clean_name(name)
+        return cls.objects.filter(name__iexact=name).first() or cls.objects.create(name=name, created_by=user)
+
+    @classmethod
+    def visible_to(cls, user):
+        from apps.projects.access import domains_for, is_admin
+
+        if is_admin(user):
+            return cls.objects.all()
+        mine = domains_for(user).values("pk")
+        return cls.objects.filter(models.Q(domains__in=mine) | models.Q(created_by=user)).distinct()
 
 
 class Domain(TimeStamped):
@@ -125,6 +184,7 @@ class Domain(TimeStamped):
     )
     purchase_approved_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
+    tags = models.ManyToManyField(Tag, blank=True, related_name="domains")
     health = models.JSONField(
         default=dict, blank=True, help_text="Last registry check (apps.domains.health): state, problems, RDAP data"
     )

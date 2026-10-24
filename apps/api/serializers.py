@@ -1,11 +1,12 @@
 import re
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import serializers
 
 from apps.core.models import Job, JobStep
 from apps.dns.models import DnsProvider
-from apps.domains.models import DOMAIN_RE, Domain, Registrar
+from apps.domains.models import DOMAIN_RE, Domain, Registrar, Tag
 from apps.infra.models import SSH_USER_RE, Server, validate_ssh_host
 from apps.projects.access import default_project, domains_for
 from apps.projects.models import Project
@@ -57,11 +58,30 @@ def has_content(site) -> bool:
     return getattr(site, "ai_spec", None) is not None
 
 
+class TagSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Tag
+        fields = ["id", "name", "color"]
+
+    def validate_name(self, name):
+        try:
+            name = Tag.clean_name(name)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        if Tag.objects.filter(name__iexact=name).exclude(pk=getattr(self.instance, "pk", None)).exists():
+            raise serializers.ValidationError("There is a tag with this name")
+        return name
+
+
 class DomainSerializer(serializers.ModelSerializer):
     registrar_name = serializers.CharField(source="registrar.name", read_only=True, default=None)
     project_name = serializers.CharField(source="project.name", read_only=True, default=None)
     site_id = serializers.IntegerField(source="site.id", read_only=True, default=None)
     site = serializers.SerializerMethodField()
+    tags = serializers.SerializerMethodField()
+
+    def get_tags(self, domain):
+        return [{"id": t.id, "name": t.name, "color": t.color} for t in domain.tags.all()]  # prefetched
 
     def get_site(self, domain):
         """The site on the domain, if any: the Sites page lists domains and their sites in one table."""
@@ -83,7 +103,7 @@ class DomainSerializer(serializers.ModelSerializer):
         fields = [
             "id", "name", "source", "status", "registrar", "registrar_name", "expires_at", "auto_renew",
             "whois_privacy", "metric_dr", "metric_rd", "spam_score", "score", "purchase_price",
-            "purchase_approved_at", "notes", "site_id", "site", "project", "project_name", "created_at",
+            "purchase_approved_at", "notes", "site_id", "site", "project", "project_name", "created_at", "tags",
         ]  # fmt: skip
         read_only_fields = ["status", "expires_at", "purchase_approved_at", "score", "created_at"]
 
@@ -298,11 +318,12 @@ class SiteDetailSerializer(SiteListSerializer):
     overview = serializers.SerializerMethodField()
     has_ai = serializers.SerializerMethodField()
     has_content = serializers.SerializerMethodField()
+    tags = TagSerializer(source="domain.tags", many=True, read_only=True)
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
             "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
-            "preview_urls", "overview", "has_ai", "has_content",
+            "preview_urls", "overview", "has_ai", "has_content", "tags",
         ]  # fmt: skip
         # The domain is fixed once the site exists: a PATCH must not re-point it at another domain.
         # So are the platform's own records of what is deployed and how it answered.

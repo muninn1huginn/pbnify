@@ -97,6 +97,26 @@ export interface Me {
   needs_2fa_setup?: boolean;
 }
 
+export interface Tag {
+  id: number;
+  name: string;
+  /** a Mantine colour name */
+  color: string;
+}
+/** GET /tags/: with how many of the domains this user may see carry it */
+export interface TagRow extends Tag {
+  count: number;
+}
+export const TAG_COLORS = ["gray", "red", "pink", "grape", "violet", "indigo", "blue", "cyan", "teal", "green", "lime", "yellow", "orange"];
+
+/** A row the bulk actions work on: a Domain, or one of GET /domains/matching/ ("select all" across pages). */
+export interface DomainPick {
+  id: number;
+  name: string;
+  status: string;
+  site: { id: number; kind: string; status: string } | null;
+}
+
 export interface Domain {
   id: number;
   name: string;
@@ -130,6 +150,7 @@ export interface Domain {
   project: number | null;
   project_name: string | null;
   created_at: string;
+  tags: Tag[];
 }
 
 export interface BrandProfile {
@@ -258,6 +279,8 @@ export interface SiteRow {
 }
 
 export interface SiteDetail extends SiteRow {
+  /** its domain's */
+  tags: Tag[];
   template: number | null;
   template_name: string | null;
   previous_release: string;

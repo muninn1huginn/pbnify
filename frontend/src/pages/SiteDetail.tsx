@@ -2,6 +2,7 @@ import {
   Alert,
   Anchor,
   Badge,
+  Box,
   Button,
   Card,
   Checkbox,
@@ -49,6 +50,7 @@ import {
 import { AiGeneratorTab } from "./aigen";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from "../components/common";
 import CrawlerCard from "../components/CrawlerCard";
+import { TagEditor } from "../components/tags";
 import { notifyOk } from "../components/notify";
 import { SiteRedirects } from "./redirects";
 
@@ -1664,6 +1666,9 @@ export default function SiteDetailPage() {
           <Text c="dimmed" size="sm" mb={6}>
             {s.brand_name ?? (s.kind === "wayback" ? "Archive migration" : "Set up in the AI Generator")}
           </Text>
+          <Box mb={6}>
+            <TagEditor domainId={s.domain} tags={s.tags} />
+          </Box>
           <LaunchPath path={s.overview.launch_path} />
         </div>
         <Group gap="sm">
