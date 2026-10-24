@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "apps.publishing",
     "apps.redirects",
     "apps.traffic",
+    "apps.migration",
     "rest_framework",
     "apps.api",
 ]
@@ -212,6 +213,13 @@ TRAFFIC_PAGES_PER_SITE = 1000  # pages Googlebot fetched, remembered per site (N
 TRAFFIC_SKETCH_DAYS = 3  # a day's visitors sketch is kept this long after it ends: late collections still merge
 TRAFFIC_SPREAD_SECONDS = 2400  # the hourly collections start spread over this much of the hour, by server
 TRAFFIC_CACHE_SECONDS = int(os.environ.get("TRAFFIC_CACHE_SECONDS", "0" if TESTING else "300"))  # the page's head
+
+# --- Website Migration (apps.migration, docs/MIGRATION.md) -------------------------
+MIGRATION_ROOT = DATA_DIR / "migration"  # snapshots (by content hash) and built artifacts
+MIGRATION_MAX_PAGES = int(os.environ.get("MIGRATION_MAX_PAGES", "500"))  # a job asks for at most this many
+MIGRATION_MAX_BYTES = int(os.environ.get("MIGRATION_MAX_BYTES", str(500 * 1024 * 1024)))  # downloaded per job
+MIGRATION_FILE_BYTES = int(os.environ.get("MIGRATION_FILE_BYTES", str(20 * 1024 * 1024)))  # one file
+MIGRATION_REQUESTS_PER_SECOND = float(os.environ.get("MIGRATION_REQUESTS_PER_SECOND", "4"))  # to one source
 
 # A `caddy` binary to validate snippets with in fake mode (empty: the one on PATH, if any).
 CADDY_BIN = os.environ.get("CADDY_BIN", "")

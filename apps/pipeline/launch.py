@@ -42,6 +42,10 @@ def validate(ctx):
             raise ValueError("No restore plan — run wayback_restore first") from exc
         if not plan.quality_ok:
             raise ValueError("Restored site has not passed quality review (manual review required)")
+    elif site.kind == Site.Kind.MIGRATED:
+        job = getattr(site, "migration", None)
+        if job is None or not job.approved_hash:
+            raise ValueError("The migrated site has no approved build: import it and approve the result first")
     elif has_generator(site):
         if approved_release(site) is None:
             raise ValueError("The AI site has no approved release: approve one in the AI Generator first")

@@ -168,6 +168,25 @@ def build_wayback(site: Site, release: str | None = None) -> BuildResult:
     return BuildResult(release=release, path=out, files=files, problems=problems)
 
 
+def build_migrated(site: Site, release: str | None = None) -> BuildResult:
+    """Release from a migrated site: the approved artifact exactly (checked against its checksum): the build the
+    preview showed and the admin approved, never a newer one (apps.migration)."""
+    from apps.migration.build import verified
+
+    job = getattr(site, "migration", None)
+    if job is None or not job.approved_hash:
+        raise ValueError("The migrated site has no approved build: import it and approve the result first")
+    release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
+    out = domain_dir(settings.BUILD_ROOT, site.domain.name) / release
+    shutil.copytree(verified(job, job.approved_hash), out)  # as approved: its sitemap and robots are in it
+    look = Look.for_site(site)
+    files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    manifest = {rel: hashlib.sha256((out / rel).read_bytes()).hexdigest() for rel in files}
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=1))
+    problems = validate_build(out, (*WAYBACK_REQUIRED, look.sitemap_path))
+    return BuildResult(release=release, path=out, files=files, problems=problems)
+
+
 def validate_build(root: Path, required: tuple[str, ...] = GENERATED_REQUIRED) -> list[str]:
     """Pre-publish checks that need no network: internal links resolve, no archive.org leftovers."""
     problems = []

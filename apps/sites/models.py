@@ -44,6 +44,7 @@ class Site(TimeStamped):
     class Kind(models.TextChoices):
         GENERATED = "generated", "AI generated"
         WAYBACK = "wayback", "Web Archive"
+        MIGRATED = "migrated", "Migrated website"
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"

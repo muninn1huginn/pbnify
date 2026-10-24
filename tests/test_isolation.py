@@ -311,6 +311,13 @@ RULES: dict[str, dict[str, str]] = {
     **{f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"get": THEIRS} for a in ("diff", "revisions")},
     # Notification Center: everyone has only their own notifications, preferences and delivery logs; channels,
     # settings and resending are for admins.
+    # Website Migration: on the user's own sites; approving for deploy is an admin's
+    "api/sites/<int:pk>/migration/": {"get": THEIRS},
+    "api/sites/<int:pk>/migration/start/": {"post": THEIRS},
+    "api/sites/<int:pk>/migration/pages/": {"get": THEIRS},
+    "api/sites/<int:pk>/migration/select/": {"post": THEIRS},
+    "api/sites/<int:pk>/migration/import/": {"post": THEIRS},
+    "api/sites/<int:pk>/migration/approve/": {"post": ADMIN},
     # Traffic: sums over the sites the user sees; one site's page is theirs
     "api/traffic/": {"get": SCOPED},
     "api/traffic/sites/": {"get": SCOPED},
@@ -458,7 +465,7 @@ def url_for(route: str, w) -> str:
     if kind == "redirects":
         target = w["redirects"]["batch" if "/import/" in route else "rule"]
         return path.replace("<int:pk>", str(target.pk))
-    if kind in ("indexing", "publishing", "traffic"):
+    if kind in ("indexing", "publishing", "traffic", "sites"):
         return path.replace("<int:pk>", str(w["site"].pk))
     return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
 

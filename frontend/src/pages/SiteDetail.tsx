@@ -52,6 +52,7 @@ import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from ".
 import CrawlerCard from "../components/CrawlerCard";
 import { TagEditor } from "../components/tags";
 import { SiteTraffic } from "./traffic/SiteTraffic";
+import { MigrationTab } from "./migration/MigrationTab";
 import { notifyOk } from "../components/notify";
 import { SiteRedirects } from "./redirects";
 
@@ -1688,6 +1689,7 @@ export default function SiteDetailPage() {
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           {legacyBrand(s) && <Tabs.Tab value="brand">Brand profile</Tabs.Tab>}
           {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
+          {s.kind === "migrated" && <Tabs.Tab value="migration">Migration</Tabs.Tab>}
           {s.kind === "generated" && <Tabs.Tab value="ai">AI Generator</Tabs.Tab>}
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
           <Tabs.Tab value="traffic">Traffic</Tabs.Tab>
@@ -1705,6 +1707,9 @@ export default function SiteDetailPage() {
         </Tabs.Panel>
         <Tabs.Panel value="ai" pt="md">
           <AiGeneratorTab siteId={s.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="migration" pt="md">
+          <MigrationTab siteId={s.id} />
         </Tabs.Panel>
         <Tabs.Panel value="traffic" pt="md">
           <SiteTraffic siteId={s.id} domain={s.domain_name} />

@@ -10,7 +10,7 @@ import { BulkCsvModal } from "./aigen/BulkCsv";
 import { api, filesLink, post, qs, type Domain, type DomainPick, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta } from "../components/common";
 import { useCurrentProject } from "../components/project";
-import { notifyOk } from "../components/notify";
+import { notifyError, notifyOk } from "../components/notify";
 import { BulkTagsModal, ManageTagsModal, TagBadges, TagFilter } from "../components/tags";
 
 export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boolean; onClose: () => void; domain?: { id: number; name: string } }) {
@@ -25,8 +25,13 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [dns, setDns] = useState<string | null>(null);
   const [server, setServer] = useState<string | null>(null);
   const servers = useQuery({ queryKey: ["servers", "for-new-site"], queryFn: () => api<Page<Server>>("/servers/"), enabled: opened });
-  const [method, setMethod] = useState("ai"); // "ai": a generated site written by the AI Generator, or "wayback"
-  const kind = method === "ai" ? "generated" : "wayback";
+  // "ai": a generated site written by the AI Generator; "wayback": restored from the archive; "migrate": the
+  // operator's own live site copied by its URL (apps.migration)
+  const [method, setMethod] = useState("ai");
+  const kind = ({ ai: "generated", wayback: "wayback", migrate: "migrated" } as Record<string, string>)[method];
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [migrateMode, setMigrateMode] = useState("full");
+  const [attested, setAttested] = useState(false);
   const [locale, setLocale] = useState("en");
   const current = useCurrentProject().id;
   const [project, setProject] = useState<string | null>(current);
@@ -55,12 +60,16 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
         locale,
         ...(project ? { project: Number(project) } : {}),
       }),
-    onSuccess: (site) => {
+    onSuccess: async (site) => {
+      if (method === "migrate") {
+        // the site exists either way: a refused start is shown on its Migration tab, where it can be started again
+        await post(`/sites/${site.id}/migration/start/`, { source_url: sourceUrl.trim(), attested, mode: migrateMode }).catch(notifyError);
+      }
       onClose();
-      navigate(method === "ai" ? `/sites/${site.id}?tab=ai` : `/sites/${site.id}`);
+      navigate(method === "ai" ? `/sites/${site.id}?tab=ai` : method === "migrate" ? `/sites/${site.id}?tab=migration` : `/sites/${site.id}`);
     },
   });
-  const ready = existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar);
+  const ready = (existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar)) && (method !== "migrate" || (/^https?:\/\/\S+\.\S+/.test(sourceUrl.trim()) && attested));
   return (
     <Modal opened={opened} onClose={onClose} title={fixed ? `New site on ${fixed.name}` : "New site"} size="lg">
       <Stack>
@@ -134,14 +143,32 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
             data={[
               { value: "ai", label: "AI Generator" },
               { value: "wayback", label: "Web Archive" },
+              { value: "migrate", label: "Migrate a website" },
             ]}
           />
           <Text size="xs" c="dimmed">
             {method === "ai"
               ? "Claude writes a draft from your topic; you review, approve and deploy it on the AI Generator tab."
-              : "Restores an archived copy of the domain from the Wayback Machine."}
+              : method === "wayback"
+                ? "Restores an archived copy of the domain from the Wayback Machine."
+                : "Copies a live website you own to this domain: you review the copy, an admin approves it, then it deploys."}
           </Text>
         </Stack>
+        {method === "migrate" && (
+          <Stack gap="xs">
+            <TextInput label="Source website" placeholder="https://old-site.com/" value={sourceUrl} onChange={(e) => setSourceUrl(e.currentTarget.value)} required />
+            <SegmentedControl
+              size="xs"
+              value={migrateMode}
+              onChange={setMigrateMode}
+              data={[
+                { value: "full", label: "Full website" },
+                { value: "selected", label: "Selected pages" },
+              ]}
+            />
+            <Checkbox checked={attested} onChange={(e) => setAttested(e.currentTarget.checked)} label={meta.data?.migration_attestation ?? "…"} />
+          </Stack>
+        )}
         <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />
         <Button onClick={() => create.mutate()} disabled={!ready} loading={create.isPending}>
           Create

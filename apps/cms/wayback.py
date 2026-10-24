@@ -244,3 +244,17 @@ class RestoredSource:
         from apps.api.preview import content_preview_url
 
         return content_preview_url(self.site.pk)
+
+
+class MigratedSource(RestoredSource):
+    """A migrated site (apps.migration): the same editing over its approved artifact. The artifact is never
+    written; edits are ContentRevisions applied to every build, as for a restored site."""
+
+    def __init__(self, site):
+        from apps.migration.build import artifact_dir
+
+        self.site = site
+        job = getattr(site, "migration", None)
+        if job is None or not job.approved_hash or not artifact_dir(job, job.approved_hash).is_dir():
+            raise NoContent("Import the site and approve the result first: there are no pages to edit yet")
+        self.root = artifact_dir(job, job.approved_hash)

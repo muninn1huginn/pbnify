@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.builder.look import Look
-from apps.builder.static_builder import build_site, build_wayback
+from apps.builder.static_builder import build_migrated, build_site, build_wayback
 from apps.domains.models import domain_dir
 from apps.sites.models import Site
 
@@ -33,8 +33,8 @@ def build(site, release: str | None = None, *, exclude_placement: int | None = N
     from apps.publishing.overlay import apply_published as apply_posts
 
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
-    if site.kind == Site.Kind.WAYBACK:
-        result = build_wayback(site, release)
+    if site.kind in (Site.Kind.WAYBACK, Site.Kind.MIGRATED):
+        result = build_wayback(site, release) if site.kind == Site.Kind.WAYBACK else build_migrated(site, release)
         edits = apply_published(site, result.path)  # before placements: a placement goes into the edited text
         result.problems += edits.problems
         result.files = sorted(set(result.files) | set(edits.changed))

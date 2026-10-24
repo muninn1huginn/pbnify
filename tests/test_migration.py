@@ -1,0 +1,227 @@
+"""Website Migration, stage 1: the operator's own site by its URL → snapshot → artifact → approval → deploy."""
+
+import httpx
+import pytest
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from rest_framework.test import APIClient
+
+from apps.builder.look import Look
+from apps.core import http
+from apps.core.jobs import create_job, run_job
+from apps.core.models import AuditLog
+from apps.migration import build, services, source
+from apps.migration.models import ATTESTATION_TEXT, MigrationJob, MigrationPage
+from apps.sites.models import Site
+
+pytestmark = pytest.mark.django_db
+User = get_user_model()
+
+HOME = """<!doctype html><html><head><title>Old Cafe</title><link rel="stylesheet" href="/css/site.css">
+<script src="https://www.googletagmanager.com/gtag/js?id=G-1"></script></head><body>
+<nav><a href="/about/">About</a> <a href="/menu.html">Menu</a> <a href="https://partner.example/">Partner</a></nav>
+<img src="/img/a.jpg" srcset="/img/a.jpg 1x, /img/a@2x.jpg 2x" alt="Coffee">
+<form action="/contact" method="post"><input name="q"></form></body></html>"""
+ABOUT = '<html><head><title>About</title></head><body><a href="/">Home</a><p>We roast.</p></body></html>'
+MENU = '<html><head><title>Menu</title></head><body><a href="/gone/">Old page</a><p>Espresso.</p></body></html>'
+POST = "<html><head><title>Post</title></head><body><p>From the sitemap only.</p></body></html>"
+CSS = "body{background:url('../img/bg.png')}"
+SITEMAP = (
+    "<urlset><url><loc>https://oldcafe.test/blog/post/</loc></url><url><loc>https://evil.test/x/</loc></url></urlset>"
+)
+
+
+def site_of(routes: dict, seen: list | None = None):
+    def answer(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if seen is not None:
+            seen.append(url)
+        if url not in routes:
+            return httpx.Response(404, text="not found", headers={"content-type": "text/html"})
+        code, body, ctype = routes[url]
+        if code in (301, 302):
+            return httpx.Response(code, headers={"location": body})
+        return httpx.Response(code, content=body.encode() if isinstance(body, str) else body,
+                              headers={"content-type": ctype})  # fmt: skip
+
+    return httpx.MockTransport(answer)
+
+
+ROUTES = {
+    "https://oldcafe.test/": (200, HOME, "text/html; charset=utf-8"),
+    "https://oldcafe.test/about/": (200, ABOUT, "text/html"),
+    "https://oldcafe.test/menu.html": (200, MENU, "text/html"),
+    "https://oldcafe.test/blog/post/": (200, POST, "text/html"),
+    "https://oldcafe.test/sitemap.xml": (200, SITEMAP, "application/xml"),
+    "https://oldcafe.test/css/site.css": (200, CSS, "text/css"),
+    "https://oldcafe.test/img/a.jpg": (200, b"\xff\xd8jpeg-a", "image/jpeg"),
+    "https://oldcafe.test/img/a@2x.jpg": (200, b"\xff\xd8jpeg-a2", "image/jpeg"),
+    "https://oldcafe.test/img/bg.png": (200, b"\x89PNG-bg", "image/png"),
+}
+
+
+@pytest.fixture
+def live_web(monkeypatch, settings):
+    settings.MIGRATION_ROOT = settings.BUILD_ROOT.parent / "migration"
+    settings.MIGRATION_REQUESTS_PER_SECOND = 1000
+    monkeypatch.setattr(source, "public_host", lambda host: host.endswith(".test"))
+    seen = []
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", site_of(ROUTES, seen))
+    return seen
+
+
+@pytest.fixture
+def admin(db):
+    return User.objects.create_user("boss", password="x", is_staff=True, is_superuser=True)
+
+
+@pytest.fixture
+def target(make_site):
+    site = make_site("newcafe.test")
+    Site.objects.filter(pk=site.pk).update(kind=Site.Kind.MIGRATED)
+    site.refresh_from_db()
+    return site
+
+
+def test_nothing_starts_without_the_operators_declaration_and_it_is_kept(target, admin, live_web):
+    with pytest.raises(ValidationError):
+        services.start(target, admin, source_url="https://oldcafe.test/", attested=False)
+    with pytest.raises(ValidationError):
+        services.start(target, admin, source_url="https://newcafe.test/", attested=True)  # its own new domain
+    with pytest.raises(ValidationError):
+        services.start(target, admin, source_url="ftp://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    assert (job.attested_by, job.attestation_text, job.attestation_version) == (admin, ATTESTATION_TEXT, 1)
+    log = AuditLog.objects.get(details__action="migration_declared")
+    assert (
+        log.actor == admin
+        and log.details["source_domain"] == "oldcafe.test"
+        and log.details["text"] == ATTESTATION_TEXT
+    )
+
+
+def test_a_site_is_imported_whole_files_and_links_kept_and_the_artifact_is_named_by_its_checksum(
+    target, admin, live_web
+):
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job.refresh_from_db()
+    assert job.status == MigrationJob.Status.BUILT, job.error
+    saved = set(job.pages.filter(status="saved").values_list("path", flat=True))
+    assert {"index.html", "about/index.html", "menu.html", "blog/post/index.html"} <= saved, "links and sitemap"
+    assert not job.pages.filter(url__contains="evil.test").exists(), "the sitemap's other hosts are not followed"
+    assert job.pages.get(url__endswith="/gone/").status == "failed"
+    assets = set(job.assets.filter(ok=True).values_list("path", flat=True))
+    assert {"css/site.css", "img/a.jpg", "img/a@2x.jpg", "img/bg.png"} <= assets, "srcset and CSS url() too"
+    assert job.analysis["forms"] == 1 and "forms (they post to the old server)" in job.analysis["will_not_move"]
+
+    root = build.artifact_dir(job, job.artifact_hash)
+    home = (root / "index.html").read_text()
+    assert 'href="css/site.css"' in home and "about/" in home and "googletagmanager" not in home
+    assert "https://partner.example/" in home, "the owner's outbound links are kept"
+    assert (root / "img" / "bg.png").read_bytes() == b"\x89PNG-bg" and (
+        root / Look.for_site(target).sitemap_path
+    ).exists()
+    assert build.manifest_of(root)[1] == job.artifact_hash
+
+
+def test_import_again_reuses_the_snapshot_and_builds_the_same_artifact(target, admin, live_web):
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job.refresh_from_db()
+    first, fetched = job.artifact_hash, len(live_web)
+    run_job(create_job(services.IMPORT, target, user=admin).pk)
+    job.refresh_from_db()
+    assert job.artifact_hash == first, "the same snapshot and rules: the same artifact"
+    assert len(live_web) - fetched <= 1 + len(ROUTES), "pages are not fetched again (only files not saved yet)"
+
+
+def test_selected_pages_scan_first_and_only_those_go_into_the_site(target, admin, live_web):
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True, mode="selected")
+    job.refresh_from_db()
+    assert job.status == MigrationJob.Status.DRAFT and not job.artifact_hash, "scanned: the operator picks"
+    menu = job.pages.get(path="menu.html")
+    services.select(job, [menu.pk], False)
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    root = build.artifact_dir(job, job.artifact_hash)
+    assert (root / "index.html").exists() and not (root / "menu.html").exists()
+
+
+def test_the_crawler_stays_on_the_public_internet_and_never_works_around_a_refusal(
+    target, admin, monkeypatch, settings
+):
+    settings.MIGRATION_ROOT = settings.BUILD_ROOT.parent / "migration"
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", site_of({
+        "https://oldcafe.test/": (302, "http://127.0.0.1:8000/admin/", ""),
+    }))  # fmt: skip
+    monkeypatch.setattr(source, "public_host", lambda host: host.endswith(".test"))
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job.refresh_from_db()
+    assert job.status == MigrationJob.Status.FAILED and "not on the public internet" in job.error
+
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", site_of({"https://oldcafe.test/": (403, "no", "text/html")}))
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job.refresh_from_db()
+    assert "not worked around" in job.error
+
+
+def test_limits_on_pages_and_bytes(target, admin, live_web, settings):
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True, max_pages=2)
+    assert job.pages.count() <= 2
+    settings.MIGRATION_MAX_BYTES = 10
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job.refresh_from_db()
+    assert "download limit" in job.error
+
+
+def test_approval_is_an_admins_incomplete_only_on_purpose_and_the_deploy_takes_exactly_that_build(
+    target, admin, live_web, make_site
+):
+    from apps.builder.static_builder import build_migrated
+
+    operator = User.objects.create_user("op", password="x", is_staff=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    api = APIClient()
+    api.force_authenticate(operator)
+    assert api.post(f"/api/sites/{target.pk}/migration/approve/", {}, format="json").status_code == 403
+    api.force_authenticate(admin)
+    r = api.post(f"/api/sites/{target.pk}/migration/approve/", {}, format="json")
+    assert r.status_code == 400 and "failed" in str(r.json()), "a page failed (/gone/): not by default"
+    r = api.post(f"/api/sites/{target.pk}/migration/approve/", {"accept_incomplete": True}, format="json")
+    assert r.json()["approved_hash"] == r.json()["artifact_hash"]
+    assert api.get(r.json()["preview"] + "about/").status_code == 200, "the preview is the artifact"
+
+    job.refresh_from_db()
+    out = build_migrated(target)
+    assert (out.path / "about" / "index.html").read_text() == (
+        build.artifact_dir(job, job.approved_hash) / "about" / "index.html"
+    ).read_text()
+    (build.artifact_dir(job, job.approved_hash) / "index.html").write_text("tampered")
+    with pytest.raises(ValueError, match="changed on disk"):
+        build_migrated(target)
+
+
+def test_a_migrated_site_launches_through_the_usual_pipeline_and_its_pages_are_editable(target, admin, live_web):
+    from apps.cms.sources import source_for
+
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    services.approve(MigrationJob.objects.get(pk=job.pk), admin, accept_incomplete=True)
+    result = run_job(create_job("launch_site", target, user=admin).pk)
+    assert result.status == "succeeded", result.error
+    target.refresh_from_db()
+    assert target.status == Site.Status.LIVE
+    content = source_for(target)
+    assert type(content).__name__ == "MigratedSource"
+    assert content.root == build.artifact_dir(job, MigrationJob.objects.get(pk=job.pk).approved_hash)
+
+
+def test_the_migration_tab_answers_on_the_users_own_sites(target, admin, live_web):
+    api = APIClient()
+    api.force_authenticate(admin)
+    assert api.get(f"/api/sites/{target.pk}/migration/").json() == {"migration": None, "attestation": ATTESTATION_TEXT}
+    r = api.post(f"/api/sites/{target.pk}/migration/start/", {"source_url": "https://oldcafe.test/", "attested": True},
+                 format="json")  # fmt: skip
+    assert r.status_code == 201 and r.json()["status"] == "built"
+    pages = api.get(f"/api/sites/{target.pk}/migration/pages/?status=saved").json()
+    assert pages["count"] >= 4
+    r = api.post(f"/api/sites/{target.pk}/migration/select/", {"all": True, "selected": False}, format="json")
+    assert r.json()["changed"] >= 4 and not MigrationPage.objects.filter(selected=True, status="saved").exists()

@@ -82,6 +82,8 @@ export interface Meta {
   site_kinds: Choice[];
   niches: Choice[];
   job_statuses: Choice[];
+  /** the declaration a Website Migration starts with: shown as is, kept in the audit log */
+  migration_attestation: string;
   review_statuses: Choice[];
   registrars: { id: number; name: string; api_type: string; balance: string | null }[];
   templates: { id: number; name: string; engine: string }[];
@@ -1747,4 +1749,40 @@ export interface SiteTraffic {
   collected_at: string | null;
   error: string;
   googlebot_verified: boolean;
+}
+
+// --- website migration (apps.migration, docs/MIGRATION.md) ---------------------------------------------
+export interface Migration {
+  site: number;
+  source_url: string;
+  source_host: string;
+  mode: "full" | "selected";
+  max_pages: number;
+  status: "draft" | "analyzing" | "importing" | "built" | "approved" | "failed";
+  error: string;
+  analysis: { sitemap_urls?: number; forms?: number; logins?: boolean; uses_api?: boolean; js_rendered?: boolean; will_not_move?: string[] };
+  attested_by: string | null;
+  attested_at: string | null;
+  pages: { found: number; saved: number; failed: number; selected: number };
+  assets: { saved: number; failed: number };
+  bytes_downloaded: number;
+  snapshot_hash: string;
+  artifact_hash: string;
+  approved_hash: string;
+  report: { pages?: number; files?: number; pages_failed?: { url: string; error: string }[]; assets_failed?: string[]; cleanup?: Record<string, unknown> };
+  approved_by: string | null;
+  approved_at: string | null;
+  /** the last build, as it would deploy */
+  preview: string | null;
+  task: { id: number; type: string; status: string; error: string } | null;
+}
+export interface MigrationPageRow {
+  id: number;
+  url: string;
+  path: string;
+  status: "found" | "saved" | "failed";
+  selected: boolean;
+  http_status: number | null;
+  size: number;
+  error: string;
 }

@@ -60,6 +60,10 @@ def source_for(site: Site) -> ContentSource:
         from .wayback import RestoredSource
 
         return RestoredSource(site)
+    if site.kind == Site.Kind.MIGRATED:
+        from .wayback import MigratedSource
+
+        return MigratedSource(site)
     if has_generator(site):
         from .ai import AiSource
 

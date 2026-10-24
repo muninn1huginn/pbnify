@@ -203,6 +203,17 @@ def _wayback_root(site_id: int) -> Path:
     return plan.output_path
 
 
+def _migration_root(site_id: int) -> Path:
+    """A migrated site's last build (the one to approve): what the deploy will copy once approved."""
+    from apps.migration.build import artifact_dir
+    from apps.migration.models import MigrationJob
+
+    job = MigrationJob.objects.filter(site_id=site_id).first()
+    if job is None or not job.artifact_hash or not artifact_dir(job, job.artifact_hash).is_dir():
+        raise Http404
+    return artifact_dir(job, job.artifact_hash)
+
+
 def _build_root(site_id: int) -> Path:
     """Latest built release of the site (generated or restored), as it would be deployed."""
     site = Site.objects.filter(pk=site_id).select_related("domain").first()
@@ -227,6 +238,8 @@ def preview(request, token: str, path: str = ""):
         return _serve(request, _wayback_root(data["s"]), path, transform=_content_transform(data["s"]))
     if data["k"] == "content_ai":
         return _serve(request, _content_ai_root(data["s"], data.get("b", "")), path, rewrite_root=True)
+    if data["k"] == "migration":
+        return _serve(request, _migration_root(data["s"]), path, rewrite_root=True)
     if data["k"] == "build":
         return _serve(request, _build_root(data["s"]), path, rewrite_root=True)
     if data["k"] == "aigen":
