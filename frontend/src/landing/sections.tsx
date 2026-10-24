@@ -57,22 +57,28 @@ export function FeatureUniverse() {
 
 // --- the boot terminal ---------------------------------------------------------------------------------------
 
+// A launch as PBNify runs it: the launch_site job's nine steps (apps/pipeline/launch.py) in its log's words, for
+// pbnify.net. A replay: nothing runs, the address is a documentation one (203.0.113.0/24).
 const BOOT = [
-  "> INITIALIZING PBNIFY...",
-  "> LOADING MODULES... [##########] 100%",
-  "> CONNECTING SYSTEM COMPONENTS...",
-  "> AI GENERATOR READY",
-  "> PUBLISHING ENGINE READY",
-  "> DEPLOYMENT ENGINE READY",
-  "> REDIRECT MANAGER READY",
-  "> SYSTEM ONLINE",
-  "> WELCOME, OPERATOR_",
+  "$ pbnify launch pbnify.net",
+  "> job #1042 launch_site · pbnify.net · queued",
+  "[1/9] validate ........ brand approved, release r7 approved",
+  "[2/9] register_domain . pbnify.net registered (purchase approved)",
+  "[3/9] setup_dns_zone .. zone created, nameservers set at the registrar",
+  "[4/9] assign_server ... node-eu-01 (203.0.113.10): room for the site",
+  "[5/9] prepare_server .. ansible: hardened, caddy ready",
+  "[6/9] dns_records ..... @ A 203.0.113.10 · www CNAME pbnify.net",
+  "[7/9] build_and_upload  release r7 built and uploaded to the node",
+  "[8/9] activate ........ caddy snippet validated, reloaded",
+  "[9/9] health_check .... https://pbnify.net → 200, certificate valid",
+  "> job #1042 succeeded in 3m 12s",
+  "> PBNIFY.NET IS LIVE ●",
 ];
 
 function tone(line: string) {
-  if (line.includes("READY")) return "is-ok";
-  if (line.includes("ONLINE") || line.includes("WELCOME")) return "is-hot";
-  if (line.includes("[")) return "is-warn";
+  if (line.startsWith("$")) return "is-warn";
+  if (line.startsWith("[")) return "is-ok";
+  if (line.includes("LIVE") || line.includes("succeeded")) return "is-hot";
   return "";
 }
 
@@ -82,14 +88,14 @@ export function LiveTerminal() {
   const out = useRef<HTMLDivElement>(null);
   const seen = useInView(el, { once: true, margin: "0px 0px -20% 0px" });
   const [run, setRun] = useState(0);
-  const { shown, done, current } = useTypewriter(BOOT, { active: seen, instant: !fx.motion, speed: 22, pause: 320, key: run });
+  const { shown, done, current } = useTypewriter(BOOT, { active: seen, instant: !fx.motion, speed: 14, pause: 420, key: run });
   const typed = shown.filter((l) => l !== null).join("").length;
   useEffect(() => {
     out.current?.scrollTo({ top: out.current.scrollHeight }); // the terminal's own scroll, never the page's
   }, [typed]);
   return (
     <section className="rl-section" id="terminal">
-      <SectionTitle kicker="C:\> BOOT.LOG">LIVE TERMINAL</SectionTitle>
+      <SectionTitle kicker="~/jobs/launch_site · pbnify.net">LIVE TERMINAL</SectionTitle>
       <div ref={el} className={`rl-crt${run ? " is-restart" : ""}`} key={run}>
         <div className="rl-crt-glass">
           <div ref={out} className="rl-crt-out" aria-live="off">
@@ -106,9 +112,9 @@ export function LiveTerminal() {
       </div>
       <div className="rl-crt-actions">
         <RetroButton onClick={() => setRun((n) => n + 1)} disabled={!done && fx.motion}>
-          ↻ Restart sequence
+          ↻ Launch again
         </RetroButton>
-        <span className="rl-demo-tag">VISUAL ONLY — NO COMMAND IS RUN</span>
+        <span className="rl-demo-tag">A REPLAY OF A LAUNCH — NOTHING RUNS</span>
       </div>
     </section>
   );
