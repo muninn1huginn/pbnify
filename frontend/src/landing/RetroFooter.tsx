@@ -18,7 +18,7 @@ export default function RetroFooter() {
         ))}
         <Link to="/login">Log in</Link>
       </nav>
-      <p className="rl-footer-ver">PBNify v{VERSION} · © Mykola Yaremchuk</p>
+      <p className="rl-footer-ver">PBNify v{VERSION} · © {new Date().getFullYear()} Mykola Yaremchuk</p>
       <button type="button" className="rl-btn rl-top" onClick={() => scrollTo({ top: 0, behavior: fx.motion ? "smooth" : "auto" })}>
         ▲ BACK TO TOP
       </button>

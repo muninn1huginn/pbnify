@@ -104,7 +104,7 @@ export function AboutWindow() {
         </li>
       </ul>
       <p className="rl-about-foot">
-        Every step is logged and safe to retry; deploys put the last good config back when something fails. <span className="rl-about-ver">PBNify v{VERSION}</span>
+        Every step is logged and safe to retry; deploys put the last good config back when something fails.
       </p>
     </div>
   );

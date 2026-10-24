@@ -793,14 +793,6 @@
   font-size: 12px;
   color: var(--dim);
 }
-.rl-about-ver {
-  margin-left: 6px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  color: var(--cyan);
-  white-space: nowrap;
-}
 .rl-term-win {
   background: #0b0e0d;
   border: 1px solid var(--line);
