@@ -1,11 +1,9 @@
 /**
  * The hidden things: the hidden retro screen (the Konami code, or five clicks on the logo; Esc, a key or a click closes
- * it), and a pixel UFO crossing the sky now and then (FULL). None of them blocks the navigation.
+ * it). None of them blocks the navigation.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { useFx } from "./fx";
-import { usePageVisible, useRandomInterval } from "./hooks";
 
 const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
@@ -44,10 +42,7 @@ function SecretScreen({ onClose }: { onClose: () => void }) {
 }
 
 export function EasterEggs({ children }: { children: ReactNode }) {
-  const fx = useFx();
-  const visible = usePageVisible();
   const [secret, setSecret] = useState(false);
-  const [ufo, setUfo] = useState(0);
   const typed = useRef<string[]>([]);
 
   const open = useCallback(() => setSecret(true), []);
@@ -65,24 +60,11 @@ export function EasterEggs({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", key);
   }, []);
 
-  useRandomInterval(() => setUfo((n) => n + 1), [18000, 40000], fx.loops && visible && !fx.lite);
 
   const api = useMemo(() => ({ open }), [open]);
   return (
     <Ctx.Provider value={api}>
       {children}
-      {ufo > 0 && fx.loops && (
-        <div key={ufo} className="rl-ufo" aria-hidden>
-          <svg viewBox="0 0 16 8" width="64" height="32" shapeRendering="crispEdges">
-            <rect x="5" y="0" width="6" height="3" fill="#00FFFF" />
-            <rect x="1" y="3" width="14" height="3" fill="#C0C0C0" />
-            <rect x="3" y="4" width="2" height="1" fill="#FFFF00" />
-            <rect x="7" y="4" width="2" height="1" fill="#FF00CC" />
-            <rect x="11" y="4" width="2" height="1" fill="#B6FF00" />
-            <rect x="4" y="6" width="8" height="2" fill="#9900FF" />
-          </svg>
-        </div>
-      )}
       {secret && <SecretScreen onClose={close} />}
     </Ctx.Provider>
   );

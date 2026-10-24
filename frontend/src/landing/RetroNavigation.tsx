@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { BrandMark } from "../components/Brand";
 import { useFx } from "./fx";
 
 export const SECTIONS = [
@@ -44,7 +45,7 @@ export default function RetroNavigation() {
       <div className="rl-start-wrap" ref={menu}>
         <button type="button" className={`rl-start${open ? " is-down" : ""}`} aria-expanded={open} aria-controls="rl-start-menu" onClick={() => setOpen((o) => !o)}>
           <span className="rl-start-logo" aria-hidden>
-            ◧
+            <BrandMark size={22} animated={false} />
           </span>
           Start
         </button>
