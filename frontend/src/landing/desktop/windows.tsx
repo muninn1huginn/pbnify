@@ -179,16 +179,16 @@ export function TerminalWindow() {
   );
 }
 
-// True things: about PBNify (as its code does them) and about the web it runs on.
+// True things about PBNify, told as what it does for its users (not how it is built).
 const FACTS = [
-  "Launching a site in PBNify is one job of nine steps, from validate to health check, each one logged.",
-  "A failed step can be retried as it is: PBNify never buys a domain twice or creates a second server.",
-  "Every site gets its own Caddy snippet, and Caddy validates it before a reload; a refused one is put back.",
-  "Redirects are tested on the live site after a deploy, and rolled back if one answers wrong.",
-  "The .net domain is one of the originals: it was created in January 1985, together with .com and .org.",
-  "HTTP 301 and 302 date back to HTTP/1.0 (1996); 308 was only standardised in 2015.",
-  "The Wayback Machine opened to the public in 2001: it is where PBNify restores old sites from.",
-  "The first website went online at CERN in 1991; a copy of it still lives at info.cern.ch.",
+  "One console replaces a dozen tabs: domains, DNS, servers and sites live in one place.",
+  "A site can go from a bare domain name to live HTTPS without leaving the console.",
+  "Old sites can be brought back from the Web Archive instead of being rebuilt from scratch.",
+  "AI can write a whole new site, and a person approves it before it goes live.",
+  "If something fails halfway, it can simply be run again: nothing is paid for twice.",
+  "The sites are watched around the clock, so a problem is seen before visitors see it.",
+  "Every action is logged: who did what, and when.",
+  "Signing in takes a second factor: a code from your phone, not just a password.",
 ];
 
 export function DownloadWindow() {
