@@ -532,6 +532,23 @@ def test_only_available_donors_and_allowed_acceptors(live_site, acceptor, operat
     assert r.status_code == 400 and "acceptor" in r.json()
 
 
+def test_the_donor_list_asks_the_database_the_same_whatever_the_number_of_sites(admin, make_site):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    def queries():
+        with CaptureQueriesContext(connection) as q:
+            assert api(admin).get("/api/link-placement/donors/?all=1").status_code == 200
+        return len(q)
+
+    for i in range(2):
+        make_site(f"few{i}.test")
+    few = queries()
+    for i in range(10):
+        make_site(f"many{i}.test")
+    assert queries() == few  # not a query a site: 5 000 sites took 2 s
+
+
 def test_admins_write_acceptors_with_safe_urls(admin):
     c = api(admin)
     r = c.post("/api/link-placement/acceptors/", {"name": "Lab", "target_url": "http://192.168.1.10/"})
@@ -815,9 +832,7 @@ def test_link_metadata_and_editorial_links(live_site, acceptor, operator, admin,
     out = publish(admin, placement)
     assert out["status"] == "published", out["error"]
     page = node_file(settings, live_site, "guides/green-tea/index.html")
-    assert (
-        '<a href="https://wiki.example/tea">tea history</a>' in page and "<small>" not in page
-    )
+    assert '<a href="https://wiki.example/tea">tea history</a>' in page and "<small>" not in page
     assert out["link"]["rel"] == "" and out["link"]["page"] == "/guides/green-tea/" and not out["link"]["paid"]
 
 

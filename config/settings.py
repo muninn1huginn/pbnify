@@ -435,6 +435,14 @@ REST_FRAMEWORK = {
 # Built SPA (npm run build in frontend/); Django serves index.html, whitenoise serves assets.
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 STATICFILES_DIRS = [FRONTEND_DIST]
+# Compressed once at collectstatic (a .gz beside each file), not by the proxy on every request: Caddy compressing the
+# 1.1 MB bundle each time capped it at ~200 requests/s. Vite's assets carry their content hash in the name
+# (index-CxdA_m5T.js): browsers keep them for a year instead of asking again every minute.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
+WHITENOISE_IMMUTABLE_FILE_TEST = r"^.+/assets/.+-[0-9A-Za-z_-]{8}\.\w+$"
 SILENCED_SYSTEM_CHECKS = ["staticfiles.W004"]  # dist/ is absent until the first `npm run build`
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_AGE = int(os.environ.get("SESSION_COOKIE_AGE", 12 * 3600))  # operators sign in again every 12 h

@@ -44,13 +44,33 @@ def _others(exclude_site_id=None):
 
 
 def footprint(server: Server, exclude_site_id=None) -> Footprint:
+    return footprints(exclude_site_id)(server)
+
+
+def footprints(exclude_site_id=None):
+    """footprint() for any number of servers from four grouped counts, not four counts a server: the Placement
+    card of a network of 400 servers asked 1 600 of them (1.6 s)."""
     others = _others(exclude_site_id)
-    return Footprint(
-        server=others.filter(server=server).count(),
-        subnet24=others.filter(server__subnet24=server.subnet24).count() if server.subnet24 else 0,
-        asn=others.filter(server__asn=server.asn).count() if server.asn else 0,
-        provider=others.filter(server__provider=server.provider_id).count(),
+
+    def by(field):
+        return {row[field]: row["n"] for row in others.values(field).annotate(n=Count("pk")).order_by()}
+
+    on_server, in_subnet, in_asn, at_provider = (
+        by("server"),
+        by("server__subnet24"),
+        by("server__asn"),
+        by("server__provider"),
     )
+
+    def of(server: Server) -> Footprint:
+        return Footprint(
+            server=on_server.get(server.pk, 0),
+            subnet24=in_subnet.get(server.subnet24, 0) if server.subnet24 else 0,
+            asn=in_asn.get(server.asn, 0) if server.asn else 0,
+            provider=at_provider.get(server.provider_id, 0),
+        )
+
+    return of
 
 
 def broken_rules(fp: Footprint, policy: PlacementPolicy, server: Server) -> list[str]:
@@ -66,13 +86,15 @@ def broken_rules(fp: Footprint, policy: PlacementPolicy, server: Server) -> list
     return out
 
 
-def describe_server(server: Server, site=None, policy: PlacementPolicy | None = None) -> dict:
+def describe_server(
+    server: Server, site=None, policy: PlacementPolicy | None = None, fp: Footprint | None = None
+) -> dict:
     policy = policy or PlacementPolicy.current()
     load = getattr(server, "site_count", None)
     if load is None:
         load = server.sites.exclude(status="archived").count()
     here = site is not None and site.server_id == server.pk
-    fp = footprint(server, site.pk if site else None)
+    fp = fp or footprint(server, site.pk if site else None)
     warnings = []
     if server.status != Server.Status.ACTIVE:
         warnings.append(f"not ready ({server.status})")
@@ -99,18 +121,20 @@ def describe_server(server: Server, site=None, policy: PlacementPolicy | None = 
     }
 
 
-def rank_servers(site, policy: PlacementPolicy, *, exclude=(), extra_load: dict[int, int] | None = None,
-                 dns=None) -> list[tuple]:
+def rank_servers(
+    site, policy: PlacementPolicy, *, exclude=(), extra_load: dict[int, int] | None = None, dns=None
+) -> list[tuple]:
     """Active servers with room, best first: (breaks a rule, footprint penalty, load, created, server, footprint).
     exclude: servers that may not take the site; extra_load: sites already on their way to a server (not yet on
     it); dns: only servers this DNS account can point at (a tunnel serves only its own account's domains)."""
     extra_load = extra_load or {}
     ranked = []
+    footprint_of = footprints(site.pk)
     for server in Server.objects.with_free_capacity().select_related("provider").exclude(pk__in=list(exclude)):
         load = server.site_count + extra_load.get(server.pk, 0)
         if load >= server.capacity or (dns is not None and tunnel_conflict(server, dns)):
             continue
-        fp = footprint(server, site.pk)
+        fp = footprint_of(server)
         ranked.append((bool(broken_rules(fp, policy, server)), fp.penalty, load / server.capacity, server.created_at,
                        server, fp))  # fmt: skip
     ranked.sort(key=lambda r: r[:4])
@@ -217,6 +241,7 @@ def placement(site) -> dict:
         .with_load()
         .order_by("name")
     )
+    footprint_of = footprints(site.pk)
     dns_options = DnsProvider.objects.filter(is_active=True).annotate(
         n=Count("domain", filter=~Q(domain__dns_zone_id=""))
     )  # fmt: skip
@@ -227,7 +252,7 @@ def placement(site) -> dict:
             "id": server.pk if server else None,
             "name": server.name if server else None,
             "reason": server_why,
-            "options": [describe_server(s, site, policy) for s in servers],
+            "options": [describe_server(s, site, policy, footprint_of(s)) for s in servers],
         },
         "dns": {
             "manual": bool(site.domain.dns_provider_id),

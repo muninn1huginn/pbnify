@@ -489,6 +489,15 @@ def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):
     assert api.post(f"/api/monitoring/alerts/{alert}/resolve/").status_code == 200
     assert api.get("/api/monitoring/").json()["summary"]["open_alerts"] == 0
 
+    # a certificate that could not be read (null) is not "expiring", and does not break the sort (it gave a 500)
+    unread = make_site("nocert.test", status=Domain.Status.LIVE)
+    Site.objects.filter(pk=unread.pk).update(
+        server=server, status="live", last_health={"ok": False, "ssl_days_left": None}
+    )
+    r = api.get("/api/monitoring/?days=7")
+    assert r.status_code == 200
+    assert {(e["kind"], e["days_left"]) for e in r.json()["expiring"]} == {("domain", 20), ("ssl", 12)}
+
 
 def test_monitoring_site_list_filters_sorts_and_pages_in_the_database(api, make_site, fakes):
     from django.utils import timezone

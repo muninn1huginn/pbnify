@@ -162,8 +162,9 @@ def summary(user, days: int, project: int | None) -> dict:
     ] + [
         {"kind": "ssl", "name": name, "date": None, "days_left": health["ssl_days_left"], "auto_renew": True,
          "site_id": pk}
+        # a certificate that could not be read is null, which jsonb orders below every number: not "expiring"
         for pk, name, health in sites.filter(last_health__ssl_days_left__lte=30)
-        .values_list("pk", "domain__name", "last_health")
+        .exclude(last_health__ssl_days_left=None).values_list("pk", "domain__name", "last_health")
     ]  # fmt: skip
     expiring.sort(key=lambda e: e["days_left"])
     admin = is_admin(user)

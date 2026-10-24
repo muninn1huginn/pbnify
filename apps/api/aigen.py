@@ -161,8 +161,13 @@ def seo_summary(page: GeneratedPage) -> dict | None:
         "serp": len(seo.serp),
         "competitors": sum(1 for c in seo.competitors if not c.get("error")),
         "terms": len((seo.terms or {}).get("terms", [])),
-        "structure": "approved" if seo.structure_approved_by_id else "auto" if seo.structure_approved else
-                     "draft" if seo.structure else None,  # fmt: skip
+        "structure": "approved"
+        if seo.structure_approved_by_id
+        else "auto"
+        if seo.structure_approved
+        else "draft"
+        if seo.structure
+        else None,  # fmt: skip
         "questions": len(seo.selected_questions),
         "state": seo.state,
         "error": seo.error,
@@ -594,10 +599,19 @@ def site_ai_summary(request):
     the site is live."""
     sites = sites_for(request.user).filter(Q(kind=Site.Kind.GENERATED) | Q(ai_spec__isnull=False))
     latest = {}
-    for run in GenerationRun.objects.filter(site__in=sites.values("pk")).order_by("site_id", "-created_at"):
+    runs = GenerationRun.objects.filter(site__in=sites.values("pk")).only("site_id", "status", "cost_usd", "created_at")
+    for run in runs.order_by("site_id", "-created_at"):
         latest.setdefault(run.site_id, run)
     rows = []
-    for site in sites.select_related("domain", "ai_spec").order_by("domain__name"):
+    fields = (
+        "domain__name",
+        "ai_spec__topic",
+        "ai_spec__page_target",
+        "ai_spec__primary_locale",
+        "ai_spec__extra_locales",
+        "ai_spec__budget_cap_usd",
+    )  # what a row shows: 20 000 full rows took 2 s
+    for site in sites.select_related("domain", "ai_spec").only(*fields).order_by("domain__name"):
         spec = getattr(site, "ai_spec", None)
         run = latest.get(site.pk)
         rows.append(

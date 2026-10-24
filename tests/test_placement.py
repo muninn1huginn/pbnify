@@ -38,6 +38,28 @@ def test_recommendation_explains_itself_and_warns(api, make_site, own):
     assert p["dns"]["id"] and "DNS account" in p["dns"]["reason"] and not p["dns"]["locked"]
 
 
+def test_the_placement_card_asks_the_database_the_same_whatever_the_number_of_servers(api, make_site, own):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    site = make_site("count.test")
+
+    def queries():
+        with CaptureQueriesContext(connection) as q:
+            assert api.get(f"/api/sites/{site.pk}/placement/").status_code == 200
+        return len(q)
+
+    def servers(start, n):
+        for i in range(start, start + n):
+            Server.objects.create(provider=own, name=f"n{i}", ipv4=f"203.0.113.{10 + i}", asn=f"AS{i}", status="active")
+
+    servers(0, 2)
+    queries()  # the first one makes the placement policy's row
+    few = queries()
+    servers(2, 8)
+    assert queries() == few  # not four counts a server: 400 servers took 1.6 s
+
+
 def test_hand_picked_server_and_dns_are_kept_and_conflicts_refused(api, make_site, own, fakes):
     cf_a = DnsProvider.objects.create(name="cf-a", api_type="fake")
     cf_b = DnsProvider.objects.create(name="cf-b", api_type="fake")
