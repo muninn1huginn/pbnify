@@ -249,8 +249,15 @@ class Look:
 
     # ------------------------------------------------------------------ service files
     # The comment a robots.txt may open with: one form on every site would be a search away from all of them.
-    ROBOTS_COMMENTS = ("# robots.txt for {host}", "# {host}", "# robots.txt", "# Robots exclusion file for {host}",
-                       "# All crawlers welcome", "# See https://www.robotstxt.org/robotstxt.html", "# {host} robots")
+    ROBOTS_COMMENTS = (
+        "# robots.txt for {host}",
+        "# {host}",
+        "# robots.txt",
+        "# Robots exclusion file for {host}",
+        "# All crawlers welcome",
+        "# See https://www.robotstxt.org/robotstxt.html",
+        "# {host} robots",
+    )
 
     def robots_txt(self, base_url: str, *, varied_comment: bool = True) -> str:
         """varied_comment=False: the one form every site had before (AI releases approved with it)."""
