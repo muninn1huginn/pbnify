@@ -9,6 +9,7 @@ until the deploy that takes it out.
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 
 from apps.core.jobs import create_job
 from apps.core.models import AuditLog, Job
@@ -35,6 +36,19 @@ def audit(action: str, site, user, **details) -> None:
 def as_graph(rule: RedirectRule, key: str | None = None) -> graph.Rule:
     return graph.Rule(key or str(rule.pk), rule.source_path, rule.destination_url, rule.status_code, rule.match_type,
                       rule.source_query, rule.query_policy, rule.source_host)  # fmt: skip
+
+
+# Rules the site does not serve as they stand: to be removed, changed and ready, or switched off but still live.
+# The same as rule_json's "pending" (wanted != live) for every rule that can go out, in SQL: summed per site.
+UNDEPLOYED = (Q(remove_on_deploy=True) | Q(state__in=["validated", "pending", "failed"])
+              | Q(enabled=False, live__isnull=False))  # fmt: skip
+
+
+def undeployed(rules) -> list[dict]:
+    """Per site, how many of these rules wait for a deploy: what the Redirects page puts above the list."""
+    rows = (rules.filter(UNDEPLOYED).values("site_id", "site__domain__name").annotate(n=Count("id"))
+            .order_by("site__domain__name"))  # fmt: skip
+    return [{"site": r["site_id"], "domain": r["site__domain__name"], "changes": r["n"]} for r in rows]
 
 
 def snapshot(rule: RedirectRule) -> dict:

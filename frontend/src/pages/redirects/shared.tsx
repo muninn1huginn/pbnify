@@ -1,7 +1,7 @@
 /** Redirects: the types, the site picker, the rule's form and the table, shared by the Redirects page and a site's tab. */
-import { ActionIcon, Badge, Button, Checkbox, Group, Menu, Modal, Select, Stack, Switch, Table, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Checkbox, Group, Menu, Modal, Select, Stack, Switch, Table, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconDots, IconPlayerPlay, IconTrash } from "@tabler/icons-react";
+import { IconDots, IconPlayerPlay, IconRocket, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
@@ -35,7 +35,8 @@ export type Rule = {
   updated_at: string;
   last_check: Check | null;
 };
-export type Rules = { count: number; results: Rule[] };
+/** undeployed: per site, the rules a deploy would change (removed, changed, switched off): said above the list */
+export type Rules = { count: number; results: Rule[]; undeployed: { site: number; domain: string; changes: number }[] };
 
 export const STATES: Record<State, { label: string; color: string }> = {
   draft: { label: "Draft", color: "gray" },
@@ -93,11 +94,52 @@ export function StateBadge({ rule }: { rule: Rule }) {
 type Form = { site: string | null; source: string; destination_url: string; status_code: string; match_type: string; query_policy: string; enabled: boolean; description: string };
 
 /** Deleting a rule: gone at once when the site never had it, else taken out by the next deploy. */
+/** Deploy a site's redirects: what the site serves becomes what the list says. The result comes as a notification. */
+export function useDeploySite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (site: number) => post<{ job: number; status: string }>("/redirects/deploy/", { site }),
+    onSuccess: (r) => (notifyOk(`Deploying (job #${r.job}): you get a notification when it is on the site`), qc.invalidateQueries({ queryKey: ["redirects"] })),
+    onError: notifyError,
+  });
+}
+
+/** Above the list: which sites serve something else than the list says, each with its deploy. */
+function Undeployed({ sites }: { sites: Rules["undeployed"] }) {
+  const deploy = useDeploySite();
+  if (!sites.length) return null;
+  const total = sites.reduce((n, s) => n + s.changes, 0);
+  return (
+    <Alert color="yellow" variant="light" title={`${total} change${total === 1 ? "" : "s"} not on the site yet`}>
+      <Stack gap={6}>
+        <Text size="sm">Deleted, edited or switched-off rules stay on the site until its redirects are deployed.</Text>
+        {sites.map((s) => (
+          <Group key={s.site} gap="sm">
+            <Text size="sm" fw={600} miw={180}>
+              {s.domain}
+            </Text>
+            <Text size="sm" c="dimmed">
+              {s.changes} change{s.changes === 1 ? "" : "s"}
+            </Text>
+            <Button size="compact-sm" leftSection={<IconRocket size={14} />} onClick={() => deploy.mutate(s.site)} loading={deploy.isPending && deploy.variables === s.site}>
+              Deploy
+            </Button>
+          </Group>
+        ))}
+      </Stack>
+    </Alert>
+  );
+}
+
 function useDeleteRule(onDone?: () => void) {
   const qc = useQueryClient();
   const remove = useMutation({
     mutationFn: (rule: Rule) => api<{ deleted: boolean }>(`/redirects/${rule.id}/`, { method: "DELETE" }),
-    onSuccess: (r) => (notifyOk(r.deleted ? "Rule deleted" : "Deleted at the next deploy: the site serves it until then"), qc.invalidateQueries({ queryKey: ["redirects"] }), onDone?.()),
+    onSuccess: (r) => (
+      notifyOk(r.deleted ? "Rule deleted" : "Marked for removal: the site serves it until you deploy (the yellow bar above the list)"),
+      qc.invalidateQueries({ queryKey: ["redirects"] }),
+      onDone?.()
+    ),
     onError: notifyError,
   });
   const ask = (rule: Rule) =>
@@ -202,10 +244,12 @@ export function RulesTable({ siteId, project }: { siteId: number | null; project
     onError: notifyError,
   });
   const del = useDeleteRule();
+  const deploy = useDeploySite();
   const rows = data?.results ?? [];
   const all = rows.length > 0 && rows.every((r) => picked.includes(r.id));
   return (
     <Stack gap="sm">
+      <Undeployed sites={data?.undeployed ?? []} />
       <Group justify="space-between">
         <Group gap="xs">
           <TextInput placeholder="Source, destination or site" value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={260} />
@@ -297,6 +341,13 @@ export function RulesTable({ siteId, project }: { siteId: number | null; project
                     <ActionIcon variant="subtle" onClick={() => setEditing(r)} aria-label={`Edit ${r.source}`}>
                       <IconDots size={15} />
                     </ActionIcon>
+                    {(r.remove_on_deploy || (r.pending && r.state !== "draft")) && (
+                      <Tooltip label={r.remove_on_deploy ? "Deploy: it leaves the site" : "Deploy: the site serves it as it is now"}>
+                        <ActionIcon variant="subtle" color="yellow" onClick={() => deploy.mutate(r.site)} loading={deploy.isPending && deploy.variables === r.site} aria-label={`Deploy ${r.domain}`}>
+                          <IconRocket size={15} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
                     {!r.remove_on_deploy && (
                       <ActionIcon variant="subtle" color="red" onClick={() => del.ask(r)} loading={del.remove.isPending && del.remove.variables?.id === r.id} aria-label={`Delete ${r.source}`}>
                         <IconTrash size={15} />

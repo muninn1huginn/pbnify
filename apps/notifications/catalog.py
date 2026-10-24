@@ -94,6 +94,7 @@ _TYPES = [
     EventType("traffic.collection_ok", "The server's traffic is collected again", S.SUCCESS),
     EventType("redirects.deploy_failed", "Redirect deployment failed", S.CRITICAL, recovery="redirects.deployed"),
     EventType("redirects.deployed", "Redirects deployed after a failure", S.SUCCESS),
+    EventType("redirects.deploy_succeeded", "Redirects deployed", S.SUCCESS),
     EventType("redirects.loop", "Redirect loop detected", S.WARNING),
     EventType("redirects.verify_failed", "Redirect verification failed", S.WARNING),
     EventType("redirects.batch_completed", "Redirect batch completed", S.INFO),

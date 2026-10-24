@@ -117,7 +117,7 @@ def finish(ctx, site):
     snapshots = ctx.output_of("write")["snapshots"]
     now = timezone.now()
     with transaction.atomic():
-        written, gone = [], []
+        written, gone, switched_off = [], [], 0
         for rule in RedirectRule.objects.select_for_update().filter(site=site):
             if str(rule.pk) in snapshots:
                 rule.live, rule.state, rule.deployed_at, rule.error = snapshots[str(rule.pk)], S.ACTIVE, now, ""
@@ -127,14 +127,22 @@ def finish(ctx, site):
             elif rule.live is not None:  # disabled since its last deploy: no longer on the site
                 rule.live, rule.state = None, S.DISABLED
                 written.append(rule)
+                switched_off += 1
         for rule in written:
             rule.updated_at = now  # bulk_update leaves auto_now alone
         RedirectRule.objects.bulk_update(written, ["live", "state", "deployed_at", "error", "updated_at"],
                                          batch_size=500)  # fmt: skip
         RedirectRule.objects.filter(pk__in=gone).delete()
     revision = services.record_revision(site, ctx.job, ctx.job.started_by, ctx.output_of("write")["config"])
-    resolve("redirects.deploy_failed", obj=site, dedup_key=f"redirects.deploy:site:{site.pk}")
-    return {"revision": revision.pk, "live": len(snapshots)}
+    recovered = resolve("redirects.deploy_failed", obj=site, dedup_key=f"redirects.deploy:site:{site.pk}")
+    if recovered is None:  # after a failure the recovery says it already
+        parts = [f"{len(snapshots)} rule(s) live"] + [
+            f"{n} {what}" for n, what in ((len(gone), "removed"), (switched_off, "switched off")) if n
+        ]
+        emit("redirects.deploy_succeeded", obj=site, title=f"{site}: redirects deployed", message=", ".join(parts),
+             metadata={"live": len(snapshots), "removed": len(gone), "switched_off": switched_off,
+                       "job": ctx.job.pk}, dedup_key=f"redirects.deploy_succeeded:{ctx.job.pk}")  # fmt: skip
+    return {"revision": revision.pk, "live": len(snapshots), "removed": len(gone)}
 
 
 @register_pipeline(services.DEPLOY_JOB)

@@ -522,8 +522,15 @@ def test_one_rule_is_deleted_from_the_api_at_once_or_at_the_deploy(live, admin):
     assert api.get(f"/api/redirects/?site={live.pk}").json()["results"][0]["live_on_site"] is True
     assert api.delete(f"/api/redirects/{served.pk}/").json() == {"deleted": False, "remove_on_deploy": True}
     assert "/served/" in snippet(live), "on the site until the deploy that takes it out"
+    waiting = api.get("/api/redirects/").json()["undeployed"]
+    assert waiting == [{"site": live.pk, "domain": live.domain.name, "changes": 1}], "said above the list"
     services.request_deploy(live, admin)
     assert not RedirectRule.objects.filter(pk=served.pk).exists() and "/served/" not in snippet(live)
+    assert api.get("/api/redirects/").json()["undeployed"] == []
+    from apps.notifications.models import NotificationEvent
+
+    done = NotificationEvent.objects.filter(event_type="redirects.deploy_succeeded").latest("pk")
+    assert done.metadata["removed"] == 1 and "1 removed" in done.message
 
 
 def test_a_draft_tested_on_the_live_site_says_it_is_not_deployed(live, admin, monkeypatch):

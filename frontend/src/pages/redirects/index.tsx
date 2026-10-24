@@ -12,7 +12,7 @@ import { api, post, postForm, put, qs } from "../../api";
 import { ago, fmtDate, useMe } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { useCurrentProject } from "../../components/project";
-import { type Issue, type Rules, RulesTable, SiteSearchSelect, StateBadge } from "./shared";
+import { type Issue, type Rules, RulesTable, SiteSearchSelect, StateBadge, useDeploySite } from "./shared";
 
 type Row = { line: number; source: string; destination: string; status: string; action: "create" | "update" | "skip" | "invalid"; errors: string[]; warnings: string[] };
 type Batch = { id: number; site: number; filename: string; mode: string; status: string; total: number; valid: number; invalid: number; rows: Row[] };
@@ -35,17 +35,13 @@ function DeployBar({ siteId }: { siteId: number }) {
     },
     onError: notifyError,
   });
-  const deploy = useMutation({
-    mutationFn: () => post<{ job: number; status: string }>("/redirects/deploy/", { site: siteId }),
-    onSuccess: (r) => (notifyOk(`Deploy job #${r.job}: ${r.status}`), qc.invalidateQueries({ queryKey: ["redirects"] })),
-    onError: notifyError,
-  });
+  const deploy = useDeploySite();
   return (
     <Group gap="xs">
       <Button variant="light" onClick={() => validate.mutate()} loading={validate.isPending}>
         Validate
       </Button>
-      <Button onClick={() => deploy.mutate()} loading={deploy.isPending}>
+      <Button onClick={() => deploy.mutate(siteId)} loading={deploy.isPending}>
         Deploy to the site
       </Button>
     </Group>

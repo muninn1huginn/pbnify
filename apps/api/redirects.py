@@ -111,6 +111,7 @@ def redirects(request):
         rules = rules.filter(site_id=int(site))
     if (project := params.get("project", "")).isdigit():
         rules = rules.filter(site__domain__project_id=int(project))
+    waiting = services.undeployed(rules)  # per site, whatever the other filters: what a deploy would change
     if state := params.get("state"):
         rules = rules.filter(state=state)
     if q := params.get("q", "").strip():
@@ -121,7 +122,7 @@ def redirects(request):
     total = rules.count()
     page = max(1, int(params["page"])) if params.get("page", "").isdigit() else 1
     rows = rules.order_by("site__domain__name", "source_path")[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
-    return Response({"count": total, "results": rules_json(rows)})
+    return Response({"count": total, "results": rules_json(rows), "undeployed": waiting})
 
 
 @api_view(["PATCH", "DELETE"])
