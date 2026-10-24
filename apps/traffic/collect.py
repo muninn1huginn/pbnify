@@ -70,6 +70,8 @@ def request_for(server, sites, sent: dict, deployer) -> dict:
         "budget": settings.TRAFFIC_READ_BUDGET, "seconds": settings.TRAFFIC_AGENT_SECONDS,
         # Cloudflare's visitor header is believed only where this server's own tunnel put it there
         "trust_cf": bool(server.uses_tunnel),
+        # the platform's own requests (health checks, verification probes) are left out of every count
+        "own": ranges.own(),
     }  # fmt: skip
 
 

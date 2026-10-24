@@ -89,7 +89,8 @@ export function LiveTerminal() {
   const [run, setRun] = useState(0);
   const { shown, done, current } = useTypewriter(BOOT, { active: seen, instant: !fx.motion, speed: 14, pause: 420, key: run });
   const typed = shown.filter((l) => l !== null).join("").length;
-  const out = useFollowOutput<HTMLDivElement>(typed, run);
+  // the line too: a new line starts empty (no new character) and is already a line taller
+  const out = useFollowOutput<HTMLDivElement>(`${current}:${typed}`, run);
   return (
     <section className="rl-section" id="terminal">
       <SectionTitle kicker="~/jobs/launch_site · pbnify.net">LIVE TERMINAL</SectionTitle>

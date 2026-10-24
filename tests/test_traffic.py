@@ -635,3 +635,39 @@ def test_a_sites_page_tells_quality_first_googlebot_new_pages_bots_and_deploys(l
     assert d["timeline"][1]["verified_last"] and d["timeline"][0]["verified_last"] is None
     deploy = d["deploys"][0]
     assert deploy["before"] == {"pageviews": 40, "googlebot": 4} and deploy["after"]["pageviews"] == 10
+
+
+def test_the_platforms_own_checks_are_no_ones_traffic(tmp_path):
+    log = tmp_path / "glow.test.access.log"
+    own = "195.114.97.109"
+    tunnelled = line(ts=T0 + 2, ip="127.0.0.1", Cf_Connecting_Ip=own)
+    log.write_text(line(ip=own, ua=GOOGLEBOT) + line(ts=T0 + 1, ip=own) + tunnelled + line(ts=T0 + 3))
+    h = run(log, own=[own], trust_cf=True)["hours"][HOUR]
+    assert h["own_requests"] == 3 and h["requests"] == 1 and h["pageviews"] == 1 and h["bots"] == {}
+
+
+def test_the_bot_ranges_and_the_platforms_address_are_refreshed_and_kept_when_a_refresh_fails(db, settings):
+    import httpx
+
+    from apps.traffic import ranges
+    from apps.traffic.models import BotRanges
+
+    google = {
+        "prefixes": [{"ipv4Prefix": f"66.249.{i}.0/27"} for i in range(6)] + [{"ipv6Prefix": "2001:4860:4801:10::/64"}]
+    }
+    bing = {"prefixes": [{"ipv4Prefix": f"40.77.{i}.0/24"} for i in range(6)]}
+
+    def answer(request):
+        if "cdn-cgi/trace" in str(request.url):
+            return httpx.Response(200, text="fl=1\nip=195.114.97.109\nts=1\n")
+        return httpx.Response(200, json=google if "google" in str(request.url) else bing)
+
+    out = ranges.refresh(httpx.Client(transport=httpx.MockTransport(answer)))
+    assert out == {"googlebot": 7, "bingbot": 6, "platform": "195.114.97.109"}
+    assert set(ranges.current()) == {"googlebot", "bingbot"}, "the platform's address is not a bot's"
+    settings.PLATFORM_PUBLIC_IP = "203.0.113.1, 195.114.97.109"
+    assert ranges.own() == ["195.114.97.109", "203.0.113.1"]
+
+    broken = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"prefixes": []})))
+    out = ranges.refresh(broken)
+    assert "only 0 prefixes" in out["googlebot"] and len(BotRanges.objects.get(name="googlebot").cidrs) == 7

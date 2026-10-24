@@ -19,6 +19,7 @@ class TrafficDay(models.Model):
     pageviews = models.BigIntegerField(default=0, help_text="Pages estimated people opened (not bots, not files)")
     human_requests = models.BigIntegerField(default=0, help_text="Every request of estimated people")
     unknown_requests = models.BigIntegerField(default=0, help_text="Neither a known bot nor a browser")
+    own_requests = models.BigIntegerField(default=0, help_text="The platform's own checks: in no other count")
     visitors = models.PositiveIntegerField(default=0, help_text="Distinct estimated people that day (~3 %)")
     bytes = models.BigIntegerField(default=0)
     bot_requests = models.BigIntegerField(default=0, help_text="Requests of known bots, verified or not")

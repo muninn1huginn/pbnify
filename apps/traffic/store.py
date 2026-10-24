@@ -48,7 +48,7 @@ def _top(into: dict, add: dict) -> dict:
 
 def _add_hour(day: TrafficDay, hour: dict) -> None:
     bots, verified, status = hour.get("bots") or {}, hour.get("verified") or {}, hour.get("status") or {}
-    for field in ("requests", "pageviews", "human_requests", "unknown_requests", "bytes"):
+    for field in ("requests", "pageviews", "human_requests", "unknown_requests", "own_requests", "bytes"):
         setattr(day, field, getattr(day, field) + hour.get(field, 0))
     day.bot_requests += sum(bots.values())
     day.googlebot += verified.get("googlebot", 0)

@@ -284,6 +284,7 @@ def referrer_host(referer: str, site: str) -> str:
 class Hour:
     def __init__(self):
         self.requests = self.bytes = self.pageviews = self.human_requests = self.unknown_requests = 0
+        self.own_requests = 0
         self.status = Counter()
         self.bots, self.verified = Counter(), Counter()
         self.pages, self.referrers, self.not_found, self.gb_pages = Bounded(), Bounded(), Bounded(), Bounded()
@@ -295,6 +296,7 @@ class Hour:
         return {
             "requests": self.requests, "bytes": self.bytes, "pageviews": self.pageviews,
             "human_requests": self.human_requests, "unknown_requests": self.unknown_requests,
+            "own_requests": self.own_requests,
             "status": dict(self.status), "bots": dict(self.bots), "verified": dict(self.verified),
             "visitors_hll": hll_encode(self.sketch) if any(self.sketch) else "",
             "pages": dict(self.pages.most_common(top)), "referrers": dict(self.referrers.most_common(top)),
@@ -334,7 +336,7 @@ class Classifier:
         return self.memo[key]
 
 
-def count(log: SiteLog, site: str, who: Classifier, salt: bytes, trust_cf: bool):
+def count(log: SiteLog, site: str, who: Classifier, salt: bytes, trust_cf: bool, own: frozenset = frozenset()):
     """Per UTC hour (epoch seconds of its start): Hour; and the oldest and newest line's time. The reader's floor
     (log.min_ts: lines already counted) is looked at on every line: it is set as reading finds a lost or shrunk
     file, not before."""
@@ -354,6 +356,9 @@ def count(log: SiteLog, site: str, who: Classifier, salt: bytes, trust_cf: bool)
         h = hours.get(int(ts // 3600) * 3600)
         if h is None:
             h = hours[int(ts // 3600) * 3600] = Hour()
+        if own and client_of(req, trust_cf) in own:
+            h.own_requests += 1  # the platform's own checks (health, verification): not traffic at all
+            continue
         code = int(entry.get("status") or 0)
         path = cut((req.get("uri") or "/").split("?", 1)[0].split("#", 1)[0] or "/", PATH_MAX)
         headers = req.get("headers") or {}
@@ -394,6 +399,7 @@ def run(request: dict) -> dict:
     budget = int(request.get("budget", 20 * 1024 * 1024))
     deadline = time.monotonic() + float(request.get("seconds", 80))
     trust_cf = bool(request.get("trust_cf"))
+    own = frozenset(request.get("own") or ())
     out = {"version": VERSION, "sites": {}, "disk": 0}
     for site, spec in request.get("sites", {}).items():
         if time.monotonic() > deadline:
@@ -402,7 +408,7 @@ def run(request: dict) -> dict:
         cursor = spec.get("cursor") or {}
         try:
             log = SiteLog(spec["log"], cursor, budget, deadline)
-            hours, oldest, newest = count(log, site, who, salt, trust_cf)
+            hours, oldest, newest = count(log, site, who, salt, trust_cf, own)
         except OSError as exc:  # no permission, a vanished directory: told per site, the others go on
             out["sites"][site] = {"error": f"{type(exc).__name__}: {exc}"}
             continue

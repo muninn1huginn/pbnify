@@ -79,6 +79,7 @@ export function useTypewriter(lines: string[], { active, instant, speed = 28, pa
 /**
  * A box of output that follows its newest line as `content` changes, unless the reader has scrolled up in it (then
  * it stays put until they scroll back to the end). `restart` follows again from the top. Its own scroll, never the page's.
+ * `content` must change whenever the box grows (a new empty line too), or the end it remembers goes stale.
  */
 export function useFollowOutput<T extends HTMLElement>(content: unknown, restart: unknown = 0) {
   const ref = useRef<T>(null);
