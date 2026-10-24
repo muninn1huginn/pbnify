@@ -457,12 +457,16 @@ def _by_retry_after(action: str, entries: list[Entry]) -> list[tuple[int, list[E
     return [(sec, [e for e in entries if e.retry_after == sec]) for sec in sorted({e.retry_after for e in entries})]
 
 
-ACCESS_LOG_FORM = "json, every request"  # change it with access_log_block: every site is then applied again
+# change it with access_log_block: every site is then applied again. 10 MiB × 3 files a site at most: 50 sites on a
+# server are ≤ 1.5 GB of logs, and the hourly collection reads far less than a file an hour (docs/TRAFFIC.md)
+ACCESS_LOG_FORM = "json, every request, 10MiB x3"
+ACCESS_LOG_ROLL_MIB, ACCESS_LOG_KEEP = 10, 3
 
 
 def access_log_block(path: str, indent: str = "\t") -> str:
     i = indent
-    return (f"{i}log {{\n{i}\toutput file {path} {{\n{i}\t\tmode 0640\n{i}\t\troll_size 20MiB\n{i}\t\troll_keep 5\n"
+    return (f"{i}log {{\n{i}\toutput file {path} {{\n{i}\t\tmode 0640\n{i}\t\troll_size {ACCESS_LOG_ROLL_MIB}MiB\n"
+            f"{i}\t\troll_keep {ACCESS_LOG_KEEP}\n"
             f"{i}\t}}\n{i}\tformat json\n{i}}}\n")  # fmt: skip
 
 

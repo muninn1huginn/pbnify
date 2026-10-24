@@ -1,44 +1,18 @@
 /** Traffic: people and bots on every site, from the servers' logs (docs/TRAFFIC.md). */
-import {
-  Alert,
-  Anchor,
-  Badge,
-  Card,
-  Group,
-  SegmentedControl,
-  SimpleGrid,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-  Title,
-  Tooltip,
-  UnstyledButton,
-} from "@mantine/core";
-import {
-  IconAlertTriangle,
-  IconChevronDown,
-  IconChevronUp,
-  IconSearch,
-} from "@tabler/icons-react";
+import { Alert, Anchor, Badge, Card, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput, Title, Tooltip, UnstyledButton } from "@mantine/core";
+import { IconAlertTriangle, IconChevronDown, IconChevronUp, IconSearch } from "@tabler/icons-react";
 import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import {
-  api,
-  qs,
-  type Page,
-  type TrafficSiteRow,
-  type TrafficSummary,
-} from "../../api";
+import { api, qs, type Page, type TrafficSiteRow, type TrafficSummary } from "../../api";
 import { Delta, Sparkline, VIZ_CSS } from "../../components/charts";
 import { Loading, Pager, ago, useMe } from "../../components/common";
 import { CsvLink } from "../../components/Export";
 import { useCurrentProject } from "../../components/project";
 import { TagFilter } from "../../components/tags";
-import { Freshness, Tile, TrafficChart } from "./parts";
+import { Freshness, QualityBadge, Tile, TrafficChart } from "./parts";
 
 type Sort = { key: string; dir: "asc" | "desc" };
 // the server's natural direction per column (apps.traffic.report.SORTS): what needs a look comes first
@@ -52,19 +26,7 @@ const NATURAL: Record<string, "asc" | "desc"> = {
   not_found: "desc",
 };
 
-function SortHeader({
-  k,
-  sort,
-  onSort,
-  children,
-  align,
-}: {
-  k: string;
-  sort: Sort;
-  onSort: (s: Sort) => void;
-  children: ReactNode;
-  align?: "right";
-}) {
+function SortHeader({ k, sort, onSort, children, align }: { k: string; sort: Sort; onSort: (s: Sort) => void; children: ReactNode; align?: "right" }) {
   const active = sort.key === k;
   const Icon = sort.dir === "asc" ? IconChevronUp : IconChevronDown;
   return (
@@ -91,19 +53,40 @@ function SortHeader({
   );
 }
 
-function Signals({
-  data,
-  isAdmin,
-}: {
-  data: TrafficSummary;
-  isAdmin: boolean;
-}) {
+/** How much of what the page shows can be trusted: sites by Data Quality, and what the signals leave out. */
+function DataQuality({ data }: { data: TrafficSummary }) {
+  const q = data.quality;
+  const order = ["ok", "catching_up", "stale", "pending", "error"] as const;
+  if (!order.some((k) => k !== "ok" && q[k] > 0) && !data.signals.unsure) return null;
+  return (
+    <Group gap="xs">
+      <Text size="sm" c="dimmed">
+        Data quality:
+      </Text>
+      {order
+        .filter((k) => q[k] > 0)
+        .map((k) => (
+          <Group key={k} gap={4}>
+            <QualityBadge q={k} />
+            <Text size="sm">{q[k]}</Text>
+          </Group>
+        ))}
+      {data.signals.unsure > 0 && (
+        <Text size="xs" c="dimmed">
+          · signals leave out {data.signals.unsure} sites whose data is not whole yet
+        </Text>
+      )}
+    </Group>
+  );
+}
+
+function Signals({ data, isAdmin }: { data: TrafficSummary; isAdmin: boolean }) {
   const s = data.signals;
   const groups = [
     {
       key: "gone",
       title: "Googlebot stopped visiting",
-      hint: "Live for two weeks or more, Googlebot came in the two weeks before, and not in the last 3 days",
+      hint: "Live for two weeks or more, verified Googlebot came in the two weeks before and not in the last 3 days (sites with whole data only)",
       color: "red",
       items: s.googlebot_gone.map((x) => ({
         id: x.id,
@@ -138,12 +121,7 @@ function Signals({
   return (
     <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="sm">
       {groups.map((g) => (
-        <Card
-          key={g.key}
-          withBorder
-          padding="sm"
-          style={{ borderLeft: `3px solid var(--mantine-color-${g.color}-6)` }}
-        >
+        <Card key={g.key} withBorder padding="sm" style={{ borderLeft: `3px solid var(--mantine-color-${g.color}-6)` }}>
           <Group justify="space-between" mb={6}>
             <Tooltip label={g.hint} multiline maw={300} withArrow>
               <Text fw={600} size="sm">
@@ -157,16 +135,10 @@ function Signals({
           <Stack gap={2}>
             {g.items.slice(0, 6).map((i) => (
               <Text key={i.id} size="sm" lineClamp={1}>
-                <Anchor
-                  component={Link}
-                  to={`/sites/${i.id}?tab=traffic`}
-                  fw={600}
-                >
+                <Anchor component={Link} to={`/sites/${i.id}?tab=traffic`} fw={600}>
                   {i.domain}
                 </Anchor>
-                {i.note && (
-                  <Text span c="dimmed" size="sm">{` · ${i.note}`}</Text>
-                )}
+                {i.note && <Text span c="dimmed" size="sm">{` · ${i.note}`}</Text>}
               </Text>
             ))}
             {g.items.length > 6 && (
@@ -178,11 +150,7 @@ function Signals({
         </Card>
       ))}
       {isAdmin && data.stale_servers.length > 0 && (
-        <Card
-          withBorder
-          padding="sm"
-          style={{ borderLeft: "3px solid var(--mantine-color-gray-6)" }}
-        >
+        <Card withBorder padding="sm" style={{ borderLeft: "3px solid var(--mantine-color-gray-6)" }}>
           <Group justify="space-between" mb={6}>
             <Text fw={600} size="sm">
               Servers not reporting
@@ -197,11 +165,9 @@ function Signals({
                 <Text span fw={600}>
                   {s.name}
                 </Text>
-                <Text
-                  span
-                  c="dimmed"
-                  size="sm"
-                >{` · ${s.error || (s.collected_at ? `last ${ago(s.collected_at)}` : "never collected")}`}</Text>
+                <Text span c="dimmed" size="sm">
+                  {` · ${s.status === "partial" ? `${s.failed_sites} sites not read: ` : ""}${s.error || (s.collected_at ? `last read in full ${ago(s.collected_at)}` : "never read in full")}`}
+                </Text>
               </Text>
             ))}
           </Stack>
@@ -246,10 +212,7 @@ export default function TrafficPage() {
   };
   const list = useQuery({
     queryKey: ["traffic", "sites", listFilters, page],
-    queryFn: () =>
-      api<Page<TrafficSiteRow>>(
-        `/traffic/sites/${qs({ ...listFilters, page })}`,
-      ),
+    queryFn: () => api<Page<TrafficSiteRow>>(`/traffic/sites/${qs({ ...listFilters, page })}`),
     placeholderData: keepPreviousData,
   });
   const onSort = (s: Sort) => (setSort(s), setPage(1));
@@ -261,10 +224,7 @@ export default function TrafficPage() {
       <Group justify="space-between" align="flex-end">
         <div>
           <Title order={2}>Traffic</Title>
-          <Freshness
-            at={d?.collected_at ?? null}
-            empty="No collection has answered yet"
-          />
+          <Freshness at={d?.collected_at ?? null} empty="No collection has answered yet" />
         </div>
         <Group gap="xs">
           <TagFilter value={tags} onChange={(v) => set("tags", v)} />
@@ -284,62 +244,48 @@ export default function TrafficPage() {
       ) : (
         <>
           {d.now.requests === 0 && d.before.requests === 0 && (
-            <Alert
-              color="blue"
-              variant="light"
-              icon={<IconAlertTriangle size={18} />}
-              title="No traffic counted yet"
-            >
-              Servers are read once an hour. Every site writes its access log
-              once its Caddy snippet is applied again: an admin runs{" "}
-              <code>manage.py traffic_enable_logs</code> (a Crawler Access
-              rollout) or presses Apply all in Crawler Access.
+            <Alert color="blue" variant="light" icon={<IconAlertTriangle size={18} />} title="No traffic counted yet">
+              Servers are read once an hour. Every site writes its access log once its Caddy snippet is applied again: an admin runs <code>manage.py traffic_enable_logs</code> (a
+              Crawler Access rollout) or presses Apply all in Crawler Access.
             </Alert>
           )}
-          <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="sm">
-            <Tile label="Page views" value={d.now.pageviews}>
+          <SimpleGrid cols={{ base: 2, sm: 3, lg: 6 }} spacing="sm">
+            <Tile label="Page views" value={d.now.pageviews} hint="Pages opened by estimated people: a browser's User-Agent, not a known bot">
               <Delta now={d.now.pageviews} before={d.before.pageviews} />
             </Tile>
-            <Tile
-              label="Visitors a day"
-              value={Math.round(d.now.visitors / d.days)}
-              hint="Distinct people each day, averaged over the period (an estimate, ±3 %)"
-            >
-              <Delta
-                now={Math.round(d.now.visitors / d.days)}
-                before={Math.round(d.before.visitors / d.days)}
-              />
+            <Tile label="Visitors a day" value={Math.round(d.now.visitors / d.days)} hint="Distinct estimated people each day, averaged over the period (±3 %)">
+              <Delta now={Math.round(d.now.visitors / d.days)} before={Math.round(d.before.visitors / d.days)} />
             </Tile>
             <Tile
-              label="Googlebot"
+              label="Googlebot ✓"
               value={d.now.googlebot}
-              hint="Requests from clients that say they are Googlebot"
+              hint={`Verified: its address is in Google's published ranges. ${d.now.googlebot_claimed - d.now.googlebot} more requests only said they were Googlebot.`}
             >
-              <Delta now={d.now.googlebot} before={d.before.googlebot} />
+              {d.ranges.googlebot ? (
+                <Delta now={d.now.googlebot} before={d.before.googlebot} />
+              ) : (
+                <Text size="xs" c="orange">
+                  Google's ranges not loaded yet
+                </Text>
+              )}
             </Tile>
-            <Tile label="Bingbot" value={d.now.bingbot}>
+            <Tile label="Bingbot ✓" value={d.now.bingbot} hint="Verified against Bing's published ranges">
               <Delta now={d.now.bingbot} before={d.before.bingbot} />
             </Tile>
+            <Tile label="Unknown clients" value={d.now.unknown_requests} hint="Requests from neither a browser nor a known bot: not counted as people">
+              <Delta now={d.now.unknown_requests} before={d.before.unknown_requests} upIsGood={false} />
+            </Tile>
             <Tile label="404s" value={d.now.not_found}>
-              <Delta
-                now={d.now.not_found}
-                before={d.before.not_found}
-                upIsGood={false}
-              />
+              <Delta now={d.now.not_found} before={d.before.not_found} upIsGood={false} />
             </Tile>
           </SimpleGrid>
+          <DataQuality data={d} />
           <Signals data={d} isAdmin={isAdmin} />
           <TrafficChart series={d.series} />
         </>
       )}
       <Group justify="space-between">
-        <TextInput
-          placeholder="Search a site"
-          leftSection={<IconSearch size={14} />}
-          value={q}
-          onChange={(e) => (setQ(e.currentTarget.value), setPage(1))}
-          w={240}
-        />
+        <TextInput placeholder="Search a site" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={240} />
         <CsvLink href={`/api/traffic/sites/export/${qs(listFilters)}`} />
       </Group>
       {list.isLoading || !list.data ? (
@@ -353,48 +299,24 @@ export default function TrafficPage() {
                   <SortHeader k="name" sort={sort} onSort={onSort}>
                     Site
                   </SortHeader>
-                  <SortHeader
-                    k="pageviews"
-                    sort={sort}
-                    onSort={onSort}
-                    align="right"
-                  >
+                  <Table.Th>Data</Table.Th>
+                  <SortHeader k="pageviews" sort={sort} onSort={onSort} align="right">
                     Page views
                   </SortHeader>
                   <Table.Th w={130}>Trend</Table.Th>
-                  <SortHeader
-                    k="visitors"
-                    sort={sort}
-                    onSort={onSort}
-                    align="right"
-                  >
+                  <SortHeader k="visitors" sort={sort} onSort={onSort} align="right">
                     Visitors/day
                   </SortHeader>
-                  <SortHeader
-                    k="googlebot"
-                    sort={sort}
-                    onSort={onSort}
-                    align="right"
-                  >
-                    Googlebot
+                  <SortHeader k="googlebot" sort={sort} onSort={onSort} align="right">
+                    Googlebot ✓
                   </SortHeader>
                   <SortHeader k="googlebot_last" sort={sort} onSort={onSort}>
                     Googlebot last
                   </SortHeader>
-                  <SortHeader
-                    k="bots"
-                    sort={sort}
-                    onSort={onSort}
-                    align="right"
-                  >
+                  <SortHeader k="bots" sort={sort} onSort={onSort} align="right">
                     Bot requests
                   </SortHeader>
-                  <SortHeader
-                    k="not_found"
-                    sort={sort}
-                    onSort={onSort}
-                    align="right"
-                  >
+                  <SortHeader k="not_found" sort={sort} onSort={onSort} align="right">
                     404s
                   </SortHeader>
                 </Table.Tr>
@@ -403,52 +325,26 @@ export default function TrafficPage() {
                 {list.data.results.map((r) => (
                   <Table.Tr key={r.id}>
                     <Table.Td>
-                      <Anchor
-                        component={Link}
-                        to={`/sites/${r.id}?tab=traffic`}
-                        fw={500}
-                      >
+                      <Anchor component={Link} to={`/sites/${r.id}?tab=traffic`} fw={500}>
                         {r.domain}
                       </Anchor>
-                      {r.incomplete && (
-                        <Tooltip
-                          label="Some of this period's log was lost before it was read: the numbers are too low"
-                          multiline
-                          maw={260}
-                        >
-                          <Badge
-                            size="xs"
-                            color="orange"
-                            variant="light"
-                            ml={6}
-                          >
-                            incomplete
-                          </Badge>
-                        </Tooltip>
-                      )}
                       <Text size="xs" c="dimmed">
                         {r.server}
                       </Text>
                     </Table.Td>
-                    <Table.Td
-                      ta="right"
-                      style={{ fontVariantNumeric: "tabular-nums" }}
-                    >
+                    <Table.Td>
+                      <QualityBadge q={r.quality} />
+                    </Table.Td>
+                    <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
                       {r.pageviews.toLocaleString()}
                     </Table.Td>
                     <Table.Td className="viz">
                       <Sparkline values={r.trend} width={110} height={26} />
                     </Table.Td>
-                    <Table.Td
-                      ta="right"
-                      style={{ fontVariantNumeric: "tabular-nums" }}
-                    >
+                    <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
                       {r.visitors_per_day}
                     </Table.Td>
-                    <Table.Td
-                      ta="right"
-                      style={{ fontVariantNumeric: "tabular-nums" }}
-                    >
+                    <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
                       {r.googlebot.toLocaleString()}
                     </Table.Td>
                     <Table.Td>
@@ -460,16 +356,10 @@ export default function TrafficPage() {
                         </Text>
                       )}
                     </Table.Td>
-                    <Table.Td
-                      ta="right"
-                      style={{ fontVariantNumeric: "tabular-nums" }}
-                    >
+                    <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
                       {r.bot_requests.toLocaleString()}
                     </Table.Td>
-                    <Table.Td
-                      ta="right"
-                      style={{ fontVariantNumeric: "tabular-nums" }}
-                    >
+                    <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
                       {r.not_found.toLocaleString()}
                     </Table.Td>
                   </Table.Tr>

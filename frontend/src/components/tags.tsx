@@ -1,21 +1,5 @@
 /** Tags on domains and their sites: the badges, the filter, bulk tagging, one site's editor and the admin's list. */
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Button,
-  ColorSwatch,
-  Group,
-  Menu,
-  Modal,
-  MultiSelect,
-  Stack,
-  Table,
-  TagsInput,
-  Text,
-  TextInput,
-  Tooltip,
-} from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, ColorSwatch, Group, Menu, Modal, MultiSelect, Stack, Table, TagsInput, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconPencil, IconTag, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -48,8 +32,7 @@ function useTagsChanged() {
 function useTagDomains(onDone?: () => void) {
   const changed = useTagsChanged();
   return useMutation({
-    mutationFn: (body: { ids: number[]; add?: string[]; remove?: number[] }) =>
-      post<{ domains: number }>("/domains/tag/", body),
+    mutationFn: (body: { ids: number[]; add?: string[]; remove?: number[] }) => post<{ domains: number }>("/domains/tag/", body),
     onSuccess: () => {
       changed();
       onDone?.();
@@ -57,13 +40,7 @@ function useTagDomains(onDone?: () => void) {
   });
 }
 
-export function TagBadges({
-  tags,
-  onPick,
-}: {
-  tags: Tag[];
-  onPick?: (tag: Tag) => void;
-}) {
+export function TagBadges({ tags, onPick }: { tags: Tag[]; onPick?: (tag: Tag) => void }) {
   if (!tags.length) return null;
   return (
     <Group gap={4} wrap="wrap">
@@ -73,11 +50,7 @@ export function TagBadges({
           size="xs"
           variant="light"
           color={t.color}
-          style={
-            onPick
-              ? { cursor: "pointer", textTransform: "none" }
-              : { textTransform: "none" }
-          }
+          style={onPick ? { cursor: "pointer", textTransform: "none" } : { textTransform: "none" }}
           onClick={onPick ? () => onPick(t) : undefined}
           title={onPick ? `Only ${t.name}` : undefined}
         >
@@ -89,15 +62,7 @@ export function TagBadges({
 }
 
 /** Any of the tags picked, or "Untagged" alone. `value` is the URL form: comma-separated ids, or UNTAGGED. */
-export function TagFilter({
-  value,
-  onChange,
-  w = 200,
-}: {
-  value: string;
-  onChange: (value: string | null) => void;
-  w?: number;
-}) {
+export function TagFilter({ value, onChange, w = 200 }: { value: string; onChange: (value: string | null) => void; w?: number }) {
   const tags = useTags();
   const picked = value ? value.split(",") : [];
   return (
@@ -117,8 +82,7 @@ export function TagFilter({
       onChange={(next) => {
         // "Untagged" and real tags exclude each other: the last one picked wins
         const last = next[next.length - 1];
-        const clean =
-          last === UNTAGGED ? [UNTAGGED] : next.filter((v) => v !== UNTAGGED);
+        const clean = last === UNTAGGED ? [UNTAGGED] : next.filter((v) => v !== UNTAGGED);
         onChange(clean.length ? clean.join(",") : null);
       }}
       comboboxProps={{ withinPortal: true }}
@@ -127,15 +91,7 @@ export function TagFilter({
 }
 
 /** Add tags to, or take tags off, the domains selected (and so their sites). */
-export function BulkTagsModal({
-  opened,
-  onClose,
-  ids,
-}: {
-  opened: boolean;
-  onClose: () => void;
-  ids: number[];
-}) {
+export function BulkTagsModal({ opened, onClose, ids }: { opened: boolean; onClose: () => void; ids: number[] }) {
   const tags = useTags();
   const [add, setAdd] = useState<string[]>([]);
   const [remove, setRemove] = useState<string[]>([]);
@@ -150,11 +106,7 @@ export function BulkTagsModal({
     close();
   });
   return (
-    <Modal
-      opened={opened}
-      onClose={close}
-      title={`Tags of ${ids.length} selected`}
-    >
+    <Modal opened={opened} onClose={close} title={`Tags of ${ids.length} selected`}>
       <Stack>
         <TagsInput
           label="Add"
@@ -185,13 +137,7 @@ export function BulkTagsModal({
           <Button variant="default" onClick={close}>
             Cancel
           </Button>
-          <Button
-            onClick={() =>
-              tagging.mutate({ ids, add, remove: remove.map(Number) })
-            }
-            disabled={!add.length && !remove.length}
-            loading={tagging.isPending}
-          >
+          <Button onClick={() => tagging.mutate({ ids, add, remove: remove.map(Number) })} disabled={!add.length && !remove.length} loading={tagging.isPending}>
             Apply
           </Button>
         </Group>
@@ -201,13 +147,7 @@ export function BulkTagsModal({
 }
 
 /** One domain's tags (a site's page): the badges and an editor in place. */
-export function TagEditor({
-  domainId,
-  tags,
-}: {
-  domainId: number;
-  tags: Tag[];
-}) {
+export function TagEditor({ domainId, tags }: { domainId: number; tags: Tag[] }) {
   const all = useTags();
   const [editing, setEditing] = useState(false);
   const [names, setNames] = useState<string[]>([]);
@@ -218,9 +158,7 @@ export function TagEditor({
     tagging.mutate({
       ids: [domainId],
       add: names.filter((n) => !before.has(n.toLowerCase())),
-      remove: tags
-        .filter((t) => !now.has(t.name.toLowerCase()))
-        .map((t) => t.id),
+      remove: tags.filter((t) => !now.has(t.name.toLowerCase())).map((t) => t.id),
     });
   };
   if (!editing)
@@ -263,13 +201,7 @@ export function TagEditor({
   );
 }
 
-function ColorPicker({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (color: string) => void;
-}) {
+function ColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
   return (
     <Menu shadow="md" withinPortal>
       <Menu.Target>
@@ -280,15 +212,7 @@ function ColorPicker({
       <Menu.Dropdown>
         <Group gap={6} p={4} maw={180}>
           {TAG_COLORS.map((c) => (
-            <ColorSwatch
-              key={c}
-              component="button"
-              color={`var(--mantine-color-${c}-6)`}
-              size={20}
-              onClick={() => onChange(c)}
-              aria-label={c}
-              style={{ cursor: "pointer" }}
-            />
+            <ColorSwatch key={c} component="button" color={`var(--mantine-color-${c}-6)`} size={20} onClick={() => onChange(c)} aria-label={c} style={{ cursor: "pointer" }} />
           ))}
         </Group>
       </Menu.Dropdown>
@@ -310,22 +234,13 @@ function TagRowEdit({ tag }: { tag: TagRow }) {
   return (
     <Table.Tr>
       <Table.Td w={40}>
-        <ColorPicker
-          value={tag.color}
-          onChange={(color) => update.mutate({ color })}
-        />
+        <ColorPicker value={tag.color} onChange={(color) => update.mutate({ color })} />
       </Table.Td>
       <Table.Td>
         {name === null ? (
           <Group gap={4} wrap="nowrap">
             <Text size="sm">{tag.name}</Text>
-            <ActionIcon
-              size="sm"
-              variant="subtle"
-              color="gray"
-              onClick={() => setName(tag.name)}
-              aria-label={`Rename ${tag.name}`}
-            >
+            <ActionIcon size="sm" variant="subtle" color="gray" onClick={() => setName(tag.name)} aria-label={`Rename ${tag.name}`}>
               <IconPencil size={14} />
             </ActionIcon>
           </Group>
@@ -338,11 +253,7 @@ function TagRowEdit({ tag }: { tag: TagRow }) {
               if (e.key === "Enter") update.mutate({ name });
               if (e.key === "Escape") setName(null);
             }}
-            onBlur={() =>
-              name.trim() && name !== tag.name
-                ? update.mutate({ name })
-                : setName(null)
-            }
+            onBlur={() => (name.trim() && name !== tag.name ? update.mutate({ name }) : setName(null))}
             error={update.error?.message}
             autoFocus
           />
@@ -352,21 +263,12 @@ function TagRowEdit({ tag }: { tag: TagRow }) {
         {tag.count}
       </Table.Td>
       <Table.Td w={40}>
-        <Tooltip
-          label={tag.count ? `Takes it off ${tag.count} domain(s)` : "Delete"}
-          withArrow
-        >
+        <Tooltip label={tag.count ? `Takes it off ${tag.count} domain(s)` : "Delete"} withArrow>
           <ActionIcon
             variant="subtle"
             color="red"
             loading={remove.isPending}
-            onClick={() =>
-              (tag.count === 0 ||
-                confirm(
-                  `Delete the tag ${tag.name}? It comes off ${tag.count} domain(s).`,
-                )) &&
-              remove.mutate()
-            }
+            onClick={() => (tag.count === 0 || confirm(`Delete the tag ${tag.name}? It comes off ${tag.count} domain(s).`)) && remove.mutate()}
             aria-label={`Delete ${tag.name}`}
           >
             <IconTrash size={15} />
@@ -378,13 +280,7 @@ function TagRowEdit({ tag }: { tag: TagRow }) {
 }
 
 /** Admins: rename, recolour and delete tags, for everyone. */
-export function ManageTagsModal({
-  opened,
-  onClose,
-}: {
-  opened: boolean;
-  onClose: () => void;
-}) {
+export function ManageTagsModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const tags = useTags();
   return (
     <Modal opened={opened} onClose={onClose} title="Tags" size="md">

@@ -201,10 +201,13 @@ CRAWLER_LOG_READ_LIMIT = int(os.environ.get("CRAWLER_LOG_READ_LIMIT", str(20 * 1
 
 # --- Traffic (apps.traffic, docs/TRAFFIC.md) -------------------------------------
 TRAFFIC_READ_BUDGET = int(os.environ.get("TRAFFIC_READ_BUDGET", str(20 * 1024 * 1024)))  # log bytes a site a collection
-TRAFFIC_SSH_TIMEOUT = int(os.environ.get("TRAFFIC_SSH_TIMEOUT", "120"))  # one server's collection, seconds
-TRAFFIC_TOP_SENT = 50  # top pages, referrers and 404s a node sends per site and hour…
+TRAFFIC_AGENT_SECONDS = int(os.environ.get("TRAFFIC_AGENT_SECONDS", "80"))  # the agent stops reading after this…
+TRAFFIC_SSH_TIMEOUT = int(os.environ.get("TRAFFIC_SSH_TIMEOUT", "120"))  # …and is cut off after this (seconds)
+TRAFFIC_TOP_SENT = 20  # top pages, referrers and 404s a node sends per site and hour…
 TRAFFIC_TOP_KEPT = 20  # …and a day keeps
-TRAFFIC_TOPS_RETENTION_DAYS = int(os.environ.get("TRAFFIC_TOPS_RETENTION_DAYS", "90"))  # then the tops are cleared
+TRAFFIC_TOPS_RETENTION_DAYS = int(os.environ.get("TRAFFIC_TOPS_RETENTION_DAYS", "30"))  # then the tops are cleared
+TRAFFIC_BOTS_RETENTION_DAYS = int(os.environ.get("TRAFFIC_BOTS_RETENTION_DAYS", "180"))  # then the bot detail
+TRAFFIC_PAGES_PER_SITE = 1000  # pages Googlebot fetched, remembered per site (New Page Discovery): ≤ 20M rows
 TRAFFIC_SKETCH_DAYS = 3  # a day's visitors sketch is kept this long after it ends: late collections still merge
 TRAFFIC_SPREAD_SECONDS = 2400  # the hourly collections start spread over this much of the hour, by server
 TRAFFIC_CACHE_SECONDS = int(os.environ.get("TRAFFIC_CACHE_SECONDS", "0" if TESTING else "300"))  # the page's head
@@ -329,6 +332,10 @@ CELERY_BEAT_SCHEDULE = {
     },
     "traffic-tidy-daily": {
         "task": "apps.traffic.tasks.tidy",
+        "schedule": 86400.0,
+    },
+    "traffic-bot-ranges-daily": {
+        "task": "apps.traffic.tasks.refresh_ranges",
         "schedule": 86400.0,
     },
     "traffic-signals-daily": {

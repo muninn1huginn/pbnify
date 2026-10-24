@@ -1,7 +1,12 @@
 """One server's collection: its sites' cursors out, the agent run there (one SSH), the reply stored.
 
 Run on the "traffic" worker, which holds the deploy key (docs/TRAFFIC.md). A server is collected by one
-collection at a time (a lock in the cache); store.apply also refuses a site whose cursor moved meanwhile.
+collection at a time (a lock in the cache); store.apply also refuses a site whose cursor moved meanwhile. The
+agent runs under `timeout` and `nice` and stops reading on its own a little before (TRAFFIC_AGENT_SECONDS):
+a big log or a slow disk costs this collection time, never the sites' visitors or a deploy.
+
+A collection is "ok" only when every site was read; one that missed some ("partial") or did not reach the
+server ("failed") says so, and the sites it missed keep their cursor and are read first next time.
 """
 
 import hashlib
@@ -12,16 +17,18 @@ import time
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db.models import F
 from django.utils import timezone
 
 from apps.deploy.deployers import LocalDeployer, get_deployer
 from apps.sites.models import Site
 
-from . import agent, store
-from .models import TrafficCursor, TrafficServerState
+from . import agent, ranges, store
+from .models import TrafficServerState, TrafficSite
 
 log = logging.getLogger(__name__)
 LOCK = "traffic:server:{}"
+S = TrafficServerState.Status
 
 
 class CollectFailed(Exception):
@@ -49,14 +56,29 @@ def salt() -> str:
 
 
 def collectable_sites(server) -> list:
-    """Its deployed sites (a release on the server: Caddy serves them and writes their log)."""
-    return list(Site.objects.filter(server=server).exclude(current_release="").select_related("domain"))
+    """Its deployed sites (a release on the server: Caddy serves them and writes their log), the ones waiting
+    longest first: a collection that runs out of time leaves the freshest ones for the next."""
+    return list(Site.objects.filter(server=server).exclude(current_release="").select_related("domain")
+                .order_by(F("traffic__collected_at").asc(nulls_first=True), "pk"))  # fmt: skip
+
+
+def request_for(server, sites, sent: dict, deployer) -> dict:
+    return {
+        "sites": {s.domain.name: {"log": str(deployer.access_log_path(s.domain.name)), "cursor": sent[s.pk]}
+                  for s in sites},
+        "bots": bot_patterns(), "ranges": ranges.current(), "salt": salt(), "top": settings.TRAFFIC_TOP_SENT,
+        "budget": settings.TRAFFIC_READ_BUDGET, "seconds": settings.TRAFFIC_AGENT_SECONDS,
+        # Cloudflare's visitor header is believed only where this server's own tunnel put it there
+        "trust_cf": bool(server.uses_tunnel),
+    }  # fmt: skip
 
 
 def run_agent(deployer, request: dict) -> dict:
     if isinstance(deployer, LocalDeployer):
         return agent.run(request)
-    out = deployer.ssh("python3 -I -", agent.remote_script(request), timeout=settings.TRAFFIC_SSH_TIMEOUT)
+    limit = settings.TRAFFIC_SSH_TIMEOUT - 10
+    out = deployer.ssh(f"timeout -k 5 {limit} nice -n 10 python3 -I -", agent.remote_script(request),
+                       timeout=settings.TRAFFIC_SSH_TIMEOUT)  # fmt: skip
     try:
         return json.loads(out)
     except ValueError as exc:
@@ -64,7 +86,8 @@ def run_agent(deployer, request: dict) -> dict:
 
 
 def collect_server(server) -> dict:
-    """-> {"sites", "read", "errors", "raced"}, or {"skipped": "busy"} while another collection holds the server."""
+    """-> {"sites", "read", "errors", "raced", "skipped", "backlog", "status"}, or {"skipped": "busy"} while
+    another collection holds the server."""
     if not cache.add(LOCK.format(server.pk), 1, timeout=settings.TRAFFIC_SSH_TIMEOUT * 3):
         return {"skipped": "busy"}
     state, _ = TrafficServerState.objects.get_or_create(server=server)
@@ -72,23 +95,23 @@ def collect_server(server) -> dict:
     state.attempted_at = timezone.now()
     try:
         sites = collectable_sites(server)
-        cursors = {c.site_id: c for c in TrafficCursor.objects.filter(site__in=sites)}
-        sent = {s.pk: store.cursor_of(cursors.get(s.pk)) for s in sites}
+        states = {c.site_id: c for c in TrafficSite.objects.filter(site__in=sites)}
+        sent = {s.pk: store.cursor_of(states.get(s.pk)) for s in sites}
         deployer = get_deployer(server)
-        request = {
-            "sites": {s.domain.name: {"log": str(deployer.access_log_path(s.domain.name)), "cursor": sent[s.pk]}
-                      for s in sites},
-            "bots": bot_patterns(), "salt": salt(), "top": settings.TRAFFIC_TOP_SENT,
-            "budget": settings.TRAFFIC_READ_BUDGET,
-        }  # fmt: skip
-        result = store.apply(sites, sent, run_agent(deployer, request)) if sites else {"read": 0, "errors": {}}
-        result["sites"] = len(sites)
-        state.collected_at, state.error, state.sites = timezone.now(), "", len(sites)
-        if result["errors"] and len(result["errors"]) == len(sites):  # every log refused: say why once
-            state.error = next(iter(result["errors"].values()))
-        return result
+        reply = run_agent(deployer, request_for(server, sites, sent, deployer)) if sites else {"sites": {}}
+        result = store.apply(sites, sent, reply)
+        missed = len(result["errors"]) + len(result["skipped"]) + (len(sites) - len(reply.get("sites") or {}))
+        state.status = S.OK if not missed else S.PARTIAL
+        state.sites, state.failed_sites, state.backlog = len(sites), missed, result["backlog"]
+        state.logs_bytes = reply.get("disk")
+        state.error = "; ".join(f"{d}: {e}" for d, e in list(result["errors"].items())[:3])[:1000]
+        if result["skipped"]:
+            state.error = (state.error + "; " if state.error else "") + f"{len(result['skipped'])} sites out of time"
+        if state.status == S.OK:
+            state.collected_at = timezone.now()
+        return {**result, "sites": len(sites), "status": state.status}
     except Exception as exc:
-        state.error = f"{type(exc).__name__}: {exc}"[-1000:]
+        state.status, state.error = S.FAILED, f"{type(exc).__name__}: {exc}"[-1000:]
         log.warning("traffic: %s: %s", server, state.error)
         raise
     finally:

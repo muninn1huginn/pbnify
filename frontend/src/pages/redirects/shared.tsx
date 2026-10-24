@@ -105,12 +105,13 @@ function useDeleteRule(onDone?: () => void) {
   return { ask, remove };
 }
 
-export function RuleModal({ rule, site, onClose }: { rule: Rule | null; site: number | null; onClose: () => void }) {
+/** A new rule (rule null) or an edit; `source` starts a new one from a path (Traffic's 404s). */
+export function RuleModal({ rule, site, onClose, source = "" }: { rule: Rule | null; site: number | null; onClose: () => void; source?: string }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<Form>(
     rule
       ? { site: String(rule.site), source: rule.source, destination_url: rule.destination_url, status_code: String(rule.status_code), match_type: rule.match_type, query_policy: rule.query_policy, enabled: rule.enabled, description: rule.description }
-      : { site: site ? String(site) : null, source: "", destination_url: "", status_code: "301", match_type: "exact", query_policy: "preserve", enabled: true, description: "" },
+      : { site: site ? String(site) : null, source, destination_url: "", status_code: "301", match_type: "exact", query_policy: "preserve", enabled: true, description: "" },
   );
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const save = useMutation({

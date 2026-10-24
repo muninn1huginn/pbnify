@@ -1,39 +1,20 @@
-import {
-  Alert,
-  Button,
-  Group,
-  Modal,
-  PasswordInput,
-  Stack,
-} from "@mantine/core";
+import { Alert, Button, Group, Modal, PasswordInput, Stack } from "@mantine/core";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { ApiError, post } from "../api";
 import { notifyOk } from "./notify";
 
-export const PASSWORD_RULES =
-  "At least 8 characters, not only digits, not a common password";
+export const PASSWORD_RULES = "At least 8 characters, not only digits, not a common password";
 
 /** The field errors of a failed form (DRF: {"field": ["message"]}). */
-export function fieldErrors(
-  error: unknown,
-): (name: string) => string | undefined {
-  const body =
-    error instanceof ApiError
-      ? (error.body as Record<string, string[] | undefined>)
-      : null;
+export function fieldErrors(error: unknown): (name: string) => string | undefined {
+  const body = error instanceof ApiError ? (error.body as Record<string, string[] | undefined>) : null;
   return (name) => body?.[name]?.join(" ");
 }
 
 /** Header menu: a new password, with the current one. Other sessions of the account end; this one stays. */
-export function PasswordModal({
-  opened,
-  onClose,
-}: {
-  opened: boolean;
-  onClose: () => void;
-}) {
+export function PasswordModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -94,11 +75,7 @@ export function PasswordModal({
             </Alert>
           )}
           <Group justify="end">
-            <Button
-              type="submit"
-              loading={change.isPending}
-              disabled={!current || !next || mismatch}
-            >
+            <Button type="submit" loading={change.isPending} disabled={!current || !next || mismatch}>
               Change password
             </Button>
           </Group>

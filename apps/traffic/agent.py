@@ -1,14 +1,16 @@
 """The traffic agent: counts a node's sites' visitors and bots from Caddy's JSON access logs (docs/TRAFFIC.md).
 
 Runs on the node, standard library only: the platform sends this file on stdin with its request appended
-(`python3 -I -`, see run_remote), so the node needs no install and always runs the platform's own version. The
-same module is imported by the platform (the sketch, the request and reply formats) and run in-process by the
-local deployer and the tests.
+(`python3 -I -`, see remote_script), so the node needs no install and always runs the platform's own version. The
+same module is imported by the platform (the sketch, the formats) and run in-process by the local deployer and
+the tests.
 
-Per site it reads the log from the platform's cursor, including rotated files (plain or gzipped), and replies
-per UTC hour: requests, page views, bytes, status classes, bots by name, a HyperLogLog sketch of the visitors
-(a salted hash of address and User-Agent: no address leaves the node), the top pages, referrers and 404s, and
-the last time Googlebot came. Nothing is kept on the node; the cursor goes back with the counts.
+Per site it streams the log from the platform's cursor, rotated files included (plain or gzipped), within a byte
+budget and a deadline, and replies per UTC hour. Clients fall in three groups: known bots (the registry's names,
+"verified" when the address is in the bot's published ranges), estimated people (a browser's User-Agent) and
+unknown (everything else: never counted as people). People are counted as a HyperLogLog sketch of a salted hash
+of address and User-Agent: no address leaves the node. Nothing is kept on the node; the cursor goes back with
+the counts, and the platform stores both in one transaction.
 """
 
 from __future__ import annotations  # the node's Python may be older than the platform's (Debian 11: 3.9)
@@ -17,28 +19,42 @@ import base64
 import glob
 import gzip
 import hashlib
+import ipaddress
 import json
 import math
 import os
 import re
 import sys
+import time
+import zlib
 from collections import Counter
 
-VERSION = 1
+VERSION = 2
 HLL_P = 10  # 1024 registers, ~3 % standard error
 HLL_M = 1 << HLL_P
+SPARSE_MAX = 256  # a sketch with fewer set registers travels as (index, rank) pairs
 HEAD_BYTES = 65536
-CHUNK = 1 << 20
+LINE_MAX = 65536  # a longer line is skipped, not parsed
+PATH_MAX, HOST_MAX = 200, 100  # longer paths and hosts are cut: a key is never a payload
+KEYS_MAX = 1000  # distinct keys a counter keeps per site and hour; the rest go under OVERFLOW
+OVERFLOW = "(other)"
+CHECK_EVERY = 2000  # lines between looks at the clock
 
-STATUS_CLASSES = ("2xx", "3xx", "404", "4xx", "5xx")
 OTHER_BOTS = "other"
-# Clients that say what they are without being in the registry: counted as bots, not people
+# Clients that say they are a program without being in the registry: bots, not people
 GENERIC_BOT_RE = re.compile(
     r"(?i)bot\b|bot/|crawl|spider|slurp|scrap|curl/|wget/|python|httpclient|http-client|java/|go-http|okhttp|"
     r"headless|phantomjs|libwww|axios/|node-fetch|monitor|uptime|preview|fetcher|feed"
 )
+# What a browser sends: anything else that is not a known bot is "unknown", not a person
+BROWSER_RE = re.compile(
+    r"^Mozilla/5\.0 \((?:Windows|Macintosh|X11|Linux|iPhone|iPad|iPod|Android|CrOS)[^)]*\)"
+    r".*\b(?:Chrome|CriOS|Firefox|FxiOS|Safari|Edg|EdgiOS|OPR|SamsungBrowser)/\d"
+)
 PAGE_EXT_RE = re.compile(r"\.(?:html?|php|aspx?)$", re.I)
 LOOPBACK = ("127.", "::1", "::ffff:127.")
+# A rotated file cut short or not gzip at all (BadGzipFile is an OSError from 3.8; EOFError before)
+DAMAGED = (EOFError, zlib.error) + ((gzip.BadGzipFile,) if hasattr(gzip, "BadGzipFile") else ())
 
 
 # --- HyperLogLog -----------------------------------------------------------------------------------------
@@ -71,14 +87,41 @@ def hll_count(registers: bytes) -> int:
 
 
 def hll_encode(registers: bytes) -> str:
-    return base64.b64encode(bytes(registers)).decode()
+    """Sparse ("s": index and rank of the set registers) while few are set, dense ("d") after; compressed."""
+    nonzero = [(i, r) for i, r in enumerate(registers) if r]
+    if len(nonzero) <= SPARSE_MAX:
+        raw = b"".join(bytes((i >> 8, i & 255, r)) for i, r in nonzero)
+        return "s" + base64.b64encode(zlib.compress(raw, 6)).decode()
+    return "d" + base64.b64encode(zlib.compress(bytes(registers), 6)).decode()
 
 
 def hll_decode(text: str) -> bytearray:
-    data = bytearray(base64.b64decode(text))
-    if len(data) != HLL_M:
-        raise ValueError("not a sketch of this size")
-    return data
+    kind, raw = text[:1], zlib.decompress(base64.b64decode(text[1:]))
+    if kind == "d":
+        if len(raw) != HLL_M:
+            raise ValueError("not a sketch of this size")
+        return bytearray(raw)
+    if kind != "s" or len(raw) % 3:
+        raise ValueError("not a sketch")
+    out = hll_new()
+    for k in range(0, len(raw), 3):
+        out[(raw[k] << 8) | raw[k + 1]] = raw[k + 2]
+    return out
+
+
+# --- bounded counting ----------------------------------------------------------------------------------------
+class Bounded(Counter):
+    """A counter of at most KEYS_MAX keys (and OVERFLOW): random URLs from a scanner cannot grow it without end."""
+
+    def hit(self, key: str, n: int = 1) -> None:
+        if key in self or len(self) < KEYS_MAX:
+            self[key] += n
+        else:
+            self[OVERFLOW] += n
+
+
+def cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 # --- the log files -----------------------------------------------------------------------------------------
@@ -103,55 +146,107 @@ def log_files(log: str) -> list[str]:
 
 def head_of(path: str) -> str:
     """A fingerprint of the file's first line ("" while it has none): how a file is found again after rotation."""
-    with _open(path) as f:
-        line = f.readline(HEAD_BYTES)
+    try:
+        with _open(path) as f:
+            line = f.readline(HEAD_BYTES)
+    except (FileNotFoundError,) + DAMAGED:  # rotated away meanwhile, or cut short; no permission is an error
+        return ""
     return hashlib.sha256(line).hexdigest()[:24] if line.endswith(b"\n") else ""
 
 
-def read_from(path: str, offset: int, budget: int) -> tuple[bytes, int, bool]:
-    """Whole lines from `offset`, at most `budget` bytes: (data, offset after it, whether the file ended)."""
-    with _open(path) as f:
-        if path.endswith(".gz"):
-            skip = offset
-            while skip > 0:  # a gzip stream has no seek: read past it
-                got = f.read(min(CHUNK, skip))
-                if not got:
-                    break
-                skip -= len(got)
-        else:
-            f.seek(offset)
-        data = f.read(budget + 1)
-    ended = len(data) <= budget
-    data = data[:budget]
-    end = data.rfind(b"\n") + 1
-    return data[:end], offset + end, ended and end == len(data)
+def _size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:  # rotated away meanwhile
+        return 0
 
 
-def read_site(log: str, cursor: dict, budget: int) -> tuple[list[bytes], dict, float | None]:
-    """New log data since the cursor: (chunks, new cursor, min_ts). min_ts is set when the cursor's file was not
-    found: lines up to cursor["ts"] are skipped then (already counted), and the caller tells a gap from the
-    oldest line read."""
-    files = log_files(log)
-    if not files:
-        return [], dict(cursor), None
-    heads = [head_of(p) for p in files]
-    start, offset, min_ts = 0, 0, None
-    if cursor.get("head") and cursor["head"] in heads:
-        start, offset = heads.index(cursor["head"]), int(cursor.get("offset", 0))
-    elif cursor.get("ts"):
-        min_ts = float(cursor["ts"])  # its file is gone: read everything, skip what was counted
-    chunks, left = [], budget
-    new = dict(cursor)
-    for i in range(start, len(files)):
-        if not heads[i]:  # an empty live file: nothing yet
-            break
-        data, end, ended = read_from(files[i], offset if i == start else 0, left)
-        chunks.append(data)
-        left -= len(data)
-        new.update(head=heads[i], offset=end)
-        if not ended or left <= 0:
-            break
-    return chunks, new, min_ts
+def _skip_line(f) -> int | None:
+    """Past the end of an over-long line, a chunk at a time: its length, or None if it does not end yet."""
+    n = 0
+    while True:
+        chunk = f.readline(LINE_MAX)
+        n += len(chunk)
+        if not chunk:
+            return None
+        if chunk.endswith(b"\n"):
+            return n
+
+
+class SiteLog:
+    """One site's new lines, streamed: lines() yields them; afterwards `cursor`, `complete` (everything there was
+    is read), `truncated`, `damaged` (a rotated file could not be read and was passed over) and `bytes`."""
+
+    def __init__(self, log: str, cursor: dict, budget: int, deadline: float):
+        self.log, self.cursor, self.budget, self.deadline = log, dict(cursor), budget, deadline
+        self.complete = self.truncated = self.damaged = False
+        self.bytes = 0
+        self.min_ts = None  # set when the cursor's file is gone: lines up to the cursor's time were counted
+        self.files = log_files(log)
+        self.disk = sum(_size(p) for p in self.files)
+
+    def lines(self):
+        files = self.files
+        if not files:
+            self.complete = True
+            return
+        heads = [head_of(p) for p in files]
+        start, offset = 0, 0
+        if self.cursor.get("head") and self.cursor["head"] in heads:
+            start, offset = heads.index(self.cursor["head"]), int(self.cursor.get("offset") or 0)
+        elif self.cursor.get("ts"):
+            self.min_ts = float(self.cursor["ts"])
+        n = 0
+        for i in range(start, len(files)):
+            if not heads[i]:
+                if files[i] == self.log:  # the live file, empty or its first line still being written
+                    self.complete = True
+                    return
+                self.damaged = True  # an unreadable rotated file: passed over, the period marked incomplete
+                continue
+            path, pos = files[i], offset if i == start else 0
+            if not path.endswith(".gz") and pos > os.path.getsize(path):
+                # the file shrank under the cursor (truncated in place): read it again, skip what was counted
+                self.truncated, pos = True, 0
+                self.min_ts = max(self.min_ts or 0, float(self.cursor.get("ts") or 0)) or None
+            self.cursor.update(head=heads[i], offset=pos)
+            try:
+                with _open(path) as f:
+                    skip = pos
+                    if path.endswith(".gz"):
+                        while skip > 0:  # a gzip stream has no seek: read past it
+                            got = f.read(min(1 << 20, skip))
+                            if not got:
+                                break
+                            skip -= len(got)
+                    else:
+                        f.seek(pos)
+                    while True:
+                        line = f.readline(LINE_MAX)
+                        if not line:
+                            break
+                        if not line.endswith(b"\n"):
+                            if len(line) < LINE_MAX:  # the line is still being written: next time
+                                return
+                            rest = _skip_line(f)  # too long to be a request: passed over whole
+                            if rest is None:
+                                return
+                            size, line = len(line) + rest, b""
+                        else:
+                            size = len(line)
+                        pos += size
+                        self.bytes += size
+                        self.cursor["offset"] = pos
+                        if line:
+                            yield line
+                        n += 1
+                        if self.bytes >= self.budget:
+                            return
+                        if n % CHECK_EVERY == 0 and time.monotonic() > self.deadline:
+                            return
+            except DAMAGED:
+                self.damaged = True  # a rotated file cut short: what it had is counted, the period incomplete
+        self.complete = True
 
 
 # --- counting ----------------------------------------------------------------------------------------------
@@ -166,9 +261,11 @@ def is_page(path: str) -> bool:
     return not last or "." not in last or bool(PAGE_EXT_RE.search(last))
 
 
-def client_of(req: dict) -> str:
+def client_of(req: dict, trust_cf: bool) -> str:
     ip = req.get("client_ip") or req.get("remote_ip") or ""
-    if ip.startswith(LOOPBACK):  # behind a Cloudflare Tunnel: cloudflared on the node is the peer
+    if trust_cf and ip.startswith(LOOPBACK):
+        # behind this server's own Cloudflare Tunnel cloudflared is the peer and passes the visitor on; on any
+        # other server the header is the client's own word and is not used
         forwarded = (req.get("headers") or {}).get("Cf-Connecting-Ip") or [""]
         ip = forwarded[0] or ip
     return ip
@@ -181,101 +278,154 @@ def referrer_host(referer: str, site: str) -> str:
     host = m.group(1).lower()
     if host in (site, f"www.{site}"):
         return ""
-    return host[4:] if host.startswith("www.") else host
+    return cut(host[4:] if host.startswith("www.") else host, HOST_MAX)
 
 
 class Hour:
     def __init__(self):
-        self.requests = self.pageviews = self.bytes = 0
+        self.requests = self.bytes = self.pageviews = self.human_requests = self.unknown_requests = 0
         self.status = Counter()
-        self.bots = Counter()
-        self.pages, self.referrers, self.not_found = Counter(), Counter(), Counter()
+        self.bots, self.verified = Counter(), Counter()
+        self.pages, self.referrers, self.not_found, self.gb_pages = Bounded(), Bounded(), Bounded(), Bounded()
         self.sketch = hll_new()
-        self.googlebot_last = 0.0
+        self.bot_last: dict[str, float] = {}
+        self.verified_last: dict[str, float] = {}
 
     def out(self, top: int) -> dict:
         return {
-            "requests": self.requests, "pageviews": self.pageviews, "bytes": self.bytes,
-            "status": dict(self.status), "bots": dict(self.bots),
+            "requests": self.requests, "bytes": self.bytes, "pageviews": self.pageviews,
+            "human_requests": self.human_requests, "unknown_requests": self.unknown_requests,
+            "status": dict(self.status), "bots": dict(self.bots), "verified": dict(self.verified),
             "visitors_hll": hll_encode(self.sketch) if any(self.sketch) else "",
             "pages": dict(self.pages.most_common(top)), "referrers": dict(self.referrers.most_common(top)),
-            "not_found": dict(self.not_found.most_common(top)), "googlebot_last": self.googlebot_last or None,
+            "not_found": dict(self.not_found.most_common(top)), "gb_pages": dict(self.gb_pages.most_common(top)),
+            "bot_last": self.bot_last, "verified_last": self.verified_last,
         }  # fmt: skip
 
 
-def classify(ua: str, bots: list) -> str | None:
-    if not ua:
-        return OTHER_BOTS
-    for name, rx in bots:
-        if rx.search(ua):
-            return name
-    return OTHER_BOTS if GENERIC_BOT_RE.search(ua) else None
+class Classifier:
+    def __init__(self, bots: list, ranges: dict):
+        self.bots = [(name, re.compile(rx)) for name, rx in bots]
+        self.ranges = {name: [ipaddress.ip_network(c, strict=False) for c in cidrs] for name, cidrs in ranges.items()}
+        self.memo: dict[tuple, bool] = {}
+
+    def kind(self, ua: str) -> tuple[str, str | None]:
+        """("bot", name) | ("human", None) | ("unknown", None)."""
+        if not ua:
+            return "unknown", None
+        for name, rx in self.bots:
+            if rx.search(ua):
+                return "bot", name
+        if GENERIC_BOT_RE.search(ua):
+            return "bot", OTHER_BOTS
+        return ("human", None) if BROWSER_RE.search(ua) else ("unknown", None)
+
+    def verified(self, name: str, ip: str) -> bool:
+        nets = self.ranges.get(name)
+        if not nets:
+            return False
+        key = (name, ip)
+        if key not in self.memo:
+            try:
+                addr = ipaddress.ip_address(ip)
+                self.memo[key] = any(addr in n for n in nets if n.version == addr.version)
+            except ValueError:
+                self.memo[key] = False
+        return self.memo[key]
 
 
-def count(chunks: list[bytes], site: str, bots: list, salt: bytes, top: int, min_ts: float | None):
-    """Per UTC hour (epoch seconds of its start): Hour. Also the oldest line's time and the newest one's."""
+def count(log: SiteLog, site: str, who: Classifier, salt: bytes, trust_cf: bool):
+    """Per UTC hour (epoch seconds of its start): Hour; and the oldest and newest line's time. The reader's floor
+    (log.min_ts: lines already counted) is looked at on every line: it is set as reading finds a lost or shrunk
+    file, not before."""
     hours: dict[int, Hour] = {}
     oldest = newest = None
-    for chunk in chunks:
-        for raw in chunk.splitlines():
-            try:
-                entry = json.loads(raw)
-                req = entry["request"]
-                ts = float(entry["ts"])
-            except (ValueError, KeyError, TypeError):
-                continue
-            oldest = ts if oldest is None else min(oldest, ts)
-            if min_ts is not None and ts <= min_ts:
-                continue
-            newest = ts if newest is None else max(newest, ts)
-            h = hours.setdefault(int(ts // 3600) * 3600, Hour())
-            code = int(entry.get("status") or 0)
-            path = (req.get("uri") or "/").split("?", 1)[0].split("#", 1)[0] or "/"
-            headers = req.get("headers") or {}
-            ua = (headers.get("User-Agent") or [""])[0]
-            h.requests += 1
-            h.bytes += int(entry.get("size") or 0)
-            h.status[status_class(code)] += 1
-            if code == 404:
-                h.not_found[path] += 1
-            bot = classify(ua, bots)
-            if bot:
-                h.bots[bot] += 1
-                if bot == "googlebot":
-                    h.googlebot_last = max(h.googlebot_last, ts)
-                continue
-            if req.get("method") == "GET" and code in (200, 304) and is_page(path):
-                h.pageviews += 1
-                h.pages[path] += 1
-                hll_add(h.sketch, salt + client_of(req).encode() + b"\0" + ua.encode())
-                ref = referrer_host((headers.get("Referer") or [""])[0], site)
-                if ref:
-                    h.referrers[ref] += 1
+    for raw in log.lines():
+        try:
+            entry = json.loads(raw)
+            req = entry["request"]
+            ts = float(entry["ts"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        oldest = ts if oldest is None else min(oldest, ts)
+        if log.min_ts is not None and ts <= log.min_ts:
+            continue
+        newest = ts if newest is None else max(newest, ts)
+        h = hours.get(int(ts // 3600) * 3600)
+        if h is None:
+            h = hours[int(ts // 3600) * 3600] = Hour()
+        code = int(entry.get("status") or 0)
+        path = cut((req.get("uri") or "/").split("?", 1)[0].split("#", 1)[0] or "/", PATH_MAX)
+        headers = req.get("headers") or {}
+        ua = (headers.get("User-Agent") or [""])[0]
+        h.requests += 1
+        h.bytes += int(entry.get("size") or 0)
+        h.status[status_class(code)] += 1
+        if code == 404:
+            h.not_found.hit(path)
+        kind, name = who.kind(ua)
+        if kind == "bot":
+            h.bots[name] += 1
+            h.bot_last[name] = max(h.bot_last.get(name, 0), ts)
+            if who.verified(name, client_of(req, trust_cf)):
+                h.verified[name] += 1
+                h.verified_last[name] = max(h.verified_last.get(name, 0), ts)
+                if name == "googlebot" and 200 <= code < 300:
+                    h.gb_pages.hit(path)
+            continue
+        if kind == "unknown":
+            h.unknown_requests += 1
+            continue
+        h.human_requests += 1
+        if req.get("method") == "GET" and code in (200, 304) and is_page(path):
+            h.pageviews += 1
+            h.pages.hit(path)
+            hll_add(h.sketch, salt + client_of(req, trust_cf).encode() + b"\0" + ua.encode())
+            ref = referrer_host((headers.get("Referer") or [""])[0], site)
+            if ref:
+                h.referrers.hit(ref)
     return hours, oldest, newest
 
 
 def run(request: dict) -> dict:
-    bots = [(name, re.compile(rx)) for name, rx in request.get("bots", [])]
+    who = Classifier(request.get("bots", []), request.get("ranges", {}))
     salt = str(request.get("salt", "")).encode()
-    top = int(request.get("top", 50))
+    top = int(request.get("top", 20))
     budget = int(request.get("budget", 20 * 1024 * 1024))
-    out = {"version": VERSION, "sites": {}}
+    deadline = time.monotonic() + float(request.get("seconds", 80))
+    trust_cf = bool(request.get("trust_cf"))
+    out = {"version": VERSION, "sites": {}, "disk": 0}
     for site, spec in request.get("sites", {}).items():
+        if time.monotonic() > deadline:
+            out["sites"][site] = {"skipped": "deadline"}  # the next collection starts with it
+            continue
         cursor = spec.get("cursor") or {}
         try:
-            chunks, new, min_ts = read_site(spec["log"], cursor, budget)
-            hours, oldest, newest = count(chunks, site, bots, salt, top, min_ts)
-        except OSError as exc:  # no such directory, no permission: told per site, the others go on
+            log = SiteLog(spec["log"], cursor, budget, deadline)
+            hours, oldest, newest = count(log, site, who, salt, trust_cf)
+        except OSError as exc:  # no permission, a vanished directory: told per site, the others go on
             out["sites"][site] = {"error": f"{type(exc).__name__}: {exc}"}
             continue
-        if newest is not None:
-            new["ts"] = max(newest, float(cursor.get("ts") or 0))
-        gap = min_ts is not None and oldest is not None and oldest > min_ts
-        out["sites"][site] = {"cursor": new, "gap": gap, "hours": {str(k): h.out(top) for k, h in hours.items()}}
+        out["disk"] += log.disk
+        new = log.cursor
+        new["ts"] = max(newest or 0, float(cursor.get("ts") or 0)) or None
+        lost = log.min_ts is not None and oldest is not None and oldest > log.min_ts
+        out["sites"][site] = {
+            "cursor": new, "complete": log.complete, "gap": bool(lost or log.damaged), "truncated": log.truncated,
+            "bytes": log.bytes, "hours": {str(k): h.out(top) for k, h in hours.items()},
+        }  # fmt: skip
     return out
 
 
 def main(encoded: str) -> None:
+    try:  # a guard for the node: the agent never takes more than this much memory, and yields the CPU
+        import resource
+
+        limit = 512 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        os.nice(10)
+    except (ImportError, ValueError, OSError):
+        pass
     request = json.loads(base64.b64decode(encoded))
     json.dump(run(request), sys.stdout, separators=(",", ":"))
 

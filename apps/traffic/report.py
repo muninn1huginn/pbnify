@@ -1,12 +1,15 @@
 """What the Traffic pages show, read from TrafficDay: the sites' table, the head of the page, a site's own page,
 and the signals (a site Googlebot stopped visiting, traffic gone to zero, a burst of 404s).
 
+Signals stand only on data that can carry them: a site whose collection is current, complete and without lost
+log in the days looked at, and for Googlebot only verified visits (its address in Google's ranges).
+
 Everything is sums over (site, day) rows in SQL, so filtering, sorting and paging happen in the database whatever
 the number of sites (the Monitoring page's approach, apps.api.monitoring).
 """
 
 from collections import Counter
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from django.db.models import Count, F, FilteredRelation, IntegerField, Max, Q, Sum
 from django.db.models.fields.json import KT
@@ -17,7 +20,8 @@ from apps.domains.models import Domain
 from apps.projects.access import is_admin, sites_for
 from apps.sites.models import Site
 
-from .models import TrafficDay, TrafficServerState
+from . import ranges
+from .models import TrafficDay, TrafficPage, TrafficServerState, TrafficSite
 
 PERIODS = (7, 30, 90)
 # The signals (docs/TRAFFIC.md, section 9), over whole days (today is still being counted)
@@ -25,6 +29,7 @@ GOOGLEBOT_WINDOW, GOOGLEBOT_GONE_DAYS, LIVE_DAYS = 14, 3, 14
 ZERO_DAYS, ZERO_BEFORE_DAYS, ZERO_MIN_AVG = 2, 14, 10
 NOT_FOUND_FACTOR, NOT_FOUND_MIN = 5, 100
 STALE_HOURS = 6
+DEPLOY_WINDOW = 7  # days before and after a deploy compared on a site's page
 SERIES = ("pageviews", "visitors", "googlebot", "bot_requests", "not_found")  # per day, on every chart
 
 
@@ -52,9 +57,29 @@ def scope(user, *, project=None, tags: str = "", q: str = ""):
     return sites
 
 
+# Data Quality of a site's numbers, worst first
+QUALITY = ("error", "pending", "stale", "incomplete", "catching_up", "ok")
+
+
+def quality(state: TrafficSite | None, gaps: int = 0) -> str:
+    """error: its log could not be read; pending: never collected; stale: not for STALE_HOURS; incomplete: part of
+    the period's log was lost; catching_up: more log than one collection reads (a backlog); ok."""
+    if state is None or state.collected_at is None:
+        return "error" if state is not None and state.error else "pending"
+    if state.error:
+        return "error"
+    if state.collected_at < timezone.now() - timedelta(hours=STALE_HOURS):
+        return "stale"
+    if gaps:
+        return "incomplete"
+    return "ok" if state.complete else "catching_up"
+
+
 def site_rows(sites, start: date):
     return (
-        sites.select_related("domain", "server").only("status", "domain__name", "server__name")
+        sites.select_related("domain", "server", "traffic")
+        .only("status", "domain__name", "server__name", "traffic__collected_at", "traffic__error",
+              "traffic__complete")
         .annotate(w=FilteredRelation("traffic_days", condition=Q(traffic_days__day__gte=start)))
         .annotate(pageviews=Coalesce(Sum("w__pageviews"), 0), visitors=Coalesce(Sum("w__visitors"), 0),
                   googlebot=Coalesce(Sum("w__googlebot"), 0), bot_requests=Coalesce(Sum("w__bot_requests"), 0),
@@ -98,27 +123,43 @@ def row(s, days: int, trend: list[int] | None = None) -> dict:
         "pageviews": s.pageviews, "visitors_per_day": round(s.visitors / days, 1), "googlebot": s.googlebot,
         "bot_requests": s.bot_requests, "not_found": s.not_found, "requests": s.requests,
         "googlebot_last": s.googlebot_last, "incomplete": bool(s.gaps), "trend": trend,
+        "quality": quality(getattr(s, "traffic", None), s.gaps),
     }  # fmt: skip
 
 
+TOTALS = ("pageviews", "visitors", "googlebot", "googlebot_claimed", "bot_requests", "unknown_requests",
+          "human_requests", "not_found", "requests")  # fmt: skip
+
+
 def _totals(days_qs) -> dict:
-    t = days_qs.aggregate(pageviews=Coalesce(Sum("pageviews"), 0), visitors=Coalesce(Sum("visitors"), 0),
-                          googlebot=Coalesce(Sum("googlebot"), 0), bot_requests=Coalesce(Sum("bot_requests"), 0),
-                          not_found=Coalesce(Sum("not_found"), 0), requests=Coalesce(Sum("requests"), 0))  # fmt: skip
-    t["bingbot"] = days_qs.aggregate(n=Coalesce(Sum(Cast(KT("bots__bingbot"), IntegerField())), 0))["n"]
-    return t
+    sums = {f"t_{k}": Coalesce(Sum(k), 0) for k in TOTALS}
+    sums["t_bingbot"] = Coalesce(Sum(Cast(KT("verified__bingbot"), IntegerField())), 0)  # verified only
+    return {k[2:]: v for k, v in days_qs.aggregate(**sums).items()}
+
+
+def sure_sites(sites, today: date):
+    """The sites whose numbers for the days before `today` are whole: read after the day ended, completely, without
+    an error (days with lost log are told apart per day: TrafficDay.gap)."""
+    day_end = timezone.make_aware(datetime.combine(today, time.min))
+    return sites.filter(traffic__collected_at__gte=day_end, traffic__complete=True, traffic__error="")
 
 
 def signals(sites, today: date | None = None) -> dict[str, list[dict]]:
-    """Sites that need a look, from whole days (not today): one aggregate over the last few weeks of rows."""
+    """Sites that need a look, from whole days (not today): one aggregate over the last few weeks of rows.
+
+    Only sites whose numbers can carry a signal: collected after the last whole day ended, completely, without
+    an error, and no day of the span with lost log. The rest are counted in "unsure". "Googlebot stopped
+    visiting" needs Google's ranges (verified visits): without them it says nothing."""
     today = today or timezone.localdate()
     last = today - timedelta(days=1)  # the last whole day
     span = max(GOOGLEBOT_WINDOW + GOOGLEBOT_GONE_DAYS, ZERO_BEFORE_DAYS + ZERO_DAYS)
+    sure = sure_sites(sites, today)
+    verified = ranges.known("googlebot")
     gb_recent = last - timedelta(days=GOOGLEBOT_GONE_DAYS - 1)
     zero_recent = last - timedelta(days=ZERO_DAYS - 1)
     zero_before = zero_recent - timedelta(days=ZERO_BEFORE_DAYS)
     nf_before = last - timedelta(days=ZERO_BEFORE_DAYS)
-    rows = (TrafficDay.objects.filter(site__in=sites, day__gt=last - timedelta(days=span), day__lte=last)
+    rows = (TrafficDay.objects.filter(site__in=sure, day__gt=last - timedelta(days=span), day__lte=last)
             .values("site_id", "site__domain__name", "site__went_live_at")
             .annotate(gb_recent=Sum("googlebot", filter=Q(day__gte=gb_recent)),
                       gb_before=Sum("googlebot", filter=Q(day__lt=gb_recent)),
@@ -126,13 +167,17 @@ def signals(sites, today: date | None = None) -> dict[str, list[dict]]:
                       pv_before=Sum("pageviews", filter=Q(day__lt=zero_recent, day__gte=zero_before)),
                       nf_last=Sum("not_found", filter=Q(day=last)),
                       nf_before=Sum("not_found", filter=Q(day__lt=last, day__gte=nf_before)),
-                      gb_last=Max("googlebot_last")))  # fmt: skip
+                      gb_last=Max("googlebot_last"), gaps=Count("id", filter=Q(gap=True))))  # fmt: skip
     live_since = timezone.now() - timedelta(days=LIVE_DAYS)
     out = {"googlebot_gone": [], "traffic_zero": [], "not_found_spike": []}
+    gapped = 0
     for r in rows:
+        if r["gaps"]:
+            gapped += 1
+            continue
         site = {"id": r["site_id"], "domain": r["site__domain__name"]}
         old_enough = r["site__went_live_at"] is not None and r["site__went_live_at"] <= live_since
-        if old_enough and (r["gb_before"] or 0) > 0 and not r["gb_recent"]:
+        if verified and old_enough and (r["gb_before"] or 0) > 0 and not r["gb_recent"]:
             out["googlebot_gone"].append({**site, "last_seen": r["gb_last"]})
         if (r["pv_before"] or 0) >= ZERO_MIN_AVG * ZERO_BEFORE_DAYS and not r["pv_recent"]:
             out["traffic_zero"].append({**site, "before_per_day": round(r["pv_before"] / ZERO_BEFORE_DAYS)})
@@ -141,16 +186,35 @@ def signals(sites, today: date | None = None) -> dict[str, list[dict]]:
             out["not_found_spike"].append({**site, "not_found": r["nf_last"], "usual": round(usual)})
     for items in out.values():
         items.sort(key=lambda s: s["domain"])
+    out["unsure"] = sites.count() - sure.count() + gapped
+    out["googlebot_verified"] = verified
     return out
 
 
 def stale_servers(sites) -> list[dict]:
-    """Servers with sites in scope whose collection has not answered for STALE_HOURS (or never did)."""
+    """Servers with sites in scope whose last collection missed sites, or that have not been read in full for
+    STALE_HOURS (or never)."""
     since = timezone.now() - timedelta(hours=STALE_HOURS)
     states = TrafficServerState.objects.filter(server__in=sites.values("server_id")).filter(
-        Q(collected_at__lt=since) | Q(collected_at__isnull=True)).select_related("server")  # fmt: skip
-    return [{"id": s.server_id, "name": s.server.name, "collected_at": s.collected_at, "error": s.error}
-            for s in states]  # fmt: skip
+        Q(collected_at__lt=since) | Q(collected_at__isnull=True) | ~Q(status=TrafficServerState.Status.OK)
+    ).select_related("server")  # fmt: skip
+    return [{"id": s.server_id, "name": s.server.name, "status": s.status, "collected_at": s.collected_at,
+             "error": s.error, "failed_sites": s.failed_sites, "logs_bytes": s.logs_bytes} for s in states]  # fmt: skip
+
+
+def quality_counts(sites) -> dict[str, int]:
+    """How many sites are in each Data Quality state (gaps are per period: left to the table)."""
+    stale = timezone.now() - timedelta(hours=STALE_HOURS)
+    c = sites.aggregate(
+        pending=Count("id", filter=Q(traffic__isnull=True) | Q(traffic__collected_at__isnull=True,
+                                                                traffic__error="")),
+        error=Count("id", filter=~Q(traffic__error="") & Q(traffic__isnull=False)),
+        stale=Count("id", filter=Q(traffic__error="", traffic__collected_at__lt=stale)),
+        catching_up=Count("id", filter=Q(traffic__error="", traffic__collected_at__gte=stale, traffic__complete=False)),
+        total=Count("id"),
+    )  # fmt: skip
+    c["ok"] = c.pop("total") - c["pending"] - c["error"] - c["stale"] - c["catching_up"]
+    return c
 
 
 def summary(user, *, days=7, project=None, tags: str = "") -> dict:
@@ -166,6 +230,7 @@ def summary(user, *, days=7, project=None, tags: str = "") -> dict:
     return {
         "days": days, "now": now, "before": before, "series": series, "sites": sites.count(),
         "signals": signals(sites), "stale_servers": stale_servers(sites) if is_admin(user) else [],
+        "quality": quality_counts(sites), "ranges": {r: ranges.known(r) for r in ranges.SOURCES},
         "collected_at": TrafficServerState.objects.filter(server__in=sites.values("server_id"))
         .aggregate(at=Max("collected_at"))["at"],
     }  # fmt: skip
@@ -178,24 +243,63 @@ def _merge_tops(values, top: int = 20) -> dict:
     return dict(total.most_common(top))
 
 
+def _deploys(site: Site, by_day: dict) -> list[dict]:
+    """The site's last deploys and its traffic the DEPLOY_WINDOW days before and after each (Traffic
+    Before/After Deployment): a new release that lost Googlebot or visitors shows here."""
+    from apps.core.models import Job
+
+    jobs = (Job.objects.filter(content_type__model="site", content_type__app_label="sites", object_id=str(site.pk),
+                               job_type__in=["launch_site", "redeploy_site"], status=Job.Status.SUCCEEDED)
+            .exclude(finished_at=None).order_by("-finished_at")[:5])  # fmt: skip
+    today = timezone.localdate()
+    out = []
+    for job in jobs:
+        day = timezone.localtime(job.finished_at).date()
+        before = [by_day.get(day - timedelta(days=i)) for i in range(1, DEPLOY_WINDOW + 1)]
+        after_days = [day + timedelta(days=i) for i in range(1, DEPLOY_WINDOW + 1) if day + timedelta(days=i) < today]
+        after = [by_day.get(d) for d in after_days]
+        out.append({
+            "at": job.finished_at, "job_id": job.pk, "kind": job.job_type, "days_after": len(after_days),
+            "before": {k: sum(getattr(r, k) for r in before if r) for k in ("pageviews", "googlebot")},
+            "after": {k: sum(getattr(r, k) for r in after if r) for k in ("pageviews", "googlebot")},
+        })  # fmt: skip
+    return out
+
+
 def site_report(site: Site, days=30) -> dict:
     days, start, dates = window(days)
-    rows = list(TrafficDay.objects.filter(site=site, day__gte=start).order_by("day"))
-    by = {r.day: r for r in rows}
-    bots = Counter()
+    since = min(start, timezone.localdate() - timedelta(days=60))  # the deploys' windows too
+    every = {r.day: r for r in TrafficDay.objects.filter(site=site, day__gte=since)}
+    rows = [every[d] for d in dates if d in every]
+    bots, verified = Counter(), Counter()
     for r in rows:
         bots.update(r.bots or {})
-    cursor = getattr(site, "traffic_cursor", None)
+        verified.update(r.verified or {})
+    state = getattr(site, "traffic", None)
+    seen = {**(state.bot_last if state else {})}
+    sure = state.verified_last if state else {}
+    timeline = sorted(({"bot": name, "last": ts, "verified_last": sure.get(name)} for name, ts in seen.items()),
+                      key=lambda b: -b["last"])  # fmt: skip
     return {
         "days": days,
-        "series": [{"date": d, **{k: getattr(by[d], k) if d in by else 0 for k in SERIES}} for d in dates],
-        "totals": {"pageviews": sum(r.pageviews for r in rows), "requests": sum(r.requests for r in rows),
-                   "bytes": sum(r.bytes for r in rows), "bot_requests": sum(r.bot_requests for r in rows),
-                   "not_found": sum(r.not_found for r in rows),
+        "series": [{"date": d, **{k: getattr(every[d], k) if d in every else 0 for k in SERIES}} for d in dates],
+        "totals": {**{k: sum(getattr(r, k) for r in rows) for k in TOTALS if k != "visitors"},
+                   "bytes": sum(r.bytes for r in rows),
                    "visitors_per_day": round(sum(r.visitors for r in rows) / days, 1)},
         "pages": _merge_tops(r.pages for r in rows), "referrers": _merge_tops(r.referrers for r in rows),
-        "not_found_paths": _merge_tops(r.not_found_paths for r in rows), "bots": dict(bots.most_common()),
+        "not_found_paths": _merge_tops(r.not_found_paths for r in rows),
+        "bots": dict(bots.most_common()), "verified": dict(verified.most_common()),
         "googlebot_last": max((r.googlebot_last for r in rows if r.googlebot_last), default=None),
+        "first_googlebot_at": state.first_googlebot_at if state else None,
+        "timeline": [{**b, "last": datetime.fromtimestamp(b["last"], UTC),
+                      "verified_last": datetime.fromtimestamp(b["verified_last"], UTC) if b["verified_last"] else None}
+                     for b in timeline[:15]],
+        "new_pages": [{"path": p.path, "first": p.first_googlebot_at, "last": p.last_googlebot_at,
+                       "hits": p.googlebot_hits}
+                      for p in TrafficPage.objects.filter(site=site).order_by("-first_googlebot_at")[:20]],
+        "deploys": _deploys(site, every),
         "incomplete_days": [r.day for r in rows if r.gap],
-        "collected_at": cursor.collected_at if cursor else None, "error": cursor.error if cursor else "",
+        "quality": quality(state, sum(1 for r in rows if r.gap)),
+        "collected_at": state.collected_at if state else None, "error": state.error if state else "",
+        "googlebot_verified": ranges.known("googlebot"),
     }  # fmt: skip

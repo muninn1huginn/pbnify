@@ -69,7 +69,7 @@ def traffic_sites_export(request):
 
 @api_view(["GET"])
 def site_traffic(request, pk: int):
-    site = sites_for(request.user).select_related("traffic_cursor").filter(pk=pk).first()
+    site = sites_for(request.user).select_related("traffic").filter(pk=pk).first()
     if site is None:
         return Response({"detail": "Not found."}, status=404)
     return Response(report.site_report(site, request.query_params.get("days", "30")))

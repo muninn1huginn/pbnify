@@ -1707,7 +1707,7 @@ export default function SiteDetailPage() {
           <AiGeneratorTab siteId={s.id} />
         </Tabs.Panel>
         <Tabs.Panel value="traffic" pt="md">
-          <SiteTraffic siteId={s.id} domain={s.domain_name} onRedirects={() => setTab("redirects")} />
+          <SiteTraffic siteId={s.id} domain={s.domain_name} />
         </Tabs.Panel>
         <Tabs.Panel value="redirects" pt="md">
           <SiteRedirects siteId={s.id} />

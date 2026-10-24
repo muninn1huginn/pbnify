@@ -11,6 +11,7 @@ from apps.sites.models import Site
 from . import report
 
 INCIDENTS = {"googlebot_gone": "traffic.googlebot_gone", "traffic_zero": "traffic.zero"}
+LISTS = ("googlebot_gone", "traffic_zero", "not_found_spike")
 
 
 def _open(event_type: str) -> set[str]:
@@ -33,7 +34,7 @@ def _close_the_rest(event_type: str, model, still: set[int], message: str) -> in
 def evaluate(today=None) -> dict:
     sites = Site.objects.exclude(current_release="").filter(server__isnull=False)
     found = report.signals(sites, today)
-    by_id = Site.objects.in_bulk([s["id"] for items in found.values() for s in items])
+    by_id = Site.objects.in_bulk([s["id"] for k in LISTS for s in found[k]])
     for s in found["googlebot_gone"]:
         seen = f"last seen {timezone.localtime(s['last_seen']):%Y-%m-%d %H:%M}" if s["last_seen"] else "not seen lately"
         emit("traffic.googlebot_gone", obj=by_id[s["id"]], title=f"Googlebot stopped visiting {s['domain']}",
@@ -50,12 +51,17 @@ def evaluate(today=None) -> dict:
              message=f"Usually {s['usual']} a day: a broken link or bots probing (the site's Traffic tab lists them).",
              target_url=f"/sites/{s['id']}?tab=traffic",
              dedup_key=f"{default_key('traffic.not_found_spike', site)}:{day}")  # fmt: skip
-    closed = sum(_close_the_rest(event, Site, {s["id"] for s in found[signal]}, "Fine again")
-                 for signal, event in INCIDENTS.items())  # fmt: skip
+    # an incident closes when its site is fine again on sure data; a site whose data is unsure keeps it open
+    sure = report.sure_sites(sites, today or timezone.localdate()).values_list("pk", flat=True)
+    unsure = set(sites.values_list("pk", flat=True)) - set(sure) if found["unsure"] else set()
+    closed = sum(_close_the_rest(event, Site, {s["id"] for s in found[signal]} | unsure, "Fine again")
+                 for signal, event in INCIDENTS.items()
+                 if signal != "googlebot_gone" or found["googlebot_verified"])  # fmt: skip
     stale = report.stale_servers(sites)
     servers = Server.objects.in_bulk([s["id"] for s in stale])
     for s in stale:
         emit("traffic.collection_stale", obj=servers[s["id"]], title=f"Traffic of {s['name']} is not collected",
              message=s["error"] or "Its collection has not answered for hours.", target_url="/traffic")  # fmt: skip
     closed += _close_the_rest("traffic.collection_stale", Server, {s["id"] for s in stale}, "Collected again")
-    return {**{k: len(v) for k, v in found.items()}, "stale_servers": len(stale), "closed": closed}
+    return {**{k: len(found[k]) for k in LISTS}, "unsure": found["unsure"], "stale_servers": len(stale),
+            "closed": closed}  # fmt: skip

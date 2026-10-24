@@ -1,13 +1,4 @@
-import {
-  Alert,
-  Button,
-  Center,
-  Paper,
-  PasswordInput,
-  Stack,
-  Text,
-  Title,
-} from "@mantine/core";
+import { Alert, Button, Center, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
@@ -24,8 +15,7 @@ export default function ResetPage() {
   const [again, setAgain] = useState("");
   const reset = useQuery({
     queryKey: ["reset", token],
-    queryFn: () =>
-      api<{ username: string; reset_2fa: boolean }>(`/auth/reset/${token}/`),
+    queryFn: () => api<{ username: string; reset_2fa: boolean }>(`/auth/reset/${token}/`),
     retry: false,
     staleTime: Infinity,
   });
@@ -44,9 +34,7 @@ export default function ResetPage() {
           ) : save.isSuccess ? (
             <>
               <Alert color="teal" variant="light" title="Password set">
-                {reset.data?.reset_2fa
-                  ? "Sign in with it: you will set up your authenticator app again right after."
-                  : "Sign in with it and your authenticator code."}
+                {reset.data?.reset_2fa ? "Sign in with it: you will set up your authenticator app again right after." : "Sign in with it and your authenticator code."}
               </Alert>
               <Button component="a" href="/login">
                 Sign in
@@ -68,8 +56,7 @@ export default function ResetPage() {
                   <Title order={3}>Set a new password</Title>
                   <Text size="sm" c="dimmed">
                     For {reset.data?.username}. The link works once.
-                    {reset.data?.reset_2fa &&
-                      " Your authenticator app is reset too: you set it up again after signing in."}
+                    {reset.data?.reset_2fa && " Your authenticator app is reset too: you set it up again after signing in."}
                   </Text>
                 </div>
                 <PasswordInput
@@ -95,11 +82,7 @@ export default function ResetPage() {
                     {save.error.message}
                   </Alert>
                 )}
-                <Button
-                  type="submit"
-                  loading={save.isPending}
-                  disabled={!password || mismatch}
-                >
+                <Button type="submit" loading={save.isPending} disabled={!password || mismatch}>
                   Set password
                 </Button>
               </Stack>

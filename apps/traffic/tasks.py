@@ -5,7 +5,7 @@ from django.conf import settings
 
 from apps.infra.models import Server
 
-from . import alerts, collect, store
+from . import alerts, collect, ranges, store
 
 
 def collected_servers():
@@ -16,6 +16,8 @@ def collected_servers():
 def collect_all() -> int:
     """A collection per server with deployed sites, each at its own minute (by id): 400 SSH sessions do not
     start in the same second, and a server's collection comes at the same time every hour."""
+    if not ranges.current():  # a fresh install: the bots' addresses before the first collection
+        ranges.refresh()
     servers = list(collected_servers().values_list("pk", flat=True))
     for pk in servers:
         collect_server.apply_async((pk,), countdown=(pk * 97) % settings.TRAFFIC_SPREAD_SECONDS)
@@ -42,3 +44,9 @@ def tidy() -> dict:
 def evaluate() -> dict:
     """The signals as notifications, once a day after the day closed (and the night's collections are in)."""
     return alerts.evaluate()
+
+
+@shared_task
+def refresh_ranges() -> dict:
+    """Google's and Bing's published crawler addresses: what makes a visit "verified"."""
+    return ranges.refresh()
