@@ -139,7 +139,9 @@ def test_a_plan_writes_ahead_publishes_on_the_date_and_sees_the_post_live(plan):
     now = timezone.now()
     assert schedule.ensure_upcoming(plan, now) == schedule.UPCOMING
     first = Post.objects.filter(plan=plan).order_by("publish_at").first()
-    assert now + timedelta(days=1) <= first.publish_at <= now + timedelta(days=3, hours=23), "the first one soon"
+    # 1-3 days ahead, then at a random hour of that (local) day: a later day, not 24 h (at 18:00, tomorrow 9:00)
+    days = (timezone.localdate(first.publish_at) - timezone.localdate(now)).days
+    assert 1 <= days <= 3, "the first one soon"
     second = Post.objects.filter(plan=plan).order_by("publish_at").last()
     gap = second.publish_at - first.publish_at
     assert schedule.interval(plan) * 0.5 < gap < schedule.interval(plan) * 1.5, "then about one interval apart"
