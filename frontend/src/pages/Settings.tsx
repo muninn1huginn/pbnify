@@ -19,7 +19,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { IconCheck, IconCopy, IconKey, IconX } from "@tabler/icons-react";
+import { IconCheck, IconCopy, IconKey, IconTrash, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -166,6 +166,62 @@ function ResetLinkModal({ user, onClose }: { user: UserRow | null; onClose: () =
   );
 }
 
+/** Delete someone for good: the projects they own go to the person picked (you, unless you pick another). */
+function DeleteUserModal({ user, people, onClose }: { user: UserRow | null; people: UserRow[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [heir, setHeir] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  const close = () => {
+    setHeir(null);
+    setTyped("");
+    remove.reset();
+    onClose();
+  };
+  const remove = useMutation({
+    mutationFn: () => api<{ deleted: string; projects_to: string; projects: string[] }>(`/users/${user?.id}/`, { method: "DELETE", body: heir ? { transfer_to: Number(heir) } : {} }),
+    onSuccess: (r) => {
+      notifyOk(r.projects.length ? `${r.deleted} deleted; ${r.projects.length} project(s) now ${r.projects_to}'s` : `${r.deleted} deleted`);
+      qc.invalidateQueries({ queryKey: ["users"] });
+      close();
+    },
+  });
+  const owned = (user?.projects ?? []).filter((p) => p.owner);
+  return (
+    <Modal opened={user !== null} onClose={close} title={`Delete ${user?.username ?? ""}`}>
+      <Stack>
+        <Alert color="red" variant="light">
+          The account is gone for good: they cannot sign in again, and their two-factor, notifications and access to shared projects go with it. What they did stays in the history, under their name. To
+          stop someone only for a while, switch them off instead.
+        </Alert>
+        {owned.length > 0 && (
+          <Select
+            label={`Their projects (${owned.map((p) => p.name).join(", ")}) go to`}
+            placeholder="You"
+            data={people.filter((p) => p.id !== user?.id && p.is_active).map((p) => ({ value: String(p.id), label: p.username }))}
+            value={heir}
+            onChange={setHeir}
+            clearable
+          />
+        )}
+        <TextInput label={`Type ${user?.username ?? ""} to confirm`} value={typed} onChange={(e) => setTyped(e.currentTarget.value)} />
+        {remove.error && (
+          <Alert color="red" variant="light">
+            {remove.error.message}
+          </Alert>
+        )}
+        <Group justify="end">
+          <Button variant="default" onClick={close}>
+            Cancel
+          </Button>
+          <Button color="red" onClick={() => remove.mutate()} loading={remove.isPending} disabled={typed !== user?.username}>
+            Delete
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 function People() {
   const qc = useQueryClient();
   const users = useQuery({
@@ -178,6 +234,7 @@ function People() {
   });
   const [inviting, setInviting] = useState(false);
   const [resetting, setResetting] = useState<UserRow | null>(null);
+  const [deleting, setDeleting] = useState<UserRow | null>(null);
   const update = useMutation({
     mutationFn: ({ id, ...body }: { id: number; role?: string; is_active?: boolean }) => patch<UserRow>(`/users/${id}/`, body),
     onSuccess: (u) => (notifyOk(`${u.username} updated`), qc.invalidateQueries({ queryKey: ["users"] })),
@@ -198,6 +255,7 @@ function People() {
       </Group>
       <InviteModal opened={inviting} onClose={() => setInviting(false)} />
       <ResetLinkModal user={resetting} onClose={() => setResetting(null)} />
+      <DeleteUserModal user={deleting} people={users.data?.results ?? []} onClose={() => setDeleting(null)} />
       <Table.ScrollContainer minWidth={760}>
         <Table striped verticalSpacing="xs">
           <Table.Thead>
@@ -269,9 +327,14 @@ function People() {
                   />
                 </Table.Td>
                 <Table.Td>
-                  <Button size="compact-xs" variant="subtle" leftSection={<IconKey size={14} />} onClick={() => setResetting(u)} disabled={!u.is_active}>
-                    Reset access
-                  </Button>
+                  <Group gap={4} wrap="nowrap">
+                    <Button size="compact-xs" variant="subtle" leftSection={<IconKey size={14} />} onClick={() => setResetting(u)} disabled={!u.is_active}>
+                      Reset access
+                    </Button>
+                    <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(u)}>
+                      Delete
+                    </Button>
+                  </Group>
                 </Table.Td>
               </Table.Tr>
             ))}

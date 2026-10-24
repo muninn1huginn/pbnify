@@ -191,6 +191,31 @@ def test_a_reset_link_keeps_the_second_factor_unless_asked(admin, alice):
     assert r.json().get("otp_required"), "a leaked link alone does not get past the second factor"
 
 
+def test_deleting_someone_hands_their_projects_on_and_keeps_what_they_did(admin, alice, bob):
+    from apps.core.models import Job
+
+    mine = Project.objects.create(name="Alice's", owner=alice)
+    shared = Project.objects.create(name="Bob's", owner=bob)
+    shared.memberships.create(user=alice)
+    mine.memberships.create(user=bob)  # bob gets alice's project: an owner, no longer a member
+    site = Site.objects.create(domain=Domain.objects.create(name="kept.test"))
+    job = create_job("redeploy_site", site, user=alice)
+    AuditLog.record(AuditLog.Kind.CONFIG, None, actor=alice, action="something")
+    api = client_for(admin)
+
+    assert api.delete(f"/api/users/{admin.pk}/").status_code == 400, "never oneself"
+    assert api.delete(f"/api/users/{alice.pk}/", {"transfer_to": alice.pk}, format="json").status_code == 400
+    assert client_for(bob).delete(f"/api/users/{alice.pk}/").status_code == 403
+    r = api.delete(f"/api/users/{alice.pk}/", {"transfer_to": bob.pk}, format="json")
+    assert r.json() == {"deleted": "alice", "projects_to": "bob", "projects": ["Alice's"]}
+    assert not User.objects.filter(username="alice").exists()
+    mine.refresh_from_db()
+    assert mine.owner == bob and not mine.memberships.exists() and not shared.memberships.exists()
+    assert Job.objects.get(pk=job.pk).started_by is None
+    assert AuditLog.objects.filter(actor_label="alice", details__action="something").exists(), "history stays"
+    assert api.delete(f"/api/users/{bob.pk}/").json()["projects_to"] == "boss", "to the admin by default"
+
+
 def test_admin_cannot_lock_themself_out(admin, alice):
     api = client_for(admin)
     assert api.patch(f"/api/users/{admin.pk}/", {"role": "operator"}, format="json").status_code == 400

@@ -91,6 +91,29 @@ class UserViewSet(viewsets.ReadOnlyModelViewSet):
                         **{k: v for k, v in changes.items()})  # fmt: skip
         return Response(UserSerializer(user).data)
 
+    def destroy(self, request, pk=None):
+        """Delete someone for good ({"transfer_to": user id}, else to the admin deleting): the projects they own go
+        to that person; their own things (second factor, notifications and their settings, memberships, reset
+        links) go with them; what they did stays, under their name (audit log, jobs, revisions). Never oneself, so
+        the platform always keeps an admin."""
+        user = self.get_object()
+        if user.pk == request.user.pk:
+            return Response({"detail": "You cannot delete yourself"}, status=400)
+        heir = request.user
+        if request.data.get("transfer_to"):
+            heir = User.objects.filter(pk=request.data["transfer_to"], is_staff=True, is_active=True).first()
+            if heir is None or heir.pk == user.pk:
+                return Response({"transfer_to": ["Pick an active person other than the one deleted"]}, status=400)
+        username = user.username
+        with transaction.atomic():
+            owned = list(Project.objects.filter(owner=user).values_list("name", flat=True))
+            Project.objects.filter(owner=user).update(owner=heir)
+            ProjectMember.objects.filter(user=heir, project__owner=heir).delete()  # an owner is not also a member
+            user.delete()
+        AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="user_deleted", user=username,
+                        projects_to=heir.username, projects=owned)  # fmt: skip
+        return Response({"deleted": username, "projects_to": heir.username, "projects": owned})
+
     @action(detail=True, methods=["post"], url_path="reset-link")
     def reset_link(self, request, pk=None):
         """A one-time link for someone who cannot sign in: they set a new password with it ({"reset_2fa": true}

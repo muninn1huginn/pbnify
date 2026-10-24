@@ -190,7 +190,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^projects/(?P<pk>[^/.]+)/share/$": {"post": THEIRS},
     "api/^users/$": {"get": ADMIN},
     "api/^users/directory/$": {"get": SCOPED},
-    "api/^users/(?P<pk>[^/.]+)/$": {"get": ADMIN, "patch": ADMIN},
+    "api/^users/(?P<pk>[^/.]+)/$": {"get": ADMIN, "patch": ADMIN, "delete": ADMIN},
     "api/^users/(?P<pk>[^/.]+)/reset-link/$": {"post": ADMIN},
     "api/^invites/$": {"get": ADMIN, "post": ADMIN},
     "api/^invites/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "delete")},
