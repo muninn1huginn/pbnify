@@ -495,3 +495,58 @@ def test_the_budget_is_checked_before_anything_is_sent(imported, admin, fake_cla
     with pytest.raises(ValidationError):
         services.translate(job, admin)
     assert not fake_claude.calls
+
+
+# --- stage 3b: translated addresses, AI Rewrite ----------------------------------------------------------------
+def test_translated_addresses_move_the_pages_and_a_301_waits_on_the_new_domain_only(imported, admin, fake_claude):
+    from apps.redirects.models import RedirectRule
+
+    job = imported
+    services.save_translation(job, {"translate": True, "target_langs": ["de"], "source_lang": "en",
+                                    "translate_slugs": True})  # fmt: skip
+    services.translate(job, admin)
+    job.refresh_from_db()
+    assert job.status == MigrationJob.Status.BUILT, job.error
+    root = build.artifact_dir(job, job.artifact_hash)
+    assert (root / "de-about" / "index.html").exists() and not (root / "about" / "index.html").exists()
+    assert (root / "de-blog" / "de-post" / "index.html").exists()
+    assert 'href="de-about/"' in (root / "index.html").read_text(), "links follow the pages"
+    moved = {r["from"]: r["to"] for r in job.report["url_map"] if r["moved"]}
+    assert moved["https://oldcafe.test/about/"] == "https://newcafe.test/de-about/"
+    assert not RedirectRule.objects.filter(site=job.site).exists(), "nothing before the approval"
+
+    services.approve(job, admin, accept_incomplete=True)
+    rules = {(r.source_host, r.source_path): r for r in RedirectRule.objects.filter(site=job.site)}
+    rule = rules[("", "/about/")]
+    assert rule.destination_url == "/de-about/" and rule.status_code == 301 and rule.state == "draft"
+    assert rule.origin == "migration" and all(host == "" for host, _ in rules), "the new domain's own, never the old"
+
+
+def test_a_block_is_rewritten_by_claude_proposed_and_applied_only_once_accepted(imported, admin, fake_claude):
+    from apps.migration.models import BlockRewrite
+
+    job = imported
+    page = job.pages.get(path="about/index.html")
+    with pytest.raises(ValidationError):
+        services.request_rewrite(job, page, "", "Not on the page", "Shorter", admin)
+    with pytest.raises(ValidationError):
+        services.request_rewrite(job, page, "", "We roast.", "", admin)
+    r = services.request_rewrite(job, page, "", "We roast.", "Say it warmer", admin)
+    assert (r.status, r.target) == (BlockRewrite.Status.PROPOSED, "We roast. (rewritten)")
+    assert "Say it warmer" in fake_claude.calls[-1].prompt
+
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    about = build.artifact_dir(job, job.artifact_hash) / "about" / "index.html"
+    assert "<p>We roast.</p>" in about.read_text(), "a proposal is not applied"
+    services.review_rewrite(r, "accepted", admin)
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    about = build.artifact_dir(job, job.artifact_hash) / "about" / "index.html"
+    assert "<p>We roast. (rewritten)</p>" in about.read_text()
+
+    c = APIClient()
+    c.force_login(admin)
+    data = c.get(f"/api/sites/{job.site_id}/migration/blocks/{page.pk}/").json()
+    assert {"text": "We roast.", "rewrites": [data["blocks"][1]["rewrites"][0]]} in data["blocks"]
+    assert data["blocks"][1]["rewrites"][0]["status"] == "accepted" and not data["stale"]

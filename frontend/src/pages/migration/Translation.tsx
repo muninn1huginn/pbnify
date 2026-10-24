@@ -94,6 +94,7 @@ export function Translation({ m, running }: { m: Migration; running: boolean }) 
     target_langs: m.target_langs,
     translate_mode: m.translate_mode,
     translate_metadata: m.translate_metadata,
+    translate_slugs: m.translate_slugs,
   });
   const [glossary, setGlossary] = useState(m.glossary.map((g) => (g.translation ? `${g.term} => ${g.translation}` : g.term)).join("\n"));
   const [review, setReview] = useState(false);
@@ -147,6 +148,12 @@ export function Translation({ m, running }: { m: Migration; running: boolean }) 
               label="Translate the metadata (title, description, Open Graph, JSON-LD)"
               checked={form.translate_metadata}
               onChange={(ev) => setForm({ ...form, translate_metadata: ev.currentTarget.checked })}
+            />
+            <Switch
+              label="Translate the addresses (/about/ → /uber-uns/)"
+              description={form.translate_mode === "replace" ? "The old addresses get a 301 on the new domain when the build is approved (drafts in Redirects)" : undefined}
+              checked={form.translate_slugs}
+              onChange={(ev) => setForm({ ...form, translate_slugs: ev.currentTarget.checked })}
             />
             <Textarea
               label="Glossary"

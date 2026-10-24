@@ -54,7 +54,8 @@ def job_json(job: MigrationJob) -> dict:
         "profile": job.profile_id, "advanced": job.advanced, "rules": job.rules.count(), "rules_hash": job.rules_hash,
         "translate": job.translate, "source_lang": job.source_lang, "detected_lang": translation.source_lang(job),
         "target_langs": job.target_langs, "translate_mode": job.translate_mode,
-        "translate_metadata": job.translate_metadata, "glossary": job.glossary, "translation": job.translation,
+        "translate_metadata": job.translate_metadata, "translate_slugs": job.translate_slugs,
+        "glossary": job.glossary, "translation": job.translation,
     }  # fmt: skip
 
 
@@ -299,3 +300,58 @@ def migration_page_translation(request, pk: int, page_id: int):
     except ValidationError as exc:
         return _bad(exc)
     return Response({"page": page.url, "lang": lang, "segments": services.translation_pairs(job, page, lang)})
+
+
+# --- stage 3b: AI Rewrite --------------------------------------------------------------------------------------
+REWRITE_FIELDS = ("id", "page_id", "lang", "source", "target", "instruction", "status", "error", "created_at")
+
+
+def rewrite_json(r) -> dict:
+    return {f: getattr(r, f) for f in REWRITE_FIELDS}
+
+
+@api_view(["GET"])
+def migration_blocks(request, pk: int, page_id: int):
+    """?lang=: the page's blocks as the build has them (translated, before the rules), each with its rewrites;
+    accepted rewrites of blocks that changed since are "stale" (no longer applied)."""
+    from apps.migration.models import BlockRewrite
+    from apps.migration.rewrite import page_blocks
+
+    job = _job(request, pk)
+    page = get_object_or_404(job.pages.filter(status=MigrationPage.Status.SAVED), pk=page_id)
+    lang = request.query_params.get("lang", "")
+    if lang and lang not in (job.target_langs or []):
+        return Response({"lang": ["One of the migration's languages"]}, status=400)
+    texts = page_blocks(job, page, lang)
+    rows = {}
+    for r in BlockRewrite.objects.filter(job=job, page=page, lang=lang).order_by("-created_at"):
+        rows.setdefault(r.source, []).append(rewrite_json(r))
+    stale = [r for t, rs in rows.items() if t not in set(texts) for r in rs if r["status"] == "accepted"]
+    found = [{"text": t, "rewrites": rows.get(t, [])} for t in texts]
+    return Response({"page": page.url, "lang": lang, "blocks": found, "stale": stale})
+
+
+@api_view(["POST"])
+def migration_rewrites(request, pk: int):
+    """{"page", "lang", "text", "instruction"}: Claude rewrites the block (a job); it is proposed for review."""
+    job = _job(request, pk)
+    page = get_object_or_404(job.pages.filter(status=MigrationPage.Status.SAVED), pk=request.data.get("page"))
+    try:
+        d = request.data
+        r = services.request_rewrite(job, page, str(d.get("lang") or ""), str(d.get("text") or ""),
+                                     str(d.get("instruction") or ""), request.user)  # fmt: skip
+    except ValidationError as exc:
+        return _bad(exc)
+    return Response(rewrite_json(r), status=status.HTTP_202_ACCEPTED)
+
+
+@api_view(["PATCH"])
+def migration_rewrite(request, pk: int, rewrite_id: int):
+    """{"status": "accepted"|"rejected"}: an accepted rewrite goes in at the next build (Import)."""
+    job = _job(request, pk)
+    r = get_object_or_404(job.rewrites.select_related("page", "job__site"), pk=rewrite_id)
+    try:
+        r = services.review_rewrite(r, str(request.data.get("status") or ""), request.user)
+    except ValidationError as exc:
+        return _bad(exc)
+    return Response(rewrite_json(r))

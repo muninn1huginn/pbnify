@@ -85,9 +85,29 @@ def approve(job: MigrationJob, user, *, accept_incomplete: bool = False) -> Migr
     job.approved_hash, job.approved_by, job.approved_at = job.artifact_hash, user, timezone.now()
     job.status = MigrationJob.Status.APPROVED
     job.save(update_fields=["approved_hash", "approved_by", "approved_at", "status", "updated_at"])
+    redirects = moved_redirects(job, user)
     AuditLog.record(AuditLog.Kind.APPROVAL, job.site, actor=user, action="migration_approved",
-                    artifact=job.approved_hash, incomplete=bool(failed or missing))  # fmt: skip
+                    artifact=job.approved_hash, incomplete=bool(failed or missing), redirects=redirects)  # fmt: skip
     return job
+
+
+def moved_redirects(job: MigrationJob, user) -> int:
+    """The pages the approved build moved (translated slugs) get a 301 from their old address, on the new domain
+    only: the platform serves it, the old domain it does not control (its list is the report's url_map, for the
+    owner). Drafts in Redirect Manager, deployed from there like any rule."""
+    from urllib.parse import urlsplit
+
+    from apps.redirects.auto import suggest
+
+    made = 0
+    for row in job.report.get("url_map") or []:
+        if not row.get("moved"):
+            continue
+        old, new = urlsplit(row["from"]), urlsplit(row["to"])
+        made += bool(suggest(job.site, (old.path or "/") + (f"?{old.query}" if old.query else ""),
+                             (new.path or "/") + (f"?{new.query}" if new.query else ""), origin="migration",
+                             description="Website Migration: the page's translated address", user=user))  # fmt: skip
+    return made
 
 
 # --- stage 2: rules and brand profiles ----------------------------------------------------------------------
@@ -201,7 +221,8 @@ def diff(job: MigrationJob, page: MigrationPage) -> list[dict]:
 
 
 # --- stage 3: translation ----------------------------------------------------------------------------------
-LANG_FIELDS = ("translate", "source_lang", "target_langs", "translate_mode", "translate_metadata", "glossary")
+LANG_FIELDS = ("translate", "source_lang", "target_langs", "translate_mode", "translate_metadata", "translate_slugs",
+               "glossary")  # fmt: skip
 
 
 def save_translation(job: MigrationJob, data: dict) -> MigrationJob:
@@ -212,7 +233,7 @@ def save_translation(job: MigrationJob, data: dict) -> MigrationJob:
         if name not in data:
             continue
         value = data[name]
-        if name in ("translate", "translate_metadata"):
+        if name in ("translate", "translate_metadata", "translate_slugs"):
             value = value is True
         elif name == "target_langs":
             value = list(dict.fromkeys(str(v).strip() for v in value or [] if str(v).strip()))
@@ -277,3 +298,47 @@ def correct_translation(job: MigrationJob, page: MigrationPage, lang: str, sourc
     )  # fmt: skip
     AuditLog.record(AuditLog.Kind.CONFIG, job.site, actor=user, action="migration_translation_edited", lang=lang,
                     page=page.url)  # fmt: skip
+
+
+# --- stage 3b: AI Rewrite --------------------------------------------------------------------------------------
+REWRITE = "migration_rewrite"
+
+
+def request_rewrite(job: MigrationJob, page: MigrationPage, lang: str, text: str, instruction: str, user):
+    """A rewrite of one of the page's blocks, written by Claude's worker and proposed for review."""
+    from .models import BlockRewrite
+    from .rewrite import page_blocks
+    from .segments import key_of
+
+    instruction = (instruction or "").strip()[:500]
+    if not instruction:
+        raise ValidationError({"instruction": "Say what to change"})
+    if lang and lang not in (job.target_langs or []):
+        raise ValidationError({"lang": "One of the migration's languages"})
+    if text not in page_blocks(job, page, lang):
+        raise ValidationError({"text": "Not a block of this page (it may have changed: reload)"})
+    rewrite = BlockRewrite.objects.create(job=job, page=page, lang=lang, source_hash=key_of(text), source=text,
+                                          instruction=instruction, created_by=user)  # fmt: skip
+    task = create_job(REWRITE, job.site, user=user, params={"rewrite": rewrite.pk})
+    enqueue_job(task, queue=TRANSLATE_QUEUE)
+    rewrite.refresh_from_db()
+    return rewrite
+
+
+def review_rewrite(rewrite, status: str, user):
+    """Accepted (it goes in at the next build, in place of an earlier one of that block) or rejected."""
+    from .models import BlockRewrite
+
+    S = BlockRewrite.Status
+    if status not in (S.ACCEPTED, S.REJECTED) or rewrite.status not in (S.PROPOSED, S.ACCEPTED, S.REJECTED):
+        raise ValidationError({"status": "A proposed rewrite is accepted or rejected"})
+    with transaction.atomic():
+        if status == S.ACCEPTED:
+            BlockRewrite.objects.filter(job=rewrite.job, page=rewrite.page, lang=rewrite.lang,
+                                        source_hash=rewrite.source_hash,
+                                        status=S.ACCEPTED).exclude(pk=rewrite.pk).update(status=S.REJECTED)  # fmt: skip
+        rewrite.status = status
+        rewrite.save(update_fields=["status"])
+    AuditLog.record(AuditLog.Kind.CONFIG, rewrite.job.site, actor=user, action=f"migration_rewrite_{status}",
+                    page=rewrite.page.url, lang=rewrite.lang)  # fmt: skip
+    return rewrite

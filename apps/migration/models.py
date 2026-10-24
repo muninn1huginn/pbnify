@@ -213,18 +213,21 @@ class BlockRewrite(models.Model):
     no longer applied and shows as stale."""
 
     class Status(models.TextChoices):
+        WRITING = "writing", "Writing"
         PROPOSED = "proposed", "Proposed"
         ACCEPTED = "accepted", "Accepted"
         REJECTED = "rejected", "Rejected"
+        FAILED = "failed", "Failed"
 
     job = models.ForeignKey(MigrationJob, related_name="rewrites", on_delete=models.CASCADE)
     page = models.ForeignKey(MigrationPage, related_name="rewrites", on_delete=models.CASCADE)
     lang = models.CharField(max_length=20, blank=True, help_text="The version it is for; empty: the original")
     source_hash = models.CharField(max_length=64)
     source = models.TextField()
-    target = models.TextField()
+    target = models.TextField(blank=True)
     instruction = models.CharField(max_length=500, blank=True)
-    status = models.CharField(max_length=8, choices=Status.choices, default=Status.PROPOSED)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.WRITING)
+    error = models.CharField(max_length=500, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
 

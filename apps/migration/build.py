@@ -24,7 +24,8 @@ from apps.builder.look import Look
 from apps.wayback.postprocess import process_site, write_meta_files
 
 from .languages import Version, file_of, finish, link_tags, localize, page_key, versions
-from .models import MigrationJob, MigrationPage
+from .models import BlockRewrite, MigrationJob, MigrationPage
+from .rewrite import accepted
 from .rules import RuleSet, Spec, profile_specs
 from .segments import apply_translations
 from .source import job_dir, scope_of, snapshot_dir
@@ -61,11 +62,18 @@ class Plan:
     by_address: dict[str, int]  # a page's original address -> its id (how links find the pages)
     domain: str
     metadata: bool
+    rewrites: bool = False  # an AI rewrite accepted
 
     @classmethod
     def of(cls, job: MigrationJob, pages: list[MigrationPage]) -> "Plan":
+        rewrites = job.rewrites.filter(status=BlockRewrite.Status.ACCEPTED).exists()
         return cls(ruleset_of(job), versions(job, pages), {page_key(p.url): p.pk for p in pages}, job.site.domain.name,
-                   job.translate_metadata)  # fmt: skip
+                   job.translate_metadata, rewrites)  # fmt: skip
+
+    @property
+    def root(self) -> Version:
+        """The version at the pages' own addresses (not under /<lang>/)."""
+        return next(v for v in self.versions if not v.prefix)
 
     @property
     def digest(self) -> str:
@@ -74,9 +82,14 @@ class Plan:
         return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
     @property
+    def moved(self) -> bool:
+        """A page is at another address (a translated slug): every page's links to it change."""
+        return any(v.paths[pid] != address for address, pid in self.by_address.items() for v in self.versions)
+
+    @property
     def plain(self) -> bool:
         """Nothing to change: the snapshot is the build's source as it is."""
-        return not self.rules and len(self.versions) == 1 and not self.versions[0].translated
+        return not (self.rules or self.rewrites) and len(self.versions) == 1 and not self.versions[0].translated
 
 
 def transformed(job: MigrationJob, page: MigrationPage, plan: Plan, version: Version | None = None):
@@ -85,8 +98,10 @@ def transformed(job: MigrationJob, page: MigrationPage, plan: Plan, version: Ver
     version = version or plan.versions[0]
     page_rules = plan.rules.for_page(page.pk)
     translations = translations_for(job, page, version.lang) if version.translated else {}
+    rewrites = accepted(job, page, version.lang if version.translated else "")
     shape = [TRANSFORM_VERSION, page.sha256, page_rules.digest, version.digest(), [v.digest() for v in plan.versions],
-             sorted(plan.by_address.items()), plan.domain, plan.metadata, sorted(translations.items())]  # fmt: skip
+             sorted(plan.by_address.items()), plan.domain, plan.metadata, sorted(translations.items()),
+             sorted(rewrites.items())]  # fmt: skip
     key = hashlib.sha256(json.dumps(shape, ensure_ascii=False).encode()).hexdigest()
     cached = _cached(job, key)
     if cached.exists():
@@ -97,7 +112,9 @@ def transformed(job: MigrationJob, page: MigrationPage, plan: Plan, version: Ver
         html, info["translated"], missing = apply_translations(html, translations, lang=version.lang,
                                                                metadata=plan.metadata)  # fmt: skip
         info["untranslated"] = missing[:50]
-    if len(plan.versions) > 1 or version.paths[page.pk] != page_key(page.url):
+    if rewrites:  # the accepted AI rewrites of its blocks, on the text as translated
+        html = apply_translations(html, rewrites, metadata=False)[0]
+    if len(plan.versions) > 1 or plan.moved:
         html = localize(html, page, version, plan.versions, host=job.source_host, domain=plan.domain,
                         by_address=plan.by_address)  # fmt: skip
     result = transform_page(html, page_rules)
@@ -204,6 +221,10 @@ def build(job: MigrationJob) -> dict:
         "cleanup": dataclasses.asdict(report),
     }  # fmt: skip
     data["transform"] = transform_report
+    # where each page of the old site is now: for the owner's redirects on the old domain, and the 301s of the
+    # pages that moved on the new one (made on approval: apps.migration.services.approve)
+    data["url_map"] = [{"from": p.url, "to": f"https://{site.domain.name}{plan.root.paths[p.pk]}",
+                        "moved": plan.root.paths[p.pk] != page_key(p.url)} for p in pages]  # fmt: skip
     return {"hash": digest, "report": data, "rules_hash": plan.rules.digest if plan.rules else ""}
 
 

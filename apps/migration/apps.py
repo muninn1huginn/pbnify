@@ -12,8 +12,10 @@ class MigrationConfig(AppConfig):
 
         from . import pipeline  # noqa: F401 - registers the migration_* pipelines
         from .prompts import DEFAULTS, PURPOSE
+        from .rewrite import fake_answer as fake_rewrite
         from .translate import fake_answer
 
         for purpose, default in DEFAULTS.items():
             register_default(purpose, *default)
         register_fake(PURPOSE["translate"], fake_answer)
+        register_fake(PURPOSE["rewrite"], fake_rewrite)

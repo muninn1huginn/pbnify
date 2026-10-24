@@ -1,6 +1,6 @@
 /** A migrated site's Migration tab: start (with the declaration), the import's progress, what will not move,
  * the pages to take, the build's report and preview, the admin's approval. */
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, CopyButton, Group, Modal, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -10,6 +10,7 @@ import { api, post, qs, type Migration, type MigrationPageRow } from "../../api"
 import { Loading, Pager, fmtDate, useMe } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { Rules } from "./Rules";
+import { RewriteModal } from "./Rewrite";
 import { Translation } from "./Translation";
 
 const STATUS: Record<Migration["status"], { color: string; label: string }> = {
@@ -128,10 +129,53 @@ function Pages({ siteId, editable }: { siteId: number; editable: boolean }) {
   );
 }
 
+/** Where each page of the old site is in the build: the owner sets these redirects on the old domain (the platform
+ * does not control it); pages that moved get their 301 on the new domain when the build is approved. */
+function UrlMap({ rows, onClose }: { rows: NonNullable<Migration["report"]["url_map"]>; onClose: () => void }) {
+  const csv = ["old,new", ...rows.map((r) => `${r.from},${r.to}`)].join("\n");
+  return (
+    <Modal opened onClose={onClose} title="Old → new addresses" size="70rem">
+      <Stack>
+        <Text size="sm">
+          For redirects on the old domain: the platform does not control it, so its owner sets them (301, each old address to its new one). Pages that moved on the new domain get
+          their 301 there when the build is approved.
+        </Text>
+        <Group>
+          <CopyButton value={csv}>
+            {({ copied, copy }) => (
+              <Button size="xs" variant="light" onClick={copy}>
+                {copied ? "Copied" : "Copy as CSV"}
+              </Button>
+            )}
+          </CopyButton>
+        </Group>
+        <Table>
+          <Table.Tbody>
+            {rows.map((r) => (
+              <Table.Tr key={r.from}>
+                <Table.Td>
+                  <Text size="sm">{r.from}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm">
+                    {r.to} {r.moved && <Badge size="xs">moved</Badge>}
+                  </Text>
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Stack>
+    </Modal>
+  );
+}
+
 export function MigrationTab({ siteId }: { siteId: number }) {
   const qc = useQueryClient();
   const isAdmin = useMe().data?.role === "admin";
   const [incomplete, setIncomplete] = useState(false);
+  const [rewrite, setRewrite] = useState(false);
+  const [urlMap, setUrlMap] = useState(false);
   const q = useQuery({
     queryKey: ["migration", siteId],
     queryFn: () => api<{ migration: Migration | null; attestation: string }>(`/sites/${siteId}/migration/`),
@@ -179,6 +223,16 @@ export function MigrationTab({ siteId }: { siteId: number }) {
           </Text>
         </div>
         <Group gap="xs">
+          {m.pages.saved > 0 && (
+            <Button variant="subtle" onClick={() => setRewrite(true)}>
+              AI Rewrite
+            </Button>
+          )}
+          {!!m.report.url_map?.length && (
+            <Button variant="subtle" onClick={() => setUrlMap(true)}>
+              Old → new addresses
+            </Button>
+          )}
           {m.preview && (
             <Button component="a" href={m.preview} target="_blank" variant="light">
               Preview
@@ -270,6 +324,8 @@ export function MigrationTab({ siteId }: { siteId: number }) {
           </Stack>
         </Card>
       )}
+      {rewrite && <RewriteModal m={m} onClose={() => setRewrite(false)} />}
+      {urlMap && <UrlMap rows={m.report.url_map ?? []} onClose={() => setUrlMap(false)} />}
       {m.pages.saved > 0 && <Translation key={`${m.translate}:${m.target_langs.join()}`} m={m} running={running} />}
       {m.pages.saved > 0 && <Rules m={m} />}
       <Pages siteId={siteId} editable={!running} />

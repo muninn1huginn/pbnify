@@ -1775,6 +1775,7 @@ export interface Migration {
     pages_failed?: { url: string; error: string }[];
     assets_failed?: string[];
     cleanup?: Record<string, unknown>;
+    url_map?: { from: string; to: string; moved: boolean }[];
     transform?: { rules?: Record<string, number>; pages_changed?: number; leftovers?: Record<string, Record<string, number>>; brand_images?: { page: string; src: string }[] };
   };
   approved_by: string | null;
@@ -1794,6 +1795,7 @@ export interface Migration {
   target_langs: string[];
   translate_mode: "replace" | "add";
   translate_metadata: boolean;
+  translate_slugs: boolean;
   glossary: { term: string; translation: string }[];
   translation: { source_lang?: string; usd?: string; langs?: Record<string, { segments: number; translated: number; failed: number }>; failed?: { lang: string; text: string }[] };
 }
@@ -1802,6 +1804,17 @@ export interface MigrationEstimate {
   langs: Record<string, { segments: number; to_translate: number; chars: number; usd: string }>;
   usd: string;
   problems: string[];
+}
+export interface BlockRewrite {
+  id: number;
+  page_id: number;
+  lang: string;
+  source: string;
+  target: string;
+  instruction: string;
+  status: "writing" | "proposed" | "accepted" | "rejected" | "failed";
+  error: string;
+  created_at: string;
 }
 export interface MigrationSegment {
   source: string;

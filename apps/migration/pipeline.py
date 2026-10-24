@@ -111,6 +111,28 @@ def translate_step(ctx):
     return out
 
 
+def rewrite_step(ctx):
+    from .models import BlockRewrite
+    from .rewrite import write
+
+    rewrite = BlockRewrite.objects.select_related("job__site__domain", "page").get(pk=ctx.job.params["rewrite"])
+    if rewrite.status != BlockRewrite.Status.WRITING:
+        return {"skipped": rewrite.status}
+    try:
+        write(rewrite)
+    except (StepRetry, RateLimited):
+        raise
+    except ProviderError as exc:
+        if exc.transient and ctx.step.attempts <= settings.AIGEN_MAX_RETRIES:
+            raise StepRetry(str(exc), countdown=max(exc.retry_after, backoff(ctx.step.attempts))) from exc
+        BlockRewrite.objects.filter(pk=rewrite.pk).update(status=BlockRewrite.Status.FAILED, error=str(exc)[:500])
+        raise
+    except Exception as exc:
+        BlockRewrite.objects.filter(pk=rewrite.pk).update(status=BlockRewrite.Status.FAILED, error=str(exc)[:500])
+        raise
+    return {"status": rewrite.status}
+
+
 @register_pipeline("migration_scan")
 def scan_steps():
     return [("analyze", analyze_step), ("crawl", crawl_step)]
@@ -125,3 +147,8 @@ def import_steps():
 @register_pipeline("migration_translate")
 def translate_steps():
     return [("translate", translate_step), ("build", build_step)]
+
+
+@register_pipeline("migration_rewrite")
+def rewrite_steps():
+    return [("rewrite", rewrite_step)]
