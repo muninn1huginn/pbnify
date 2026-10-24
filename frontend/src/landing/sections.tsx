@@ -35,7 +35,7 @@ export function FeatureUniverse() {
                   className={`rl-object rl-object-${m.shape}`}
                   onClick={(e) => {
                     const b = e.currentTarget.getBoundingClientRect();
-                    burst(b.left + b.width / 2, b.top + b.height / 2, 30);
+                    burst(b.left + b.width / 2, b.top + b.height / 2, 16);
                     open(m);
                   }}
                   aria-describedby={`rl-tip-${m.id}`}

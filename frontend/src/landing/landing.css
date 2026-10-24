@@ -327,19 +327,14 @@
   font-size: 11px;
   letter-spacing: 0.06em;
 }
+/* a window opening: opacity and transform only, so the GPU does it (no clip-path, no stepped frames) */
 .rl-pop {
-  animation: rl-pop 0.35s steps(5) both;
+  animation: rl-pop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 @keyframes rl-pop {
   from {
-    transform: scale(0.4);
     opacity: 0;
-    clip-path: inset(40% 40% 40% 40%);
-  }
-  to {
-    transform: none;
-    opacity: 1;
-    clip-path: inset(0);
+    transform: translateY(10px) scale(0.97);
   }
 }
 .rl-caret {
@@ -989,6 +984,16 @@
   place-items: center;
   padding: 16px;
   background: rgba(5, 5, 5, 0.6);
+  animation: rl-fade 0.18s ease-out both;
+}
+@keyframes rl-fade {
+  from {
+    opacity: 0;
+  }
+}
+/* while a module's dialog is open, the cards under it stand still */
+.rl:has(.rl-modal) .rl-orbit {
+  animation-play-state: paused;
 }
 .rl-modal-win {
   width: min(460px, 100%);
