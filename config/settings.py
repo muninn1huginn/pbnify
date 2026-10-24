@@ -170,8 +170,15 @@ DEPLOY_REMOTE_ROOT = os.environ.get("DEPLOY_REMOTE_ROOT", "/srv/sites")
 SSH_KNOWN_HOSTS = os.environ.get("SSH_KNOWN_HOSTS", str(DATA_DIR / "ssh" / "known_hosts"))
 DEPLOY_KEEP_RELEASES = int(os.environ.get("DEPLOY_KEEP_RELEASES", "5"))
 HEALTHCHECK_TIMEOUT = float(os.environ.get("HEALTHCHECK_TIMEOUT", "15"))
-# Sites the hourly uptime check probes at once (threads doing HTTP; the database is written by one).
-MONITOR_CONCURRENCY = int(os.environ.get("MONITOR_CONCURRENCY", "32"))
+# A server that does not answer at all is known in seconds: with the whole timeout for connecting too, a dead
+# site held a probe thread for 15 s, and an outage of ~7 600 sites outran the hourly run.
+HEALTHCHECK_CONNECT_TIMEOUT = float(os.environ.get("HEALTHCHECK_CONNECT_TIMEOUT", "5"))
+# Sites the hourly uptime check probes at once (threads waiting on HTTP; the database is written by one).
+# 64 x 3600 s / 5 s: an hour fits ~46 000 dead sites, ~400 000 healthy ones.
+MONITOR_CONCURRENCY = int(os.environ.get("MONITOR_CONCURRENCY", "64"))
+# Raw hourly checks are read for the last 30 days at most (a site's uptime: 24 h, 7 d, 30 d); longer history is
+# DailySiteStat's. 90 days kept 6 GB for 20 000 sites, two thirds of it never read.
+MONITOR_CHECK_RETENTION_DAYS = int(os.environ.get("MONITOR_CHECK_RETENTION_DAYS", "31"))
 COLLECT_CONCURRENCY = int(os.environ.get("COLLECT_CONCURRENCY", "16"))  # servers read at once by Collect stats
 
 # --- File manager (apps.infra.files) ------------------------------------------
@@ -395,6 +402,9 @@ LOGGING = {
     "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
     "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
     "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "INFO")},
+    # Django logs every 4xx as a warning: under a flood of unauthenticated requests that was thousands of lines a
+    # second, each a write to the container's log. Server errors (5xx) are still logged.
+    "loggers": {"django.request": {"level": "ERROR"}},
 }
 
 # --- Wayback (stage 2) ---------------------------------------------------------

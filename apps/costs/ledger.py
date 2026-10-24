@@ -54,26 +54,37 @@ def server_rows() -> list[dict]:
     return rows
 
 
+class _DomainRow:
+    """A domain read with values(), not as a model: the lifecycle rules are Domain's own (one definition), the cost
+    of 20 000 model instances with their registrar, project, site and server is not (1 s of the Costs page)."""
+
+    REGISTERED, LAPSE_WINDOW = Domain.REGISTERED, Domain.LAPSE_WINDOW
+    registered, days_left, lapsing = Domain.registered, Domain.days_left, Domain.lapsing
+
+    def __init__(self, values: dict):
+        self.__dict__.update(values)
+
+
+DOMAIN_FIELDS = ("id", "name", "status", "source", "project_id", "project__name", "registrar_id", "registrar__name",
+                 "registrar__api_type", "site__id", "site__status", "site__server__name", "expires_at", "auto_renew",
+                 "renewal_price", "renewal_years", "purchase_price", "purchased_at", "registrar_synced_at",
+                 "health")  # fmt: skip
+
+
 def domain_rows(today: date | None = None) -> list[dict]:
     today = today or timezone.localdate()
     rows = []
-    # Only what a row shows: a few thousand domains with every column (JSON included) cost more than the page.
-    fields = ("name", "status", "source", "project__name", "registrar__name", "site__status", "site__server__name",
-              "expires_at", "auto_renew", "renewal_price", "renewal_years", "purchase_price", "purchased_at",
-              "registrar_synced_at", "registrar__api_type", "health")  # fmt: skip
-    for d in Domain.objects.select_related("registrar", "project", "site__server").only(*fields).order_by("name"):
-        site = getattr(d, "site", None)
-        per_year = yearly(d)
+    for values in Domain.objects.values(*DOMAIN_FIELDS).order_by("name"):
+        d = _DomainRow(values)
         registered, days_left = d.registered, d.days_left(today)
         rows.append({
-            "id": d.pk, "name": d.name, "status": d.status, "source": d.source, "registered": registered,
-            "project_id": d.project_id, "project": d.project.name if d.project else None,
-            "registrar_id": d.registrar_id, "registrar": d.registrar.name if d.registrar else None,
-            "site_id": site.pk if site else None, "site_status": site.status if site else None,
-            "server": site.server.name if site and site.server else None,
+            "id": d.id, "name": d.name, "status": d.status, "source": d.source, "registered": registered,
+            "project_id": d.project_id, "project": d.project__name,
+            "registrar_id": d.registrar_id, "registrar": d.registrar__name,
+            "site_id": d.site__id, "site_status": d.site__status, "server": d.site__server__name,
             "expires_at": d.expires_at, "days_left": days_left, "auto_renew": d.auto_renew,
             "renewal_price": money(d.renewal_price), "renewal_years": d.renewal_years,
-            "yearly_cost": money(per_year),
+            "yearly_cost": money(yearly(d)),
             "price_source": "registrar" if d.renewal_price is not None else "purchase" if d.purchase_price else None,
             "purchase_price": money(d.purchase_price), "purchased_at": d.purchased_at,
             "synced_at": d.registrar_synced_at,
@@ -92,10 +103,10 @@ def proxy_rows() -> list[dict]:
             for p in EgressProxy.objects.order_by("name")]  # fmt: skip
 
 
-def _health(d: Domain) -> dict:
+def _health(d: _DomainRow) -> dict:
     """The registry check (apps.domains.health) and what the registrar's API lets Costs do with the domain."""
     h = d.health or {}
-    adapter = ADAPTERS.get(d.registrar.api_type) if d.registrar_id else None
+    adapter = ADAPTERS.get(d.registrar__api_type) if d.registrar_id else None
     return {"health": h.get("state"), "health_problems": h.get("problems", []),
             "health_checked_at": h.get("checked_at"), "registry_statuses": h.get("statuses", []),
             "can_renew": bool(adapter and adapter.can_renew and d.registered),

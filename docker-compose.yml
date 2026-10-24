@@ -33,6 +33,13 @@ services:
       POSTGRES_DB: pbnify
       POSTGRES_USER: pbnify
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pbnify}  # deploy.sh generates one; "pbnify" for older installs
+    # Sized for the host it shares with the app and 26 Celery processes (8 GB): the stock 128 MB of cache read
+    # the uptime history of a 20 000-site network from disk. PG_* in .env for a bigger host.
+    command: >-
+      postgres -c shared_buffers=${PG_SHARED_BUFFERS:-512MB} -c effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-2GB}
+      -c work_mem=16MB -c maintenance_work_mem=256MB -c random_page_cost=1.1
+      -c max_wal_size=2GB -c checkpoint_completion_target=0.9
+    shm_size: 512mb # parallel queries share memory through /dev/shm (Docker gives 64 MB)
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pbnify"]

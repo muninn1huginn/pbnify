@@ -28,8 +28,8 @@ def http_health(domain: str, user_agent: str | None = None, *, read_cert: bool =
     started = time.monotonic()
     headers = {"User-Agent": user_agent} if user_agent else None
     try:
-        resp = httpx.get(f"https://{domain}/", timeout=settings.HEALTHCHECK_TIMEOUT, follow_redirects=True,
-                         headers=headers)  # fmt: skip
+        timeout = httpx.Timeout(settings.HEALTHCHECK_TIMEOUT, connect=settings.HEALTHCHECK_CONNECT_TIMEOUT)
+        resp = httpx.get(f"https://{domain}/", timeout=timeout, follow_redirects=True, headers=headers)
     except httpx.HTTPError as exc:  # includes TLS verification failures
         result["problems"].append(f"HTTP: {exc}")
         return result

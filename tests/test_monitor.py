@@ -59,6 +59,24 @@ def test_probes_run_in_parallel_and_land_on_their_own_sites(live_sites, monkeypa
     assert set(Alert.objects.values_list("key", flat=True)) == {f"server:{live_sites[3].server_id}:down"}
 
 
+def test_a_run_still_going_makes_the_next_one_skip(live_sites, monkeypatch):
+    from django.core.cache import cache
+
+    from apps.monitoring.tasks import RUN_LOCK
+
+    probed = []
+    monkeypatch.setattr("apps.deploy.services.http_health", lambda d, u=None, *, read_cert=True: probed.append(d))
+    cache.set(RUN_LOCK, "an hour ago")  # the previous run outlasted its hour
+    assert check_all_sites() == {"skipped": True} and probed == [], "no site probed twice at once"
+    cache.delete(RUN_LOCK)
+    monkeypatch.setattr(
+        "apps.deploy.services.http_health",
+        lambda d, u=None, *, read_cert=True: {"ok": True, "status_code": 200, "problems": []},
+    )
+    assert check_all_sites() == {"checked": 5, "failed": 0}
+    assert cache.get(RUN_LOCK) is None, "the lock goes with the run"
+
+
 def test_certificates_are_read_about_once_a_day(live_sites, monkeypatch):
     reads = []
 

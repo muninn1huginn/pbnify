@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -59,10 +60,25 @@ def _probe(site, read_cert: bool) -> dict:
                 "checked_at": timezone.now().isoformat()}  # fmt: skip
 
 
+RUN_LOCK = "monitoring:check_all_sites"
+
+
 @shared_task
 def check_all_sites():
-    """Hourly probe of live sites, MONITOR_CONCURRENCY at a time; failures are grouped by server so one dead node
-    is one alert. Probes run in threads and touch no database; results are written here, in this thread."""
+    """Hourly probe of live sites, one run at a time: a run that outlasts the hour (a big outage) makes the next one
+    skip, not run beside it and probe every site twice."""
+    if not cache.add(RUN_LOCK, timezone.now().isoformat(), timeout=2 * 3600):  # the timeout frees a crashed run's lock
+        log.warning("the previous uptime run is still going: this one is skipped")
+        return {"skipped": True}
+    try:
+        return _check_all_sites()
+    finally:
+        cache.delete(RUN_LOCK)
+
+
+def _check_all_sites():
+    """MONITOR_CONCURRENCY at a time; failures are grouped by server so one dead node is one alert. Probes run in
+    threads and touch no database; results are written here, in this thread."""
     sites = list(Site.objects.filter(status=Site.Status.LIVE).select_related("server__provider", "domain"))
     now = timezone.now()
     with ThreadPoolExecutor(max_workers=settings.MONITOR_CONCURRENCY) as pool:
@@ -148,7 +164,9 @@ def check_domain_expiry():
                 severity,
                 event_type="domains.expiring",
             )
-    SiteCheck.objects.filter(checked_at__lt=timezone.now() - timedelta(days=90)).delete()
+    SiteCheck.objects.filter(
+        checked_at__lt=timezone.now() - timedelta(days=settings.MONITOR_CHECK_RETENTION_DAYS)
+    ).delete()
 
 
 @shared_task
