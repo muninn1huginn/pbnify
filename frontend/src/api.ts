@@ -1641,3 +1641,68 @@ export interface NotifySettings {
   max_per_user_hour: number;
   public_url: string;
 }
+
+// --- traffic (apps.traffic, docs/TRAFFIC.md) -------------------------------------------------------------
+export interface TrafficTotals {
+  pageviews: number;
+  /** distinct people summed over the days (a day's are distinct, the days' sum is not) */
+  visitors: number;
+  googlebot: number;
+  bingbot: number;
+  bot_requests: number;
+  not_found: number;
+  requests: number;
+}
+export interface TrafficDayPoint {
+  date: string;
+  pageviews: number;
+  visitors: number;
+  googlebot: number;
+  bot_requests: number;
+  not_found: number;
+}
+type SiteRef = { id: number; domain: string };
+export interface TrafficSummary {
+  days: number;
+  now: TrafficTotals;
+  before: TrafficTotals;
+  series: TrafficDayPoint[];
+  sites: number;
+  signals: {
+    googlebot_gone: (SiteRef & { last_seen: string | null })[];
+    traffic_zero: (SiteRef & { before_per_day: number })[];
+    not_found_spike: (SiteRef & { not_found: number; usual: number })[];
+  };
+  /** admins only: servers whose collection has not answered for hours */
+  stale_servers: { id: number; name: string; collected_at: string | null; error: string }[];
+  collected_at: string | null;
+}
+export interface TrafficSiteRow {
+  id: number;
+  domain: string;
+  status: string;
+  server: string;
+  pageviews: number;
+  visitors_per_day: number;
+  googlebot: number;
+  bot_requests: number;
+  not_found: number;
+  requests: number;
+  googlebot_last: string | null;
+  /** some of the period's log was lost before it was read */
+  incomplete: boolean;
+  trend: number[];
+}
+export interface SiteTraffic {
+  days: number;
+  series: TrafficDayPoint[];
+  totals: { pageviews: number; requests: number; bytes: number; bot_requests: number; not_found: number; visitors_per_day: number };
+  pages: Record<string, number>;
+  referrers: Record<string, number>;
+  not_found_paths: Record<string, number>;
+  bots: Record<string, number>;
+  googlebot_last: string | null;
+  incomplete_days: string[];
+  collected_at: string | null;
+  error: string;
+}

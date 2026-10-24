@@ -51,6 +51,7 @@ import { AiGeneratorTab } from "./aigen";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from "../components/common";
 import CrawlerCard from "../components/CrawlerCard";
 import { TagEditor } from "../components/tags";
+import { SiteTraffic } from "./traffic/SiteTraffic";
 import { notifyOk } from "../components/notify";
 import { SiteRedirects } from "./redirects";
 
@@ -1689,6 +1690,7 @@ export default function SiteDetailPage() {
           {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
           {s.kind === "generated" && <Tabs.Tab value="ai">AI Generator</Tabs.Tab>}
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
+          <Tabs.Tab value="traffic">Traffic</Tabs.Tab>
           <Tabs.Tab value="redirects">Redirects</Tabs.Tab>
           <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
         </Tabs.List>
@@ -1703,6 +1705,9 @@ export default function SiteDetailPage() {
         </Tabs.Panel>
         <Tabs.Panel value="ai" pt="md">
           <AiGeneratorTab siteId={s.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="traffic" pt="md">
+          <SiteTraffic siteId={s.id} domain={s.domain_name} onRedirects={() => setTab("redirects")} />
         </Tabs.Panel>
         <Tabs.Panel value="redirects" pt="md">
           <SiteRedirects siteId={s.id} />

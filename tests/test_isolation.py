@@ -311,6 +311,11 @@ RULES: dict[str, dict[str, str]] = {
     **{f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"get": THEIRS} for a in ("diff", "revisions")},
     # Notification Center: everyone has only their own notifications, preferences and delivery logs; channels,
     # settings and resending are for admins.
+    # Traffic: sums over the sites the user sees; one site's page is theirs
+    "api/traffic/": {"get": SCOPED},
+    "api/traffic/sites/": {"get": SCOPED},
+    "api/traffic/sites/export/": {"get": SCOPED},
+    "api/traffic/site/<int:pk>/": {"get": THEIRS},
     "api/notifications/": {"get": SCOPED},
     "api/notifications/meta/": {"get": OPEN},
     "api/notifications/unread-count/": {"get": SCOPED},
@@ -453,7 +458,7 @@ def url_for(route: str, w) -> str:
     if kind == "redirects":
         target = w["redirects"]["batch" if "/import/" in route else "rule"]
         return path.replace("<int:pk>", str(target.pk))
-    if kind in ("indexing", "publishing"):
+    if kind in ("indexing", "publishing", "traffic"):
         return path.replace("<int:pk>", str(w["site"].pk))
     return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
 
@@ -519,6 +524,16 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     Site.objects.filter(pk=site.pk).update(status=Site.Status.LIVE)  # Publishing lists live sites only
     assert alice.get("/api/publishing/").json()["count"] == 0 and bob.get("/api/publishing/").json()["count"] == 1
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1
+    # Traffic: Bob's site counted for him alone
+    from django.utils import timezone
+
+    from apps.traffic.models import TrafficDay
+
+    Site.objects.filter(pk=site.pk).update(current_release="r1", server=world["server"])
+    TrafficDay.objects.create(site=site, day=timezone.localdate(), pageviews=7)
+    assert alice.get("/api/traffic/").json()["now"]["pageviews"] == 0
+    assert bob.get("/api/traffic/").json()["now"]["pageviews"] == 7
+    assert alice.get("/api/traffic/sites/").json()["count"] == 0 and bob.get("/api/traffic/sites/").json()["count"] == 1
     for path in ("/api/domains/export/", "/api/jobs/export/"):  # CSV: the same rows as the list, no more
         alice_csv, bob_csv = (b"".join(c.get(path).streaming_content).decode().splitlines() for c in (alice, bob))
         assert len(alice_csv) == 1 and len(bob_csv) >= 2, path

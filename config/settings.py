@@ -206,6 +206,7 @@ TRAFFIC_TOP_KEPT = 20  # …and a day keeps
 TRAFFIC_TOPS_RETENTION_DAYS = int(os.environ.get("TRAFFIC_TOPS_RETENTION_DAYS", "90"))  # then the tops are cleared
 TRAFFIC_SKETCH_DAYS = 3  # a day's visitors sketch is kept this long after it ends: late collections still merge
 TRAFFIC_SPREAD_SECONDS = 2400  # the hourly collections start spread over this much of the hour, by server
+TRAFFIC_CACHE_SECONDS = int(os.environ.get("TRAFFIC_CACHE_SECONDS", "0" if TESTING else "300"))  # the page's head
 
 # A `caddy` binary to validate snippets with in fake mode (empty: the one on PATH, if any).
 CADDY_BIN = os.environ.get("CADDY_BIN", "")

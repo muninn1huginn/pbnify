@@ -43,6 +43,7 @@ import {
   IconRobot,
   IconSettings,
   IconShieldLock,
+  IconChartBar,
   IconKey,
   IconSun,
   IconWorldWww,
@@ -66,6 +67,7 @@ import ResetPage from "./pages/Reset";
 import JobsPage from "./pages/Jobs";
 import LoginPage from "./pages/Login";
 import MonitoringPage from "./pages/Monitoring";
+import TrafficPage from "./pages/traffic";
 import IndexingPage from "./pages/Indexing";
 import PublishingPage from "./pages/Publishing";
 import RedirectsPage from "./pages/redirects";
@@ -100,6 +102,7 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
   { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
   { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true, section: "Infrastructure" },
   { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Infrastructure" },
+  { to: "/traffic", label: "Traffic", icon: IconChartBar, section: "Infrastructure" },
   { to: "/jobs", label: "Jobs & Logs", icon: IconActivity, section: "Activity" },
   { to: "/notifications", label: "Notifications", icon: IconBell, section: "Activity" },
   { to: "/costs", label: "Costs", icon: IconCoin, admin: true, section: "Platform" },
@@ -261,6 +264,7 @@ function Shell() {
           />
           <Route path="/ai-generator" element={<Navigate to="/sites" replace />} />
           <Route path="/monitoring" element={<MonitoringPage />} />
+          <Route path="/traffic" element={<TrafficPage />} />
           <Route path="/indexing" element={<IndexingPage />} />
           <Route path="/publishing" element={<PublishingPage />} />
           <Route path="/redirects" element={<RedirectsPage />} />

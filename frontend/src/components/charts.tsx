@@ -7,6 +7,7 @@
  */
 import { Box, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
+import { IconArrowDownRight, IconArrowUpRight } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 
 import { CsvButton } from "./Export";
@@ -414,5 +415,27 @@ export function StateBar({ parts, empty = "none yet" }: { parts: { key: string; 
         {shown.map((p) => `${p.n} ${p.label.toLowerCase()}`).join(" · ") || empty}
       </Text>
     </Stack>
+  );
+}
+
+/** Signed change vs the previous period; colour = direction × whether up is good, always with an arrow and text. */
+export function Delta({ now, before, unit = "", upIsGood = true, digits = 0 }: { now: number | null; before: number | null; unit?: string; upIsGood?: boolean; digits?: number }) {
+  if (now === null || before === null) return <Text size="xs" c="dimmed">no previous period to compare</Text>;
+  const d = +(now - before).toFixed(digits);
+  if (d === 0) return <Text size="xs" c="dimmed">same as previous period</Text>;
+  const good = d > 0 === upIsGood;
+  const Icon = d > 0 ? IconArrowUpRight : IconArrowDownRight;
+  return (
+    <Group gap={2} wrap="nowrap">
+      <Icon size={14} color={good ? "var(--mantine-color-teal-7)" : "var(--mantine-color-red-7)"} />
+      <Text size="xs" c={good ? "teal.7" : "red.7"} fw={600}>
+        {d > 0 ? "+" : ""}
+        {d}
+        {unit}
+      </Text>
+      <Text size="xs" c="dimmed">
+        vs previous period
+      </Text>
+    </Group>
   );
 }

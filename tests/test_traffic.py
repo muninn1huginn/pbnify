@@ -11,7 +11,7 @@ import pytest
 from django.utils import timezone
 
 from apps.deploy.deployers import get_deployer
-from apps.traffic import agent, collect, store
+from apps.traffic import agent, collect, report, store
 from apps.traffic.models import TrafficCursor, TrafficDay, TrafficServerState
 from apps.traffic.tasks import collect_all
 
@@ -297,3 +297,82 @@ def test_every_site_writes_its_access_log(live):
 
     deployer = get_deployer(live.server)
     assert f"output file {deployer.access_log_path(live.domain.name)}" in site_web_config(live, deployer)
+
+
+# --- the pages ---------------------------------------------------------------------------------------------
+@pytest.fixture
+def admin_api(db, settings):
+    from django.contrib.auth import get_user_model
+    from rest_framework.test import APIClient
+
+    settings.REQUIRE_2FA = False
+    c = APIClient()
+    c.force_authenticate(get_user_model().objects.create_user("boss", password="x", is_staff=True, is_superuser=True))
+    return c
+
+
+def days_of(site, rows: dict[int, dict]):
+    """rows: days ago -> fields."""
+    today = timezone.localdate()
+    for ago, fields in rows.items():
+        TrafficDay.objects.create(site=site, day=today - timedelta(days=ago), **fields)
+
+
+def test_the_head_compares_with_the_period_before_and_lists_the_days(live, admin_api):
+    days_of(live, {0: {"pageviews": 10, "bots": {"bingbot": 3}}, 6: {"pageviews": 5}, 8: {"pageviews": 4}})
+    d = admin_api.get("/api/traffic/?days=7").json()
+    assert d["now"]["pageviews"] == 15 and d["before"]["pageviews"] == 4 and d["now"]["bingbot"] == 3
+    assert len(d["series"]) == 7 and d["series"][-1]["pageviews"] == 10 and d["sites"] == 1
+
+
+def test_signals_googlebot_gone_traffic_zero_and_a_burst_of_404s(live):
+    from apps.sites.models import Site
+
+    Site.objects.filter(pk=live.pk).update(went_live_at=timezone.now() - timedelta(days=60))
+    days_of(live, {ago: {"googlebot": 5 if ago > 3 else 0, "pageviews": 50 if ago > 2 else 0,
+                         "not_found": 400 if ago == 1 else 2} for ago in range(1, 18)})  # fmt: skip
+    s = report.signals(Site.objects.filter(pk=live.pk))
+    assert [x["domain"] for x in s["googlebot_gone"]] == [live.domain.name]
+    assert s["traffic_zero"][0]["before_per_day"] == 50
+    assert s["not_found_spike"][0] == {"id": live.pk, "domain": live.domain.name, "not_found": 400, "usual": 2}
+
+
+def test_a_young_or_quiet_site_raises_no_signal(live):
+    from apps.sites.models import Site
+
+    Site.objects.filter(pk=live.pk).update(went_live_at=timezone.now() - timedelta(days=3))
+    days_of(live, {ago: {"googlebot": 5 if ago > 3 else 0, "pageviews": 1 if ago > 2 else 0} for ago in range(1, 18)})
+    assert report.signals(Site.objects.filter(pk=live.pk)) == {"googlebot_gone": [], "traffic_zero": [],
+                                                               "not_found_spike": []}  # fmt: skip
+
+
+def test_the_table_sorts_pages_and_reads_a_fixed_number_of_queries(make_site, admin_api, django_assert_max_num_queries):
+    from apps.core.jobs import create_job, run_job
+
+    sites = []
+    for i in range(3):
+        site = make_site(f"t{i}.test")
+        run_job(create_job("launch_site", site).pk)
+        sites.append(site)
+    for i, site in enumerate(sites):
+        days_of(site, {0: {"pageviews": 10 * (i + 1), "googlebot": 3 - i}, 1: {"pageviews": 1}})
+    rows = admin_api.get("/api/traffic/sites/?days=7").json()["results"]
+    assert [r["domain"] for r in rows] == ["t2.test", "t1.test", "t0.test"] and rows[0]["pageviews"] == 31
+    assert rows[0]["trend"][-2:] == [1, 30]
+    by_bot = admin_api.get("/api/traffic/sites/?sort=googlebot&dir=asc").json()["results"]
+    assert [r["domain"] for r in by_bot] == ["t2.test", "t1.test", "t0.test"]
+    assert [r["domain"] for r in admin_api.get("/api/traffic/sites/?q=t1").json()["results"]] == ["t1.test"]
+    with django_assert_max_num_queries(8):
+        admin_api.get("/api/traffic/sites/")
+    csv = b"".join(admin_api.get("/api/traffic/sites/export/").streaming_content).decode()
+    assert csv.count("\n") == 4 and "t2.test" in csv
+
+
+def test_a_sites_page_merges_its_days_tops(live, admin_api):
+    days_of(live, {0: {"pageviews": 3, "pages": {"/": 2, "/a/": 1}, "referrers": {"google.com": 2},
+                       "bots": {"googlebot": 4}, "gap": True},
+                   1: {"pageviews": 2, "pages": {"/": 2}, "bots": {"googlebot": 1, "ahrefsbot": 7}}})  # fmt: skip
+    d = admin_api.get(f"/api/traffic/site/{live.pk}/?days=7").json()
+    assert d["totals"]["pageviews"] == 5 and d["pages"] == {"/": 4, "/a/": 1}
+    assert d["bots"] == {"ahrefsbot": 7, "googlebot": 5} and d["referrers"] == {"google.com": 2}
+    assert d["incomplete_days"] == [str(timezone.localdate())]

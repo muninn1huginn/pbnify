@@ -1,36 +1,14 @@
 import { Alert, Anchor, Badge, Box, Button, Card, CloseButton, Grid, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from "@mantine/core";
-import { IconArrowDownRight, IconArrowUpRight, IconBell, IconBolt, IconCalendarDue, IconCircleCheck, IconEye, IconShieldCheck, IconShieldExclamation, IconWorldOff } from "@tabler/icons-react";
+import { IconBell, IconBolt, IconCalendarDue, IconCircleCheck, IconEye, IconShieldCheck, IconShieldExclamation, IconWorldOff } from "@tabler/icons-react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api, post, qs, type Dashboard, type Me } from "../api";
 import { BrandMark, CountUp, Orbits, Stars } from "../components/Brand";
-import { ChartCard, HBars, LegendKey, LineChart, Meter, Sparkline, StackedColumns, VIZ_CSS } from "../components/charts";
+import { ChartCard, Delta, HBars, LegendKey, LineChart, Meter, Sparkline, StackedColumns, VIZ_CSS } from "../components/charts";
 import { Loading, StatusBadge, fmtDate, labelOf, useMeta } from "../components/common";
 import { useCurrentProject } from "../components/project";
-
-/** Signed change vs the previous period; colour = direction × whether up is good, always with an arrow and text. */
-function Delta({ now, before, unit = "", upIsGood = true, digits = 0 }: { now: number | null; before: number | null; unit?: string; upIsGood?: boolean; digits?: number }) {
-  if (now === null || before === null) return <Text size="xs" c="dimmed">no previous period to compare</Text>;
-  const d = +(now - before).toFixed(digits);
-  if (d === 0) return <Text size="xs" c="dimmed">same as previous period</Text>;
-  const good = d > 0 === upIsGood;
-  const Icon = d > 0 ? IconArrowUpRight : IconArrowDownRight;
-  return (
-    <Group gap={2} wrap="nowrap">
-      <Icon size={14} color={good ? "var(--mantine-color-teal-7)" : "var(--mantine-color-red-7)"} />
-      <Text size="xs" c={good ? "teal.7" : "red.7"} fw={600}>
-        {d > 0 ? "+" : ""}
-        {d}
-        {unit}
-      </Text>
-      <Text size="xs" c="dimmed">
-        vs previous period
-      </Text>
-    </Group>
-  );
-}
 
 function Tile({ label, value, children, to }: { label: string; value: ReactNode; children?: ReactNode; to?: string }) {
   const body = (

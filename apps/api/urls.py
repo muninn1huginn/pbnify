@@ -17,6 +17,7 @@ from . import (
     publishing,
     redirects,
     seo,
+    traffic,
     views,
 )
 
@@ -59,6 +60,10 @@ urlpatterns = [
     path("monitoring/", monitoring.monitoring),
     path("monitoring/sites/", monitoring.monitoring_sites),
     path("monitoring/sites/export/", monitoring.monitoring_sites_export),
+    path("traffic/", traffic.traffic),
+    path("traffic/sites/", traffic.traffic_sites),
+    path("traffic/sites/export/", traffic.traffic_sites_export),
+    path("traffic/site/<int:pk>/", traffic.site_traffic),
     path("indexing/", indexing.indexing_sites),
     path("indexing/schedule/", indexing.indexing_schedule),
     path("indexing/run/", indexing.indexing_run),
