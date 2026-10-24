@@ -110,6 +110,15 @@ export function AboutWindow() {
   );
 }
 
+const BANNER = [
+  "  ____  ____  _   _ _  __",
+  " |  _ \\| __ )| \\ | (_)/ _|_   _",
+  " | |_) |  _ \\|  \\| | | |_| | | |",
+  " |  __/| |_) | |\\  | |  _| |_| |",
+  " |_|   |____/|_| \\_|_|_|  \\__, |",
+  "                          |___/",
+];
+
 const HELP = ["help      this list", "status    the system (demo)", "modules   what PBNify runs", "about     who is this", "date      the time here", "clear     a clean screen", "matrix    try it"];
 
 /** A make-believe shell: a few fixed answers, nothing is ever run. */
@@ -143,7 +152,7 @@ function answer(cmd: string): string[] | "clear" {
 }
 
 export function TerminalWindow() {
-  const [lines, setLines] = useState<string[]>(["PBNIFY DOS 98 [demo shell — nothing runs]", "Type help and press Enter.", ""]);
+  const [lines, setLines] = useState<string[]>([...BANNER, "", "PBNIFY DOS 98 [demo shell — nothing runs]", "Type help and press Enter.", ""]);
   const [input, setInput] = useState("");
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -152,7 +161,7 @@ export function TerminalWindow() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const out = answer(input);
-    setLines((l) => (out === "clear" ? [] : [...l, `C:\\PBNIFY> ${input}`, ...out].slice(-80)));
+    setLines((l) => (out === "clear" ? [...BANNER, ""] : [...BANNER, ...[...l.slice(BANNER.length), `C:\\PBNIFY> ${input}`, ...out].slice(-80)]));
     setInput("");
   };
   return (

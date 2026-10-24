@@ -822,6 +822,11 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+.rl-term-out > div:nth-child(-n + 6) {
+  white-space: pre; /* the banner keeps its shape */
+  line-height: 1;
+  color: var(--cyan);
+}
 .rl-term-line {
   display: flex;
   gap: 6px;
