@@ -1276,35 +1276,6 @@
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.rl-fx {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.rl-fx-label {
-  margin-right: 4px;
-  font-family: var(--pixel);
-  font-weight: 700;
-  font-size: 11px;
-  color: var(--dim);
-}
-.rl-fx-opt {
-  height: 26px;
-  padding: 0 8px;
-  font-family: var(--pixel);
-  font-weight: 700;
-  font-size: 11px;
-  color: var(--dim);
-  background: none;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.rl-fx-opt.is-on {
-  background: rgba(127, 240, 182, 0.16);
-  border-color: rgba(127, 240, 182, 0.3);
-  color: var(--cyan);
-}
 .rl-clock {
   font-size: 12px;
 }
@@ -1417,8 +1388,5 @@
   }
   .rl-hero-actions {
     width: 100%;
-  }
-  .rl-fx-label {
-    display: none;
   }
 }

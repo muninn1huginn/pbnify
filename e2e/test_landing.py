@@ -1,5 +1,5 @@
-"""The Retro 90s landing: shown on / to visitors who are not signed in (the signed-in see the Dashboard there), its
-windows, the FX levels, a phone's width, and that it neither breaks nor grows while it runs."""
+"""The landing: shown on / to visitors who are not signed in (the signed-in see the Dashboard there), its windows,
+reduced motion, a phone's width, and that it neither breaks nor grows while it runs."""
 
 import os
 
@@ -9,13 +9,13 @@ from playwright.sync_api import Browser, Page, expect
 
 @pytest.fixture
 def visitor(browser: Browser):
-    """A browser that is not signed in, with the FX choice of the test (FULL unless it says)."""
+    """A browser that is not signed in (asking for reduced motion when the test says)."""
     contexts = []
 
-    def make(width=1440, height=900, fx="full", mobile=False) -> Page:
+    def make(width=1440, height=900, reduced=False, mobile=False) -> Page:
         ctx = browser.new_context(viewport={"width": width, "height": height}, base_url=os.environ["PBNIFY_E2E_URL"],
-                                  is_mobile=mobile, has_touch=mobile)  # fmt: skip
-        ctx.add_init_script(f"localStorage.setItem('pb-landing-fx', '{fx}')")
+                                  is_mobile=mobile, has_touch=mobile,
+                                  reduced_motion="reduce" if reduced else "no-preference")  # fmt: skip
         contexts.append(ctx)
         pg = ctx.new_page()
         pg.errors = []
@@ -100,23 +100,17 @@ def test_a_module_opens_its_dialog_with_the_way_to_its_page(visitor):
     assert not pg.errors
 
 
-def test_fx_low_and_off_really_take_the_motion_away(visitor):
+def test_reduced_motion_takes_the_motion_away_and_keeps_everything(visitor):
     counts = {}
-    for fx in ("full", "low", "off"):
-        pg = visitor(fx=fx)
+    for reduced in (False, True):
+        pg = visitor(reduced=reduced)
         pg.wait_for_timeout(1500)
-        counts[fx] = pg.evaluate("document.getAnimations().filter(a => a.playState === 'running').length")
-        expect(pg.locator(".rl")).to_have_attribute("data-fx", fx)
-        if fx == "off":  # every function kept: the title whole at once, the windows still there
-            expect(pg.get_by_text("YOUR WEBSITE CONTROL SYSTEM IS ONLINE")).to_be_visible()
-            expect(pg.locator(".rl-desk-win")).to_have_count(5)
-    assert counts["full"] > counts["low"] > counts["off"] == 0, counts
-
-    pg = visitor()
-    pg.get_by_role("radio", name="OFF").click()  # the switch, and it is remembered
-    expect(pg.locator(".rl")).to_have_attribute("data-fx", "off")
-    pg.reload()
-    expect(pg.locator(".rl")).to_have_attribute("data-fx", "off")
+        counts[reduced] = pg.evaluate("document.getAnimations().filter(a => a.playState === 'running').length")
+        expect(pg.locator(".rl")).to_have_attribute("data-fx", "off" if reduced else "full")
+    assert counts[False] > counts[True] == 0, counts
+    # every function kept: the title whole at once, the windows still there
+    expect(pg.get_by_text("YOUR WEBSITE CONTROL SYSTEM IS ONLINE")).to_be_visible()
+    expect(pg.locator(".rl-desk-win")).to_have_count(5)
 
 
 def test_a_phone_gets_the_landing_in_a_column_without_overflow(visitor):
@@ -138,13 +132,11 @@ def test_it_does_not_grow_while_it_runs(visitor):
     nodes = "document.getElementsByTagName('*').length"
     pg.wait_for_timeout(1500)
     start = pg.evaluate(nodes)
-    for _ in range(6):  # sections scrolled through, dialogs opened and closed, FX switched
+    for _ in range(6):  # sections scrolled through, dialogs opened and closed
         for section in ("desktop", "modules", "terminal"):
             pg.locator(f"#{section}").scroll_into_view_if_needed()
         pg.locator("#modules").get_by_role("button", name="INDEX.EXE").click()
         pg.keyboard.press("Escape")
-        pg.get_by_role("radio", name="LOW").click()
-        pg.get_by_role("radio", name="FULL").click()
     pg.wait_for_timeout(1500)
     assert pg.evaluate(nodes) - start < 60, "no pile of leftover elements"
     assert not pg.errors

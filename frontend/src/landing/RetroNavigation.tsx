@@ -1,8 +1,8 @@
-/** The taskbar, fixed at the foot: Start (the sections and the sign-in), quick links, the FX switch, the clock. */
+/** The taskbar, fixed at the foot: Start (the sections and the sign-in), quick links, the clock. */
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { useFx, type FxLevel } from "./fx";
+import { useFx } from "./fx";
 
 export const SECTIONS = [
   { id: "desktop", label: "Desktop", icon: "🖥" },
@@ -21,22 +21,6 @@ function Clock() {
     return () => clearInterval(t);
   }, []);
   return <time className="rl-clock">{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>;
-}
-
-export function FxSwitch() {
-  const fx = useFx();
-  return (
-    <div className="rl-fx" role="radiogroup" aria-label="Animation level">
-      <span className="rl-fx-label" aria-hidden>
-        FX:
-      </span>
-      {(["full", "low", "off"] as FxLevel[]).map((l) => (
-        <button key={l} type="button" role="radio" aria-checked={fx.level === l} className={`rl-fx-opt${fx.level === l ? " is-on" : ""}`} onClick={() => fx.setLevel(l)}>
-          {l.toUpperCase()}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 export default function RetroNavigation() {
@@ -95,7 +79,6 @@ export default function RetroNavigation() {
         ))}
       </div>
       <div className="rl-tray">
-        <FxSwitch />
         <Clock />
       </div>
     </nav>
