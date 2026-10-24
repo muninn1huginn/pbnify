@@ -52,5 +52,6 @@ def test_sites_are_tagged_in_bulk_and_filtered_by_tag(page: Page):
     page.get_by_role("button", name="Tags", exact=True).click()
     dialog.get_by_label("Take off").click()
     page.get_by_role("option", name=tag).click()
+    dialog.get_by_role("heading").click()  # the list stays open after a pick (more may follow) and covers Apply
     dialog.get_by_role("button", name="Apply").click()
     expect(page.locator("tbody tr")).to_have_count(0)

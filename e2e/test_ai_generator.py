@@ -111,7 +111,7 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     page.get_by_role("tab", name=re.compile("Design")).click()
     style = page.get_by_placeholder(re.compile("^Casino style"))
     style.fill("Спокійний світлий дизайн, кавово-коричневий основний колір")
-    page.get_by_role("button", name="Add").click()
+    page.get_by_role("button", name="Add", exact=True).click()  # not the header's "Add tags"
     page.get_by_placeholder("Sign up").fill("Замовити")
     page.get_by_placeholder("https://…").fill("https://kava.example/order")
     page.get_by_role("button", name=re.compile("^(Save|Generate design)$")).click()
