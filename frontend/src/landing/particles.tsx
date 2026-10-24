@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, typ
 
 import { useFx } from "./fx";
 
-export const NEON = ["#00FFFF", "#FF00CC", "#B6FF00", "#FFFF00", "#9900FF"];
+export const NEON = ["#7ff0b6", "#3fbf82", "#a6ffd3", "#dff7ea", "#2f9b68"]; // the brand's greens (brand.css)
 const MAX = 400;
 
 type Pixel = { x: number; y: number; vx: number; vy: number; life: number; ttl: number; size: number; color: string; gravity: number };

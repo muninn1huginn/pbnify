@@ -1,8 +1,7 @@
 /**
- * The landing for visitors who are not signed in (App.tsx shows it on / to them only): Retro Web 90s × Windows 98
- * × cyberpunk. Loaded on its own (React.lazy), so the console's pages never carry it. Its CSS is scoped to .rl.
+ * The landing for visitors who are not signed in (App.tsx shows it on / to them only): a retro desktop in the
+ * app's own look (the sign-in page's green space, the globe mark, glass panels). Loaded on its own (React.lazy), so the console's pages never carry it. Its CSS is scoped to .rl.
  */
-import "@fontsource/press-start-2p/400.css";
 import "@fontsource/vt323/400.css";
 import "./landing.css";
 
@@ -18,7 +17,7 @@ import { ParticleLayer } from "./particles";
 import RetroBackground from "./RetroBackground";
 import RetroFooter from "./RetroFooter";
 import RetroNavigation from "./RetroNavigation";
-import { FeatureUniverse, LiveTerminal, PixelGallery, RetroMarquee, SystemStatistics } from "./sections";
+import { FeatureUniverse, LiveTerminal, RetroMarquee } from "./sections";
 
 function Page() {
   const fx = useFx();
@@ -61,8 +60,6 @@ function Page() {
               <DesktopSection />
               <FeatureUniverse />
               <LiveTerminal />
-              <PixelGallery />
-              <SystemStatistics />
             </main>
             <RetroFooter />
             <RetroNavigation />

@@ -121,15 +121,15 @@ def test_fx_low_and_off_really_take_the_motion_away(visitor):
 
 def test_a_phone_gets_the_landing_in_a_column_without_overflow(visitor):
     pg = visitor(width=390, height=844, mobile=True)
-    for section in ("desktop", "modules", "terminal", "gallery", "stats"):
+    for section in ("desktop", "modules", "terminal"):
         pg.locator(f"#{section}").scroll_into_view_if_needed()
         pg.wait_for_timeout(300)
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"no sideways scroll at {section}"
     expect(pg.locator(".rl-desktop.is-flow")).to_be_visible()  # windows one under another, no dragging
     assert pg.locator('[data-win="system"]').evaluate("w => getComputedStyle(w).position") == "relative"
     pg.get_by_role("button", name="Start").click()
-    pg.locator("#rl-start-menu").get_by_role("button", name="Gallery").click()
-    expect(pg.locator("#gallery")).to_be_in_viewport()
+    pg.locator("#rl-start-menu").get_by_role("button", name="Terminal").click()
+    expect(pg.locator("#terminal")).to_be_in_viewport()
     assert not pg.errors
 
 
@@ -139,7 +139,7 @@ def test_it_does_not_grow_while_it_runs(visitor):
     pg.wait_for_timeout(1500)
     start = pg.evaluate(nodes)
     for _ in range(6):  # sections scrolled through, dialogs opened and closed, FX switched
-        for section in ("desktop", "modules", "terminal", "gallery", "stats"):
+        for section in ("desktop", "modules", "terminal"):
             pg.locator(f"#{section}").scroll_into_view_if_needed()
         pg.locator("#modules").get_by_role("button", name="INDEX.EXE").click()
         pg.keyboard.press("Escape")

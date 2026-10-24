@@ -1,14 +1,13 @@
-/** The landing's other sections: the Module Universe, the boot terminal, the marquees, the gallery, the statistics. */
+/** The landing's other sections: the Module Universe, the boot terminal, the marquees. */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { useFx } from "./fx";
-import { useCountUp, useInView, useTypewriter } from "./hooks";
+import { useInView, useTypewriter } from "./hooks";
 import { useModuleDialog } from "./ModuleDialog";
 import { MODULES } from "./modules";
 import { useParticles } from "./particles";
-import { Sprite, type SpriteName } from "./sprites";
+import { Sprite } from "./sprites";
 import { Reveal, RetroButton, SectionTitle } from "./ui";
-import { Win98Window } from "./win98";
 
 // --- the Module Universe -------------------------------------------------------------------------------------
 
@@ -135,116 +134,5 @@ export function RetroMarquee() {
         </div>
       ))}
     </div>
-  );
-}
-
-// --- the gallery ---------------------------------------------------------------------------------------------
-
-const GALLERY: { name: SpriteName; label: string; motion: string }[] = [
-  { name: "floppy", label: "3½\" floppy (click it)", motion: "bob" },
-  { name: "crt", label: "CRT monitor", motion: "tilt" },
-  { name: "cd", label: "CD-ROM", motion: "spin" },
-  { name: "pc", label: "Pixel PC", motion: "bob" },
-  { name: "star", label: "Blinking star", motion: "blink" },
-  { name: "mail", label: "You've got mail", motion: "tilt" },
-  { name: "cursor", label: "The cursor", motion: "bob" },
-  { name: "star", label: "Another star", motion: "blink" },
-];
-
-export function PixelGallery() {
-  const { burst } = useParticles();
-  const [inserted, setInserted] = useState(0);
-  return (
-    <section className="rl-section" id="gallery">
-      <SectionTitle kicker="C:\MY DOCUMENTS\ART">PIXEL ART GALLERY</SectionTitle>
-      <ul className="rl-gallery">
-        {GALLERY.map((g, i) => (
-          <li key={i}>
-            <Reveal style={{ "--i": i } as CSSProperties}>
-              {g.name === "floppy" ? (
-                <button
-                  type="button"
-                  className="rl-frame rl-frame-btn"
-                  onClick={(e) => {
-                    const b = e.currentTarget.getBoundingClientRect();
-                    burst(b.left + b.width / 2, b.top + b.height / 2, 70, ["#0000FF", "#00FFFF", "#FFFFFF", "#C0C0C0"]);
-                    setInserted((n) => n + 1);
-                  }}
-                  aria-label="Insert the floppy disk"
-                >
-                  <span key={inserted} className={`rl-art ${inserted ? "is-insert" : `is-${g.motion}`}`}>
-                    <Sprite name={g.name} size={88} />
-                  </span>
-                  <span className="rl-frame-label">{inserted ? `A:\\ READING… (${inserted})` : g.label}</span>
-                </button>
-              ) : (
-                <figure className="rl-frame">
-                  <span className={`rl-art is-${g.motion} fx-loop`} style={{ animationDelay: `${-i * 0.4}s` }}>
-                    <Sprite name={g.name} size={88} />
-                  </span>
-                  <figcaption className="rl-frame-label">{g.label}</figcaption>
-                </figure>
-              )}
-            </Reveal>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-// --- statistics (demo) ---------------------------------------------------------------------------------------
-
-const STATS = [
-  { label: "PAGES GENERATED", value: 48213, suffix: "" },
-  { label: "DEPLOYS TODAY", value: 1337, suffix: "" },
-  { label: "NEON EMITTED", value: 9001, suffix: " lm" },
-  { label: "REDIRECTS SERVED", value: 640, suffix: "K" },
-];
-
-function Stat({ s, active, instant }: { s: (typeof STATS)[number]; active: boolean; instant: boolean }) {
-  const v = useCountUp(s.value, { active, instant });
-  return (
-    <div className="rl-stat">
-      <span className="rl-stat-num">
-        {v.toLocaleString("en-US")}
-        {s.suffix}
-      </span>
-      <span className="rl-stat-label">{s.label}</span>
-    </div>
-  );
-}
-
-const SPARK = [3, 7, 4, 9, 6, 12, 8, 14, 10, 16, 13, 18];
-
-export function SystemStatistics() {
-  const fx = useFx();
-  const el = useRef<HTMLDivElement>(null);
-  const seen = useInView(el, { once: true });
-  const path = SPARK.map((v, i) => `${i === 0 ? "M" : "L"}${(i / (SPARK.length - 1)) * 200},${60 - v * 3}`).join(" ");
-  return (
-    <section className="rl-section" id="stats">
-      <SectionTitle kicker="C:\> STATS.EXE /DEMO">SYSTEM STATISTICS</SectionTitle>
-      <div ref={el}>
-        <Win98Window title="STATS.EXE — demo data" icon="📊" className="rl-stats-win">
-          <p className="rl-demo-tag">DEMO — NOT THE PLATFORM'S REAL NUMBERS</p>
-          <div className="rl-stats">
-            {STATS.map((s) => (
-              <Stat key={s.label} s={s} active={seen} instant={!fx.motion} />
-            ))}
-          </div>
-          <div className="rl-stats-graphs">
-            <svg viewBox="0 0 200 64" className={`rl-spark${seen ? " is-in" : ""}`} aria-label="Demo trend line" role="img">
-              <path d={path} pathLength={1} />
-            </svg>
-            <div className="rl-eq" aria-hidden>
-              {Array.from({ length: 12 }, (_, i) => (
-                <span key={i} className="fx-loop" style={{ animationDelay: `${-i * 0.13}s` }} />
-              ))}
-            </div>
-          </div>
-        </Win98Window>
-      </div>
-    </section>
   );
 }

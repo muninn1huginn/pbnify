@@ -8,8 +8,6 @@ export const SECTIONS = [
   { id: "desktop", label: "Desktop", icon: "🖥" },
   { id: "modules", label: "Modules", icon: "💾" },
   { id: "terminal", label: "Terminal", icon: "⌨" },
-  { id: "gallery", label: "Gallery", icon: "★" },
-  { id: "stats", label: "Statistics", icon: "📊" },
 ];
 
 export function scrollToSection(id: string, smooth: boolean) {

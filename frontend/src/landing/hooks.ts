@@ -76,25 +76,6 @@ export function useTypewriter(lines: string[], { active, instant, speed = 28, pa
   return { shown, done, current: done ? -1 : pos.line };
 }
 
-/** A value counted up from 0 once `active` (ms), whole at once when `instant`. */
-export function useCountUp(target: number, { active, instant, ms = 1600 }: { active: boolean; instant: boolean; ms?: number }): number {
-  const [value, setValue] = useState(instant ? target : 0);
-  useEffect(() => {
-    if (instant) return setValue(target);
-    if (!active) return;
-    let id = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / ms);
-      setValue(Math.round(target * (1 - Math.pow(1 - p, 3))));
-      if (p < 1) id = requestAnimationFrame(tick);
-    };
-    id = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(id);
-  }, [target, active, instant, ms]);
-  return value;
-}
-
 /** setTimeout at a random interval while `active`, e.g. a rare glitch. */
 export function useRandomInterval(cb: () => void, [min, max]: [number, number], active: boolean): void {
   const fn = useRef(cb);

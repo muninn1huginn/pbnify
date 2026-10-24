@@ -63,7 +63,7 @@ export default function RetroBackground() {
     p.y += (p.ty - p.y) * Math.min(1, dt * 3);
     const scroll = scrollY;
 
-    ctx.fillStyle = "#050505";
+    ctx.fillStyle = "#101413";
     ctx.fillRect(0, 0, w, h);
 
     // stars: the nearer the layer, the more it moves with the pointer and the scroll
@@ -72,7 +72,7 @@ export default function RetroBackground() {
       const y = (((s.y * h - scroll * 0.05 * s.z + p.y * 12 * s.z) % h) + h) % h;
       const twinkle = 0.45 + 0.55 * Math.abs(Math.sin(t * 1.3 + s.tw));
       ctx.globalAlpha = twinkle * (0.35 + s.z * 0.2);
-      ctx.fillStyle = s.z === 3 ? "#FFFFFF" : s.z === 2 ? "#00FFFF" : "#9900FF";
+      ctx.fillStyle = s.z === 3 ? "#dff7ea" : s.z === 2 ? "#7ff0b6" : "#3fbf82";
       ctx.fillRect(Math.round(x), Math.round(y), s.z, s.z);
     }
 
@@ -83,7 +83,7 @@ export default function RetroBackground() {
         m.y = 1.05;
         m.x = Math.random();
       }
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = 0.4;
       ctx.fillStyle = m.color;
       ctx.fillRect(Math.round(m.x * w + Math.sin(t + m.x * 20) * 10), Math.round(m.y * h), m.size, m.size);
     }
@@ -93,11 +93,11 @@ export default function RetroBackground() {
     const vx = w / 2 + p.x * 60;
     ctx.globalAlpha = 1;
     const sky = ctx.createLinearGradient(0, horizon - 80, 0, horizon + 4);
-    sky.addColorStop(0, "rgba(255,0,204,0)");
-    sky.addColorStop(1, "rgba(255,0,204,0.35)");
+    sky.addColorStop(0, "rgba(63,191,130,0)");
+    sky.addColorStop(1, "rgba(63,191,130,0.22)");
     ctx.fillStyle = sky;
     ctx.fillRect(0, horizon - 80, w, 84);
-    ctx.strokeStyle = "rgba(255,0,204,0.55)";
+    ctx.strokeStyle = "rgba(127,240,182,0.22)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = -16; i <= 16; i++) {

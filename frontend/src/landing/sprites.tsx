@@ -5,8 +5,8 @@
 import { memo } from "react";
 
 const PALETTE: Record<string, string> = {
-  c: "#00FFFF", m: "#FF00CC", l: "#B6FF00", y: "#FFFF00", b: "#0000FF", p: "#9900FF",
-  k: "#050505", g: "#C0C0C0", d: "#808080", w: "#FFFFFF",
+  c: "#7ff0b6", m: "#3fbf82", l: "#a6ffd3", y: "#dff7ea", b: "#1f7a52", p: "#2f9b68",
+  k: "#101413", g: "#c9d6cf", d: "#6b7a73", w: "#FFFFFF",
 }; // prettier-ignore
 
 export const SPRITES = {
@@ -141,55 +141,6 @@ export const SPRITES = {
     ".d.g....g.d.",
     "...g....g...",
     "..dd....dd..",
-  ],
-  star: [
-    ".....y.....",
-    ".....y.....",
-    "....yyy....",
-    "yyyyyyyyyyy",
-    ".yyyyyyyyy.",
-    "..yyyyyyy..",
-    "..yyy.yyy..",
-    ".yy.....yy.",
-  ],
-  cursor: [
-    "k.........",
-    "kk........",
-    "kwk.......",
-    "kwwk......",
-    "kwwwk.....",
-    "kwwwwk....",
-    "kwwwwwk...",
-    "kwwwwwwk..",
-    "kwwwkkkk..",
-    "kwkwk.....",
-    "kk.kwk....",
-    "k...kwk...",
-    ".....kk...",
-  ],
-  mail: [
-    "cccccccccccc",
-    "cwwwwwwwwwwc",
-    "ccwwwwwwwwcc",
-    "cwcwwwwwwcwc",
-    "cwwcwwwwcwwc",
-    "cwwwcmmcwwwc",
-    "cwwwwccwwwwc",
-    "cwwwwwwwwwwc",
-    "cccccccccccc",
-  ],
-  pc: [
-    "gggggggggg..",
-    "gbbbbbbbbg..",
-    "gbccbbbbbg..",
-    "gbbbblbbbg..",
-    "gbbbbbbbbg..",
-    "gggggggggg..",
-    "...dddd.....",
-    "gggggggggggg",
-    "gdddgggglggg",
-    "gggggggggggg",
-    ".dddddddddd.",
   ],
 } satisfies Record<string, string[]>;
 
