@@ -1,5 +1,6 @@
 /**
- * One overlay canvas for the short-lived pixels: bursts (a click on the logo, a floppy) and the cursor's trail.
+ * One overlay canvas for the short-lived pixels: bursts (a click anywhere, the logo, a floppy) and the cursor's
+ * trail of green light.
  * Its loop runs only while some pixel is alive and stops by itself; at most MAX pixels exist at once.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
@@ -9,7 +10,7 @@ import { useFx } from "./fx";
 export const NEON = ["#7ff0b6", "#3fbf82", "#a6ffd3", "#dff7ea", "#2f9b68"]; // the brand's greens (brand.css)
 const MAX = 400;
 
-type Pixel = { x: number; y: number; vx: number; vy: number; life: number; ttl: number; size: number; color: string; gravity: number };
+type Pixel = { x: number; y: number; vx: number; vy: number; life: number; ttl: number; size: number; color: string; gravity: number; glow?: boolean };
 type Api = { burst: (x: number, y: number, count?: number, colors?: string[]) => void };
 
 const Ctx = createContext<Api>({ burst: () => {} });
@@ -44,8 +45,13 @@ export function ParticleLayer({ children }: { children: ReactNode }) {
         p.vy += p.gravity * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        ctx.globalAlpha = 1 - p.life / p.ttl;
+        const fade = 1 - p.life / p.ttl;
         ctx.fillStyle = p.color;
+        if (p.glow) {
+          ctx.globalAlpha = fade * 0.18; // a soft square of light around it: cheaper than a blur
+          ctx.fillRect(Math.round(p.x - p.size), Math.round(p.y - p.size), p.size * 3, p.size * 3);
+        }
+        ctx.globalAlpha = fade;
         ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size); // square: pixels, not dots
         alive.push(p);
       }
@@ -69,20 +75,45 @@ export function ParticleLayer({ children }: { children: ReactNode }) {
     [run],
   );
 
-  // the cursor's trail: a fine pointer, FX full, not on a small screen
+  // the cursor's trail and a click's burst: a mouse, FX full, not on a small screen
   const trail = fx.loops && !fx.lite;
   useEffect(() => {
     if (!trail) return;
-    let lastX = 0;
-    let lastY = 0;
+    const pick = () => NEON[(Math.random() * NEON.length) | 0];
+    let lastX = -1;
+    let lastY = -1;
     const move = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse" || Math.hypot(e.clientX - lastX, e.clientY - lastY) < 14) return;
+      if (e.pointerType !== "mouse") return;
+      const dist = Math.hypot(e.clientX - lastX, e.clientY - lastY);
+      if (dist < 8) return;
+      // a fast move leaves a line, not dots: the gap filled, a few pixels at most
+      const steps = lastX < 0 ? 1 : Math.min(6, Math.floor(dist / 8));
+      const list: Pixel[] = Array.from({ length: steps }, (_, i) => {
+        const k = (i + 1) / steps;
+        const x = lastX < 0 ? e.clientX : lastX + (e.clientX - lastX) * k;
+        const y = lastY < 0 ? e.clientY : lastY + (e.clientY - lastY) * k;
+        return { x: x - 1, y: y - 1, vx: (Math.random() - 0.5) * 12, vy: -6 - Math.random() * 10, life: 0, ttl: 0.45, size: 3, color: pick(), gravity: 0, glow: true };
+      });
       lastX = e.clientX;
       lastY = e.clientY;
-      add([{ x: e.clientX, y: e.clientY, vx: (Math.random() - 0.5) * 30, vy: 20 + Math.random() * 30, life: 0, ttl: 0.6, size: 4, color: NEON[(Math.random() * NEON.length) | 0], gravity: 40 }]);
+      add(list);
+    };
+    const down = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      add(
+        Array.from({ length: 12 }, () => {
+          const a = Math.random() * Math.PI * 2;
+          const v = 60 + Math.random() * 120;
+          return { x: e.clientX, y: e.clientY, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0, ttl: 0.3 + Math.random() * 0.2, size: 2 + ((Math.random() * 2) | 0) * 2, color: pick(), gravity: 240, glow: true };
+        }),
+      );
     };
     addEventListener("pointermove", move, { passive: true });
-    return () => removeEventListener("pointermove", move);
+    addEventListener("pointerdown", down, { passive: true });
+    return () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerdown", down);
+    };
   }, [trail, add]);
 
   const api = useMemo<Api>(

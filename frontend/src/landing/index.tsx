@@ -7,6 +7,7 @@ import "./landing.css";
 
 import { useEffect } from "react";
 
+import { CURSORS } from "./cursor";
 import DesktopSection from "./desktop/DesktopSection";
 import { EasterEggs } from "./EasterEggs";
 import { FxProvider, useFx } from "./fx";
@@ -26,7 +27,7 @@ function Page() {
     return () => void (document.title = before);
   }, []);
   return (
-    <div className="rl" data-fx={fx.level} data-lite={fx.lite || undefined}>
+    <div className="rl" data-fx={fx.level} data-lite={fx.lite || undefined} style={CURSORS}>
       <a className="rl-skip" href="#modules">
         Skip to the modules
       </a>
