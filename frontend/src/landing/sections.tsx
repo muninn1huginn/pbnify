@@ -1,8 +1,8 @@
 /** The landing's other sections: the Module Universe, the boot terminal, the marquees. */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 
 import { useFx } from "./fx";
-import { useInView, useTypewriter } from "./hooks";
+import { useFollowOutput, useInView, useTypewriter } from "./hooks";
 import { useModuleDialog } from "./ModuleDialog";
 import { MODULES } from "./modules";
 import { useParticles } from "./particles";
@@ -85,20 +85,17 @@ function tone(line: string) {
 export function LiveTerminal() {
   const fx = useFx();
   const el = useRef<HTMLDivElement>(null);
-  const out = useRef<HTMLDivElement>(null);
   const seen = useInView(el, { once: true, margin: "0px 0px -20% 0px" });
   const [run, setRun] = useState(0);
   const { shown, done, current } = useTypewriter(BOOT, { active: seen, instant: !fx.motion, speed: 14, pause: 420, key: run });
   const typed = shown.filter((l) => l !== null).join("").length;
-  useEffect(() => {
-    out.current?.scrollTo({ top: out.current.scrollHeight }); // the terminal's own scroll, never the page's
-  }, [typed]);
+  const out = useFollowOutput<HTMLDivElement>(typed, run);
   return (
     <section className="rl-section" id="terminal">
       <SectionTitle kicker="~/jobs/launch_site · pbnify.net">LIVE TERMINAL</SectionTitle>
       <div ref={el} className={`rl-crt${run ? " is-restart" : ""}`} key={run}>
         <div className="rl-crt-glass">
-          <div ref={out} className="rl-crt-out" aria-live="off">
+          <div ref={out.ref} onScroll={out.onScroll} className="rl-crt-out" aria-live="off">
             {shown.map((l, i) =>
               l === null ? null : (
                 <div key={i} className={`rl-crt-line ${tone(BOOT[i])}`}>

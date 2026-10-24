@@ -1,5 +1,5 @@
 /** The landing's motion helpers: every loop stops when its element is off screen, the tab is hidden or FX says so. */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** The element is (near) the viewport. once: stays true after the first time (reveals). */
 export function useInView<T extends Element>(ref: RefObject<T | null>, { once = false, margin = "0px" } = {}): boolean {
@@ -74,6 +74,25 @@ export function useTypewriter(lines: string[], { active, instant, speed = 28, pa
   }, [active, instant, pos, lines, total, speed, pause]);
   const shown = lines.map((l, i) => (done || i < pos.line ? l : i === pos.line ? l.slice(0, pos.char) : null));
   return { shown, done, current: done ? -1 : pos.line };
+}
+
+/**
+ * A box of output that follows its newest line as `content` changes, unless the reader has scrolled up in it (then
+ * it stays put until they scroll back to the end). `restart` follows again from the top. Its own scroll, never the page's.
+ */
+export function useFollowOutput<T extends HTMLElement>(content: unknown, restart: unknown = 0) {
+  const ref = useRef<T>(null);
+  const follow = useRef(true);
+  useEffect(() => void (follow.current = true), [restart]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [content, restart]);
+  const onScroll = () => {
+    const el = ref.current;
+    if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; // at the end, give or take a line
+  };
+  return { ref, onScroll };
 }
 
 /** setTimeout at a random interval while `active`, e.g. a rare glitch. */

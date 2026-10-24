@@ -45,9 +45,17 @@ def test_the_landing_is_for_visitors_and_its_way_in_is_the_sign_in(visitor, page
     expect(page.get_by_role("link", name="Dashboard")).to_be_visible()
 
 
+OVERLAPS = """() => {
+  const r = [...document.querySelectorAll('.rl-desk-win')].map(w => w.getBoundingClientRect());
+  const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  return r.flatMap((a, i) => r.slice(i + 1).filter(b => hit(a, b))).length;
+}"""
+
+
 def test_windows_drag_minimize_close_and_reset(visitor):
     pg = visitor()
     pg.locator("#desktop").scroll_into_view_if_needed()
+    assert pg.evaluate(OVERLAPS) == 0, "the windows start apart"
     win = pg.locator('[data-win="system"]')
     title = win.locator(".rl-win-title")
     before = win.bounding_box()
@@ -75,6 +83,13 @@ def test_windows_drag_minimize_close_and_reset(visitor):
     pg.get_by_role("button", name="Open ABOUT.TXT").click()
     expect(pg.locator('[data-win="about"]')).to_be_visible()
 
+    pg.locator('[data-win="about"] .rl-win-title').focus()
+    for _ in range(12):
+        pg.keyboard.press("ArrowRight")  # moved over the others
+    assert pg.evaluate(OVERLAPS) > 0
+    pg.get_by_role("button", name="Auto Arrange").click()
+    assert pg.evaluate(OVERLAPS) == 0, "laid out apart again"
+
     pg.get_by_role("button", name="Reset desktop").click()
     assert abs(win.bounding_box()["x"] - before["x"]) < 2, "back where it started"
 
@@ -93,6 +108,35 @@ def test_windows_drag_minimize_close_and_reset(visitor):
     expect(facts).to_contain_text("Fact 1 of 8")
     facts.get_by_role("button", name="Next fact").click()
     expect(facts).to_contain_text("Fact 2 of 8")
+    assert not pg.errors
+
+
+def test_the_taskbar_covers_nothing(visitor):
+    pg = visitor()
+    pg.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+    bar = pg.locator(".rl-taskbar").bounding_box()
+    assert pg.get_by_role("button", name="BACK TO TOP").bounding_box()["y"] + 40 <= bar["y"], "the page ends above it"
+    pg.evaluate("scrollTo(0, 0)")
+    pg.get_by_role("button", name="Open SYSTEM.EXE").focus()  # a focused element is scrolled clear of it
+    box = pg.get_by_role("button", name="Open SYSTEM.EXE").bounding_box()
+    assert box["y"] + box["height"] <= bar["y"]
+    assert not pg.errors
+
+
+def test_the_live_terminal_keeps_clear_of_its_edge_and_lets_the_reader_scroll_up(visitor):
+    pg = visitor()
+    pg.locator("#terminal").scroll_into_view_if_needed()
+    out = pg.locator(".rl-crt-out")
+    expect(out.locator(".rl-crt-line").first).to_be_visible()
+    assert out.locator(".rl-crt-line").first.bounding_box()["y"] - out.bounding_box()["y"] >= 24, (
+        "the first line clear of the glass's top"
+    )
+    pg.wait_for_function(
+        "(el => el.scrollHeight > el.clientHeight)(document.querySelector('.rl-crt-out'))", timeout=30000
+    )
+    out.evaluate("el => el.scrollTo({ top: 0 })")
+    pg.wait_for_timeout(600)
+    assert out.evaluate("el => el.scrollTop") == 0, "the reader's scroll is kept while it types"
     assert not pg.errors
 
 

@@ -1,8 +1,8 @@
 /** What the desktop's windows show: the system (demo), the modules, about, a demo terminal, a download that never ends. */
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { useFx } from "../fx";
-import { useInView, useRaf } from "../hooks";
+import { useFollowOutput, useInView, useRaf } from "../hooks";
 import { useModuleDialog } from "../ModuleDialog";
 import { MODULES } from "../modules";
 import { Sprite } from "../sprites";
@@ -154,10 +154,7 @@ function answer(cmd: string): string[] | "clear" {
 export function TerminalWindow() {
   const [lines, setLines] = useState<string[]>([...BANNER, "", "PBNIFY.NET shell", "Type help and press Enter.", ""]);
   const [input, setInput] = useState("");
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    box.current?.scrollTo({ top: box.current.scrollHeight });
-  }, [lines]);
+  const box = useFollowOutput<HTMLDivElement>(lines);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const out = answer(input);
@@ -165,8 +162,8 @@ export function TerminalWindow() {
     setInput("");
   };
   return (
-    <div className="rl-term-win" onClick={() => box.current?.querySelector("input")?.focus()}>
-      <div ref={box} className="rl-term-out">
+    <div className="rl-term-win" onClick={() => box.ref.current?.querySelector("input")?.focus()}>
+      <div ref={box.ref} onScroll={box.onScroll} className="rl-term-out">
         {lines.map((l, i) => (
           <div key={i}>{l || " "}</div>
         ))}

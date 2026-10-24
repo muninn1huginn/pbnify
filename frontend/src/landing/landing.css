@@ -18,6 +18,7 @@
   --pixel: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "VT323", "Lucida Console", "Courier New", monospace;
   --ui: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --taskbar: 48px; /* the fixed taskbar: the page's end, the hero and scrolling keep clear of it */
   position: relative;
   min-height: 100vh;
   background: radial-gradient(120% 90% at 20% 10%, #1b2a24 0%, var(--pb-space) 55%, #0b0e0d 100%);
@@ -25,8 +26,12 @@
   font-family: var(--ui);
   overflow-x: hidden;
   overflow-x: clip;
-  padding-bottom: 56px; /* the taskbar */
+  padding-bottom: calc(var(--taskbar) + 16px); /* the end of the page clears the taskbar */
   isolation: isolate;
+}
+/* a focused element or a scrolled-to section never ends up under the taskbar */
+html:has(.rl) {
+  scroll-padding-bottom: 64px; /* the taskbar's 48px and some air */
 }
 .rl *,
 .rl *::before,
@@ -349,7 +354,8 @@
 /* --- hero ------------------------------------------------------------------------------------------------ */
 
 .rl-hero {
-  min-height: calc(100vh - 56px);
+  min-height: calc(100vh - var(--taskbar));
+  min-height: calc(100svh - var(--taskbar)); /* a phone: the screen without its browser bars */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -589,6 +595,7 @@
 .rl-desk-win {
   position: absolute;
   max-width: calc(100% - 20px);
+  background: #141b18; /* solid: a window over another never shows the text under it */
 }
 .rl-desk-win .rl-win-title {
   cursor: grab;
@@ -629,7 +636,7 @@
   background: rgba(127, 240, 182, 0.18);
   font-weight: 600;
 }
-.rl-desk-reset {
+.rl-desk-arrange {
   margin-left: auto;
 }
 .rl-desktop.is-flow {
@@ -1063,7 +1070,11 @@
 .rl-crt-out {
   height: 330px;
   overflow-y: auto;
-  padding: 18px 22px;
+  padding: 30px 28px 24px; /* clear of the glass's rounded corners (26px tall) */
+  scroll-padding-block: 30px 24px;
+  /* lines scrolled up fade out before the edge instead of being cut at it */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
   font-family: var(--mono);
   font-size: clamp(20px, 2.4vw, 28px);
   line-height: 1.2;
@@ -1150,7 +1161,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 48px;
+  height: var(--taskbar);
   padding: 6px 8px;
   background: rgba(16, 20, 19, 0.96);
   border-top: 1px solid var(--line);
@@ -1354,7 +1365,7 @@
   }
   .rl-crt-out {
     height: 280px;
-    padding: 12px;
+    padding: 24px 16px 18px;
   }
   .rl-clock {
     display: none;
