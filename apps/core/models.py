@@ -187,3 +187,23 @@ class Invite(TimeStamped):
     @property
     def is_open(self) -> bool:
         return not self.accepted_at and not self.revoked_at and self.expires_at > timezone.now()
+
+
+class PasswordReset(TimeStamped):
+    """A one-time link an admin makes for someone who cannot sign in: whoever opens it sets a new password (and,
+    for a lost phone, the second factor is set up again on the next sign-in). Only a hash of the token is kept."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="+", on_delete=models.CASCADE)
+    token_hash = models.CharField(max_length=64, unique=True)
+    reset_2fa = models.BooleanField(default=False)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def is_open(self) -> bool:
+        return not self.used_at and not self.revoked_at and self.expires_at > timezone.now() and self.user.is_active

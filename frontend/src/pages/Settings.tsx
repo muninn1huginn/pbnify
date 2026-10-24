@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   CopyButton,
   Group,
   Modal,
@@ -106,6 +107,65 @@ function InviteModal({ opened, onClose }: { opened: boolean; onClose: () => void
   );
 }
 
+/** A one-time link for someone who cannot sign in (forgot the password, lost the phone). */
+function ResetLinkModal({ user, onClose }: { user: UserRow | null; onClose: () => void }) {
+  const [reset2fa, setReset2fa] = useState(false);
+  const [link, setLink] = useState("");
+  const create = useMutation({
+    mutationFn: () => post<{ url: string; hours: number }>(`/users/${user?.id}/reset-link/`, { reset_2fa: reset2fa }),
+    onSuccess: (r) => setLink(`${location.origin}${r.url}`),
+  });
+  const close = () => {
+    setLink("");
+    setReset2fa(false);
+    create.reset();
+    onClose();
+  };
+  return (
+    <Modal opened={user !== null} onClose={close} title={`Reset access: ${user?.username ?? ""}`}>
+      {link ? (
+        <Stack>
+          <Alert color="teal" variant="light">
+            Send this link to {user?.username}. It works once, for 24 hours, and is shown only now. With it they set a new password, then sign in as usual.
+          </Alert>
+          <Group wrap="nowrap">
+            <TextInput value={link} readOnly style={{ flex: 1 }} onFocus={(e) => e.currentTarget.select()} />
+            <CopyButton value={link}>
+              {({ copied, copy }) => (
+                <Button leftSection={copied ? <IconCheck size={16} /> : <IconCopy size={16} />} onClick={copy} variant="light">
+                  {copied ? "Copied" : "Copy"}
+                </Button>
+              )}
+            </CopyButton>
+          </Group>
+          <Button variant="default" onClick={close}>
+            Done
+          </Button>
+        </Stack>
+      ) : (
+        <Stack>
+          <Text size="sm">A one-time link to set a new password. An earlier link for {user?.username} stops working.</Text>
+          <Checkbox
+            label="Also reset two-factor (lost phone)"
+            description="They set up their authenticator app again on the next sign-in. Otherwise they still need its code."
+            checked={reset2fa}
+            onChange={(e) => setReset2fa(e.currentTarget.checked)}
+            disabled={!user?.otp_enabled}
+          />
+          {create.error && (
+            <Alert color="red" variant="light">
+              {create.error.message}
+            </Alert>
+          )}
+          <Button onClick={() => create.mutate()} loading={create.isPending}>
+            Create reset link
+          </Button>
+        </Stack>
+      )}
+    </Modal>
+  );
+}
+
 function People() {
   const qc = useQueryClient();
   const users = useQuery({
@@ -117,6 +177,7 @@ function People() {
     queryFn: () => api<Page<Invite>>("/invites/"),
   });
   const [inviting, setInviting] = useState(false);
+  const [resetting, setResetting] = useState<UserRow | null>(null);
   const update = useMutation({
     mutationFn: ({ id, ...body }: { id: number; role?: string; is_active?: boolean }) => patch<UserRow>(`/users/${id}/`, body),
     onSuccess: (u) => (notifyOk(`${u.username} updated`), qc.invalidateQueries({ queryKey: ["users"] })),
@@ -136,6 +197,7 @@ function People() {
         <Button onClick={() => setInviting(true)}>Invite</Button>
       </Group>
       <InviteModal opened={inviting} onClose={() => setInviting(false)} />
+      <ResetLinkModal user={resetting} onClose={() => setResetting(null)} />
       <Table.ScrollContainer minWidth={760}>
         <Table striped verticalSpacing="xs">
           <Table.Thead>
@@ -146,6 +208,7 @@ function People() {
               <Table.Th>2FA</Table.Th>
               <Table.Th>Last sign-in</Table.Th>
               <Table.Th>Active</Table.Th>
+              <Table.Th />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -204,6 +267,11 @@ function People() {
                     }
                     aria-label={`${u.username} active`}
                   />
+                </Table.Td>
+                <Table.Td>
+                  <Button size="compact-xs" variant="subtle" leftSection={<IconKey size={14} />} onClick={() => setResetting(u)} disabled={!u.is_active}>
+                    Reset access
+                  </Button>
                 </Table.Td>
               </Table.Tr>
             ))}

@@ -57,7 +57,9 @@ RULES: dict[str, dict[str, str]] = {
     "api/auth/2fa/setup/": {"get": OPEN},
     "api/auth/2fa/confirm/": {"post": OPEN},
     "api/auth/2fa/disable/": {"post": OPEN},
+    "api/auth/password/": {"post": OPEN},
     "api/auth/invite/<str:token>/": {"get": OPEN, "post": OPEN},
+    "api/auth/reset/<str:token>/": {"get": OPEN, "post": OPEN},
     "api/settings/claude/": {"get": ADMIN, "put": ADMIN},
     "api/settings/claude/check/": {"post": ADMIN},
     "api/settings/dataforseo/": {"get": ADMIN, "put": ADMIN},
@@ -189,6 +191,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^users/$": {"get": ADMIN},
     "api/^users/directory/$": {"get": SCOPED},
     "api/^users/(?P<pk>[^/.]+)/$": {"get": ADMIN, "patch": ADMIN},
+    "api/^users/(?P<pk>[^/.]+)/reset-link/$": {"post": ADMIN},
     "api/^invites/$": {"get": ADMIN, "post": ADMIN},
     "api/^invites/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "delete")},
     # Crawler access is platform-wide configuration: admins only (a site's own policy is a site route above).

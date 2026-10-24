@@ -47,6 +47,8 @@ urlpatterns = [
     path("auth/2fa/confirm/", views.twofactor_confirm),
     path("auth/2fa/disable/", views.twofactor_disable),
     path("auth/invite/<str:token>/", accounts.accept_invite),
+    path("auth/password/", accounts.change_password),
+    path("auth/reset/<str:token>/", accounts.accept_reset),
     path("settings/claude/", accounts.claude_settings),
     path("settings/claude/check/", accounts.claude_check),
     path("settings/dataforseo/", seo.dataforseo_settings),

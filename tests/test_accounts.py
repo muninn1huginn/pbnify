@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.ai.models import ClaudeAccount
@@ -127,6 +128,67 @@ def test_invite_link_creates_the_account_once(admin, settings):
     revoked = client_for(admin).post("/api/invites/", {"role": "admin"}, format="json").json()
     client_for(admin).delete(f"/api/invites/{revoked['id']}/")
     assert APIClient().get(f"/api/auth/invite/{revoked['url'].rsplit('/', 1)[-1]}/").status_code == 404
+
+
+def test_a_password_is_changed_with_the_current_one_and_other_sessions_end(alice, settings):
+    settings.REQUIRE_2FA = False
+    mine, other = APIClient(), APIClient()
+    for c in (mine, other):
+        assert (
+            c.post("/api/auth/login/", {"username": "alice", "password": "pw-12345"}, format="json").status_code == 200
+        )
+    change = lambda **body: mine.post("/api/auth/password/", body, format="json")  # noqa: E731
+    assert change(current="wrong", new="Str0ng-pass-99").json() == {"current": ["Wrong password"]}
+    assert "new" in change(current="pw-12345", new="123").json()  # weak
+    assert change(current="pw-12345", new="Str0ng-pass-99").json() == {"ok": True}
+    alice.refresh_from_db()
+    assert alice.check_password("Str0ng-pass-99")
+    assert mine.get("/api/auth/me/").json()["username"] == "alice", "this session stays"
+    assert other.get("/api/auth/me/").status_code == 401, "the others end"
+    assert AuditLog.objects.filter(details__action="password_changed").exists()
+
+
+def test_a_reset_link_sets_a_new_password_once_and_can_reset_the_second_factor(admin, alice, settings):
+    from apps.core.models import OperatorOTP
+
+    settings.REQUIRE_2FA = True
+    for user in (admin, alice):
+        OperatorOTP.objects.create(user=user, secret="JBSWY3DPEHPK3PXP", confirmed_at=timezone.now())
+    link = lambda **body: client_for(admin).post(f"/api/users/{alice.pk}/reset-link/", body, format="json")  # noqa: E731
+    first = link().json()["url"].rsplit("/", 1)[-1]
+    r = link(reset_2fa=True)
+    assert r.status_code == 201 and r.json()["hours"] == 24
+    token = r.json()["url"].rsplit("/", 1)[-1]
+    assert token not in str(AuditLog.objects.values_list("details", flat=True))
+
+    anon = APIClient()
+    assert anon.get(f"/api/auth/reset/{first}/").status_code == 404, "a newer link replaces it"
+    assert anon.get(f"/api/auth/reset/{token}/").json() == {"username": "alice", "reset_2fa": True}
+    assert anon.post(f"/api/auth/reset/{token}/", {"password": "123"}, format="json").status_code == 400
+    assert anon.post(f"/api/auth/reset/{token}/", {"password": "Str0ng-pass-99"}, format="json").json()["ok"]
+    assert anon.get("/api/auth/me/").status_code == 401, "not a sign-in"
+    alice.refresh_from_db()
+    assert alice.check_password("Str0ng-pass-99") and not OperatorOTP.objects.filter(user=alice).exists()
+    assert anon.get(f"/api/auth/reset/{token}/").status_code == 404, "the link works once"
+    me = anon.post("/api/auth/login/", {"username": "alice", "password": "Str0ng-pass-99"}, format="json").json()
+    assert me["needs_2fa_setup"], "a new authenticator before anything else"
+
+    assert client_for(alice).post(f"/api/users/{admin.pk}/reset-link/", {}, format="json").status_code == 403
+    alice.is_active = False
+    alice.save()
+    assert link().status_code == 400
+
+
+def test_a_reset_link_keeps_the_second_factor_unless_asked(admin, alice):
+    from apps.core.models import OperatorOTP
+
+    OperatorOTP.objects.create(user=alice, secret="JBSWY3DPEHPK3PXP", confirmed_at=timezone.now())
+    token = (
+        client_for(admin).post(f"/api/users/{alice.pk}/reset-link/", {}, format="json").json()["url"].rsplit("/", 1)[-1]
+    )
+    APIClient().post(f"/api/auth/reset/{token}/", {"password": "Str0ng-pass-99"}, format="json")
+    r = APIClient().post("/api/auth/login/", {"username": "alice", "password": "Str0ng-pass-99"}, format="json")
+    assert r.json().get("otp_required"), "a leaked link alone does not get past the second factor"
 
 
 def test_admin_cannot_lock_themself_out(admin, alice):

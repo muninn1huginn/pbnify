@@ -43,6 +43,7 @@ import {
   IconRobot,
   IconSettings,
   IconShieldLock,
+  IconKey,
   IconSun,
   IconWorldWww,
 } from "@tabler/icons-react";
@@ -55,11 +56,13 @@ import { BrandMark, Wordmark } from "./components/Brand";
 import { Loading, useMe } from "./components/common";
 import { NotificationBell } from "./components/NotificationBell";
 import { ProjectProvider, ProjectSwitcher } from "./components/project";
+import { PasswordModal } from "./components/Password";
 import { TwoFactorModal, TwoFactorSetup } from "./components/TwoFactor";
 import CostsPage from "./pages/costs";
 import DashboardPage from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import InvitePage from "./pages/Invite";
+import ResetPage from "./pages/Reset";
 import JobsPage from "./pages/Jobs";
 import LoginPage from "./pages/Login";
 import MonitoringPage from "./pages/Monitoring";
@@ -122,6 +125,7 @@ function Shell() {
   const qc = useQueryClient();
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const isAdmin = me.data?.role === "admin";
   const role = isAdmin ? "admin" : "operator";
   const otpOn = Boolean(me.data?.otp_enabled);
@@ -174,6 +178,9 @@ function Shell() {
                 <Menu.Item leftSection={<IconBell size={16} />} component={Link} to="/notifications?tab=preferences">
                   Notification settings
                 </Menu.Item>
+                <Menu.Item leftSection={<IconKey size={16} />} onClick={() => setPasswordOpen(true)}>
+                  Change password
+                </Menu.Item>
                 <Menu.Item leftSection={<IconShieldLock size={16} />} color={otpOn ? undefined : "orange"} onClick={() => setTwoFactorOpen(true)}>
                   {otpOn ? "Two-factor: on" : "Set up two-factor"}
                 </Menu.Item>
@@ -193,6 +200,7 @@ function Shell() {
             </Menu>
           </Group>
           <TwoFactorModal opened={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} enabled={otpOn} />
+          <PasswordModal opened={passwordOpen} onClose={() => setPasswordOpen(false)} />
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="xs">
@@ -279,10 +287,11 @@ export default function App() {
   const me = useMe();
   const { pathname, search } = useLocation();
   if (pathname === "/login") return <LoginPage />;
-  if (pathname.startsWith("/invite/"))
+  if (pathname.startsWith("/invite/") || pathname.startsWith("/reset/"))
     return (
       <Routes>
         <Route path="/invite/:token" element={<InvitePage />} />
+        <Route path="/reset/:token" element={<ResetPage />} />
       </Routes>
     );
   if (me.isLoading) return <Loading />;

@@ -8,7 +8,7 @@ import hashlib
 import secrets
 from datetime import timedelta
 
-from django.contrib.auth import get_user_model, login
+from django.contrib.auth import get_user_model, login, update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -21,7 +21,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from apps.ai.models import MODELS, ClaudeAccount
-from apps.core.models import AuditLog, Invite
+from apps.core.models import AuditLog, Invite, OperatorOTP, PasswordReset
 from apps.projects.access import can_manage, projects_for
 from apps.projects.models import Project, ProjectMember
 
@@ -29,6 +29,7 @@ from .permissions import Heavy, IsAdmin, SecondFactorDone, enforce_csrf
 
 User = get_user_model()
 INVITE_DAYS = 7
+RESET_HOURS = 24
 
 
 def _hash(token: str) -> str:
@@ -89,6 +90,26 @@ class UserViewSet(viewsets.ReadOnlyModelViewSet):
         AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="user_updated", user=user.username,
                         **{k: v for k, v in changes.items()})  # fmt: skip
         return Response(UserSerializer(user).data)
+
+    @action(detail=True, methods=["post"], url_path="reset-link")
+    def reset_link(self, request, pk=None):
+        """A one-time link for someone who cannot sign in: they set a new password with it ({"reset_2fa": true}
+        for a lost phone: the authenticator is set up again). Any earlier open link of theirs stops working. The
+        link is in this response only."""
+        user = self.get_object()
+        if not user.is_active:
+            return Response({"detail": "Switch the account on first"}, status=400)
+        reset_2fa = bool(request.data.get("reset_2fa"))
+        token = secrets.token_urlsafe(32)
+        now = timezone.now()
+        with transaction.atomic():
+            PasswordReset.objects.filter(user=user, used_at=None, revoked_at=None).update(revoked_at=now)
+            expires_at = now + timedelta(hours=RESET_HOURS)
+            PasswordReset.objects.create(user=user, token_hash=_hash(token), reset_2fa=reset_2fa,
+                                         created_by=request.user, expires_at=expires_at)  # fmt: skip
+        AuditLog.record(AuditLog.Kind.CONFIG, None, actor=request.user, action="password_reset_link",
+                        user=user.username, reset_2fa=reset_2fa)  # fmt: skip
+        return Response({"url": f"/reset/{token}", "hours": RESET_HOURS}, status=201)
 
     @action(detail=False, methods=["get"])
     def directory(self, request):
@@ -191,6 +212,65 @@ def accept_invite(request, token: str):
     from .views import _me
 
     return Response(_me(user), status=201)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, SecondFactorDone])
+@throttle_classes([Heavy])
+def change_password(request):
+    """{"current", "new"}: the current password too, so a session left open cannot lock its owner out. The other
+    sessions of this account end (the password is part of each); this one stays signed in."""
+    user = request.user
+    if not user.check_password(str(request.data.get("current") or "")):
+        return Response({"current": ["Wrong password"]}, status=400)
+    new = str(request.data.get("new") or "")
+    try:
+        validate_password(new, user)
+    except ValidationError as exc:
+        return Response({"new": exc.messages}, status=400)
+    user.set_password(new)
+    user.save(update_fields=["password"])
+    update_session_auth_hash(request, user)
+    AuditLog.record(AuditLog.Kind.CONFIG, None, actor=user, action="password_changed")
+    return Response({"ok": True})
+
+
+def _open_reset(token: str) -> PasswordReset | None:
+    reset = PasswordReset.objects.select_related("user").filter(token_hash=_hash(token or "")).first()
+    return reset if reset and reset.is_open else None
+
+
+@api_view(["GET", "POST"])
+@permission_classes([AllowAny])
+def accept_reset(request, token: str):
+    """GET: whose link it is. POST {"password"}: the new password. Not a sign-in: they sign in after, with the
+    second factor if they still have one, so a leaked link alone opens nothing (with reset_2fa, the first sign-in
+    sets up a new one before anything else)."""
+    reset = _open_reset(token)
+    if reset is None:
+        return Response({"detail": "This link is not valid any more: ask an admin for a new one"},
+                        status=status.HTTP_404_NOT_FOUND)  # fmt: skip
+    user = reset.user
+    if request.method == "GET":
+        return Response({"username": user.username, "reset_2fa": reset.reset_2fa})
+    enforce_csrf(request)
+    password = str(request.data.get("password") or "")
+    try:
+        validate_password(password, user)
+    except ValidationError as exc:
+        return Response({"password": exc.messages}, status=400)
+    with transaction.atomic():
+        reset = PasswordReset.objects.select_for_update().select_related("user").get(pk=reset.pk)
+        if not reset.is_open:  # two tabs, one link
+            return Response({"detail": "This link was just used"}, status=409)
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        if reset.reset_2fa:
+            OperatorOTP.objects.filter(user=user).delete()
+        reset.used_at = timezone.now()
+        reset.save(update_fields=["used_at", "updated_at"])
+    AuditLog.record(AuditLog.Kind.CONFIG, None, actor=user, action="password_reset", reset_2fa=reset.reset_2fa)
+    return Response({"ok": True, "username": user.username})
 
 
 # --- projects -----------------------------------------------------------------------------------------
