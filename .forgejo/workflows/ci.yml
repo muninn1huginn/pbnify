@@ -214,8 +214,12 @@ jobs:
           PBNIFY_E2E_URL: http://127.0.0.1:8000
           PBNIFY_E2E_USER: e2e
           PBNIFY_E2E_PASSWORD: e2e-pass-123
-        # its own environment: the project's pytest-django would want settings the browser tests do not need
-        run: uvx --python 3.12 --with playwright==1.48.0 pytest e2e/ -q -o addopts="" -p no:cacheprovider -rfE
+          PYTHONUNBUFFERED: "1" # each line as it happens, not all at the end (the log is a pipe, not a terminal)
+        # its own environment: the project's pytest-django would want settings the browser tests do not need;
+        # -v: each test by name as it finishes, the slowest ten at the end
+        run: >-
+          uvx --python 3.12 --with playwright==1.48.0 pytest e2e/ -v -o addopts="" -p no:cacheprovider -rfE
+          --durations=10 --color=yes
 
   secrets:
     name: Secrets (gitleaks, whole history)
