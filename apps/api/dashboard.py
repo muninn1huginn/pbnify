@@ -5,7 +5,6 @@ from decimal import Decimal
 from itertools import accumulate
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import TruncDate
@@ -23,6 +22,7 @@ from apps.wayback.models import WaybackSnapshotPlan
 
 PERIODS = (7, 30, 90)
 SITES_DOWN_SHOWN = 50  # the rest are on Monitoring (state=down)
+SERVERS_SHOWN = 8  # the rest are on Servers
 
 
 def _days(start: date, n: int) -> list[date]:
@@ -194,9 +194,11 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         ],  # fmt: skip
     }
 
-    # --- infrastructure, money, security ----------------------------------------------------------
-    staff = get_user_model().objects.filter(is_active=True, is_staff=True)
-    with_2fa = staff.filter(otp__confirmed_at__isnull=False).count()
+    # --- infrastructure, money ------------------------------------------------------------------------
+    # the busiest servers (a failing audit first); the totals are every server's: 400 rows were the whole page
+    shown = sorted(
+        servers, key=lambda s: ((s.security or {}).get("ok") is not False, -s.site_count / max(s.capacity, 1))
+    )
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     buckets = {q.bucket: q.monthly_limit for q in ApiQuota.objects.all()}
     spent_buckets = set(Charge.objects.filter(at__gte=month_start).values_list("bucket", flat=True).distinct())
@@ -219,8 +221,13 @@ def build(days: int, user=None, project: int | None = None) -> dict:
                 "security_ok": (s.security or {}).get("ok"),
                 "tunnel": s.uses_tunnel,
             }
-            for s in servers
+            for s in shown[:SERVERS_SHOWN]
         ],  # fmt: skip
+        "server_totals": {
+            "servers": len(servers),
+            "sites": sum(s.site_count for s in servers),
+            "capacity": sum(s.capacity for s in servers),
+        },
         "monthly_cost": str(sum((s.monthly_cost for s in servers), Decimal("0"))),
         "spend": [
             {"bucket": b, "spent": str(month_spend(b)), "limit": str(buckets[b]) if b in buckets else None}
@@ -228,14 +235,6 @@ def build(days: int, user=None, project: int | None = None) -> dict:
             if admin
         ],  # fmt: skip
         "is_admin": admin,
-        "security": None
-        if not admin
-        else {
-            "operators": staff.count(),
-            "operators_2fa": with_2fa,
-            "servers": len(servers),
-            "servers_audit_ok": sum(1 for s in servers if (s.security or {}).get("ok")),
-        },
         "recent_jobs": [
             {
                 "id": j.id,

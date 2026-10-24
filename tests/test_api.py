@@ -96,6 +96,7 @@ def test_generated_site_flow(api, fakes):
     assert APIClient().get(url + css).status_code == 200
     dash = api.get("/api/dashboard/").json()
     assert dash["sites_by_status"] == {"live": 1} and sum(x["sites"] for x in dash["servers"]) == 1
+    assert dash["server_totals"]["sites"] == 1 and "security" not in dash
 
 
 def test_wayback_flow_and_preview_security(api, fakes, archive):
@@ -459,6 +460,17 @@ def test_jobs_summary_counts_states_and_types(api, make_site):
     r = api.get("/api/jobs/summary/").json()
     assert (r["running"], r["waiting"], r["failed_24h"], r["succeeded_24h"], r["total"]) == (1, 0, 0, 1, 3)
     assert {t["value"] for t in r["types"]} == {"redeploy_site", "launch_site", "wayback_analyze"}
+
+
+def test_the_dashboard_shows_the_busiest_servers_and_counts_them_all(api, fakes):
+    from apps.infra.models import Server
+
+    for i in range(10):
+        Server.objects.create(provider=fakes["hosting"], name=f"n{i}", ipv4=f"203.0.113.{i + 1}", status="active",
+                              capacity=10, monthly_cost=5, security={"ok": i != 9, "checks": []})  # fmt: skip
+    d = api.get("/api/dashboard/").json()
+    assert len(d["servers"]) == 8 and d["servers"][0]["name"] == "n9", "a failing audit first, then the busiest"
+    assert d["server_totals"] == {"servers": 10, "sites": 0, "capacity": 100} and d["monthly_cost"] == "50.00"
 
 
 def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):

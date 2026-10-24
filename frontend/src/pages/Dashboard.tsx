@@ -1,5 +1,5 @@
-import { Alert, Anchor, Badge, Box, Card, Grid, Group, List, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
-import { IconAlertTriangle, IconArrowDownRight, IconArrowUpRight, IconCircleCheck, IconShieldCheck, IconShieldExclamation } from "@tabler/icons-react";
+import { Alert, Anchor, Badge, Box, Card, Grid, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
+import { IconArrowDownRight, IconArrowUpRight, IconBell, IconBolt, IconCalendarDue, IconCircleCheck, IconEye, IconShieldCheck, IconShieldExclamation, IconWorldOff } from "@tabler/icons-react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -53,98 +53,92 @@ function Tile({ label, value, children, to }: { label: string; value: ReactNode;
   );
 }
 
+type Issue = { key: string; node: ReactNode };
+type IssueKind = { key: string; title: string; color: string; icon: ReactNode; total: number; to: string; items: Issue[] };
+
+/** One group of problems of a kind: its count, the first few, and the page that lists them all. */
+function IssueGroup({ g }: { g: IssueKind }) {
+  const shown = g.items.slice(0, 4);
+  return (
+    <Card withBorder padding="sm" h="100%" style={{ borderLeft: `3px solid var(--mantine-color-${g.color}-6)` }}>
+      <Group justify="space-between" wrap="nowrap" mb={6}>
+        <Group gap={8} wrap="nowrap">
+          <ThemeIcon variant="light" color={g.color} size="md" radius="md">
+            {g.icon}
+          </ThemeIcon>
+          <Text fw={600} size="sm">
+            {g.title}
+          </Text>
+        </Group>
+        <Badge color={g.color} variant="light" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {g.total}
+        </Badge>
+      </Group>
+      <Stack gap={4}>
+        {shown.map((i) => (
+          <Text key={i.key} size="sm" style={{ wordBreak: "break-word" }} lineClamp={2}>
+            {i.node}
+          </Text>
+        ))}
+      </Stack>
+      {g.total > shown.length && (
+        <Anchor component={Link} to={g.to} size="xs" mt={6} display="inline-block">
+          See all {g.total} →
+        </Anchor>
+      )}
+    </Card>
+  );
+}
+
 function Attention({ a }: { a: Dashboard["attention"] }) {
-  const items: { key: string; node: ReactNode }[] = [
-    ...a.sites_down.map((s) => ({
-      key: `down-${s.id}`,
-      node: (
-        <>
-          <Anchor component={Link} to={`/sites/${s.id}`} fw={600}>
-            {s.domain}
-          </Anchor>{" "}
-          is failing its health check{s.problems.length ? `: ${s.problems[0]}` : ""}
-        </>
-      ),
-    })),
-    ...(a.sites_down_total > a.sites_down.length
-      ? [
-          {
-            key: "down-more",
-            node: (
-              <Anchor component={Link} to="/monitoring">
-                …and {a.sites_down_total - a.sites_down.length} more sites down: see Monitoring
-              </Anchor>
-            ),
-          },
-        ]
-      : []),
-    ...a.alerts.map((x, i) => ({ key: `alert-${i}`, node: <>{x.message}</> })),
-    ...a.servers_insecure.map((s) => ({
-      key: `sec-${s.name}`,
-      node: (
-        <>
-          <Anchor component={Link} to="/servers" fw={600}>
-            {s.name}
-          </Anchor>{" "}
-          fails its security audit: {s.failing.join(", ")}
-        </>
-      ),
-    })),
-    ...a.failed_jobs.map((j) => ({
-      key: `job-${j.id}`,
-      node: (
-        <>
-          <Anchor component={Link} to={`/jobs/${j.id}`} fw={600}>
-            {j.job_type.replace(/_/g, " ")} #{j.id}
-          </Anchor>{" "}
-          failed for {j.object}: {j.error}
-        </>
-      ),
-    })),
-    ...a.reviews.map((r) => ({
-      key: `rev-${r.site_id}`,
-      node: (
-        <>
-          <Anchor component={Link} to={`/sites/${r.site_id}?tab=wayback`} fw={600}>
-            {r.domain}
-          </Anchor>{" "}
-          restore waits for your review
-        </>
-      ),
-    })),
-    ...a.domains_expiring.map((d) => ({
-      key: `exp-${d.name}`,
-      node: (
-        <>
-          <Anchor component={Link} to={d.site_id ? `/sites/${d.site_id}` : "/sites?expiring_days=30"} fw={600}>
-            {d.name}
-          </Anchor>{" "}
-          expires {d.days_left < 0 ? `${-d.days_left} days ago` : `in ${d.days_left} days`} ({d.expires_at})
-        </>
-      ),
-    })),
-  ];
-  if (!items.length)
+  const link = (to: string, text: ReactNode) => (
+    <Anchor component={Link} to={to} fw={600}>
+      {text}
+    </Anchor>
+  );
+  // the order is how urgent each kind is: what visitors see broken first, what can wait last
+  const groups: IssueKind[] = [
+    {
+      key: "down", title: "Sites down", color: "red", icon: <IconWorldOff size={16} />, total: a.sites_down_total,
+      to: "/monitoring?state=down",
+      items: a.sites_down.map((s) => ({ key: `down-${s.id}`, node: <>{link(`/sites/${s.id}`, s.domain)}{s.problems.length ? ` · ${s.problems[0]}` : ""}</> })),
+    },
+    {
+      key: "alerts", title: "Open alerts", color: "orange", icon: <IconBell size={16} />, total: a.alerts.length, to: "/monitoring",
+      items: a.alerts.map((x, i) => ({ key: `alert-${i}`, node: x.message })),
+    },
+    {
+      key: "jobs", title: "Failed jobs", color: "red", icon: <IconBolt size={16} />, total: a.failed_jobs.length, to: "/jobs?status=failed",
+      items: a.failed_jobs.map((j) => ({ key: `job-${j.id}`, node: <>{link(`/jobs/${j.id}`, `${j.job_type.replace(/_/g, " ")} #${j.id}`)} · {j.object}{j.error ? `: ${j.error}` : ""}</> })),
+    },
+    {
+      key: "servers", title: "Server audits failing", color: "orange", icon: <IconShieldExclamation size={16} />, total: a.servers_insecure.length, to: "/servers",
+      items: a.servers_insecure.map((s) => ({ key: `sec-${s.name}`, node: <>{link("/servers", s.name)} · {s.failing.join(", ")}</> })),
+    },
+    {
+      key: "expiring", title: "Domains expiring", color: "yellow", icon: <IconCalendarDue size={16} />, total: a.domains_expiring.length, to: "/sites?expiring_days=30",
+      items: a.domains_expiring.map((d) => ({
+        key: `exp-${d.name}`,
+        node: <>{link(d.site_id ? `/sites/${d.site_id}` : "/sites?expiring_days=30", d.name)} · {d.days_left < 0 ? `expired ${-d.days_left} days ago` : `in ${d.days_left} days`}</>,
+      })),
+    },
+    {
+      key: "reviews", title: "Restores to review", color: "blue", icon: <IconEye size={16} />, total: a.reviews.length, to: "/sites?kind=wayback",
+      items: a.reviews.map((r) => ({ key: `rev-${r.site_id}`, node: link(`/sites/${r.site_id}?tab=wayback`, r.domain) })),
+    },
+  ].filter((g) => g.total > 0); // prettier-ignore
+  if (!groups.length)
     return (
       <Alert color="teal" variant="light" icon={<IconCircleCheck size={18} />} title="Nothing needs you right now">
-        No failing sites, open alerts, failed jobs, pending reviews, insecure servers or expiring domains.
+        No sites down, open alerts, failed jobs, failing audits, expiring domains or restores to review.
       </Alert>
     );
   return (
-    <Alert color="orange" variant="light" icon={<IconAlertTriangle size={18} />} title={`Needs attention (${items.length})`}>
-      <List size="sm" spacing={4}>
-        {items.slice(0, 12).map((i) => (
-          <List.Item key={i.key} style={{ wordBreak: "break-word" }}>
-            {i.node}
-          </List.Item>
-        ))}
-      </List>
-      {items.length > 12 && (
-        <Text size="xs" c="dimmed" mt={4}>
-          … and {items.length - 12} more
-        </Text>
-      )}
-    </Alert>
+    <SimpleGrid cols={{ base: 1, sm: 2, lg: Math.min(groups.length, 3) }} spacing="sm">
+      {groups.map((g) => (
+        <IssueGroup key={g.key} g={g} />
+      ))}
+    </SimpleGrid>
   );
 }
 
@@ -163,8 +157,7 @@ export default function DashboardPage() {
   if (isLoading || !data) return <Loading />;
   const k = data.kpis;
   const daily = data.daily;
-  const used = data.servers.reduce((s, x) => s + x.sites, 0);
-  const capacity = data.servers.reduce((s, x) => s + x.capacity, 0);
+  const { sites: used, capacity, servers: serverCount } = data.server_totals;
   const jobsTable = daily.map((d) => [d.date, d.jobs_succeeded, d.jobs_failed]);
   const a = data.attention;
   const attentionCount =
@@ -193,7 +186,14 @@ export default function DashboardPage() {
               <Group gap={8} mt={6} wrap="nowrap">
                 <span className="pb-live-dot" style={attentionCount ? { background: "#fab219" } : undefined} />
                 <Text size="sm" c="#cfe9dc">
-                  {attentionCount ? `${attentionCount} things need your attention` : "All systems normal"} · <CountUp value={k.sites_live} /> live ·{" "}
+                  {attentionCount ? (
+                    <Anchor href="#attention" c="#fab219" fw={600} underline="hover">
+                      {attentionCount} {attentionCount === 1 ? "thing needs" : "things need"} your attention
+                    </Anchor>
+                  ) : (
+                    "All systems normal"
+                  )}{" "}
+                  · <CountUp value={k.sites_live} /> live ·{" "}
                   {k.uptime.uptime_pct === null ? "no checks yet" : <>uptime <CountUp value={`${k.uptime.uptime_pct}%`} /></>}
                 </Text>
               </Group>
@@ -212,7 +212,7 @@ export default function DashboardPage() {
         </Group>
       </Box>
 
-      <div {...rise(1)}>
+      <div id="attention" {...rise(1)} style={{ ...rise(1).style, scrollMarginTop: 80 }}>
         <Attention a={data.attention} />
       </div>
 
@@ -265,7 +265,7 @@ export default function DashboardPage() {
                     <Meter value={used} max={capacity} />
                   </Box>
                   <Text size="xs" c="dimmed" mt={4}>
-                    sites on {data.servers.length} servers
+                    sites on {serverCount} servers
                   </Text>
                 </Tile>
                 <Tile label="Servers / month" value={`$${data.monthly_cost}`} to="/servers">
@@ -314,7 +314,7 @@ export default function DashboardPage() {
         </Grid.Col>
       </Grid>
 
-      <SimpleGrid cols={{ base: 1, md: 3 }} {...rise(4)}>
+      <SimpleGrid cols={{ base: 1, md: 2 }} {...rise(4)}>
         <ChartCard title="Sites by status" table={{ columns: ["Status", "Sites"], rows: Object.entries(data.sites_by_status).map(([s, n]) => [labelOf(meta.data?.site_statuses, s), n]) }}>
           <HBars
             items={Object.entries(data.sites_by_status)
@@ -331,47 +331,18 @@ export default function DashboardPage() {
             onPick={(s) => navigate(`/sites?domain_status=${s}`)}
           />
         </ChartCard>
-        {data.security && (
-          <Card withBorder>
-            <Text fw={600} mb="xs">
-              Security
-            </Text>
-            <Stack gap={8}>
-              <Group gap={8} wrap="nowrap">
-                {data.security.operators_2fa === data.security.operators ? (
-                  <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
-                ) : (
-                  <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
-                )}
-                <Text size="sm">
-                  Two-factor sign-in: <b>{data.security.operators_2fa}</b> of {data.security.operators} operators
-                </Text>
-              </Group>
-              <Group gap={8} wrap="nowrap">
-                {data.security.servers_audit_ok === data.security.servers ? (
-                  <IconShieldCheck size={18} color="var(--mantine-color-teal-7)" />
-                ) : (
-                  <IconShieldExclamation size={18} color="var(--mantine-color-orange-7)" />
-                )}
-                <Text size="sm">
-                  Server audits passing: <b>{data.security.servers_audit_ok}</b> of {data.security.servers}
-                </Text>
-              </Group>
-              <Text size="xs" c="dimmed">
-                Sites are served with a same-origin Content-Security-Policy; restored sites are scanned for malware before launch.
-              </Text>
-            </Stack>
-          </Card>
-        )}
       </SimpleGrid>
 
       <Grid {...rise(5)}>
         {data.is_admin && (
           <Grid.Col span={{ base: 12, lg: 7 }}>
             <Card withBorder>
-              <Text fw={600} mb="xs">
-                Servers
-              </Text>
+              <Group justify="space-between" mb="xs">
+                <Text fw={600}>{serverCount > data.servers.length ? "Busiest servers" : "Servers"}</Text>
+                <Anchor component={Link} to="/servers" size="sm">
+                  {serverCount > data.servers.length ? `All ${serverCount} servers` : "Servers"}
+                </Anchor>
+              </Group>
               {data.servers.length === 0 ? (
                 <Text size="sm" c="dimmed">
                   No servers yet

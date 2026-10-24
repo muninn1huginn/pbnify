@@ -173,7 +173,7 @@ def test_operator_gets_no_infrastructure_details_or_money(alice, admin, fakes):
     assert providers and all(set(p) == {"kind", "id", "name", "api_type", "is_active"} for p in providers)
     assert all("balance" not in r for r in op.get("/api/meta/").json()["registrars"])
     dash = op.get("/api/dashboard/").json()
-    assert dash["security"] is None and dash["servers"] == [] and dash["spend"] == []
+    assert dash["servers"] == [] and dash["server_totals"]["servers"] == 0 and dash["spend"] == []
 
 
 def test_site_cannot_be_repointed_at_another_domain(alice, bob, fakes):

@@ -3,7 +3,7 @@ import { IconAlertTriangle, IconBell, IconCalendarDue, IconCheck, IconClockQuest
 import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api, post, qs, type Page } from "../api";
 import type { CsvColumn } from "../lib/csv";
@@ -159,7 +159,10 @@ export default function MonitoringPage() {
   const isAdmin = useMe().data?.role === "admin";
   const project = useCurrentProject().id;
   const [days, setDays] = useState("7");
-  const [state, setState] = useState<"all" | "down" | "up" | "unchecked">("all");
+  const [params] = useSearchParams();
+  type State = "all" | "down" | "up" | "unchecked";
+  // ?state=down: the Dashboard's "sites down" opens the list already filtered
+  const [state, setState] = useState<State>(() => (["down", "up", "unchecked"].includes(params.get("state") ?? "") ? (params.get("state") as State) : "all"));
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("problems");
   const [showResolved, setShowResolved] = useState(false);

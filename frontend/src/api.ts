@@ -480,10 +480,10 @@ export interface Dashboard {
     security_ok: boolean | null;
     tunnel: boolean;
   }[];
+  /** every server's, while `servers` lists the busiest few (a failing audit first) */
+  server_totals: { servers: number; sites: number; capacity: number };
   monthly_cost: string;
   spend: { bucket: string; spent: string; limit: string | null }[];
-  /** null for operators: who is on the platform and the server audits are admin business */
-  security: { operators: number; operators_2fa: number; servers: number; servers_audit_ok: number } | null;
   is_admin: boolean;
   recent_jobs: { id: number; job_type: string; status: string; object: string; created_at: string }[];
 }
