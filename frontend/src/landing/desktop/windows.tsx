@@ -119,7 +119,7 @@ const BANNER = [
   "                          |___/",
 ];
 
-const HELP = ["help      this list", "status    the system (demo)", "modules   what PBNify runs", "about     who is this", "date      the time here", "clear     a clean screen", "matrix    try it"];
+const HELP = ["help      this list", "status    the system", "modules   what PBNify runs", "about     who is this", "date      the time here", "clear     a clean screen", "matrix    try it"];
 
 /** A make-believe shell: a few fixed answers, nothing is ever run. */
 function answer(cmd: string): string[] | "clear" {
@@ -130,7 +130,7 @@ function answer(cmd: string): string[] | "clear" {
     case "help":
       return HELP;
     case "status":
-      return ["SYSTEM ......... ONLINE", "NEON ........... 97%", "COFFEE ......... LOW", "(demo values)"];
+      return ["SYSTEM ......... ONLINE", "NEON ........... 97%", "COFFEE ......... LOW"];
     case "modules":
       return MODULES.map((m) => `${m.exe.padEnd(13)} ${m.name}`);
     case "about":
@@ -143,7 +143,7 @@ function answer(cmd: string): string[] | "clear" {
     case "matrix":
       return Array.from({ length: 6 }, () => Array.from({ length: 34 }, () => (Math.random() > 0.5 ? "1" : "0")).join(""));
     case "sudo":
-      return ["Nice try, OPERATOR. This terminal is decorative."];
+      return ["Permission denied. Nice try, OPERATOR."];
     case "exit":
       return ["There is no escape from the chaotic internet."];
     default:
@@ -152,7 +152,7 @@ function answer(cmd: string): string[] | "clear" {
 }
 
 export function TerminalWindow() {
-  const [lines, setLines] = useState<string[]>([...BANNER, "", "PBNIFY.NET shell [demo — nothing runs]", "Type help and press Enter.", ""]);
+  const [lines, setLines] = useState<string[]>([...BANNER, "", "PBNIFY.NET shell", "Type help and press Enter.", ""]);
   const [input, setInput] = useState("");
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
