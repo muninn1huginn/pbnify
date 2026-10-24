@@ -9,6 +9,7 @@ the number of sites (the Monitoring page's approach, apps.api.monitoring).
 """
 
 from collections import Counter
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 
 from django.db.models import Count, F, FilteredRelation, IntegerField, Max, Q, Sum
@@ -16,7 +17,7 @@ from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
-from apps.domains.models import Domain
+from apps.domains.models import Tag
 from apps.projects.access import is_admin, sites_for
 from apps.sites.models import Site
 
@@ -47,11 +48,8 @@ def scope(user, *, project=None, tags: str = "", q: str = ""):
         sites = Site.objects.filter(pk__in=list(sites.values_list("pk", flat=True)))
     if str(project or "").isdigit():
         sites = sites.filter(domain__project_id=int(project))
-    if tags == "none":
-        sites = sites.filter(domain__tags=None)
-    elif tags:
-        ids = [int(t) for t in tags.split(",") if t.isdigit()]
-        sites = sites.filter(domain__in=Domain.tags.through.objects.filter(tag_id__in=ids).values("domain_id"))
+    if tags:
+        sites = Tag.narrow(sites, tags, domain="domain")
     if q:
         sites = sites.filter(domain__name__icontains=q)
     return sites
@@ -144,7 +142,24 @@ def sure_sites(sites, today: date):
     return sites.filter(traffic__collected_at__gte=day_end, traffic__complete=True, traffic__error="")
 
 
-def signals(sites, today: date | None = None) -> dict[str, list[dict]]:
+@dataclass
+class Signals:
+    """The sites that need a look, by kind; how many sites the look had to leave out (unsure data); whether
+    Googlebot could be verified at all."""
+
+    googlebot_gone: list[dict] = field(default_factory=list)
+    traffic_zero: list[dict] = field(default_factory=list)
+    not_found_spike: list[dict] = field(default_factory=list)
+    unsure: int = 0
+    googlebot_verified: bool = False
+
+    KINDS = ("googlebot_gone", "traffic_zero", "not_found_spike")
+
+    def of(self, kind: str) -> list[dict]:
+        return getattr(self, kind)
+
+
+def signals(sites, today: date | None = None) -> Signals:
     """Sites that need a look, from whole days (not today): one aggregate over the last few weeks of rows.
 
     Only sites whose numbers can carry a signal: collected after the last whole day ended, completely, without
@@ -169,7 +184,7 @@ def signals(sites, today: date | None = None) -> dict[str, list[dict]]:
                       nf_before=Sum("not_found", filter=Q(day__lt=last, day__gte=nf_before)),
                       gb_last=Max("googlebot_last"), gaps=Count("id", filter=Q(gap=True))))  # fmt: skip
     live_since = timezone.now() - timedelta(days=LIVE_DAYS)
-    out = {"googlebot_gone": [], "traffic_zero": [], "not_found_spike": []}
+    out = Signals(googlebot_verified=verified)
     gapped = 0
     for r in rows:
         if r["gaps"]:
@@ -178,16 +193,15 @@ def signals(sites, today: date | None = None) -> dict[str, list[dict]]:
         site = {"id": r["site_id"], "domain": r["site__domain__name"]}
         old_enough = r["site__went_live_at"] is not None and r["site__went_live_at"] <= live_since
         if verified and old_enough and (r["gb_before"] or 0) > 0 and not r["gb_recent"]:
-            out["googlebot_gone"].append({**site, "last_seen": r["gb_last"]})
+            out.googlebot_gone.append({**site, "last_seen": r["gb_last"]})
         if (r["pv_before"] or 0) >= ZERO_MIN_AVG * ZERO_BEFORE_DAYS and not r["pv_recent"]:
-            out["traffic_zero"].append({**site, "before_per_day": round(r["pv_before"] / ZERO_BEFORE_DAYS)})
+            out.traffic_zero.append({**site, "before_per_day": round(r["pv_before"] / ZERO_BEFORE_DAYS)})
         usual = (r["nf_before"] or 0) / ZERO_BEFORE_DAYS
         if (r["nf_last"] or 0) >= NOT_FOUND_MIN and r["nf_last"] > NOT_FOUND_FACTOR * max(usual, 1):
-            out["not_found_spike"].append({**site, "not_found": r["nf_last"], "usual": round(usual)})
-    for items in out.values():
+            out.not_found_spike.append({**site, "not_found": r["nf_last"], "usual": round(usual)})
+    for items in map(out.of, Signals.KINDS):
         items.sort(key=lambda s: s["domain"])
-    out["unsure"] = sites.count() - sure.count() + gapped
-    out["googlebot_verified"] = verified
+    out.unsure = sites.count() - sure.count() + gapped
     return out
 
 
@@ -229,7 +243,7 @@ def summary(user, *, days=7, project=None, tags: str = "") -> dict:
     series = [{"date": d, **{k: (by_day.get(d) or {}).get(k) or 0 for k in SERIES}} for d in dates]
     return {
         "days": days, "now": now, "before": before, "series": series, "sites": sites.count(),
-        "signals": signals(sites), "stale_servers": stale_servers(sites) if is_admin(user) else [],
+        "signals": asdict(signals(sites)), "stale_servers": stale_servers(sites) if is_admin(user) else [],
         "quality": quality_counts(sites), "ranges": {r: ranges.known(r) for r in ranges.SOURCES},
         "collected_at": TrafficServerState.objects.filter(server__in=sites.values("server_id"))
         .aggregate(at=Max("collected_at"))["at"],

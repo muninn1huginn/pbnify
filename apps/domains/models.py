@@ -107,6 +107,16 @@ class Tag(TimeStamped):
         return cls.objects.filter(name__iexact=name).first() or cls.objects.create(name=name, created_by=user)
 
     @classmethod
+    def narrow(cls, queryset, value: str, domain: str = ""):
+        """The ?tags= filter of every list: comma-separated tag ids (any of them), or "none" (untagged).
+        `domain` is the path from the queryset's model to its domain ("" for domains, "domain" for sites)."""
+        if value == "none":
+            return queryset.filter(**{f"{domain}__tags" if domain else "tags": None})
+        ids = [int(t) for t in (value or "").split(",") if t.isdigit()]
+        tagged = Domain.tags.through.objects.filter(tag_id__in=ids).values("domain_id")
+        return queryset.filter(**{f"{domain}__in" if domain else "pk__in": tagged}) if ids else queryset
+
+    @classmethod
     def visible_to(cls, user):
         from apps.projects.access import domains_for, is_admin
 

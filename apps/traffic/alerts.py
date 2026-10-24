@@ -4,29 +4,20 @@ site is fine again; a server whose collection stopped answering is told to the a
 from django.utils import timezone
 
 from apps.infra.models import Server
-from apps.notifications.events import default_key, emit, resolve
-from apps.notifications.models import NotificationEvent
+from apps.notifications.events import default_key, emit, open_incidents, resolve
 from apps.sites.models import Site
 
 from . import report
 
 INCIDENTS = {"googlebot_gone": "traffic.googlebot_gone", "traffic_zero": "traffic.zero"}
-LISTS = ("googlebot_gone", "traffic_zero", "not_found_spike")
 
 
-def _open(event_type: str) -> set[str]:
-    return set(NotificationEvent.objects.filter(event_type=event_type, is_incident=True, resolved_at__isnull=True)
-               .values_list("deduplication_key", flat=True))  # fmt: skip
-
-
-def _close_the_rest(event_type: str, model, still: set[int], message: str) -> int:
+def _close_the_rest(event_type: str, still: set[int], message: str) -> int:
     """Resolve the open incidents of this type whose object is no longer in `still` (only those: no query per site)."""
     closed = 0
-    for key in _open(event_type):
-        pk = key.rsplit(":", 1)[-1]
-        if pk.isdigit() and int(pk) not in still:
-            obj = model.objects.filter(pk=int(pk)).first()
-            resolve(event_type, obj=obj, dedup_key=key, message=message)
+    for object_id, key in open_incidents(event_type).items():
+        if int(object_id) not in still:
+            resolve(event_type, dedup_key=key, message=message)
             closed += 1
     return closed
 
@@ -34,18 +25,18 @@ def _close_the_rest(event_type: str, model, still: set[int], message: str) -> in
 def evaluate(today=None) -> dict:
     sites = Site.objects.exclude(current_release="").filter(server__isnull=False)
     found = report.signals(sites, today)
-    by_id = Site.objects.in_bulk([s["id"] for k in LISTS for s in found[k]])
-    for s in found["googlebot_gone"]:
+    by_id = Site.objects.in_bulk([s["id"] for k in report.Signals.KINDS for s in found.of(k)])
+    for s in found.googlebot_gone:
         seen = f"last seen {timezone.localtime(s['last_seen']):%Y-%m-%d %H:%M}" if s["last_seen"] else "not seen lately"
         emit("traffic.googlebot_gone", obj=by_id[s["id"]], title=f"Googlebot stopped visiting {s['domain']}",
              message=f"It came in the two weeks before and not in the last {report.GOOGLEBOT_GONE_DAYS} days ({seen}).",
              target_url=f"/sites/{s['id']}?tab=traffic")  # fmt: skip
-    for s in found["traffic_zero"]:
+    for s in found.traffic_zero:
         emit("traffic.zero", obj=by_id[s["id"]], title=f"No visitors on {s['domain']}",
              message=f"No page views for {report.ZERO_DAYS} days; it had {s['before_per_day']} a day before.",
              target_url=f"/sites/{s['id']}?tab=traffic")  # fmt: skip
     day = (today or timezone.localdate()).isoformat()
-    for s in found["not_found_spike"]:
+    for s in found.not_found_spike:
         site = by_id[s["id"]]
         emit("traffic.not_found_spike", obj=site, title=f"{s['not_found']} 404s on {s['domain']}",
              message=f"Usually {s['usual']} a day: a broken link or bots probing (the site's Traffic tab lists them).",
@@ -53,15 +44,15 @@ def evaluate(today=None) -> dict:
              dedup_key=f"{default_key('traffic.not_found_spike', site)}:{day}")  # fmt: skip
     # an incident closes when its site is fine again on sure data; a site whose data is unsure keeps it open
     sure = report.sure_sites(sites, today or timezone.localdate()).values_list("pk", flat=True)
-    unsure = set(sites.values_list("pk", flat=True)) - set(sure) if found["unsure"] else set()
-    closed = sum(_close_the_rest(event, Site, {s["id"] for s in found[signal]} | unsure, "Fine again")
+    unsure = set(sites.values_list("pk", flat=True)) - set(sure) if found.unsure else set()
+    closed = sum(_close_the_rest(event, {s["id"] for s in found.of(signal)} | unsure, "Fine again")
                  for signal, event in INCIDENTS.items()
-                 if signal != "googlebot_gone" or found["googlebot_verified"])  # fmt: skip
+                 if signal != "googlebot_gone" or found.googlebot_verified)  # fmt: skip
     stale = report.stale_servers(sites)
     servers = Server.objects.in_bulk([s["id"] for s in stale])
     for s in stale:
         emit("traffic.collection_stale", obj=servers[s["id"]], title=f"Traffic of {s['name']} is not collected",
              message=s["error"] or "Its collection has not answered for hours.", target_url="/traffic")  # fmt: skip
-    closed += _close_the_rest("traffic.collection_stale", Server, {s["id"] for s in stale}, "Collected again")
-    return {**{k: len(found[k]) for k in LISTS}, "unsure": found["unsure"], "stale_servers": len(stale),
+    closed += _close_the_rest("traffic.collection_stale", {s["id"] for s in stale}, "Collected again")
+    return {**{k: len(found.of(k)) for k in report.Signals.KINDS}, "unsure": found.unsure, "stale_servers": len(stale),
             "closed": closed}  # fmt: skip

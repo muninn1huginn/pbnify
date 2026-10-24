@@ -13,6 +13,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.db import transaction
 from django.utils import timezone
 
 from apps.deploy.deployers import get_deployer
@@ -428,9 +429,9 @@ def test_signals_googlebot_gone_traffic_zero_and_a_burst_of_404s(live, google_ra
     days_of(live, {ago: {"googlebot": 5 if ago > 3 else 0, "pageviews": 50 if ago > 2 else 0,
                          "not_found": 400 if ago == 1 else 2} for ago in range(1, 18)})  # fmt: skip
     s = report.signals(Site.objects.filter(pk=live.pk))
-    assert [x["domain"] for x in s["googlebot_gone"]] == [live.domain.name]
-    assert s["traffic_zero"][0]["before_per_day"] == 50
-    assert s["not_found_spike"][0] == {"id": live.pk, "domain": live.domain.name, "not_found": 400, "usual": 2}
+    assert [x["domain"] for x in s.googlebot_gone] == [live.domain.name]
+    assert s.traffic_zero[0]["before_per_day"] == 50
+    assert s.not_found_spike[0] == {"id": live.pk, "domain": live.domain.name, "not_found": 400, "usual": 2}
 
 
 def test_a_young_or_quiet_site_raises_no_signal(live):
@@ -440,7 +441,7 @@ def test_a_young_or_quiet_site_raises_no_signal(live):
     days_of(live, {ago: {"googlebot": 5 if ago > 3 else 0, "pageviews": 1 if ago > 2 else 0} for ago in range(1, 18)})
     collected(live)
     s = report.signals(Site.objects.filter(pk=live.pk))
-    assert (s["googlebot_gone"], s["traffic_zero"], s["not_found_spike"]) == ([], [], [])
+    assert (s.googlebot_gone, s.traffic_zero, s.not_found_spike) == ([], [], [])
 
 
 def test_no_signal_stands_on_unsure_data_or_an_unverified_googlebot(live, google_ranges):
@@ -455,14 +456,14 @@ def test_no_signal_stands_on_unsure_data_or_an_unverified_googlebot(live, google
         TrafficSite.objects.filter(site=live).delete()
         collected(live, **state)
         s = report.signals(site)
-        assert (s["googlebot_gone"], s["traffic_zero"], s["unsure"]) == ([], [], 1), state
+        assert (s.googlebot_gone, s.traffic_zero, s.unsure) == ([], [], 1), state
     collected(live, error="")
     TrafficDay.objects.filter(site=live, day=timezone.localdate() - timedelta(days=1)).update(gap=True)
-    assert report.signals(site)["traffic_zero"] == [], "a day with lost log is not a day without visitors"
+    assert report.signals(site).traffic_zero == [], "a day with lost log is not a day without visitors"
     TrafficDay.objects.update(gap=False)
     google_ranges.delete()
     s = report.signals(site)
-    assert s["googlebot_gone"] == [] and s["traffic_zero"] != [], "without Google's ranges Googlebot says nothing"
+    assert s.googlebot_gone == [] and s.traffic_zero != [], "without Google's ranges Googlebot says nothing"
 
 
 def test_the_table_sorts_pages_and_reads_a_fixed_number_of_queries(make_site, admin_api, django_assert_max_num_queries):
@@ -607,16 +608,10 @@ def test_late_data_lands_in_its_own_day_and_a_dropped_sketch_is_not_merged_again
     start -= start % 3600
     sketch = agent.hll_new()
     agent.hll_add(sketch, b"late")
-    with transaction_atomic():
+    with transaction.atomic():
         store._add_days(live, {str(start): {"pageviews": 2, "visitors_hll": agent.hll_encode(sketch)}}, False)
     day = TrafficDay.objects.get(site=live, day=old_day)
     assert (day.pageviews, day.visitors, day.visitors_hll) == (7, 3, None), "counts added; visitors kept as they were"
-
-
-def transaction_atomic():
-    from django.db import transaction
-
-    return transaction.atomic()
 
 
 def test_traffic_runs_on_its_own_queue_never_the_deploy_workers(settings):

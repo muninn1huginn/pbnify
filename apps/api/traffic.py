@@ -3,19 +3,14 @@
 from django.conf import settings
 from django.core.cache import cache
 from rest_framework.decorators import api_view, throttle_classes
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.projects.access import is_admin, sites_for
 from apps.traffic import report
 
 from .export import csv_response
-from .monitoring import Listed
+from .paging import Listed, SitePages
 from .permissions import Heavy
-
-
-class SitePages(PageNumberPagination):
-    page_size = 50
 
 
 def _filtered(request):

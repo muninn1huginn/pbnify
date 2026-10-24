@@ -127,3 +127,24 @@ def test_the_sites_list_reads_its_tags_in_one_query(people):
     with CaptureQueriesContext(connection) as many:
         api.get("/api/domains/")
     assert len(many) == len(few)
+
+
+def test_the_traffic_page_narrows_by_the_same_tags(people):
+    from apps.sites.models import Site
+
+    _, alice, _ = people
+    a, b = domains_of(alice, "a.test", "b.test")
+    for d in (a, b):
+        Site.objects.create(domain=d, current_release="r1", server=_server())
+    api = client_for(alice)
+    api.post("/api/domains/tag/", {"ids": [a.pk], "add": ["Beauty"]}, format="json")
+    beauty = Tag.objects.get(name="Beauty").pk
+    rows = lambda q: [r["domain"] for r in api.get(f"/api/traffic/sites/?{q}").json()["results"]]  # noqa: E731
+    assert rows(f"tags={beauty}") == ["a.test"] and rows("tags=none") == ["b.test"]
+
+
+def _server():
+    from apps.infra.models import HostingProvider, Server
+
+    provider, _ = HostingProvider.objects.get_or_create(name="own", defaults={"api_type": "manual"})
+    return Server.objects.get_or_create(provider=provider, name="node-t", defaults={"ipv4": "203.0.113.9"})[0]

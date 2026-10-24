@@ -17,6 +17,7 @@ from apps.domains.models import Domain
 from apps.infra.models import Server
 from apps.monitoring.models import Alert, DailySiteStat
 from apps.monitoring.stats import SUMS, figures, totals
+from apps.notifications.events import open_incidents
 from apps.sites.models import Site
 from apps.traffic.models import TrafficDay
 from apps.wayback.models import WaybackSnapshotPlan
@@ -61,15 +62,6 @@ def _traffic(days_qs, period: Q, before: Q, days: int) -> dict:
     return {"pageviews": agg["views_now"] or 0, "pageviews_before": agg["views_before"] or 0,
             "visitors_per_day": round((agg["people_now"] or 0) / days),
             "visitors_per_day_before": round((agg["people_before"] or 0) / days)}  # fmt: skip
-
-
-def _open_incident_ids(event_type: str) -> list[int]:
-    """Object ids of the open incidents of a type (their key ends with the id: notifications.events.default_key)."""
-    from apps.notifications.models import NotificationEvent
-
-    keys = NotificationEvent.objects.filter(event_type=event_type, is_incident=True, resolved_at__isnull=True)
-    return [int(k.rsplit(":", 1)[-1]) for k in keys.values_list("deduplication_key", flat=True)
-            if k.rsplit(":", 1)[-1].isdigit()]  # fmt: skip
 
 
 def _unresolved_failures(jobs, since, limit=8) -> list[Job]:
@@ -198,7 +190,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         # the daily look's open incidents (apps.traffic.alerts): cheap here, and the same as what was notified
         "googlebot_gone": [
             {"id": s.pk, "domain": s.domain.name}
-            for s in all_sites.filter(pk__in=_open_incident_ids("traffic.googlebot_gone"))
+            for s in all_sites.filter(pk__in=list(open_incidents("traffic.googlebot_gone")))
             .select_related("domain")
             .only("domain__name")
             .order_by("domain__name")[:SITES_DOWN_SHOWN]

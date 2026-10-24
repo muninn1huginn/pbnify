@@ -27,6 +27,27 @@ import { api, patch, post, put, type ClaudeSettings, type DataForSeoSettings, ty
 import { Loading, fmtDate, useProjects } from "../components/common";
 import { notifyOk } from "../components/notify";
 
+/** A link shown once (an invite, a reset): copy it, then done. */
+function CopyLink({ link, onDone }: { link: string; onDone: () => void }) {
+  return (
+    <>
+      <Group wrap="nowrap">
+        <TextInput value={link} readOnly style={{ flex: 1 }} onFocus={(e) => e.currentTarget.select()} />
+        <CopyButton value={link}>
+          {({ copied, copy }) => (
+            <Button leftSection={copied ? <IconCheck size={16} /> : <IconCopy size={16} />} onClick={copy} variant="light">
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          )}
+        </CopyButton>
+      </Group>
+      <Button variant="default" onClick={onDone}>
+        Done
+      </Button>
+    </>
+  );
+}
+
 function InviteModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const projects = useProjects();
@@ -54,19 +75,7 @@ function InviteModal({ opened, onClose }: { opened: boolean; onClose: () => void
           <Alert color="teal" variant="light">
             Send this link to them. It works once, for 7 days, and is shown only now: the platform keeps just a fingerprint of it.
           </Alert>
-          <Group wrap="nowrap">
-            <TextInput value={link} readOnly style={{ flex: 1 }} onFocus={(e) => e.currentTarget.select()} />
-            <CopyButton value={link}>
-              {({ copied, copy }) => (
-                <Button leftSection={copied ? <IconCheck size={16} /> : <IconCopy size={16} />} onClick={copy} variant="light">
-                  {copied ? "Copied" : "Copy"}
-                </Button>
-              )}
-            </CopyButton>
-          </Group>
-          <Button variant="default" onClick={close}>
-            Done
-          </Button>
+          <CopyLink link={link} onDone={close} />
         </Stack>
       ) : (
         <Stack>
@@ -128,19 +137,7 @@ function ResetLinkModal({ user, onClose }: { user: UserRow | null; onClose: () =
           <Alert color="teal" variant="light">
             Send this link to {user?.username}. It works once, for 24 hours, and is shown only now. With it they set a new password, then sign in as usual.
           </Alert>
-          <Group wrap="nowrap">
-            <TextInput value={link} readOnly style={{ flex: 1 }} onFocus={(e) => e.currentTarget.select()} />
-            <CopyButton value={link}>
-              {({ copied, copy }) => (
-                <Button leftSection={copied ? <IconCheck size={16} /> : <IconCopy size={16} />} onClick={copy} variant="light">
-                  {copied ? "Copied" : "Copy"}
-                </Button>
-              )}
-            </CopyButton>
-          </Group>
-          <Button variant="default" onClick={close}>
-            Done
-          </Button>
+          <CopyLink link={link} onDone={close} />
         </Stack>
       ) : (
         <Stack>

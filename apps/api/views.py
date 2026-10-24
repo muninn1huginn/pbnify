@@ -250,11 +250,8 @@ class DomainViewSet(viewsets.ModelViewSet):
             qs = qs.filter(project_id=int(p["project"]))
         if p.get("has_site") in ("true", "false"):
             qs = qs.filter(site__isnull=p["has_site"] == "false")
-        if p.get("tags") == "none":
-            qs = qs.filter(tags=None)
-        elif p.get("tags"):  # any of them
-            ids = [int(t) for t in p["tags"].split(",") if t.isdigit()]
-            qs = qs.filter(pk__in=Domain.tags.through.objects.filter(tag_id__in=ids).values("domain_id"))
+        if p.get("tags"):
+            qs = Tag.narrow(qs, p["tags"])
         if p.get("q"):
             q = p["q"].strip()
             qs = qs.filter(Q(name__icontains=q.lower()) | Q(site__brand__brand_name__icontains=q))

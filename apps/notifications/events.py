@@ -24,6 +24,13 @@ def default_key(event_type: str, obj=None) -> str:
     return f"{event_type}:{object_type(obj)}:{obj.pk}" if obj is not None else event_type
 
 
+def open_incidents(event_type: str) -> dict[str, str]:
+    """The open incidents of a type, by the id of the object emit() named: object id -> deduplication key (what
+    resolve() closes). For the modules that show or close their own incidents in bulk."""
+    rows = NotificationEvent.objects.filter(event_type=event_type, is_incident=True, resolved_at__isnull=True)
+    return dict(rows.exclude(object_id="").values_list("object_id", "deduplication_key"))
+
+
 def emit(event_type: str, *, obj=None, title: str = "", message: str = "", severity: str = "",
          metadata: dict | None = None, dedup_key: str = "", target_url: str = "",
          recipients=None) -> NotificationEvent | None:  # fmt: skip

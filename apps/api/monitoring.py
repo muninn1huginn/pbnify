@@ -11,7 +11,6 @@ from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.domains.models import Domain
@@ -23,6 +22,7 @@ from apps.projects.access import domains_for, is_admin, sites_for
 from apps.sites.models import Site
 
 from .export import csv_response
+from .paging import Listed, SitePages
 from .permissions import Heavy, IsAdmin
 
 PERIODS = (7, 30, 90)
@@ -95,22 +95,6 @@ ORDERS = {
     "slow": [F("avg_ms").desc(nulls_last=True), F("domain__name").asc()],
     "name": [F("domain__name").asc()],
 }
-
-
-class Listed:
-    """The site list for the paginator: rows with their sums, counted without them (the filters need no sums, and
-    a count over the aggregated query would compute every site's sums a second time)."""
-
-    ordered = True
-
-    def __init__(self, rows, plain):
-        self.rows, self.plain = rows, plain
-
-    def count(self) -> int:
-        return self.plain.count()
-
-    def __getitem__(self, key):
-        return self.rows[key]
 
 
 def filtered(user, params) -> tuple[int, date, list[date], Listed]:
@@ -188,10 +172,6 @@ def summary(user, days: int, project: int | None) -> dict:
         "alerts": alerts,
         "expiring": expiring,
     }
-
-
-class SitePages(PageNumberPagination):
-    page_size = 50
 
 
 @api_view(["GET"])
