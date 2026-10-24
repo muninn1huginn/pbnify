@@ -9,7 +9,7 @@ export default function RetroFooter() {
   const fx = useFx();
   return (
     <footer className="rl-footer">
-      <p className="rl-footer-made">MADE FOR THE CHAOTIC INTERNET</p>
+      <p className="rl-footer-made">NO BACKLINKS WERE HARMED IN THE MAKING OF THIS PAGE</p>
       <nav className="rl-footer-links" aria-label="Footer">
         {SECTIONS.map((s) => (
           <button key={s.id} type="button" onClick={() => scrollToSection(s.id, fx.motion)}>
