@@ -55,10 +55,12 @@ def test_a_rule_is_a_draft_until_deployed_then_active_with_a_revision(page: Page
         page.get_by_role("tab", name="Rules").click()
         page.once("dialog", lambda d: d.accept())  # "Delete /e2e-old/? The site serves it until the next deploy."
         row.get_by_label("Delete /e2e-old/").click()
-        expect(page.get_by_text("Deleted at the next deploy")).to_be_visible()
+        expect(page.get_by_text("Marked for removal: the site serves it until you deploy")).to_be_visible()
         expect(row.get_by_text("Deleted at deploy")).to_be_visible()
+        expect(page.get_by_text("1 change not on the site yet")).to_be_visible()  # said above the list
         page.get_by_role("button", name="Deploy to the site").click()
         expect(page.get_by_text("No redirects yet.")).to_be_visible()
+        expect(page.get_by_text("not on the site yet")).to_have_count(0)
     finally:
         _verify_after_deploy(page, True)
 

@@ -93,19 +93,25 @@ import NotificationsPage from "./pages/notifications";
 // admin: only admins see the item (the API refuses the rest anyway); section: a heading over a group of items
 const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean; section?: string }[] = [
   { to: "/", label: "Dashboard", icon: IconGauge },
+  // making sites
   { to: "/sites", label: "Sites", icon: IconWorldWww, section: "Sites" },
   { to: "/publishing", label: "Publishing", icon: IconNews, section: "Sites" },
-  { to: "/indexing", label: "Indexing", icon: IconZoomCheck, section: "SEO" },
+  // getting them found
   { to: "/link-placement", label: "Link Placement", icon: IconLink, section: "SEO" },
   { to: "/redirects", label: "Redirects", icon: IconArrowsSplit2, section: "SEO" },
   { to: "/crawler-access", label: "Crawler Access", icon: IconRobot, admin: true, section: "SEO" },
-  { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
-  { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true, section: "Infrastructure" },
-  { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Infrastructure" },
-  { to: "/traffic", label: "Traffic", icon: IconChartBar, section: "Infrastructure" },
+  // how they are doing
+  { to: "/traffic", label: "Traffic", icon: IconChartBar, section: "Insights" },
+  { to: "/indexing", label: "Indexing", icon: IconZoomCheck, section: "Insights" },
+  { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Insights" },
+  // what is happening
   { to: "/jobs", label: "Jobs & Logs", icon: IconActivity, section: "Activity" },
   { to: "/notifications", label: "Notifications", icon: IconBell, section: "Activity" },
-  { to: "/costs", label: "Costs", icon: IconCoin, admin: true, section: "Platform" },
+  // the machines and the money: admins only
+  { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
+  { to: "/providers", label: "Providers", icon: IconPlugConnected, admin: true, section: "Infrastructure" },
+  { to: "/costs", label: "Costs", icon: IconCoin, admin: true, section: "Infrastructure" },
+  // the platform's own settings: admins only
   { to: "/ai-prompts", label: "AI prompts", icon: IconMessageCode, admin: true, section: "Platform" },
   { to: "/settings", label: "Settings", icon: IconAdjustments, admin: true, section: "Platform" },
 ];
