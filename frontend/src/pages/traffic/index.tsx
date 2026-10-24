@@ -219,7 +219,11 @@ export default function TrafficPage() {
   const tags = params.get("tags") ?? "";
   const [q, setQ] = useState("");
   const [debouncedQ] = useDebouncedValue(q, 300);
-  const [sort, setSort] = useState<Sort>({ key: "pageviews", dir: "desc" });
+  // a link may ask for an order (the Dashboard's "Googlebot stopped visiting": the longest gone first)
+  const [sort, setSort] = useState<Sort>(() => {
+    const key = params.get("sort") ?? "";
+    return key in NATURAL ? { key, dir: NATURAL[key] } : { key: "pageviews", dir: "desc" };
+  });
   const [page, setPage] = useState(1);
   const set = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);

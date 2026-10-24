@@ -83,6 +83,15 @@ def daily(site_ids: list[int], dates: list[date]) -> dict[int, list[int]]:
     return {sid: [by.get((sid, d), 0) for d in dates] for sid in site_ids}
 
 
+def week(site_ids: list[int]) -> dict[int, dict]:
+    """The last 7 days of the given sites (a page of the Sites list): visitors a day and Googlebot, one query."""
+    start = timezone.localdate() - timedelta(days=6)
+    sums = (TrafficDay.objects.filter(site_id__in=site_ids, day__gte=start).values("site_id")
+            .annotate(visitors=Sum("visitors"), googlebot=Sum("googlebot"), pageviews=Sum("pageviews")))  # fmt: skip
+    return {r["site_id"]: {"visitors_per_day": round(r["visitors"] / 7, 1), "googlebot": r["googlebot"],
+                           "pageviews": r["pageviews"]} for r in sums}  # fmt: skip
+
+
 def row(s, days: int, trend: list[int] | None = None) -> dict:
     return {
         "id": s.pk, "domain": s.domain.name, "status": s.status, "server": s.server.name,

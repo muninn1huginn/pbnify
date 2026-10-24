@@ -18,6 +18,7 @@ MODULES = {
     "link_placement": "Link Placement",
     "indexing": "Indexing",
     "publishing": "Publishing",
+    "traffic": "Traffic",
     "redirects": "Redirects",
     "jobs": "Celery Jobs",
     "billing": "API / Billing",
@@ -77,6 +78,20 @@ _TYPES = [
     EventType("publishing.recovered", "The post is fine again", S.SUCCESS),
     EventType("publishing.review_needed", "A post waits for review", S.INFO),
     EventType("publishing.published", "New posts are live", S.SUCCESS),
+    EventType(
+        "traffic.googlebot_gone", "Googlebot stopped visiting a site", S.WARNING, recovery="traffic.googlebot_back"
+    ),  # fmt: skip
+    EventType("traffic.googlebot_back", "Googlebot visits the site again", S.SUCCESS),
+    EventType("traffic.zero", "A site's traffic dropped to zero", S.WARNING, recovery="traffic.recovered"),
+    EventType("traffic.recovered", "The site has visitors again", S.SUCCESS),
+    EventType("traffic.not_found_spike", "Many 404s on a site", S.WARNING),
+    EventType(
+        "traffic.collection_stale",
+        "A server's traffic is not being collected",
+        S.WARNING,
+        recovery="traffic.collection_ok",
+    ),  # fmt: skip
+    EventType("traffic.collection_ok", "The server's traffic is collected again", S.SUCCESS),
     EventType("redirects.deploy_failed", "Redirect deployment failed", S.CRITICAL, recovery="redirects.deployed"),
     EventType("redirects.deployed", "Redirects deployed after a failure", S.SUCCESS),
     EventType("redirects.loop", "Redirect loop detected", S.WARNING),

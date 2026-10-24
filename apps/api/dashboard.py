@@ -6,7 +6,7 @@ from itertools import accumulate
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -18,6 +18,7 @@ from apps.infra.models import Server
 from apps.monitoring.models import Alert, DailySiteStat
 from apps.monitoring.stats import SUMS, figures, totals
 from apps.sites.models import Site
+from apps.traffic.models import TrafficDay
 from apps.wayback.models import WaybackSnapshotPlan
 
 PERIODS = (7, 30, 90)
@@ -49,6 +50,26 @@ def _jobs(qs) -> dict:
                        failed=Count("id", filter=Q(status=Job.Status.FAILED)))  # fmt: skip
     done = agg["ok"] + agg["failed"]
     return {**agg, "success_pct": round(100 * agg["ok"] / done, 1) if done else None}
+
+
+def _traffic(days_qs, period: Q, before: Q, days: int) -> dict:
+    """Page views and visitors a day, this period and the one before (apps.traffic)."""
+    agg = days_qs.aggregate(
+        views_now=Sum("pageviews", filter=period), people_now=Sum("visitors", filter=period),
+        views_before=Sum("pageviews", filter=before), people_before=Sum("visitors", filter=before),
+    )  # fmt: skip
+    return {"pageviews": agg["views_now"] or 0, "pageviews_before": agg["views_before"] or 0,
+            "visitors_per_day": round((agg["people_now"] or 0) / days),
+            "visitors_per_day_before": round((agg["people_before"] or 0) / days)}  # fmt: skip
+
+
+def _open_incident_ids(event_type: str) -> list[int]:
+    """Object ids of the open incidents of a type (their key ends with the id: notifications.events.default_key)."""
+    from apps.notifications.models import NotificationEvent
+
+    keys = NotificationEvent.objects.filter(event_type=event_type, is_incident=True, resolved_at__isnull=True)
+    return [int(k.rsplit(":", 1)[-1]) for k in keys.values_list("deduplication_key", flat=True)
+            if k.rsplit(":", 1)[-1].isdigit()]  # fmt: skip
 
 
 def _unresolved_failures(jobs, since, limit=8) -> list[Job]:
@@ -154,6 +175,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         "jobs_before": _jobs(jobs_before),
         "jobs_active": all_jobs.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
         "jobs_waiting": all_jobs.filter(status=Job.Status.WAITING).count(),
+        "traffic": _traffic(TrafficDay.objects.filter(site__in=all_sites), period, before, days),
     }
 
     # --- what needs a person ----------------------------------------------------------------------
@@ -173,6 +195,14 @@ def build(days: int, user=None, project: int | None = None) -> dict:
             .order_by("domain__name")[:SITES_DOWN_SHOWN]
         ],  # fmt: skip
         "sites_down_total": sites_live.filter(last_health__ok=False).count(),
+        # the daily look's open incidents (apps.traffic.alerts): cheap here, and the same as what was notified
+        "googlebot_gone": [
+            {"id": s.pk, "domain": s.domain.name}
+            for s in all_sites.filter(pk__in=_open_incident_ids("traffic.googlebot_gone"))
+            .select_related("domain")
+            .only("domain__name")
+            .order_by("domain__name")[:SITES_DOWN_SHOWN]
+        ],  # fmt: skip
         "domains_expiring": [
             {
                 "name": d.name,

@@ -143,6 +143,8 @@ export interface Domain {
     went_live_at: string | null;
     /** the Content editor has pages to open (a restored archive, or AI Generator pages) */
     has_content: boolean;
+    /** the list's rows: the last 7 days (null: nothing counted) */
+    traffic?: { visitors_per_day: number; googlebot: number; pageviews: number } | null;
     /** admins only: where the site lies on its server, for the file manager (null until deployed) */
     server_id?: number | null;
     files_path?: string | null;
@@ -480,11 +482,14 @@ export interface Dashboard {
     jobs_before: { ok: number; failed: number; success_pct: number | null };
     jobs_active: number;
     jobs_waiting: number;
+    traffic: { pageviews: number; pageviews_before: number; visitors_per_day: number; visitors_per_day_before: number };
   };
   attention: {
     alerts: { severity: string; message: string; opened_at: string }[];
     sites_down: { id: number; domain: string; problems: string[] }[];
     sites_down_total: number;
+    /** sites with an open "Googlebot stopped visiting" incident (apps.traffic.alerts) */
+    googlebot_gone: { id: number; domain: string }[];
     domains_expiring: { name: string; expires_at: string; days_left: number; site_id: number | null }[];
     reviews: { site_id: number; domain: string }[];
     failed_jobs: { id: number; job_type: string; object: string; error: string }[];

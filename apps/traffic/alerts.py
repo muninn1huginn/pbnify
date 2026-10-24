@@ -1,0 +1,61 @@
+"""The daily look at the signals (report.signals) as notifications: one incident per site and kind, closed when the
+site is fine again; a server whose collection stopped answering is told to the admins."""
+
+from django.utils import timezone
+
+from apps.infra.models import Server
+from apps.notifications.events import default_key, emit, resolve
+from apps.notifications.models import NotificationEvent
+from apps.sites.models import Site
+
+from . import report
+
+INCIDENTS = {"googlebot_gone": "traffic.googlebot_gone", "traffic_zero": "traffic.zero"}
+
+
+def _open(event_type: str) -> set[str]:
+    return set(NotificationEvent.objects.filter(event_type=event_type, is_incident=True, resolved_at__isnull=True)
+               .values_list("deduplication_key", flat=True))  # fmt: skip
+
+
+def _close_the_rest(event_type: str, model, still: set[int], message: str) -> int:
+    """Resolve the open incidents of this type whose object is no longer in `still` (only those: no query per site)."""
+    closed = 0
+    for key in _open(event_type):
+        pk = key.rsplit(":", 1)[-1]
+        if pk.isdigit() and int(pk) not in still:
+            obj = model.objects.filter(pk=int(pk)).first()
+            resolve(event_type, obj=obj, dedup_key=key, message=message)
+            closed += 1
+    return closed
+
+
+def evaluate(today=None) -> dict:
+    sites = Site.objects.exclude(current_release="").filter(server__isnull=False)
+    found = report.signals(sites, today)
+    by_id = Site.objects.in_bulk([s["id"] for items in found.values() for s in items])
+    for s in found["googlebot_gone"]:
+        seen = f"last seen {timezone.localtime(s['last_seen']):%Y-%m-%d %H:%M}" if s["last_seen"] else "not seen lately"
+        emit("traffic.googlebot_gone", obj=by_id[s["id"]], title=f"Googlebot stopped visiting {s['domain']}",
+             message=f"It came in the two weeks before and not in the last {report.GOOGLEBOT_GONE_DAYS} days ({seen}).",
+             target_url=f"/sites/{s['id']}?tab=traffic")  # fmt: skip
+    for s in found["traffic_zero"]:
+        emit("traffic.zero", obj=by_id[s["id"]], title=f"No visitors on {s['domain']}",
+             message=f"No page views for {report.ZERO_DAYS} days; it had {s['before_per_day']} a day before.",
+             target_url=f"/sites/{s['id']}?tab=traffic")  # fmt: skip
+    day = (today or timezone.localdate()).isoformat()
+    for s in found["not_found_spike"]:
+        site = by_id[s["id"]]
+        emit("traffic.not_found_spike", obj=site, title=f"{s['not_found']} 404s on {s['domain']}",
+             message=f"Usually {s['usual']} a day: a broken link or bots probing (the site's Traffic tab lists them).",
+             target_url=f"/sites/{s['id']}?tab=traffic",
+             dedup_key=f"{default_key('traffic.not_found_spike', site)}:{day}")  # fmt: skip
+    closed = sum(_close_the_rest(event, Site, {s["id"] for s in found[signal]}, "Fine again")
+                 for signal, event in INCIDENTS.items())  # fmt: skip
+    stale = report.stale_servers(sites)
+    servers = Server.objects.in_bulk([s["id"] for s in stale])
+    for s in stale:
+        emit("traffic.collection_stale", obj=servers[s["id"]], title=f"Traffic of {s['name']} is not collected",
+             message=s["error"] or "Its collection has not answered for hours.", target_url="/traffic")  # fmt: skip
+    closed += _close_the_rest("traffic.collection_stale", Server, {s["id"] for s in stale}, "Collected again")
+    return {**{k: len(v) for k, v in found.items()}, "stale_servers": len(stale), "closed": closed}

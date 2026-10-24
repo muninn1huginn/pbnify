@@ -92,6 +92,8 @@ class DomainSerializer(serializers.ModelSerializer):
                "server_name": site.server.name if site.server_id else None,
                "brand_name": site_name(site),
                "went_live_at": site.went_live_at, "has_content": has_content(site)}  # fmt: skip
+        if "traffic" in self.context:  # the list's page: its last 7 days, read for the page at once
+            row["traffic"] = self.context["traffic"].get(site.id)
         request = self.context.get("request")
         if request is not None and request.user.is_superuser:  # the file manager is for admins only
             row["server_id"] = site.server_id

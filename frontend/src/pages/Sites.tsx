@@ -1,4 +1,4 @@
-import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Anchor, Button, Card, Checkbox, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title, Tooltip } from "@mantine/core";
 import { IconEdit, IconFolder, IconTag } from "@tabler/icons-react";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -516,6 +516,11 @@ export default function SitesPage() {
                 <Table.Th>Registrar</Table.Th>
                 <Table.Th>Server</Table.Th>
                 <Table.Th ta="center">Content · Files</Table.Th>
+                <Table.Th>
+                  <Tooltip label="Last 7 days: visitors a day · Googlebot requests" withArrow>
+                    <span>Traffic 7d</span>
+                  </Tooltip>
+                </Table.Th>
                 <Table.Th>Expires</Table.Th>
                 <Table.Th>Live since</Table.Th>
               </Table.Tr>
@@ -588,6 +593,16 @@ export default function SitesPage() {
                       ) : null}
                       {!d.site?.has_content && !(d.site?.server_id && d.site.files_path) && "—"}
                     </Group>
+                  </Table.Td>
+                  <Table.Td style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                    {d.site?.traffic ? (
+                      <Anchor component={Link} to={`/sites/${d.site.id}?tab=traffic`} size="sm" c="inherit">
+                        {d.site.traffic.visitors_per_day}/day
+                        <Text span size="xs" c="dimmed">{` · G ${d.site.traffic.googlebot}`}</Text>
+                      </Anchor>
+                    ) : (
+                      "—"
+                    )}
                   </Table.Td>
                   <Table.Td>{d.expires_at ?? "—"}</Table.Td>
                   <Table.Td>{fmtDate(d.site?.went_live_at ?? null)}</Table.Td>

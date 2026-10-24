@@ -5,7 +5,7 @@ from django.conf import settings
 
 from apps.infra.models import Server
 
-from . import collect, store
+from . import alerts, collect, store
 
 
 def collected_servers():
@@ -36,3 +36,9 @@ def collect_server(server_id: int) -> dict:
 @shared_task
 def tidy() -> dict:
     return store.tidy()
+
+
+@shared_task
+def evaluate() -> dict:
+    """The signals as notifications, once a day after the day closed (and the night's collections are in)."""
+    return alerts.evaluate()

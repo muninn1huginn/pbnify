@@ -260,6 +260,15 @@ class DomainViewSet(viewsets.ModelViewSet):
             qs = qs.filter(Q(name__icontains=q.lower()) | Q(site__brand__brand_name__icontains=q))
         return qs
 
+    def list(self, request, *args, **kwargs):
+        """A page of domains, their sites with the last 7 days of traffic (one query for the page)."""
+        from apps.traffic.report import week
+
+        page = self.paginate_queryset(self.filter_queryset(self.get_queryset()))
+        sites = [d.site.pk for d in page if getattr(d, "site", None) is not None]
+        ctx = {**self.get_serializer_context(), "traffic": week(sites)}
+        return self.get_paginated_response(s.DomainSerializer(page, many=True, context=ctx).data)
+
     @action(detail=False, methods=["get"], throttle_classes=[Heavy])
     def export(self, request):
         """The Sites list as CSV: every row the current filters match, not one page of them."""

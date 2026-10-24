@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import dj_database_url
+from celery.schedules import crontab
 from kombu import Queue
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -329,6 +330,10 @@ CELERY_BEAT_SCHEDULE = {
     "traffic-tidy-daily": {
         "task": "apps.traffic.tasks.tidy",
         "schedule": 86400.0,
+    },
+    "traffic-signals-daily": {
+        "task": "apps.traffic.tasks.evaluate",
+        "schedule": crontab(hour=6, minute=30),  # UTC (Celery's clock): the local day is whole, its collections in
     },
     "crawler-experiment-metrics": {
         "task": "apps.crawlers.tasks.collect_metrics",

@@ -376,3 +376,37 @@ def test_a_sites_page_merges_its_days_tops(live, admin_api):
     assert d["totals"]["pageviews"] == 5 and d["pages"] == {"/": 4, "/a/": 1}
     assert d["bots"] == {"ahrefsbot": 7, "googlebot": 5} and d["referrers"] == {"google.com": 2}
     assert d["incomplete_days"] == [str(timezone.localdate())]
+
+
+def test_the_daily_look_tells_once_and_closes_when_fine_again(live):
+    from apps.notifications.models import NotificationEvent
+    from apps.sites.models import Site
+    from apps.traffic import alerts
+
+    Site.objects.filter(pk=live.pk).update(went_live_at=timezone.now() - timedelta(days=60))
+    days_of(live, {ago: {"googlebot": 5 if ago > 3 else 0, "pageviews": 50} for ago in range(1, 18)})
+    TrafficServerState.objects.create(server=live.server, error="PermissionError: /var/log/caddy")
+    assert alerts.evaluate()["googlebot_gone"] == 1
+    alerts.evaluate()  # the next day, still gone: the same incident, not a second one
+    gone = NotificationEvent.objects.filter(event_type="traffic.googlebot_gone")
+    assert gone.count() == 1 and gone.get().resolved_at is None
+    assert NotificationEvent.objects.filter(event_type="traffic.collection_stale", resolved_at=None).count() == 1
+
+    TrafficDay.objects.filter(site=live, day=timezone.localdate() - timedelta(days=1)).update(googlebot=2)
+    TrafficServerState.objects.filter(server=live.server).update(collected_at=timezone.now(), error="")
+    assert alerts.evaluate()["closed"] == 2
+    assert gone.get().resolved_at is not None
+    assert NotificationEvent.objects.filter(event_type="traffic.googlebot_back").exists()
+
+
+def test_the_sites_list_and_the_dashboard_show_it(live, admin_api):
+    from apps.notifications.events import emit
+
+    days_of(live, {0: {"pageviews": 30, "visitors": 14, "googlebot": 6}, 10: {"pageviews": 99}})
+    row = next(r for r in admin_api.get("/api/domains/").json()["results"] if r["site"])
+    assert row["site"]["traffic"] == {"visitors_per_day": 2.0, "googlebot": 6, "pageviews": 30}
+    emit("traffic.googlebot_gone", obj=live, title="gone")
+    d = admin_api.get("/api/dashboard/?days=7").json()
+    assert d["kpis"]["traffic"] == {"pageviews": 30, "pageviews_before": 99, "visitors_per_day": 2,
+                                    "visitors_per_day_before": 0}  # fmt: skip
+    assert d["attention"]["googlebot_gone"] == [{"id": live.pk, "domain": live.domain.name}]

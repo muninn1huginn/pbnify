@@ -1,5 +1,5 @@
 import { Alert, Anchor, Badge, Box, Button, Card, CloseButton, Grid, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from "@mantine/core";
-import { IconBell, IconBolt, IconCalendarDue, IconCircleCheck, IconEye, IconShieldCheck, IconShieldExclamation, IconWorldOff } from "@tabler/icons-react";
+import { IconBell, IconSpider, IconBolt, IconCalendarDue, IconCircleCheck, IconEye, IconShieldCheck, IconShieldExclamation, IconWorldOff } from "@tabler/icons-react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -132,6 +132,10 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
       })),
     },
     {
+      key: "googlebot", title: "Googlebot stopped visiting", color: "red", icon: <IconSpider size={16} />, total: a.googlebot_gone.length, to: "/traffic?sort=googlebot_last",
+      items: a.googlebot_gone.map((s) => ({ key: `gb-${s.id}`, node: link(`/sites/${s.id}?tab=traffic`, s.domain) })),
+    },
+    {
       key: "reviews", title: "Restores to review", color: "blue", icon: <IconEye size={16} />, total: a.reviews.length, to: "/sites?kind=wayback",
       items: a.reviews.map((r) => ({ key: `rev-${r.site_id}`, node: link(`/sites/${r.site_id}?tab=wayback`, r.domain) })),
     },
@@ -139,7 +143,7 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
   if (!groups.length)
     return (
       <Alert color="teal" variant="light" icon={<IconCircleCheck size={18} />} title="Nothing needs you right now">
-        No sites down, open alerts, failed jobs, failing audits, expiring domains or restores to review.
+        No sites down, open alerts, failed jobs, failing audits, expiring domains, sites Googlebot left or restores to review.
       </Alert>
     );
   return (
@@ -170,7 +174,7 @@ export default function DashboardPage() {
   const jobsTable = daily.map((d) => [d.date, d.jobs_succeeded, d.jobs_failed]);
   const a = data.attention;
   const attentionCount =
-    a.sites_down_total + a.alerts.length + a.servers_insecure.length + a.failed_jobs.length + a.reviews.length + a.domains_expiring.length;
+    a.sites_down_total + a.alerts.length + a.servers_insecure.length + a.failed_jobs.length + a.reviews.length + a.domains_expiring.length + a.googlebot_gone.length;
   const hour = new Date().getHours();
   const greeting = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const rise = (i: number) => ({ className: "pb-rise", style: { animationDelay: `${i * 0.07}s` } });
@@ -258,14 +262,15 @@ export default function DashboardPage() {
             </Tile>
             <Tile label="Job success" value={k.jobs.success_pct === null ? "—" : `${k.jobs.success_pct}%`} to="/jobs?status=failed">
               <Text size="xs" c="dimmed">
-                {k.jobs.ok} succeeded · {k.jobs.failed} failed
+                {k.jobs.ok} succeeded · {k.jobs.failed} failed · {k.jobs_active} running{k.jobs_waiting ? ` · ${k.jobs_waiting} waiting` : ""}
               </Text>
               <Delta now={k.jobs.success_pct} before={k.jobs_before.success_pct} unit=" pp" digits={1} />
             </Tile>
-            <Tile label="Jobs now" value={k.jobs_active} to="/jobs?status=pending,running">
+            <Tile label="Visitors a day" value={k.traffic.visitors_per_day} to="/traffic">
               <Text size="xs" c="dimmed">
-                running · {k.jobs_waiting} waiting to retry
+                {k.traffic.pageviews.toLocaleString()} page views
               </Text>
+              <Delta now={k.traffic.visitors_per_day} before={k.traffic.visitors_per_day_before} />
             </Tile>
             {data.is_admin && (
               <>
