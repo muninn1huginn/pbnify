@@ -152,7 +152,7 @@ function answer(cmd: string): string[] | "clear" {
 }
 
 export function TerminalWindow() {
-  const [lines, setLines] = useState<string[]>([...BANNER, "", "PBNIFY DOS 98 [demo shell — nothing runs]", "Type help and press Enter.", ""]);
+  const [lines, setLines] = useState<string[]>([...BANNER, "", "PBNIFY.NET shell [demo — nothing runs]", "Type help and press Enter.", ""]);
   const [input, setInput] = useState("");
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {

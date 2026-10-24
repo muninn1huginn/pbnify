@@ -52,7 +52,7 @@ export default function RetroNavigation() {
         {open && (
           <div className="rl-start-menu" id="rl-start-menu">
             <div className="rl-start-side" aria-hidden>
-              PBNify<b>98</b>
+              PBNify
             </div>
             <ul>
               {SECTIONS.map((s) => (
