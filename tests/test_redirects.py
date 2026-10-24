@@ -19,7 +19,7 @@ from apps.core.jobs import create_job, run_job
 from apps.core.models import Job
 from apps.deploy.deployers import get_deployer
 from apps.notifications.models import NotificationEvent
-from apps.redirects import auto, graph, importer, render, services, tester
+from apps.redirects import auto, graph, importer, pipeline, render, services, tester
 from apps.redirects.models import RedirectRevision, RedirectRule, RedirectSettings
 from apps.redirects.urls import InvalidUrl, parse_destination, parse_source
 from apps.sites.models import Site
@@ -80,6 +80,10 @@ def test_destinations_are_paths_or_http_urls_never_scripts():
             parse_destination(bad, "glow.test", allow_external=True)
     with pytest.raises(InvalidUrl, match="off"):
         parse_destination("https://other.test/", "glow.test", allow_external=False)
+    with pytest.raises(InvalidUrl, match="https://example.com for another site"):  # not the page /example.com
+        parse_destination("example.com", "glow.test", allow_external=True)
+    with pytest.raises(InvalidUrl, match="/new.html for a page"):
+        parse_destination("new.html", "glow.test", allow_external=True)
 
 
 # --- the graph -----------------------------------------------------------------------------------------------
@@ -144,17 +148,23 @@ LINES = [render.Line(1, "/p.php", "id=3", "exact", "/three/", "drop", 301),
          render.Line(2, "/café/", "", "exact", "/unicode/", "preserve", 308),
          render.Line(3, "/old/", "", "prefix", "/new/", "preserve", 301),
          render.Line(4, "/old/deep/", "", "prefix", "/deep/", "drop", 302),
-         render.Line(5, "/a.b+c/", "", "prefix", "https://other.test/x/?ref=1", "explicit", 307)]  # fmt: skip
+         render.Line(5, "/a.b+c/", "", "prefix", "https://other.test/x/?ref=1", "explicit", 307),
+         render.Line(6, "/gone.html", "", "exact", "/kept/", "drop", 302),
+         render.Line(7, "/odd/", "", "exact", "/even/?a=1", "explicit", 301)]  # fmt: skip
 
 
 def test_the_lines_are_ordered_like_resolve_and_always_the_same():
     text = render.render(LINES)
     assert text == render.render(list(reversed(LINES))), "the same rules, the same text"
-    order = [text.index("redir @redirect_1"), text.index("redir `/café/`"), text.index("redir @redirect_4"),
+    order = [text.index("redir @redirect_1"), text.index("map {path}"), text.index("redir @redirect_4"),
              text.index("redir @redirect_3")]  # fmt: skip
     assert order == sorted(order), "exact with a query, exact, then the longest prefix first"
+    assert "`/café/` `/unicode/{?query}` 308" in text and text.count("\tredir ") == 5, "plain exact rules: one map"
     assert "`^/a\\.b\\+c/(.*)$`" in text, "a prefix is literal: never a pattern from an operator"
     assert render.render([]) == ""
+    for bad in ("/x/`\n}", "/x/{env.KEY}", "/a b/"):  # changed in the database, past urls.py: never config
+        with pytest.raises(ValueError, match="not safe"):
+            render.render([render.Line(9, "/s/", "", "exact", bad, "drop", 301)])
 
 
 @pytest.mark.skipif(not CADDY, reason="no Caddy binary (CADDY_BIN)")
@@ -177,7 +187,9 @@ def test_a_real_caddy_answers_as_resolve_says(tmp_path):
         cases = {"/p.php?id=3&x=1": (301, "/three/"), "/p.php?id=4": (404, ""),
                  "/caf%C3%A9/?k=1": (308, "/unicode/?k=1"), "/old/a/b?z=1": (301, "/new/a/b?z=1"),
                  "/old/deep/q?z=1": (302, "/deep/q"),
-                 "/a.b+c/z": (307, "https://other.test/x/z?ref=1"), "/aXb+c/z": (404, "")}  # fmt: skip
+                 "/a.b+c/z": (307, "https://other.test/x/z?ref=1"), "/aXb+c/z": (404, ""),
+                 "/gone.html?q=1": (302, "/kept/"), "/odd/?b=2": (301, "/even/?a=1"),
+                 "/CAF%C3%A9/": (404, ""), "/nothing/": (404, "")}  # the case counts, as in resolve  # fmt: skip
         for path, (status, location) in cases.items():
             r = httpx.get(f"http://127.0.0.1:{port}{path}", follow_redirects=False)
             got = r.headers.get("location", "").replace(f"http://127.0.0.1:{port}", "")
@@ -225,7 +237,7 @@ def test_rules_go_live_with_a_deploy_and_only_then(live, admin):
     assert Job.objects.get(pk=job.pk).status == Job.Status.SUCCEEDED, Job.objects.get(pk=job.pk).error
     rule.refresh_from_db()
     assert rule.state == S.ACTIVE and rule.live["destination"] == "/ingredients/"
-    assert "redir `/old-page/` /ingredients/{?query} 301" in snippet(live)
+    assert "`/old-page/` `/ingredients/{?query}` 301" in snippet(live)
     assert RedirectRevision.objects.filter(site=live).count() == 1
 
     services.save_rule(live, {"destination_url": "/routine/"}, admin, rule)
@@ -242,7 +254,7 @@ def test_rules_go_live_with_a_deploy_and_only_then(live, admin):
     first = RedirectRevision.objects.filter(site=live).order_by("created_at").first()
     services.rollback(first, admin)
     back = RedirectRule.objects.get(site=live, source_path="/old-page/")
-    assert back.state == S.ACTIVE and "redir `/old-page/` /ingredients/" in snippet(live), "the first deploy again"
+    assert back.state == S.ACTIVE and "`/old-page/` `/ingredients/" in snippet(live), "the first deploy again"
 
 
 def test_a_deploy_refuses_rules_with_errors_and_nothing_to_deploy(live, admin):
@@ -257,12 +269,13 @@ def test_a_deploy_refuses_rules_with_errors_and_nothing_to_deploy(live, admin):
 
 
 @pytest.mark.skipif(not CADDY, reason="no Caddy binary (CADDY_BIN)")
-def test_a_snippet_caddy_refuses_puts_the_old_one_back(live, admin):
+def test_a_snippet_caddy_refuses_puts_the_old_one_back(live, admin, monkeypatch):
     add(live, "/fine/", "/ingredients/", admin)
     services.request_deploy(live, admin)
     before = snippet(live)
     bad = add(live, "/broken/", "/x/", admin)
-    RedirectRule.objects.filter(pk=bad.pk).update(destination_url="/x/\n}")  # past the checks: Caddy must catch it
+    # past every check (urls.py, graph, render): lines Caddy itself must refuse
+    monkeypatch.setattr(services, "candidate_config", lambda site: "\tno_such_directive /x/\n")
     job = services.request_deploy(live, admin)
     job.refresh_from_db()
     assert job.status == Job.Status.FAILED and "caddy validate" in job.error
@@ -428,3 +441,96 @@ def test_the_api_and_who_may_use_it(live, admin):
     assert api.post("/api/redirects/", {"site": live.pk, "source": "/z/", "destination_url": "/"},
                     format="json").status_code == 404  # fmt: skip
     assert api.put("/api/redirects/settings/", {"max_hops": 9}, format="json").status_code == 403
+
+
+# --- many rules ---------------------------------------------------------------------------------------------
+
+
+def test_tens_of_thousands_of_rules_are_checked_in_a_moment():
+    rules = [R(str(i), f"/old-{i}.html", f"/new-{i}/") for i in range(20000)]
+    rules += [R(f"c{i}", f"/new-{i}/", f"/final-{i}/") for i in range(0, 20000, 10)]  # chains
+    rules += [R(f"p{i}", f"/cat-{i}/", f"/c/{i}/", match="prefix") for i in range(200)]
+    started = time.monotonic()
+    issues = graph.validate(rules, pages={f"/new-{i}/" for i in range(20000)})
+    assert time.monotonic() - started < 3, "rules by path, not every rule against every other (was ~20 s)"
+    assert len([i for i in issues if i.code == "chain"]) == 2000
+
+
+def test_a_deploy_asks_the_rules_it_changed_and_a_few_others(live, admin, monkeypatch):
+    for n in range(6):
+        add(live, f"/kept-{n}/", "/ingredients/", admin)
+    services.request_deploy(live, admin)
+    new = add(live, "/new-one/", "/routine/", admin)
+    asked = []
+    real = tester.check
+    monkeypatch.setattr(tester, "check", lambda rule, data=None, **kw: asked.append(rule.pk) or real(rule, data, **kw))
+    monkeypatch.setattr(pipeline, "CANARY", 2)
+    services.request_deploy(live, admin)
+    assert new.pk in asked
+    assert len(asked) == 3, "the changed rule and two unchanged ones, not all seven"
+
+
+def test_many_rules_are_asked_at_once_and_no_more_after_enough_failed(live, admin, monkeypatch):
+    rules = [add(live, f"/r-{n}/", "/ingredients/", admin) for n in range(30)]
+    monkeypatch.setattr(tester, "_fake", lambda rule: False)
+    monkeypatch.setattr(tester, "trace", lambda url, domain, cfg=None: tester.Trace([tester.Hop(url, 200)]))
+    monkeypatch.setattr(tester, "WORKERS", 1)
+    checks = tester.check_many([(r, services.snapshot(r)) for r in rules], stop_after=3)
+    assert len(checks) == 3 and not any(c.ok for c in checks)
+    assert len(tester.check_many([(r, services.snapshot(r)) for r in rules[:5]])) == 5
+
+
+def test_a_group_switch_checks_each_site_once(live, admin, monkeypatch):
+    rules = [add(live, f"/g-{n}/", "/ingredients/", admin) for n in range(10)]
+    calls = []
+    real = services.validate
+    monkeypatch.setattr(services, "validate", lambda site, user=None: calls.append(site.pk) or real(site, user))
+    assert services.set_enabled(rules, False, admin) == 10
+    assert calls == [live.pk]
+    assert RedirectRule.objects.filter(site=live, state=S.DISABLED).count() == 10
+
+
+def test_a_page_of_rules_costs_the_same_queries_however_many_rules(live, admin):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    api = APIClient()
+    api.force_authenticate(admin)
+
+    def queries(n):
+        for i in range(n):
+            rule = add(live, f"/q-{n}-{i}/", "/ingredients/", admin)
+            tester.RedirectCheck.objects.create(rule=rule, url="x", ok=True, result="ok")
+        with CaptureQueriesContext(connection) as ctx:
+            body = api.get(f"/api/redirects/?site={live.pk}").json()
+        assert all(r["last_check"]["ok"] for r in body["results"])
+        return len(ctx.captured_queries)
+
+    assert queries(2) == queries(20), "the last checks in one query, not one a rule"
+
+
+def test_one_rule_is_deleted_from_the_api_at_once_or_at_the_deploy(live, admin):
+    api = APIClient()
+    api.force_authenticate(admin)
+    draft = add(live, "/draft/", "/ingredients/", admin)
+    assert api.get(f"/api/redirects/?site={live.pk}").json()["results"][0]["live_on_site"] is False
+    assert api.delete(f"/api/redirects/{draft.pk}/").json() == {"deleted": True, "remove_on_deploy": False}
+    assert not RedirectRule.objects.filter(pk=draft.pk).exists(), "never on the site: gone at once"
+
+    served = add(live, "/served/", "/ingredients/", admin)
+    services.request_deploy(live, admin)
+    assert api.get(f"/api/redirects/?site={live.pk}").json()["results"][0]["live_on_site"] is True
+    assert api.delete(f"/api/redirects/{served.pk}/").json() == {"deleted": False, "remove_on_deploy": True}
+    assert "/served/" in snippet(live), "on the site until the deploy that takes it out"
+    services.request_deploy(live, admin)
+    assert not RedirectRule.objects.filter(pk=served.pk).exists() and "/served/" not in snippet(live)
+
+
+def test_a_draft_tested_on_the_live_site_says_it_is_not_deployed(live, admin, monkeypatch):
+    api = APIClient()
+    api.force_authenticate(admin)
+    rule = add(live, "/old-home/", "/ingredients/", admin)
+    monkeypatch.setattr(tester, "_fake", lambda rule: False)
+    monkeypatch.setattr(tester, "trace", lambda url, domain, cfg=None: tester.Trace([tester.Hop(url, 200)]))
+    r = api.post("/api/redirects/test/", {"rule": rule.pk}, format="json").json()
+    assert not r["ok"] and r["result"].startswith("not on the site yet: a draft until deployed")

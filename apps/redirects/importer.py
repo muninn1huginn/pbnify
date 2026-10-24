@@ -16,7 +16,7 @@ from django.db import transaction
 from apps.notifications.events import emit
 
 from . import graph, services
-from .models import RedirectImportBatch, RedirectRule
+from .models import RedirectImportBatch, RedirectRule, RedirectSettings
 from .site import site_pages
 
 COLUMNS = ("source_url", "destination_url", "status_code")
@@ -45,12 +45,14 @@ def preview(site, text: str, *, filename: str = "", mode: str = M.SKIP, user=Non
     existing = {(r.source_host, r.source_path, r.source_query, r.match_type): r
                 for r in RedirectRule.objects.filter(site=site, remove_on_deploy=False)}  # fmt: skip
     seen: dict[tuple, int] = {}
+    allow_external = RedirectSettings.current().allow_external
     for n, raw in enumerate(read(text), start=2):  # the header is line 1
         row = {"line": n, "source": (raw.get("source_url") or "").strip(),
                "destination": (raw.get("destination_url") or "").strip(),
                "status": (raw.get("status_code") or "301").strip() or "301", "errors": [], "warnings": []}  # fmt: skip
         try:
-            fields = services.cleaned(site, {"source": row["source"], "destination_url": row["destination"]})
+            fields = services.cleaned(site, {"source": row["source"], "destination_url": row["destination"]},
+                                      allow_external=allow_external)  # fmt: skip
         except ValidationError as exc:
             row["errors"] += [m for ms in exc.message_dict.values() for m in ms]
             fields = None
@@ -110,13 +112,14 @@ def apply(batch: RedirectImportBatch, user, lines: list[int] | None = None) -> d
         raise ValidationError("This import was applied or discarded already")
     chosen = [r for r in batch.rows if r["action"] in ("create", "update") and (lines is None or r["line"] in lines)]
     site, done, failed = batch.site, 0, []
+    allow_external = RedirectSettings.current().allow_external
     with transaction.atomic():
         for row in chosen:
             data = {"source": row["source"], "destination_url": row["destination"], "status_code": int(row["status"]),
                     "origin": "csv"}  # fmt: skip
             rule = RedirectRule.objects.filter(pk=row.get("existing")).first() if row["action"] == "update" else None
             try:
-                services.save_rule(site, data, user, rule, check=False)  # checked together just below
+                services.save_rule(site, data, user, rule, check=False, allow_external=allow_external)  # checked below
                 done += 1
             except ValidationError as exc:
                 failed.append({"line": row["line"], "error": "; ".join(exc.messages)})

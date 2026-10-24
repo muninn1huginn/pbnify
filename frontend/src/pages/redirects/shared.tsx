@@ -1,7 +1,7 @@
 /** Redirects: the types, the site picker, the rule's form and the table, shared by the Redirects page and a site's tab. */
 import { ActionIcon, Badge, Button, Checkbox, Group, Menu, Modal, Select, Stack, Switch, Table, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconDots, IconPlayerPlay } from "@tabler/icons-react";
+import { IconDots, IconPlayerPlay, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
@@ -30,6 +30,7 @@ export type Rule = {
   deployed_at: string | null;
   pending: boolean;
   remove_on_deploy: boolean;
+  live_on_site: boolean;
   created_by: string;
   updated_at: string;
   last_check: Check | null;
@@ -91,6 +92,19 @@ export function StateBadge({ rule }: { rule: Rule }) {
 
 type Form = { site: string | null; source: string; destination_url: string; status_code: string; match_type: string; query_policy: string; enabled: boolean; description: string };
 
+/** Deleting a rule: gone at once when the site never had it, else taken out by the next deploy. */
+function useDeleteRule(onDone?: () => void) {
+  const qc = useQueryClient();
+  const remove = useMutation({
+    mutationFn: (rule: Rule) => api<{ deleted: boolean }>(`/redirects/${rule.id}/`, { method: "DELETE" }),
+    onSuccess: (r) => (notifyOk(r.deleted ? "Rule deleted" : "Deleted at the next deploy: the site serves it until then"), qc.invalidateQueries({ queryKey: ["redirects"] }), onDone?.()),
+    onError: notifyError,
+  });
+  const ask = (rule: Rule) =>
+    window.confirm(rule.live_on_site ? `Delete ${rule.source}? The site serves it until the next deploy.` : `Delete ${rule.source}?`) && remove.mutate(rule);
+  return { ask, remove };
+}
+
 export function RuleModal({ rule, site, onClose }: { rule: Rule | null; site: number | null; onClose: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<Form>(
@@ -114,6 +128,7 @@ export function RuleModal({ rule, site, onClose }: { rule: Rule | null; site: nu
       notifyError(e);
     },
   });
+  const del = useDeleteRule(onClose);
   const set = (k: keyof Form, v: Form[keyof Form]) => setForm({ ...form, [k]: v });
   const err = (k: string) => errors[k]?.join(" ");
   return (
@@ -129,7 +144,12 @@ export function RuleModal({ rule, site, onClose }: { rule: Rule | null; site: nu
         </Group>
         <Textarea label="Description" autosize value={form.description} onChange={(e) => set("description", e.currentTarget.value)} />
         <Switch label="Enabled" checked={form.enabled} onChange={(e) => set("enabled", e.currentTarget.checked)} />
-        <Group justify="flex-end">
+        <Group justify={rule && !rule.remove_on_deploy ? "space-between" : "flex-end"}>
+          {rule && !rule.remove_on_deploy && (
+            <Button variant="subtle" color="red" leftSection={<IconTrash size={15} />} onClick={() => del.ask(rule)} loading={del.remove.isPending}>
+              Delete
+            </Button>
+          )}
           <Button onClick={() => save.mutate()} loading={save.isPending} disabled={!form.site || !form.source || !form.destination_url}>
             Save
           </Button>
@@ -180,6 +200,7 @@ export function RulesTable({ siteId, project }: { siteId: number | null; project
     onSuccess: (c) => (c.ok ? notifyOk(c.result) : notifyError(new Error(c.result)), qc.invalidateQueries({ queryKey: ["redirects"] })),
     onError: notifyError,
   });
+  const del = useDeleteRule();
   const rows = data?.results ?? [];
   const all = rows.length > 0 && rows.every((r) => picked.includes(r.id));
   return (
@@ -275,6 +296,11 @@ export function RulesTable({ siteId, project }: { siteId: number | null; project
                     <ActionIcon variant="subtle" onClick={() => setEditing(r)} aria-label={`Edit ${r.source}`}>
                       <IconDots size={15} />
                     </ActionIcon>
+                    {!r.remove_on_deploy && (
+                      <ActionIcon variant="subtle" color="red" onClick={() => del.ask(r)} loading={del.remove.isPending && del.remove.variables?.id === r.id} aria-label={`Delete ${r.source}`}>
+                        <IconTrash size={15} />
+                      </ActionIcon>
+                    )}
                   </Group>
                 </Table.Td>
               </Table.Tr>

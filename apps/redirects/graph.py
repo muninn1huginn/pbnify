@@ -44,26 +44,45 @@ def _query_matches(required: str, given: str) -> bool:
     return set(parse_qsl(required, keep_blank_values=True)) <= have
 
 
-def resolve(rules: list[Rule], path: str, query: str = "") -> tuple[Rule, str] | None:
+class Index:
+    """A site's rules by path, so that answering a request costs a few lookups, not a pass over every rule (a
+    site may hold tens of thousands after an import, and validate() resolves every rule's destination)."""
+
+    def __init__(self, rules: list[Rule]):
+        self.rules = rules
+        self.exact: dict[str, list[Rule]] = {}
+        self.prefix: dict[str, list[Rule]] = {}
+        for r in rules:
+            (self.prefix if r.match == "prefix" else self.exact).setdefault(r.path, []).append(r)
+        self.lengths = sorted({len(p) for p in self.prefix}, reverse=True)  # the longest prefix first
+
+    def prefixes_of(self, path: str, *, shorter: bool = False):
+        """The prefix rules whose path starts this one, the longest first (shorter: not the path itself)."""
+        for n in self.lengths:
+            if n < len(path) or (n == len(path) and not shorter):
+                yield from self.prefix.get(path[:n], ())
+
+
+def resolve(rules: "Index | list[Rule]", path: str, query: str = "") -> tuple[Rule, str] | None:
     """The rule that answers a request for path?query and the URL it sends it to, or None. Exact rules first
     (those requiring a query before those that do not), then the longest prefix."""
-    exact = [r for r in rules if r.match == "exact" and r.path == path and _query_matches(r.query, query)]
+    index = rules if isinstance(rules, Index) else Index(rules)
+    exact = [r for r in index.exact.get(path, ()) if _query_matches(r.query, query)]
     if exact:
         rule = max(exact, key=lambda r: len(parse_qsl(r.query)))
         return rule, rule.destination
-    prefixes = sorted((r for r in rules if r.match == "prefix" and path.startswith(r.path)),
-                      key=lambda r: -len(r.path))  # fmt: skip
-    if prefixes:
-        rule = prefixes[0]
+    rule = next(index.prefixes_of(path), None)
+    if rule is not None:
         dest = rule.destination
         base, sep, dest_query = dest.partition("?")
         return rule, base + path[len(rule.path) :] + (sep + dest_query if sep else "")
     return None
 
 
-def follow(rules: list[Rule], start: Rule) -> tuple[list[tuple[Rule, str]], bool]:
+def follow(rules: "Index | list[Rule]", start: Rule) -> tuple[list[tuple[Rule, str]], bool]:
     """The hops from a rule's destination on: [(rule, destination)], and whether they come back to a URL seen
     before (a loop). Stops at another site, at a URL no rule answers, or at MAX_CHAIN."""
+    index = rules if isinstance(rules, Index) else Index(rules)
     hops = [(start, start.destination)]
     seen = {(start.path, start.query)}
     while len(hops) < MAX_CHAIN:
@@ -75,7 +94,7 @@ def follow(rules: list[Rule], start: Rule) -> tuple[list[tuple[Rule, str]], bool
         if (path, query) in seen:
             return hops, True
         seen.add((path, query))
-        nxt = resolve(rules, path, query)
+        nxt = resolve(index, path, query)
         if nxt is None:
             return hops, False
         hops.append(nxt)
@@ -96,8 +115,9 @@ def validate(rules: list[Rule], *, pages: set[str] | None = None) -> list[Issue]
             what = "different destinations" if len(dests) > 1 else "the same destination twice"
             issues.append(Issue("duplicate", "error", f"{same[0].path}: {len(same)} rules, {what}",
                                 [r.key for r in same]))  # fmt: skip
-    issues += _overlaps(rules)
-    issues += _chains(rules)
+    index = Index(rules)
+    issues += _overlaps(index)
+    issues += _chains(index)
     return issues
 
 
@@ -135,23 +155,25 @@ def _own(r: Rule, pages: set[str] | None) -> list[Issue]:
     return out
 
 
-def _overlaps(rules: list[Rule]) -> list[Issue]:
+def _overlaps(index: Index) -> list[Issue]:
     """Prefix rules that take more than they seem to: an exact rule or a longer prefix inside them wins there."""
+    inside: dict[int, list[Rule]] = {}
+    for r in index.rules:
+        for p in index.prefixes_of(r.path, shorter=True):
+            inside.setdefault(id(p), []).append(r)
     out = []
-    prefixes = [r for r in rules if r.match == "prefix"]
-    for p in prefixes:
-        inside = [r for r in rules if r is not p and r.path.startswith(p.path) and r.path != p.path]
-        if inside:
+    for p in index.rules:
+        if p.match == "prefix" and (under := inside.get(id(p))):
             out.append(Issue("overlap", "warning",
-                             f"{p.path} covers {len(inside)} more specific rule(s), which win there: "
-                             + ", ".join(r.path for r in inside[:5]), [p.key, *(r.key for r in inside)]))  # fmt: skip
+                             f"{p.path} covers {len(under)} more specific rule(s), which win there: "
+                             + ", ".join(r.path for r in under[:5]), [p.key, *(r.key for r in under)]))  # fmt: skip
     return out
 
 
-def _chains(rules: list[Rule]) -> list[Issue]:
+def _chains(index: Index) -> list[Issue]:
     out, looped = [], set()
-    for r in rules:
-        hops, loop = follow(rules, r)
+    for r in index.rules:
+        hops, loop = follow(index, r)
         path = " → ".join([r.path, *(h[1] for h in hops)])
         if loop:
             members = frozenset(h[0].key for h in hops)

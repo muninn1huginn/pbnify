@@ -26,6 +26,8 @@ from . import services, tester
 from .models import RedirectRule, RedirectSettings
 
 S = RedirectRule.State
+CANARY = 20  # unchanged rules asked again at a deploy
+MAX_FAILURES = 10  # wrong answers after which the rest is not asked: the deploy is rolled back
 
 
 def _site(ctx: StepContext) -> Site:
@@ -85,15 +87,18 @@ def write(ctx, site):
 
 @step
 def verify(ctx, site):
+    """The rules this deploy changed asked on the live site, and CANARY of the others (a new prefix or a changed
+    order could take their requests): a site with thousands of rules is not asked all of them at every change."""
     if not RedirectSettings.current().verify_after_deploy:
         return {"skipped": "verification is off (Redirects → Settings)"}
     snapshots = ctx.output_of("write")["snapshots"]
-    failing = []
-    rules = RedirectRule.objects.filter(pk__in=[int(k) for k in snapshots]).select_related("site__domain")
-    for rule in rules.select_related("site__server__provider"):
-        result = tester.check(rule, snapshots[str(rule.pk)])
-        if not result.ok:
-            failing.append(f"{rule.source}: {result.result}")
+    rules = (RedirectRule.objects.filter(pk__in=[int(k) for k in snapshots]).order_by("pk")
+             .select_related("site__domain", "site__server__provider"))  # fmt: skip
+    changed, same = [], []
+    for rule in rules:
+        (changed if snapshots[str(rule.pk)] != rule.live else same).append((rule, snapshots[str(rule.pk)]))
+    checks = tester.check_many(changed + same[:CANARY], stop_after=MAX_FAILURES)
+    failing = [f"{c.rule.source}: {c.result}" for c in checks if not c.ok]
     if failing:
         from apps.crawlers.services import rollback_site
 
@@ -103,7 +108,8 @@ def verify(ctx, site):
              message="\n".join(failing[:10]), dedup_key=f"redirects.verify:site:{site.pk}",
              target_url="/redirects")  # fmt: skip
         raise ValueError("; ".join(failing[:5]))
-    return {"checked": len(snapshots)}
+    ctx.log(f"{len(checks)} rule(s) asked: {len(changed)} changed, {len(checks) - len(changed)} unchanged")
+    return {"checked": len(checks), "changed": len(changed)}
 
 
 @step
@@ -111,15 +117,21 @@ def finish(ctx, site):
     snapshots = ctx.output_of("write")["snapshots"]
     now = timezone.now()
     with transaction.atomic():
+        written, gone = [], []
         for rule in RedirectRule.objects.select_for_update().filter(site=site):
             if str(rule.pk) in snapshots:
                 rule.live, rule.state, rule.deployed_at, rule.error = snapshots[str(rule.pk)], S.ACTIVE, now, ""
-                rule.save(update_fields=["live", "state", "deployed_at", "error", "updated_at"])
+                written.append(rule)
             elif rule.remove_on_deploy:
-                rule.delete()
+                gone.append(rule.pk)
             elif rule.live is not None:  # disabled since its last deploy: no longer on the site
                 rule.live, rule.state = None, S.DISABLED
-                rule.save(update_fields=["live", "state", "updated_at"])
+                written.append(rule)
+        for rule in written:
+            rule.updated_at = now  # bulk_update leaves auto_now alone
+        RedirectRule.objects.bulk_update(written, ["live", "state", "deployed_at", "error", "updated_at"],
+                                         batch_size=500)  # fmt: skip
+        RedirectRule.objects.filter(pk__in=gone).delete()
     revision = services.record_revision(site, ctx.job, ctx.job.started_by, ctx.output_of("write")["config"])
     resolve("redirects.deploy_failed", obj=site, dedup_key=f"redirects.deploy:site:{site.pk}")
     return {"revision": revision.pk, "live": len(snapshots)}

@@ -5,7 +5,7 @@ action on it; the settings are the admins'. Nothing here reaches a site but a de
 """
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -20,6 +20,7 @@ from .export import csv_response
 from .permissions import Heavy, IsAdmin
 
 PAGE_SIZE = 100
+MAX_TESTED = 50  # rules a group Test asks at once: in the request, which must end in time
 R = RedirectRule
 EXPORT = [("source_url", lambda r: r.source), ("destination_url", lambda r: r.destination_url),
           ("status_code", lambda r: r.status_code), ("match_type", lambda r: r.match_type),
@@ -42,10 +43,20 @@ def rule_json(r: RedirectRule) -> dict:
         "destination_url": r.destination_url, "status_code": r.status_code, "match_type": r.match_type,
         "query_policy": r.query_policy, "enabled": r.enabled, "state": r.state, "description": r.description,
         "origin": r.origin, "issues": r.issues, "error": r.error, "deployed_at": r.deployed_at,
-        "pending": wanted != r.live, "remove_on_deploy": r.remove_on_deploy,
+        "pending": wanted != r.live, "remove_on_deploy": r.remove_on_deploy, "live_on_site": r.live is not None,
         "created_by": r.created_by.username if r.created_by else "", "updated_at": r.updated_at,
-        "last_check": check_json(r.checks.first()),
+        "last_check": check_json(r._last_check if hasattr(r, "_last_check") else r.checks.first()),
     }  # fmt: skip
+
+
+def rules_json(rules) -> list[dict]:
+    """rule_json() for a page of rules, their last checks read in one query (not one a rule)."""
+    last = RedirectCheck.objects.filter(rule=OuterRef("pk")).order_by("-checked_at", "-pk").values("pk")[:1]
+    rows = list(rules.annotate(last_check_id=Subquery(last)))
+    checks = RedirectCheck.objects.in_bulk([r.last_check_id for r in rows if r.last_check_id])
+    for r in rows:
+        r._last_check = checks.get(r.last_check_id)
+    return [rule_json(r) for r in rows]
 
 
 def _invalid(exc: ValidationError) -> Response:
@@ -58,7 +69,9 @@ def _site(request, pk):
 
 
 def _rules(request):
-    return R.objects.filter(site__in=sites_for(request.user)).select_related("site__domain", "created_by")
+    return R.objects.filter(site__in=sites_for(request.user)).select_related(
+        "site__domain", "site__server__provider", "created_by"
+    )
 
 
 def _rule(request, pk) -> RedirectRule:
@@ -108,7 +121,7 @@ def redirects(request):
     total = rules.count()
     page = max(1, int(params["page"])) if params.get("page", "").isdigit() else 1
     rows = rules.order_by("site__domain__name", "source_path")[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
-    return Response({"count": total, "results": [rule_json(r) for r in rows]})
+    return Response({"count": total, "results": rules_json(rows)})
 
 
 @api_view(["PATCH", "DELETE"])
@@ -145,7 +158,10 @@ def redirects_bulk(request):
         elif action == "deploy":
             out["jobs"] = [services.request_deploy(s, request.user).pk for s in sites.values()]
         elif action == "test":
-            out["ok"] = sum(tester.check(r, services.snapshot(r) if r.live is None else r.live).ok for r in rules)
+            if len(rules) > MAX_TESTED:
+                raise ValidationError(f"At most {MAX_TESTED} rules are tested at once")
+            pairs = [(r, services.snapshot(r) if r.live is None else r.live) for r in rules]
+            out["ok"] = sum(_explained(c.rule, c).ok for c in tester.check_many(pairs))
         else:
             return Response({"detail": "action: enable, disable, delete, validate, deploy or test"}, status=400)
     except ValidationError as exc:
@@ -183,8 +199,19 @@ def redirects_deploy(request):
 def redirects_test(request):
     """Ask a rule on the live site now (as it is live, or as it would be when not deployed yet)."""
     rule = _rule(request, request.data.get("rule"))
-    result = tester.check(rule, rule.live or services.snapshot(rule))
-    return Response(check_json(result))
+    return Response(check_json(_explained(rule, tester.check(rule, rule.live or services.snapshot(rule)))))
+
+
+def _explained(rule: RedirectRule, check: RedirectCheck) -> RedirectCheck:
+    """A test of a rule the site does not serve as it is says so: a draft fails until it is deployed."""
+    if rule.live is None and not check.ok:
+        check.result = f"not on the site yet: a draft until deployed (Validate, then Deploy). The site: {check.result}"
+    elif rule.live is not None and rule.live != services.snapshot(rule):
+        check.result = f"{check.result} (the deployed version: the edit is not on the site until the next deploy)"
+    else:
+        return check
+    check.save(update_fields=["result"])
+    return check
 
 
 @api_view(["GET"])
@@ -193,7 +220,7 @@ def redirects_issues(request):
     rules = _rules(request).exclude(issues=[])
     if (site := request.query_params.get("site", "")).isdigit():
         rules = rules.filter(site_id=int(site))
-    return Response({"results": [rule_json(r) for r in rules.order_by("site__domain__name", "source_path")[:500]]})
+    return Response({"results": rules_json(rules.order_by("site__domain__name", "source_path")[:500])})
 
 
 @api_view(["POST"])

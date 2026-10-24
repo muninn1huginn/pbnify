@@ -8,6 +8,7 @@ MAX_BODY, with a timeout, and the hops stop at the settings' maximum or at a URL
 
 import ipaddress
 import socket
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
@@ -19,6 +20,7 @@ from .models import RedirectCheck, RedirectRule, RedirectSettings
 from .urls import encode_path
 
 TIMEOUT = 10
+WORKERS = 8  # requests in flight while a deploy checks its rules
 MAX_BODY = 64 * 1024
 REDIRECTS = {301, 302, 303, 307, 308}
 
@@ -123,14 +125,19 @@ def expected(rule: RedirectRule, data: dict) -> str:
     return urljoin(f"https://{rule.site.domain.name}/", target)
 
 
-def check(rule: RedirectRule, data: dict | None = None) -> RedirectCheck:
-    """Ask the rule on the live site and keep the answer. A test node (fake provider) has no web server: its
-    check says so and passes only on what the platform can see (the rule is in the site's snippet)."""
+def _fake(rule: RedirectRule) -> bool:
+    return bool(rule.site.server and rule.site.server.provider.is_fake)
+
+
+def check(rule: RedirectRule, data: dict | None = None, *, traced: Trace | None = None) -> RedirectCheck:
+    """Ask the rule on the live site and keep the answer (traced: asked already, check_many). A test node (fake
+    provider) has no web server: its check says so and passes only on what the platform can see (the rule is
+    in the site's snippet)."""
     data = data or rule.live or {}
     url = request_url(rule)
-    if rule.site.server and rule.site.server.provider.is_fake:
+    if _fake(rule):
         return RedirectCheck.objects.create(rule=rule, url=url, ok=bool(data), result="test node: not asked over HTTP")
-    result = trace(url, rule.site.domain.name)
+    result = traced or trace(url, rule.site.domain.name)
     first = result.hops[0] if result.hops else Hop(url, None, error=result.stopped)
     want = expected(rule, data) if data else ""
     got = urljoin(url, first.location) if first.location else ""
@@ -151,3 +158,25 @@ def check(rule: RedirectRule, data: dict | None = None) -> RedirectCheck:
         hops=sum(1 for h in result.hops if h.status in REDIRECTS),
         result="; ".join(problems) or ("ok" + (f" (stopped: {result.stopped})" if result.stopped else "")),
     )  # fmt: skip
+
+
+def check_many(pairs: list[tuple[RedirectRule, dict]], *, stop_after: int | None = None) -> list[RedirectCheck]:
+    """check() for many rules at once: WORKERS requests in flight (a site's deploy may check hundreds, each up
+    to max_hops × TIMEOUT), the answers kept in this thread (no database in the workers). stop_after: no more
+    rules asked once that many failed (the deploy is rolled back anyway)."""
+    cfg = RedirectSettings.current()
+    out = [check(rule, data) for rule, data in pairs if _fake(rule)]
+    asked = [(rule, data) for rule, data in pairs if not _fake(rule)]
+    failed = sum(not c.ok for c in out)
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        futures = {pool.submit(trace, request_url(rule), rule.site.domain.name, cfg): (rule, data)
+                   for rule, data in asked}  # fmt: skip
+        for future in as_completed(futures):
+            if stop_after is not None and failed >= stop_after:
+                for rest in futures:
+                    rest.cancel()
+                break
+            rule, data = futures[future]
+            out.append(check(rule, data, traced=future.result()))
+            failed += not out[-1].ok
+    return out

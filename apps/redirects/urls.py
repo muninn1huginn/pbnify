@@ -104,7 +104,10 @@ def parse_destination(text: str, domain: str, *, allow_external: bool) -> Destin
             (parts.scheme.lower(), parts.netloc.lower(), encode_path(unquote(parts.path)), parts.query, "")
         )
         return Destination(url, external=True, has_query=bool(parts.query))
-    path = _decoded_path(parts.path or "/")
+    if not parts.path.startswith("/"):  # "example.com" is not guessed: another site, or a page called that?
+        raise InvalidUrl(f"{text} is neither a page nor a URL: write /{text} for a page of this site, "
+                         f"https://{text} for another site")  # fmt: skip
+    path = _decoded_path(parts.path)
     url = encode_path(path) + (f"?{parts.query}" if parts.query else "")
     return Destination(url, external=False, has_query=bool(parts.query))
 

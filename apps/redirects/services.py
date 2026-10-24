@@ -66,9 +66,9 @@ def candidate_config(site) -> str:
 # --- one rule ----------------------------------------------------------------------------------------------
 
 
-def cleaned(site, data: dict, rule: RedirectRule | None = None) -> dict:
+def cleaned(site, data: dict, rule: RedirectRule | None = None, *, allow_external: bool | None = None) -> dict:
     """The fields of a rule from what an operator or a CSV gave: its source and destination parsed (urls.py).
-    ValidationError {field: message}."""
+    ValidationError {field: message}. allow_external: the setting, when the caller (a CSV) read it once already."""
     out = {k: v for k, v in data.items() if k in FIELDS and k != "source"}
     domain = site.domain.name
     if "source" in data or rule is None:
@@ -79,8 +79,9 @@ def cleaned(site, data: dict, rule: RedirectRule | None = None) -> dict:
         out |= {"source_host": src.host, "source_path": src.path, "source_query": src.query}
     if "destination_url" in data or rule is None:
         try:
-            dest = parse_destination(data.get("destination_url", ""), domain,
-                                     allow_external=RedirectSettings.current().allow_external)  # fmt: skip
+            if allow_external is None:
+                allow_external = RedirectSettings.current().allow_external
+            dest = parse_destination(data.get("destination_url", ""), domain, allow_external=allow_external)
         except InvalidUrl as exc:
             raise ValidationError({"destination_url": str(exc)}) from exc
         out["destination_url"] = dest.url
@@ -94,10 +95,12 @@ def _single_issues(site, rule: RedirectRule) -> list[dict]:
     return [i.as_dict() for i in found if str(rule.pk) in i.rules]
 
 
-def save_rule(site, data: dict, user, rule: RedirectRule | None = None, *, check: bool = True) -> RedirectRule:
+def save_rule(
+    site, data: dict, user, rule: RedirectRule | None = None, *, check: bool = True, allow_external: bool | None = None
+) -> RedirectRule:
     """A new rule or a change: a draft until it is validated, with its issues found at once (check; a batch
     checks its rules together afterwards instead)."""
-    fields = cleaned(site, data, rule)
+    fields = cleaned(site, data, rule, allow_external=allow_external)
     created = rule is None
     rule = rule or RedirectRule(site=site, created_by=user if getattr(user, "pk", None) else None,
                                 origin=data.get("origin", "manual"))  # fmt: skip
@@ -131,11 +134,14 @@ def delete_rule(rule: RedirectRule, user) -> bool:
 
 
 def set_enabled(rules, enabled: bool, user) -> int:
-    n = 0
+    """Each rule switched; then each site's set checked once (not once a rule: a group may be thousands)."""
+    sites = {}
     for rule in rules:
-        save_rule(rule.site, {"enabled": enabled}, user, rule)
-        n += 1
-    return n
+        save_rule(rule.site, {"enabled": enabled}, user, rule, check=False)
+        sites[rule.site_id] = rule.site
+    for site in sites.values():
+        validate(site)
+    return len(rules)
 
 
 # --- the site's set ----------------------------------------------------------------------------------------
@@ -146,13 +152,22 @@ def validate(site, user=None) -> list[graph.Issue]:
     validated one with errors a draft again. A loop is told."""
     rules = list(candidates(site))
     issues = graph.validate([as_graph(r) for r in rules], pages=site_pages(site))
+    by_rule: dict[str, list[dict]] = {}
+    for issue in issues:
+        as_dict = issue.as_dict()
+        for key in dict.fromkeys(issue.rules):
+            by_rule.setdefault(key, []).append(as_dict)
+    changed = []
     for rule in rules:
-        mine = [i.as_dict() for i in issues if str(rule.pk) in i.rules]
+        mine = by_rule.get(str(rule.pk), [])
         errors = any(i["severity"] == "error" for i in mine)
         state = rule.state
         if state in (S.DRAFT, S.VALIDATED, S.FAILED):
             state = S.DRAFT if errors else S.VALIDATED
-        RedirectRule.objects.filter(pk=rule.pk).update(issues=mine, state=state)
+        if (mine, state) != (rule.issues, rule.state):
+            rule.issues, rule.state = mine, state
+            changed.append(rule)
+    RedirectRule.objects.bulk_update(changed, ["issues", "state"], batch_size=500)
     loops = [i for i in issues if i.code == "loop"]
     if loops:
         emit("redirects.loop", obj=site, title=f"{site}: a redirect loop", message=loops[0].message,
