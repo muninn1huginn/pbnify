@@ -82,15 +82,24 @@ export function useTypewriter(lines: string[], { active, instant, speed = 28, pa
  */
 export function useFollowOutput<T extends HTMLElement>(content: unknown, restart: unknown = 0) {
   const ref = useRef<T>(null);
-  const follow = useRef(true);
-  useEffect(() => void (follow.current = true), [restart]);
+  // Where the end was when it last followed: the reader is "at the end" when nothing below it was there before this
+  // change. Read from the box itself, not from its scroll event, which comes a frame late: a character typed in
+  // between would pull a reader who had just scrolled up back down.
+  const end = useRef(0);
+  const restarted = useRef(restart);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const fresh = restarted.current !== restart;
+    restarted.current = restart;
+    if (fresh || el.scrollTop + el.clientHeight >= end.current - 2) {
+      el.scrollTop = el.scrollHeight;
+      end.current = el.scrollHeight;
+    }
   }, [content, restart]);
   const onScroll = () => {
     const el = ref.current;
-    if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; // at the end, give or take a line
+    if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - 2) end.current = el.scrollHeight; // back at the end
   };
   return { ref, onScroll };
 }
