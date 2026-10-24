@@ -82,26 +82,26 @@
   position: absolute;
   width: 46vmax;
   height: 46vmax;
-  border-radius: 50%;
-  filter: blur(70px);
+  /* a soft disc drawn by the gradient itself: a blur filter on three moving 46vmax layers redrew them every frame */
+  background: radial-gradient(closest-side, var(--blob) 40%, transparent);
   opacity: 0.22;
   animation: rl-drift 22s ease-in-out infinite alternate;
   will-change: transform;
 }
 .rl-blob-a {
-  background: var(--magenta);
+  --blob: var(--magenta);
   left: -12vmax;
   top: -10vmax;
 }
 .rl-blob-b {
-  background: var(--cyan);
+  --blob: var(--cyan);
   right: -16vmax;
   top: 30vh;
   animation-duration: 28s;
   animation-delay: -6s;
 }
 .rl-blob-c {
-  background: var(--purple);
+  --blob: var(--purple);
   left: 25vw;
   bottom: -22vmax;
   animation-duration: 34s;
@@ -138,13 +138,13 @@
 .rl-scanlines {
   position: absolute;
   inset: 0;
-  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.28) 2px 3px);
-  mix-blend-mode: multiply;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.28) 2px 3px); /* black over: the same as multiply, without a blend over the whole screen */
 }
 .rl-noise {
   position: absolute;
-  inset: -50%;
+  inset: -10%; /* enough room for the jitter; -50% painted four screens */
   opacity: 0.06;
+  will-change: transform;
   background-image: repeating-radial-gradient(circle at 17% 32%, #fff 0 1px, transparent 1px 3px), repeating-radial-gradient(circle at 73% 61%, #fff 0 1px, transparent 1px 4px);
   animation: rl-noise 1.2s steps(4) infinite;
 }

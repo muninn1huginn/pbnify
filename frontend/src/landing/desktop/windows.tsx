@@ -197,16 +197,15 @@ export function DownloadWindow() {
   const seen = useInView(el);
   const [p, setP] = useState(0.2);
   const [n, setN] = useState(0);
-  const next = () => (setN((k) => (k + 1) % FACTS.length), setP(0));
+  const exact = useRef(p);
+  const next = () => (setN((k) => (k + 1) % FACTS.length), setP(0), (exact.current = 0));
   useRaf((dt) => {
-    setP((v) => {
-      const to = v + dt * 0.1; // about ten seconds a fact: time to read it
-      if (to >= 1) {
-        setN((k) => (k + 1) % FACTS.length);
-        return 0;
-      }
-      return to;
-    });
+    exact.current += dt * 0.1; // about ten seconds a fact: time to read it
+    if (exact.current >= 1) {
+      exact.current = 0;
+      setN((k) => (k + 1) % FACTS.length);
+      setP(0);
+    } else if (Math.round(exact.current * 100) !== Math.round(p * 100)) setP(exact.current); // a render per percent, not per frame
   }, fx.motion && seen);
   return (
     <div ref={el} className="rl-dl">

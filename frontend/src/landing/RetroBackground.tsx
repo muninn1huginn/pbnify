@@ -48,7 +48,7 @@ export default function RetroBackground() {
     const c = canvas.current;
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = 1; // square pixels and thin lines: a denser canvas only costs more to fill and upload every frame
     const w = innerWidth;
     const h = innerHeight;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
