@@ -13,6 +13,7 @@ from apps.core.jobs import create_job
 from apps.domains.models import Domain
 from apps.infra.models import HostingProvider, Server
 from apps.projects.models import Project
+from apps.redirects.models import RedirectRule
 from apps.sites.models import Site
 
 pytestmark = pytest.mark.django_db
@@ -71,6 +72,22 @@ RULES: dict[str, dict[str, str]] = {
     "api/indexing/run/": {"post": ADMIN},
     "api/indexing/sites/<int:pk>/": {"get": THEIRS},
     "api/indexing/sites/<int:pk>/check/": {"post": THEIRS},
+    "api/redirects/": {"get": SCOPED, "post": SCOPED},
+    "api/redirects/<int:pk>/": {"patch": THEIRS, "delete": THEIRS},
+    "api/redirects/bulk/": {"post": SCOPED},
+    "api/redirects/export/": {"get": SCOPED},
+    "api/redirects/issues/": {"get": SCOPED},
+    "api/redirects/validate/": {"post": THEIRS},
+    "api/redirects/deploy/": {"post": THEIRS},
+    "api/redirects/test/": {"post": THEIRS},
+    "api/redirects/shorten/": {"post": THEIRS},
+    "api/redirects/history/": {"get": THEIRS},
+    "api/redirects/rollback/": {"post": THEIRS},
+    "api/redirects/import/": {"post": THEIRS},
+    "api/redirects/import/<int:pk>/apply/": {"post": THEIRS},
+    "api/redirects/import/<int:pk>/report/": {"get": THEIRS},
+    "api/redirects/suggest/": {"post": THEIRS},
+    "api/redirects/settings/": {"get": ADMIN, "put": ADMIN},
     "api/publishing/": {"get": SCOPED},
     "api/publishing/sites/<int:pk>/": {"get": THEIRS},
     "api/publishing/sites/<int:pk>/plan/": {"put": ADMIN},
@@ -334,10 +351,19 @@ def world(fakes):
         "ai": ai,
         "lp": bobs_placement(site, bob),
         "notification": bobs_notification(site, bob),
+        "redirects": bobs_redirects(site, bob),
         "alice": alice, "bob": bob, "site": site, "domain": site.domain, "server": server,
         "project": Project.objects.get(owner=bob), "job": create_job("redeploy_site", site),
         "registrar": fakes["registrar"],
     }  # fmt: skip
+
+
+def bobs_redirects(site, bob) -> dict:
+    """A rule and a CSV import on Bob's site, so the redirects routes have real targets."""
+    from apps.redirects.models import RedirectImportBatch, RedirectRule
+
+    rule = RedirectRule.objects.create(site=site, source_path="/old/", destination_url="/new/", created_by=bob)
+    return {"rule": rule, "batch": RedirectImportBatch.objects.create(site=site, created_by=bob)}
 
 
 def bobs_ai(site, bob) -> dict:
@@ -416,6 +442,9 @@ def url_for(route: str, w) -> str:
     path = path.replace(r"(?P<version_pk>\d+)", "1").replace("^", "").replace("$", "")
     path = path.replace("<str:kind>", "registrar").replace("<str:channel>", "telegram")
     path = path.replace("<int:site_id>", str(w["site"].pk))
+    if kind == "redirects":
+        target = w["redirects"]["batch" if "/import/" in route else "rule"]
+        return path.replace("<int:pk>", str(target.pk))
     if kind in ("indexing", "publishing"):
         return path.replace("<int:pk>", str(w["site"].pk))
     return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
@@ -466,6 +495,19 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     assert alice.get("/api/monitoring/sites/").json()["count"] == 0 and mon["summary"]["sites"] == 0
     assert all(domain.name not in a["affected"] for a in mon["alerts"]), "nothing of Bob's"
     assert len(bob.get("/api/monitoring/").json()["alerts"]) == 2
+    # Redirects: Bob's rules out of sight, his site out of reach whatever the body names
+    rule = world["redirects"]["rule"]
+    assert alice.get("/api/redirects/").json()["count"] == 0 and bob.get("/api/redirects/").json()["count"] == 1
+    assert alice.post("/api/redirects/bulk/", {"ids": [rule.pk], "action": "delete"}, format="json").json()[
+        "rules"] == 0  # fmt: skip
+    on_bobs = (("validate", {"site": site.pk}), ("deploy", {"site": site.pk}), ("test", {"rule": rule.pk}),
+               ("import", {"site": site.pk, "csv": "source_url,destination_url\n/a,/b\n"}),
+               ("suggest", {"site": site.pk}), ("shorten", {"rule": rule.pk, "destination": "/x"}))  # fmt: skip
+    for path, body in on_bobs:
+        assert alice.post(f"/api/redirects/{path}/", body, format="json").status_code == 404, path
+    assert alice.post("/api/redirects/", {"site": site.pk, "source": "/z", "destination_url": "/"},
+                      format="json").status_code == 404  # fmt: skip
+    assert RedirectRule.objects.filter(pk=rule.pk).exists()
     Site.objects.filter(pk=site.pk).update(status=Site.Status.LIVE)  # Publishing lists live sites only
     assert alice.get("/api/publishing/").json()["count"] == 0 and bob.get("/api/publishing/").json()["count"] == 1
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1

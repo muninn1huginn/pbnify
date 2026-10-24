@@ -294,9 +294,11 @@ def on_activated(site, release_name: str) -> None:
     release = approved_release(site)
     if release is None or release.status == SiteRelease.Status.DEPLOYED and release.deployed_release == release_name:
         return
-    SiteRelease.objects.filter(run__site=site, status=SiteRelease.Status.DEPLOYED).exclude(pk=release.pk).update(
-        status=SiteRelease.Status.SUPERSEDED
-    )
+    previous = SiteRelease.objects.filter(run__site=site, status=SiteRelease.Status.DEPLOYED).exclude(pk=release.pk)
+    from apps.redirects.auto import ai_release_live
+
+    ai_release_live(site, previous.first(), release)  # pages that moved: redirects proposed (drafts)
+    previous.update(status=SiteRelease.Status.SUPERSEDED)
     release.status, release.deployed_release = SiteRelease.Status.DEPLOYED, release_name
     release.save(update_fields=["status", "deployed_release", "updated_at"])
     revisions = [p["revision"] for p in release.manifest["pages"]]

@@ -92,11 +92,13 @@ def caddy_site_config(
     look=None,
     access=None,
     access_log: str = "",
+    redirects: str = "",
 ) -> str:
     """Behind a Cloudflare Tunnel Caddy serves plain HTTP to cloudflared on the same host (HTTPS ends at
     Cloudflare); otherwise it gets certificates itself. `access` is the site's crawler policy
     (apps.crawlers.policy.AccessPolicy): its answers (403, 410, 429…) come before the files, and with any rule or
-    experiment on the site its requests go to `access_log` as JSON for the metrics."""
+    experiment on the site its requests go to `access_log` as JSON for the metrics. `redirects` are the site's
+    redirect lines (apps.redirects.render): a route of its own, before the files."""
     from apps.crawlers.policy import access_log_block
 
     scheme = "http://" if behind_tunnel else ""
@@ -122,6 +124,7 @@ def caddy_site_config(
         "\terror @hidden 404\n"
         "\terror @blocked 404\n"
         f"{access.render() if access else ''}"
+        f"{redirects}"
         "\tfile_server\n"
         f"{header_block(chr(9), keep_page_csp)}"
         f"{access_log_block(access_log) if access is not None and access.logging and access_log else ''}"

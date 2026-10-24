@@ -50,6 +50,7 @@ import { AiGeneratorTab } from "./aigen";
 import { Loading, StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from "../components/common";
 import CrawlerCard from "../components/CrawlerCard";
 import { notifyOk } from "../components/notify";
+import { SiteRedirects } from "./redirects";
 
 const ACTIVE = ["pending", "running", "waiting"];
 
@@ -1683,6 +1684,7 @@ export default function SiteDetailPage() {
           {s.kind === "wayback" && <Tabs.Tab value="wayback">Wayback</Tabs.Tab>}
           {s.kind === "generated" && <Tabs.Tab value="ai">AI Generator</Tabs.Tab>}
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
+          <Tabs.Tab value="redirects">Redirects</Tabs.Tab>
           <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="md">
@@ -1696,6 +1698,9 @@ export default function SiteDetailPage() {
         </Tabs.Panel>
         <Tabs.Panel value="ai" pt="md">
           <AiGeneratorTab siteId={s.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="redirects" pt="md">
+          <SiteRedirects siteId={s.id} />
         </Tabs.Panel>
         <Tabs.Panel value="preview" pt="md">
           <PreviewTab site={s} />

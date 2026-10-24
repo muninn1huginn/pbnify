@@ -63,6 +63,7 @@ INSTALLED_APPS = [
     "apps.cms",
     "apps.indexing",
     "apps.publishing",
+    "apps.redirects",
     "rest_framework",
     "apps.api",
 ]

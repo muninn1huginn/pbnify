@@ -91,23 +91,26 @@ def _mark_active(site, release: str) -> None:
     Release.objects.filter(site=site, name__in=names[: -settings.DEPLOY_KEEP_RELEASES]).update(pruned=True)
 
 
-def site_web_config(site, deployer, access=None) -> str:
-    """The site's Caddy snippet from everything that shapes it: kind, look and crawler access policy."""
+def site_web_config(site, deployer, access=None, redirects: str | None = None) -> str:
+    """The site's Caddy snippet from everything that shapes it: kind, look, crawler access policy and redirects
+    (the live ones, unless a redirect deploy hands the ones it is putting live)."""
     from apps.crawlers.policy import effective_policy
+    from apps.redirects.services import live_config
 
     # Restored sites keep their inline scripts and styles (or no scripts at all); generated ones get the strict policy.
     plan = getattr(site, "wayback_plan", None) if site.kind == site.Kind.WAYBACK else None
     return deployer.render_web(site.domain.name, legacy=plan is not None, scripts=not (plan and plan.strip_scripts),
-                               look=Look.for_site(site), access=access or effective_policy(site))  # fmt: skip
+                               look=Look.for_site(site), access=access or effective_policy(site),
+                               redirects=live_config(site) if redirects is None else redirects)  # fmt: skip
 
 
-def configure_site_web(site, deployer=None) -> dict:
+def configure_site_web(site, deployer=None, redirects: str | None = None) -> dict:
     """Write the site's snippet on its server: kept, validated and reloaded there (deployers.write_script)."""
     from apps.crawlers.policy import effective_policy
 
     deployer = deployer or get_deployer(site.server)
     access = effective_policy(site)
-    conf = site_web_config(site, deployer, access)
+    conf = site_web_config(site, deployer, access, redirects)
     return {"config": conf, "validated": deployer.write_web({site.domain.name: conf}),
             "access_hash": access.access_hash()}  # fmt: skip
 

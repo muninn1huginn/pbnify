@@ -37,6 +37,7 @@ import {
   IconLogout,
   IconMoon,
   IconNews,
+  IconArrowsSplit2,
   IconPlugConnected,
   IconServer,
   IconRobot,
@@ -64,6 +65,7 @@ import LoginPage from "./pages/Login";
 import MonitoringPage from "./pages/Monitoring";
 import IndexingPage from "./pages/Indexing";
 import PublishingPage from "./pages/Publishing";
+import RedirectsPage from "./pages/redirects";
 import ProjectsPage from "./pages/Projects";
 import ProvidersPage from "./pages/Providers";
 import ServersPage from "./pages/Servers";
@@ -86,6 +88,7 @@ const NAV: { to: string; label: string; icon: typeof IconGauge; admin?: boolean;
   { to: "/monitoring", label: "Monitoring", icon: IconHeartbeat, section: "Network" },
   { to: "/indexing", label: "Indexing", icon: IconZoomCheck, section: "Network" },
   { to: "/publishing", label: "Publishing", icon: IconNews, section: "Network" },
+  { to: "/redirects", label: "Redirects", icon: IconArrowsSplit2, section: "Network" },
   { to: "/crawler-access", label: "Crawler Access", icon: IconRobot, admin: true, section: "Network" },
   { to: "/link-placement", label: "Link Placement", icon: IconLink, section: "Network" },
   { to: "/servers", label: "Servers", icon: IconServer, admin: true, section: "Infrastructure" },
@@ -248,6 +251,7 @@ function Shell() {
           <Route path="/monitoring" element={<MonitoringPage />} />
           <Route path="/indexing" element={<IndexingPage />} />
           <Route path="/publishing" element={<PublishingPage />} />
+          <Route path="/redirects" element={<RedirectsPage />} />
           <Route path="/link-placement" element={<LinkPlacementPage />} />
           {isAdmin && <Route path="/costs" element={<CostsPage />} />}
           <Route path="/jobs" element={<JobsPage />} />

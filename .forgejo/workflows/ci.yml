@@ -101,6 +101,15 @@ jobs:
           uv sync --frozen --python 3.12 --all-groups # ops too: the Ansible and compose tests use it
           # the collections are not in git (ansible/requirements.yml pins them), as in the Dockerfile
           uv run ansible-galaxy collection install -r ansible/requirements.yml -p ansible/collections
+      - name: Caddy (the redirect and crawler tests validate and serve real configs with it)
+        env:
+          CADDY_VERSION: 2.11.7
+          CADDY_SHA256: 727b91701a392de6ebc5027509f548bf39979e5216340d0faed8fa5e69c84f8b
+        run: |
+          curl -fsSLo /tmp/caddy.tgz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          echo "${CADDY_SHA256}  /tmp/caddy.tgz" | sha256sum -c -
+          tar -xzf /tmp/caddy.tgz -C /usr/local/bin caddy
+          echo "CADDY_BIN=/usr/local/bin/caddy" >> "$GITHUB_ENV"
       - name: ruff check
         run: uv run ruff check apps config tests e2e
       - name: ruff format (the Python files this change touches)
