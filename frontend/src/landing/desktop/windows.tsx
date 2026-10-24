@@ -8,7 +8,7 @@ import { MODULES } from "../modules";
 import { Sprite } from "../sprites";
 import { Progress } from "../win98";
 
-export const VERSION = "98.SE";
+export const VERSION = "1";
 
 export function SystemWindow() {
   const fx = useFx();
@@ -84,17 +84,28 @@ export function ModulesWindow() {
 export function AboutWindow() {
   return (
     <div className="rl-about">
-      <pre className="rl-ascii" aria-hidden>{`  ____  ____  _   _ _  __
- |  _ \\| __ )| \\ | (_)/ _|_   _
- | |_) |  _ \\|  \\| | | |_| | | |
- |  __/| |_) | |\\  | |  _| |_| |
- |_|   |____/|_| \\_|_|_|  \\__, |
-                          |___/`}</pre>
-      <p>
-        <b>PBNify</b> runs a network of websites from one console: it buys the domains, builds or restores the sites, deploys them to
-        servers, publishes on them, watches them and keeps their redirects and links in order.
+      <h3 className="rl-about-head">One console for a whole network of websites.</h3>
+      <p className="rl-about-lead">
+        From a bare domain name to a live, secured, indexed site — and everything after it — without a terminal, a spreadsheet or a
+        dozen tabs.
       </p>
-      <p className="rl-about-ver">VERSION {VERSION} · BUILT FOR OPERATORS</p>
+      <ul className="rl-about-list">
+        <li>
+          <b>Launch.</b> Buy the domain, set up DNS, pick a server and go live over HTTPS — one job, nine checked steps.
+        </li>
+        <li>
+          <b>Build.</b> Write a brand-new site with AI, or bring an old one back from the Web Archive, page by page.
+        </li>
+        <li>
+          <b>Grow.</b> Publish fresh articles on a schedule, place links, keep every redirect clean.
+        </li>
+        <li>
+          <b>Watch.</b> Uptime, certificates, indexing and costs — with an alert before anyone else notices.
+        </li>
+      </ul>
+      <p className="rl-about-foot">
+        Every step is logged and safe to retry; deploys put the last good config back when something fails. <span className="rl-about-ver">PBNify v{VERSION}</span>
+      </p>
     </div>
   );
 }
@@ -159,38 +170,50 @@ export function TerminalWindow() {
   );
 }
 
-const FILES = ["NEON.DLL", "GLITCH.VXD", "MODULES.CAB", "PIXELS.DAT", "CHAOS.SYS", "Y2K.PATCH"];
-const ETAS = ["2 minutes", "3 hours", "4 seconds", "1 week", "almost there", "∞"];
+// True things: about PBNify (as its code does them) and about the web it runs on.
+const FACTS = [
+  "Launching a site in PBNify is one job of nine steps, from validate to health check, each one logged.",
+  "A failed step can be retried as it is: PBNify never buys a domain twice or creates a second server.",
+  "Every site gets its own Caddy snippet, and Caddy validates it before a reload; a refused one is put back.",
+  "Redirects are tested on the live site after a deploy, and rolled back if one answers wrong.",
+  "The .net domain is one of the originals: it was created in January 1985, together with .com and .org.",
+  "HTTP 301 and 302 date back to HTTP/1.0 (1996); 308 was only standardised in 2015.",
+  "The Wayback Machine opened to the public in 2001: it is where PBNify restores old sites from.",
+  "The first website went online at CERN in 1991; a copy of it still lives at info.cern.ch.",
+];
 
 export function DownloadWindow() {
   const fx = useFx();
   const el = useRef<HTMLDivElement>(null);
   const seen = useInView(el);
-  const [p, setP] = useState(0.37);
+  const [p, setP] = useState(0.2);
   const [n, setN] = useState(0);
+  const next = () => (setN((k) => (k + 1) % FACTS.length), setP(0));
   useRaf((dt) => {
     setP((v) => {
-      const next = v + dt * (0.08 + Math.random() * 0.25);
-      if (next >= 1) {
-        setN((k) => k + 1);
+      const to = v + dt * 0.1; // about ten seconds a fact: time to read it
+      if (to >= 1) {
+        setN((k) => (k + 1) % FACTS.length);
         return 0;
       }
-      return next;
+      return to;
     });
   }, fx.motion && seen);
   return (
     <div ref={el} className="rl-dl">
-      <div className="rl-dl-anim" aria-hidden>
-        <span>📁</span>
-        <span className="rl-dl-paper fx-loop">📄</span>
-        <span>🖥</span>
-      </div>
-      <p>
-        Copying <b>{FILES[n % FILES.length]}</b> to C:\PBNIFY
+      <p className="rl-dl-kicker">Did you know?</p>
+      <p className="rl-dl-fact" key={n} aria-live="polite">
+        {FACTS[n]}
       </p>
-      <Progress value={p} label="Decorative download" />
-      <p className="rl-dl-eta">Estimated time left: {ETAS[n % ETAS.length]}</p>
-      <p className="rl-demo-tag">DECORATIVE — NOTHING IS DOWNLOADED</p>
+      <Progress value={p} label="Until the next fact" />
+      <div className="rl-dl-foot">
+        <span>
+          Fact {n + 1} of {FACTS.length}
+        </span>
+        <button type="button" className="rl-btn" onClick={next}>
+          Next fact ▶
+        </button>
+      </div>
     </div>
   );
 }

@@ -765,13 +765,46 @@
   color: var(--cyan);
   overflow-x: auto;
 }
-.rl-about p {
-  margin: 0 0 8px;
+.rl-about-head {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--text);
+}
+.rl-about-lead {
+  margin: 0 0 10px;
+  color: var(--dim);
+  line-height: 1.5;
+}
+.rl-about-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
   line-height: 1.45;
 }
+.rl-about-list li {
+  padding-left: 14px;
+  border-left: 2px solid var(--pb-green-2);
+}
+.rl-about-list b {
+  color: var(--cyan);
+}
+.rl-about-foot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dim);
+}
 .rl-about-ver {
-  font-family: var(--pixel);
-  font-size: 11px;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--cyan);
+  white-space: nowrap;
 }
 .rl-term-win {
   background: #0b0e0d;
@@ -803,33 +836,39 @@
   font: inherit;
   caret-color: var(--yellow);
 }
-.rl-dl p {
-  margin: 0 0 8px;
+.rl-dl-kicker {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--cyan);
 }
-.rl-dl-anim {
+.rl-dl-fact {
+  min-height: 5.6em;
+  margin: 0 0 10px;
+  line-height: 1.45;
+  animation: rl-chip 0.4s ease-out both;
+}
+.rl-dl-foot {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 8px;
-  font-size: 26px;
-}
-.rl-dl-paper {
-  animation: rl-paper 1.3s ease-in-out infinite;
-}
-@keyframes rl-paper {
-  from {
-    transform: translate(-80px, 0) rotate(-20deg);
-  }
-  50% {
-    transform: translate(0, -18px) rotate(0);
-  }
-  to {
-    transform: translate(80px, 0) rotate(20deg);
-  }
-}
-.rl-dl-eta {
-  margin-top: 8px !important;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
   font-size: 12px;
+  color: var(--dim);
+}
+.rl-dl-foot .rl-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+@keyframes rl-chip {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 /* --- the Module Universe --------------------------------------------------------------------------------- */

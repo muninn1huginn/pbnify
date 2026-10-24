@@ -17,17 +17,19 @@ type Action = { t: "focus" | "min" | "close" | "open"; id: Id } | { t: "move"; i
 const DEFS: { id: Id; title: string; icon: string; w: number; body: () => ReactNode }[] = [
   { id: "system", title: "SYSTEM.EXE", icon: "🖥", w: 300, body: () => <SystemWindow /> },
   { id: "modules", title: "MODULES.EXE", icon: "💾", w: 360, body: () => <ModulesWindow /> },
-  { id: "about", title: "ABOUT.TXT", icon: "📄", w: 330, body: () => <AboutWindow /> },
-  { id: "terminal", title: "TERMINAL.EXE", icon: "⌨", w: 390, body: () => <TerminalWindow /> },
-  { id: "download", title: "DOWNLOAD.EXE", icon: "📥", w: 300, body: () => <DownloadWindow /> },
+  { id: "about", title: "ABOUT.TXT", icon: "📄", w: 440, body: () => <AboutWindow /> },
+  { id: "terminal", title: "TERMINAL.EXE", icon: "⌨", w: 330, body: () => <TerminalWindow /> },
+  { id: "download", title: "FACTS.EXE", icon: "💡", w: 300, body: () => <DownloadWindow /> },
 ];
 
 // where each window starts, in % of the desktop (so a wide and a narrow desktop both look composed)
-const START: Record<Id, [number, number]> = { system: [12, 4], modules: [38, 12], about: [66, 3], terminal: [44, 48], download: [13, 54] };
+const START: Record<Id, [number, number]> = { system: [12, 4], modules: [38, 12], about: [44, 40], terminal: [70, 3], download: [13, 54] };
+// which window starts in front (the last): ABOUT.TXT, the one to read
+const STACK: Id[] = ["system", "modules", "terminal", "download", "about"];
 
 function initial(): State {
   const wins = {} as Record<Id, Win>;
-  DEFS.forEach((d, i) => (wins[d.id] = { x: START[d.id][0], y: START[d.id][1], z: i + 1, state: "open" }));
+  DEFS.forEach((d) => (wins[d.id] = { x: START[d.id][0], y: START[d.id][1], z: STACK.indexOf(d.id) + 1, state: "open" }));
   return { wins, top: DEFS.length };
 }
 

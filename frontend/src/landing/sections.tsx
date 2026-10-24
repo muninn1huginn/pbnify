@@ -114,7 +114,6 @@ export function LiveTerminal() {
         <RetroButton onClick={() => setRun((n) => n + 1)} disabled={!done && fx.motion}>
           ↻ Launch again
         </RetroButton>
-        <span className="rl-demo-tag">A REPLAY OF A LAUNCH — NOTHING RUNS</span>
       </div>
     </section>
   );
