@@ -1369,3 +1369,76 @@
     width: 100%;
   }
 }
+
+/* --- the laser cat (five quick clicks on the globe) ------------------------------------------------------ */
+.rl-globe {
+  transition:
+    opacity 0.5s ease,
+    transform 0.6s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+.rl-logo.is-hit .rl-globe {
+  animation: rl-hit 0.12s linear infinite;
+}
+@keyframes rl-hit {
+  25% {
+    transform: translate(-3px, 2px);
+  }
+  75% {
+    transform: translate(3px, -2px);
+  }
+}
+.rl-logo[data-destroyed] .rl-globe {
+  opacity: 0;
+  transform: scale(0.3) rotate(25deg);
+  transition-duration: 0.12s;
+}
+.rl-cat-attack {
+  position: fixed;
+  inset: 0;
+  z-index: 61;
+  pointer-events: none;
+}
+.rl-cat {
+  position: absolute;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.5));
+}
+.rl-cat.is-in {
+  animation: rl-cat-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.rl-cat.is-fire {
+  animation: rl-hit 0.1s linear infinite;
+}
+.rl-cat.is-out {
+  animation: rl-cat-out 0.45s ease-in both;
+}
+@keyframes rl-cat-in {
+  from {
+    opacity: 0;
+    transform: translate(-120px, 40px) rotate(-20deg) scale(0.6);
+  }
+}
+@keyframes rl-cat-out {
+  to {
+    opacity: 0;
+    transform: translate(-160px, -60px) rotate(-25deg) scale(0.7);
+  }
+}
+.rl-lasers {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.rl-lasers line {
+  stroke: #ff4d5e;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  filter: drop-shadow(0 0 6px #ff4d5e) drop-shadow(0 0 14px rgba(255, 77, 94, 0.7));
+  animation: rl-laser 0.18s ease-out forwards;
+}
+@keyframes rl-laser {
+  to {
+    stroke-dashoffset: 0;
+  }
+}

@@ -6,10 +6,27 @@ import { memo } from "react";
 
 const PALETTE: Record<string, string> = {
   c: "#7ff0b6", m: "#3fbf82", l: "#a6ffd3", y: "#dff7ea", b: "#1f7a52", p: "#2f9b68",
-  k: "#101413", g: "#c9d6cf", d: "#6b7a73", w: "#FFFFFF",
+  k: "#101413", g: "#c9d6cf", d: "#6b7a73", w: "#FFFFFF", r: "#ff4d5e", o: "#ffb3c1",
 }; // prettier-ignore
 
 export const SPRITES = {
+  // the laser cat: its eyes (r) at (3.5–4.5, 6–8) and (11.5–12.5, 6–8), where CAT_EYES says
+  cat: [
+    "k..............k",
+    "kk............kk",
+    "kok..........kok",
+    "kook........kook",
+    "kgggkkkkkkkkgggk",
+    "kggggggggggggggk",
+    "kggrrkggggkrrggk",
+    "kggrrkggggkrrggk",
+    "kggggggggggggggk",
+    "kggggggooggggggk",
+    "kgggggkggkgggggk",
+    "kggggggkkggggggk",
+    ".kggggggggggggk.",
+    "..kkkkkkkkkkkk..",
+  ],
   floppy: [
     "bbbbbbbbbbb.",
     "bbggggggbbbb",
