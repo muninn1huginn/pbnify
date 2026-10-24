@@ -76,6 +76,10 @@ import SiteDetailPage from "./pages/SiteDetail";
 
 // The Content editor carries TipTap and CodeMirror: loaded when it is opened, not with every page.
 const ContentPage = lazy(() => import("./pages/content"));
+// The landing (Retro 90s), for visitors who are not signed in, on / only: loaded on its own, never with the console.
+// false: / sends them straight to the sign-in page, as before the landing.
+const SHOW_LANDING = true;
+const LandingPage = lazy(() => import("./landing"));
 import SitesPage from "./pages/Sites";
 import PromptsPage from "./pages/aigen/Prompts";
 import LinkPlacementPage from "./pages/linkplacement";
@@ -282,6 +286,12 @@ export default function App() {
       </Routes>
     );
   if (me.isLoading) return <Loading />;
+  if (!me.data?.authenticated && pathname === "/" && SHOW_LANDING)
+    return (
+      <Suspense fallback={<Loading />}>
+        <LandingPage />
+      </Suspense>
+    );
   if (!me.data?.authenticated) return <Navigate to={`/login?next=${encodeURIComponent(pathname + search)}`} replace />;
   if (me.data.needs_2fa_setup)
     return (
