@@ -14,9 +14,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --group ops
 # The collections are not in git (ansible/requirements.yml pins them): fetched before the tree is copied, so the
-# layer stays cached until the pins change; three tries, since Galaxy now and then answers 500.
-COPY ansible/requirements.yml ansible/requirements.yml
-RUN for i in 1 2 3; do ansible-galaxy collection install -r ansible/requirements.yml -p ansible/collections && exit 0; sleep $((i * 10)); done; exit 1
+# layer stays cached until the pins change (Galaxy, or the same versions from GitHub when Galaxy is down).
+COPY ansible/requirements.yml ansible/install_collections.py ansible/
+RUN python ansible/install_collections.py
 COPY . .
 COPY --from=frontend /frontend/dist /app/frontend/dist
 # Static files belong to the image (/app is not writable at run time); the key only lets settings load.
