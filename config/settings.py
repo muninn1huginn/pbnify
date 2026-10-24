@@ -64,6 +64,7 @@ INSTALLED_APPS = [
     "apps.indexing",
     "apps.publishing",
     "apps.redirects",
+    "apps.traffic",
     "rest_framework",
     "apps.api",
 ]
@@ -196,6 +197,16 @@ CRAWLER_RATE_LIMIT_PLUGIN = env_bool("CRAWLER_RATE_LIMIT_PLUGIN", False)
 CRAWLER_ROLLOUT_BATCH = int(os.environ.get("CRAWLER_ROLLOUT_BATCH", "10"))  # servers per wave after the canary
 CRAWLER_ROLLOUT_PARALLEL = int(os.environ.get("CRAWLER_ROLLOUT_PARALLEL", "10"))  # servers worked on at once
 CRAWLER_LOG_READ_LIMIT = int(os.environ.get("CRAWLER_LOG_READ_LIMIT", str(20 * 1024 * 1024)))
+
+# --- Traffic (apps.traffic, docs/TRAFFIC.md) -------------------------------------
+TRAFFIC_READ_BUDGET = int(os.environ.get("TRAFFIC_READ_BUDGET", str(20 * 1024 * 1024)))  # log bytes a site a collection
+TRAFFIC_SSH_TIMEOUT = int(os.environ.get("TRAFFIC_SSH_TIMEOUT", "120"))  # one server's collection, seconds
+TRAFFIC_TOP_SENT = 50  # top pages, referrers and 404s a node sends per site and hour…
+TRAFFIC_TOP_KEPT = 20  # …and a day keeps
+TRAFFIC_TOPS_RETENTION_DAYS = int(os.environ.get("TRAFFIC_TOPS_RETENTION_DAYS", "90"))  # then the tops are cleared
+TRAFFIC_SKETCH_DAYS = 3  # a day's visitors sketch is kept this long after it ends: late collections still merge
+TRAFFIC_SPREAD_SECONDS = 2400  # the hourly collections start spread over this much of the hour, by server
+
 # A `caddy` binary to validate snippets with in fake mode (empty: the one on PATH, if any).
 CADDY_BIN = os.environ.get("CADDY_BIN", "")
 
@@ -229,6 +240,7 @@ CELERY_TASK_ROUTES = {
     "apps.publishing.tasks.*": {"queue": "generation"},  # the writing jobs it starts are there too
     "apps.wayback.tasks.*": {"queue": "wayback"},
     "apps.crawlers.tasks.*": {"queue": "deploy"},  # applies and log reads need the deploy key
+    "apps.traffic.tasks.*": {"queue": "traffic"},  # the deploy key too, on a worker of its own: never holds up a deploy
     "apps.notifications.tasks.*": {"queue": "notifications"},  # Telegram/SMTP never hold up other work
 }
 # AI Generator (apps.aigen). Prices are USD per million tokens and only feed estimates and the ledger; the
@@ -308,6 +320,14 @@ CELERY_BEAT_SCHEDULE = {
     "uptime-check-hourly": {
         "task": "apps.monitoring.tasks.check_all_sites",
         "schedule": 3600.0,
+    },
+    "traffic-collect-hourly": {
+        "task": "apps.traffic.tasks.collect_all",
+        "schedule": 3600.0,
+    },
+    "traffic-tidy-daily": {
+        "task": "apps.traffic.tasks.tidy",
+        "schedule": 86400.0,
     },
     "crawler-experiment-metrics": {
         "task": "apps.crawlers.tasks.collect_metrics",

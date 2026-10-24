@@ -82,10 +82,12 @@ def test_registry_starts_blocking_nothing(make_site):
     site = make_site()
     policy = effective_policy(site)
     assert policy.render() == "" and not policy.logging
-    # with the seeded registry a site's config is exactly what it was before this module existed
+    # with the seeded registry a site's config is exactly what it is without the module: the access log only
+    # (every site writes one: Traffic counts from it)
     assert caddy_site_config("glow.test", "/srv/sites/glow.test", access=policy, access_log="/x.log") == (
-        caddy_site_config("glow.test", "/srv/sites/glow.test")
+        caddy_site_config("glow.test", "/srv/sites/glow.test", access_log="/x.log")
     )
+    assert "output file /x.log" in caddy_site_config("glow.test", "/srv/sites/glow.test", access_log="/x.log")
 
 
 def test_every_action_renders_and_matches_the_python_decision(make_site):
@@ -574,7 +576,7 @@ def test_api_experiment_lifecycle(make_site):
     r = c.post(f"/api/crawler/experiments/{pk}/stop/", format="json")
     assert r.status_code == 200 and r.json()["rollout"]["status"] == "succeeded"
     for site in sites:
-        assert "crawler_" not in snippet(site).read_text() and ".access.log" not in snippet(site).read_text()
+        assert "crawler_" not in snippet(site).read_text(), "the experiment's rules are gone (the log stays: Traffic)"
 
 
 def test_policies_of_many_sites_take_a_fixed_number_of_queries(make_site, django_assert_max_num_queries):

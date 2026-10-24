@@ -445,7 +445,9 @@ class AccessPolicy:
         return "".join(out)
 
     def access_hash(self) -> str:
-        return hashlib.sha256(f"{self.logging}\n{self.render()}".encode()).hexdigest()
+        """What the site's snippet must carry for this policy: its rules and the access log's form (a new form,
+        ACCESS_LOG_FORM, makes every site due for an apply: that is how it reaches them all)."""
+        return hashlib.sha256(f"{ACCESS_LOG_FORM}\n{self.render()}".encode()).hexdigest()
 
 
 def _by_retry_after(action: str, entries: list[Entry]) -> list[tuple[int, list[Entry]]]:
@@ -453,6 +455,9 @@ def _by_retry_after(action: str, entries: list[Entry]) -> list[tuple[int, list[E
     if action not in WITH_RETRY_AFTER:
         return [(0, entries)] if entries else []
     return [(sec, [e for e in entries if e.retry_after == sec]) for sec in sorted({e.retry_after for e in entries})]
+
+
+ACCESS_LOG_FORM = "json, every request"  # change it with access_log_block: every site is then applied again
 
 
 def access_log_block(path: str, indent: str = "\t") -> str:

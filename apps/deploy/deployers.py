@@ -256,14 +256,14 @@ class SshDeployer(WebConfig):
         if settings.DEPLOY_SSH_KEY_PATH:
             self.ssh_opts += ["-i", settings.DEPLOY_SSH_KEY_PATH]
 
-    def _run(self, cmd: list[str], input_text: str | None = None) -> str:
-        proc = subprocess.run(cmd, capture_output=True, text=True, input=input_text, timeout=600)
+    def _run(self, cmd: list[str], input_text: str | None = None, timeout: float = 600) -> str:
+        proc = subprocess.run(cmd, capture_output=True, text=True, input=input_text, timeout=timeout)
         if proc.returncode != 0:
             raise DeployError(f"{' '.join(cmd[:2])} … exit {proc.returncode}: {proc.stderr[-1500:]}")
         return proc.stdout
 
-    def ssh(self, remote_cmd: str, input_text: str | None = None) -> str:
-        return self._run(["ssh", *self.ssh_opts, self.host, remote_cmd], input_text)
+    def ssh(self, remote_cmd: str, input_text: str | None = None, timeout: float = 600) -> str:
+        return self._run(["ssh", *self.ssh_opts, self.host, remote_cmd], input_text, timeout)
 
     def site_root(self, domain: str) -> str:
         validate_domain_name(domain)

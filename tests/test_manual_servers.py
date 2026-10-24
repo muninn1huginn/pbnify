@@ -315,7 +315,7 @@ def test_ssh_deploy_sends_whole_files(own, monkeypatch, tmp_path):
     server = Server.objects.create(provider=own, name="n1", ipv4="203.0.113.9", status="active")
     deployer = SshDeployer(server)
     ran = []
-    monkeypatch.setattr(deployer, "_run", lambda cmd, input_text=None: ran.append(cmd) or "")
+    monkeypatch.setattr(deployer, "_run", lambda cmd, input_text=None, timeout=600: ran.append(cmd) or "")
     deployer.upload("glow.test", "r1", tmp_path)
     rsync = next(c for c in ran if c[0] == "rsync")
     assert "--whole-file" in rsync and "--link-dest=../../current/" in rsync

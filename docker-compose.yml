@@ -106,6 +106,12 @@ services:
     <<: *app
     command: celery -A config worker -Q monitoring -c 8 -n monitoring@%h
     volumes: [data:/data, backups:/backups:ro]  # to tell whether the daily database dump is there
+  # Traffic: an SSH session a server an hour, on a worker of its own, so a slow node never holds up a deploy
+  # (docs/TRAFFIC.md). It reads the sites' logs: the deploy key.
+  worker-traffic:
+    <<: *app
+    command: celery -A config worker -Q traffic -c ${TRAFFIC_WORKERS:-8} -n traffic@%h
+    secrets: [deploy_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
   # Telegram and SMTP calls with their retries: a slow or unreachable provider never holds up a business worker.
   worker-notifications:
     <<: *app
