@@ -237,10 +237,7 @@ def summary(user, *, days=7, project=None, tags: str = "") -> dict:
     rows = TrafficDay.objects.filter(site__in=sites)
     now = _totals(rows.filter(day__gte=start))
     before = _totals(rows.filter(day__gte=start - timedelta(days=days), day__lt=start))
-    by_day = {d["day"]: d for d in rows.filter(day__gte=start).values("day").annotate(
-        pageviews=Sum("pageviews"), visitors=Sum("visitors"), googlebot=Sum("googlebot"),
-        bot_requests=Sum("bot_requests"), not_found=Sum("not_found"))}  # fmt: skip
-    series = [{"date": d, **{k: (by_day.get(d) or {}).get(k) or 0 for k in SERIES}} for d in dates]
+    series = by_day(sites, dates)
     return {
         "days": days, "now": now, "before": before, "series": series, "sites": sites.count(),
         "signals": asdict(signals(sites)), "stale_servers": stale_servers(sites) if is_admin(user) else [],
@@ -248,6 +245,45 @@ def summary(user, *, days=7, project=None, tags: str = "") -> dict:
         "collected_at": TrafficServerState.objects.filter(server__in=sites.values("server_id"))
         .aggregate(at=Max("collected_at"))["at"],
     }  # fmt: skip
+
+
+MOVERS_SHOWN, MOVERS_MIN_VIEWS, MOVERS_MIN_CHANGE = 5, 30, 0.3  # a week of 30+ views, moving 30 % or more
+
+
+def movers(sites, today: date | None = None) -> dict[str, list[dict]]:
+    """The last whole week against the one before, per site: the biggest falls and rises in page views (and what
+    verified Googlebot did meanwhile). Weeks with lost log are left out (a gap is not a fall). One aggregate."""
+    today = today or timezone.localdate()
+    now_from, before_from = today - timedelta(days=7), today - timedelta(days=14)
+    week = Q(day__gte=now_from, day__lt=today)
+    rows = (TrafficDay.objects.filter(site__in=sites, day__gte=before_from, day__lt=today)
+            .values("site_id", "site__domain__name")
+            .annotate(views=Sum("pageviews", filter=week), views_before=Sum("pageviews", filter=~week),
+                      gb=Sum("googlebot", filter=week), gb_before=Sum("googlebot", filter=~week),
+                      gaps=Count("id", filter=Q(gap=True))))  # fmt: skip
+    falling, rising = [], []
+    for r in rows:
+        now, before = r["views"] or 0, r["views_before"] or 0
+        if r["gaps"] or max(now, before) < MOVERS_MIN_VIEWS:
+            continue
+        change = (now - before) / before if before else None  # None: new (nothing the week before)
+        item = {"id": r["site_id"], "domain": r["site__domain__name"], "views": now, "views_before": before,
+                "change": round(change, 3) if change is not None else None,
+                "googlebot": r["gb"] or 0, "googlebot_before": r["gb_before"] or 0}  # fmt: skip
+        if change is not None and change <= -MOVERS_MIN_CHANGE:
+            falling.append(item)
+        elif change is None or change >= MOVERS_MIN_CHANGE:
+            rising.append(item)
+    falling.sort(key=lambda m: (m["change"], -m["views_before"]))
+    rising.sort(key=lambda m: (-(m["change"] if m["change"] is not None else 99), -m["views"]))
+    return {"falling": falling[:MOVERS_SHOWN], "rising": rising[:MOVERS_SHOWN]}
+
+
+def by_day(sites, dates: list[date]) -> list[dict]:
+    """The sites' traffic per day over these dates (the Dashboard's chart): one aggregate."""
+    sums = {d["day"]: d for d in TrafficDay.objects.filter(site__in=sites, day__gte=dates[0]).values("day")
+            .annotate(**{k: Sum(k) for k in SERIES})}  # fmt: skip
+    return [{"date": d, **{k: (sums.get(d) or {}).get(k) or 0 for k in SERIES}} for d in dates]
 
 
 def _merge_tops(values, top: int = 20) -> dict:

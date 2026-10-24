@@ -3,6 +3,32 @@
 Стан на 2026-10-23. Усе, що вже зроблено, — у `main` і на https://10.0.60.11; що й як працює — у [`../README.md`](../README.md).
 Тут лише відкрите, від найважливішого. Кожен пункт написано так, щоб за нього можна було взятися без попередньої історії.
 
+## 0. Дашборд: переробка (почато 2026-10-24) — у роботі
+
+Мета: дашборд показує, як іде мережа сайтів (живі, Google їх бачить), а не лише як працює платформа.
+Зроблено: `apps/traffic/report.py` — `movers()` (найбільші падіння й зростання переглядів тиждень до тижня, без
+тижнів із втраченим логом) і `by_day()` (трафік по днях одним агрегатом; ним же користується сторінка Traffic).
+
+Лишилось:
+1. **API** `apps/api/dashboard.py`:
+   - прибрати запит «задачі по днях» (`jobs_rows`, поля `jobs_succeeded/jobs_failed` у `daily`) — графік задач є на
+     сторінці Jobs; оновити `tests/test_api.py::test_dashboard_series_kpis_and_attention`;
+   - `kpis.traffic` + `googlebot` / `googlebot_before` (verified, `TrafficDay.googlebot`);
+   - `kpis.index`: сторінок у Google = сума `pages_indexed` останньої `IndexCheck` кожного сайту (Subquery по
+     індексу `(site, -checked_at)`), «сайтів в індексі / перевірено»;
+   - `traffic_daily` = `report.by_day(all_sites, dates)`; `movers` = `report.movers(all_sites)`;
+   - `movers` і `kpis.index` кешувати окремо на 10 хв (дані щогодинні або рідше), ключ — як у `cached_build`
+     (admin/user, project); без кешу, коли `DASHBOARD_CACHE_SECONDS == 0` (тести).
+2. **Сторінка** `frontend/src/pages/Dashboard.tsx` (типи в `api.ts`):
+   - плитки 3×2 для всіх: Visitors a day · Googlebot ✓ · Pages in Google · Uptime (середній відгук у підписі) ·
+     Job success · Page views; адмінські «Server capacity» і «Servers / month» — у шапку картки серверів;
+   - замість «Jobs per day» — графік трафіку (`TrafficChart` з `pages/traffic/parts.tsx`) поруч із карткою
+     «Biggest moves» (падіння / зростання, посилання на вкладку Traffic сайту);
+   - Uptime — одна компактна картка (без окремої «Response time») у ряду з «Sites by status» і «Domains by status»;
+   - решта як є: Needs attention, сервери (адмін), Recent jobs.
+3. Тести: `movers` (падіння/зростання, пороги, тиждень із gap не враховується, новий сайт), сталий набір запитів
+   дашборда, e2e `test_dashboard.py` (без горизонтального скролу на 390 px).
+
 ## 1. Site Translator для Wayback-сайтів — відкрите рішення замовника
 
 Для AI-сайтів мову вже можна додати (Content → ⋯ → Add a language, `apps/aigen/services/locales.py`).
