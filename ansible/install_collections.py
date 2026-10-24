@@ -24,28 +24,38 @@ REPOS = {
     "ansible.posix": "ansible-collections/ansible.posix",
     "community.general": "ansible-collections/community.general",
 }
-DEPENDENCIES = {"community.library_inventory_filtering_v1": ("ansible-collections/community.library_inventory_filtering", "1.1.5")}
+DEPENDENCIES = {
+    "community.library_inventory_filtering_v1": ("ansible-collections/community.library_inventory_filtering", "1.1.5")
+}
 
 
 def galaxy() -> bool:
+    cmd = ["ansible-galaxy", "collection", "install", "-r", str(REQUIREMENTS), "-p", str(TARGET)]
     for attempt in range(3):
         if attempt:
             time.sleep(attempt * 10)
-        if subprocess.run(["ansible-galaxy", "collection", "install", "-r", str(REQUIREMENTS), "-p", str(TARGET)]).returncode == 0:
+        if subprocess.run(cmd).returncode == 0:
             return True
     return False
 
 
 def github() -> None:
-    pins = {c["name"]: (REPOS[c["name"]], c["version"]) for c in yaml.safe_load(REQUIREMENTS.read_text())["collections"]}
+    pins = {
+        c["name"]: (REPOS[c["name"]], c["version"]) for c in yaml.safe_load(REQUIREMENTS.read_text())["collections"]
+    }
     with tempfile.TemporaryDirectory() as tmp:
         for name, (repo, version) in {**pins, **DEPENDENCIES}.items():
             print(f"{name} {version} from github.com/{repo}", flush=True)
-            with urllib.request.urlopen(f"https://github.com/{repo}/archive/refs/tags/{version}.tar.gz", timeout=120) as r:
+            with urllib.request.urlopen(
+                f"https://github.com/{repo}/archive/refs/tags/{version}.tar.gz", timeout=120
+            ) as r:
                 with tarfile.open(fileobj=io.BytesIO(r.read())) as tar:
                     tar.extractall(tmp, filter="data")
                     src = Path(tmp) / tar.getnames()[0].split("/")[0]
-            subprocess.run(["ansible-galaxy", "collection", "install", "--no-deps", "--force", "-p", str(TARGET), str(src)], check=True)
+            subprocess.run(
+                ["ansible-galaxy", "collection", "install", "--no-deps", "--force", "-p", str(TARGET), str(src)],
+                check=True,
+            )
 
 
 if __name__ == "__main__":
