@@ -77,7 +77,7 @@ def compose(html: str, css: str = "") -> str:
     style = f"<style>\n{css}\n</style>"
     head_end = re.search(r"</head\s*>", html, re.IGNORECASE)
     if head_end:
-        return f"{html[: head_end.start()]}{style}\n{html[head_end.start() :]}"
+        return f"{html[:head_end.start()]}{style}\n{html[head_end.start():]}"
     return f"{style}\n{html}"
 
 

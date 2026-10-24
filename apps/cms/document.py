@@ -1,7 +1,7 @@
 """The editor's unit of work, the same for every kind of site: {title, description, body} (+ fields of a source).
 
-document(data, policy, extra)   what the editor sent, checked and normalised (ValidationError otherwise)
-seo_notes(document)             what a search result would show badly (advice, never a refusal)
+    document(data, policy, extra)   what the editor sent, checked and normalised (ValidationError otherwise)
+    seo_notes(document)             what a search result would show badly (advice, never a refusal)
 """
 
 from django.core.exceptions import ValidationError

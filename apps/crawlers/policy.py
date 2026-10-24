@@ -134,10 +134,8 @@ def validate_pattern(pattern: str, match: str) -> None:
     if re.search(r"\\[{}]", brace_safe(pattern)):
         # an escaped backslash right before a quantifier brace ("a\\{2}"): Caddy's import would eat that backslash
         raise InvalidRule(r"A brace right after an escaped backslash: write the backslash as \x5c")
-    not_re2 = InvalidRule(
-        "Not supported by Caddy (RE2): \\Z \\N \\u \\U, the a/u/x flags, (?#…), [[:class:]], {$…} "
-        f"or repetitions over {RE2_MAX_REPEAT}"
-    )
+    not_re2 = InvalidRule("Not supported by Caddy (RE2): \\Z \\N \\u \\U, the a/u/x flags, (?#…), [[:class:]], {$…} "
+                          f"or repetitions over {RE2_MAX_REPEAT}")
     if NOT_RE2_SYNTAX.search(pattern):  # before compiling: Python warns on "[[:alpha:]]"
         raise not_re2
     try:

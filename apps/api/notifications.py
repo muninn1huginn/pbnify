@@ -90,13 +90,11 @@ def notifications(request):
 def unread_count(request):
     """What the bell shows; every open console asks every 30 s, so each part is one indexed lookup."""
     mine = services.mine(request.user)
-    return Response(
-        {
-            "unread": mine.filter(read_at__isnull=True).count(),
-            "critical": mine.filter(awaiting_ack=True).count(),
-            "latest": [_notification(n) for n in mine[:8]],
-        }
-    )
+    return Response({
+        "unread": mine.filter(read_at__isnull=True).count(),
+        "critical": mine.filter(awaiting_ack=True).count(),
+        "latest": [_notification(n) for n in mine[:8]],
+    })
 
 
 @api_view(["POST"])
