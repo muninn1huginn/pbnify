@@ -1,21 +1,13 @@
 /**
- * The hidden things: a joke system popup once a visit (after a while, never over the page's middle, never taking
- * the focus), the hidden retro screen (the Konami code, or five clicks on the logo; Esc, a key or a click closes
+ * The hidden things: the hidden retro screen (the Konami code, or five clicks on the logo; Esc, a key or a click closes
  * it), and a pixel UFO crossing the sky now and then (FULL). None of them blocks the navigation.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useFx } from "./fx";
 import { usePageVisible, useRandomInterval } from "./hooks";
-import { Win98Window } from "./win98";
 
 const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
-const JOKES = [
-  "PBNIFY.EXE has performed an illegal operation: having too much fun.\n\nIf the problem persists, keep scrolling.",
-  "Your mouse has moved. Windows must restart for the change to take effect.\n\n(Just kidding. Nothing restarts.)",
-  "Low on neon. Please insert more neon to continue.",
-];
-
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
 export const useSecret = () => useContext(Ctx);
 
@@ -55,9 +47,7 @@ export function EasterEggs({ children }: { children: ReactNode }) {
   const fx = useFx();
   const visible = usePageVisible();
   const [secret, setSecret] = useState(false);
-  const [popup, setPopup] = useState<string | null>(null);
   const [ufo, setUfo] = useState(0);
-  const shown = useRef(false);
   const typed = useRef<string[]>([]);
 
   const open = useCallback(() => setSecret(true), []);
@@ -73,19 +63,6 @@ export function EasterEggs({ children }: { children: ReactNode }) {
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, []);
-
-  // the popup: once, 25–45 s into the visit
-  useEffect(() => {
-    if (shown.current) return;
-    const t = setTimeout(
-      () => {
-        shown.current = true;
-        setPopup(JOKES[(Math.random() * JOKES.length) | 0]);
-      },
-      25000 + Math.random() * 20000,
-    );
-    return () => clearTimeout(t);
   }, []);
 
   useRandomInterval(() => setUfo((n) => n + 1), [18000, 40000], fx.loops && visible && !fx.lite);
@@ -104,26 +81,6 @@ export function EasterEggs({ children }: { children: ReactNode }) {
             <rect x="11" y="4" width="2" height="1" fill="#B6FF00" />
             <rect x="4" y="6" width="8" height="2" fill="#9900FF" />
           </svg>
-        </div>
-      )}
-      {popup && (
-        <div className="rl-popup" role="status">
-          <Win98Window title="System Error" icon="⚠" onClose={() => setPopup(null)}>
-            <div className="rl-popup-body">
-              <span className="rl-popup-icon" aria-hidden>
-                ⚠
-              </span>
-              <p>{popup}</p>
-            </div>
-            <div className="rl-popup-actions">
-              <button type="button" className="rl-btn" onClick={() => setPopup(null)}>
-                OK
-              </button>
-              <button type="button" className="rl-btn" onClick={() => (setPopup(null), setSecret(true))}>
-                Details &gt;&gt;
-              </button>
-            </div>
-          </Win98Window>
         </div>
       )}
       {secret && <SecretScreen onClose={close} />}

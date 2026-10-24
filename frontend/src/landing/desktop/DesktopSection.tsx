@@ -6,7 +6,6 @@
 import { useReducer, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 
 import { useFx } from "../fx";
-import { SectionTitle } from "../ui";
 import { Win98Window } from "../win98";
 import { AboutWindow, DownloadWindow, ModulesWindow, SystemWindow, TerminalWindow } from "./windows";
 
@@ -93,7 +92,6 @@ export default function DesktopSection() {
 
   return (
     <section className="rl-section" id="desktop">
-      <SectionTitle kicker="C:\WINDOWS\DESKTOP">FAKE DESKTOP 98</SectionTitle>
       <div ref={desk} className={`rl-desktop${flow ? " is-flow" : ""}`}>
         <ul className="rl-icons">
           {DEFS.map((d) => (
