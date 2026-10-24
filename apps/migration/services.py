@@ -87,3 +87,105 @@ def approve(job: MigrationJob, user, *, accept_incomplete: bool = False) -> Migr
     AuditLog.record(AuditLog.Kind.APPROVAL, job.site, actor=user, action="migration_approved",
                     artifact=job.approved_hash, incomplete=bool(failed or missing))  # fmt: skip
     return job
+
+
+# --- stage 2: rules and brand profiles ----------------------------------------------------------------------
+def profiles_for(user):
+    """The brand profiles this user may use: an admin all; an operator those of their projects."""
+    from apps.projects.access import is_admin, projects_for
+
+    from .models import BrandReplacementProfile
+
+    if is_admin(user):
+        return BrandReplacementProfile.objects.all()
+    return BrandReplacementProfile.objects.filter(project__in=projects_for(user))
+
+
+def save_rule(job: MigrationJob, data: dict, user, rule=None):
+    """A rule created or changed, checked first (a regex only in the Advanced mode)."""
+    from .models import ReplacementRule
+    from .rules import RuleError, Spec, check
+
+    if rule is None and job.rules.count() >= ReplacementRule.MAX_PER_JOB:
+        raise ValidationError(f"At most {ReplacementRule.MAX_PER_JOB} rules a migration")
+    fields = {k: data[k] for k in ("find", "replace", "kind", "match", "scope", "pages", "priority", "enabled")
+              if k in data}  # fmt: skip
+    if "pages" in fields:
+        valid = set(job.pages.values_list("pk", flat=True))
+        fields["pages"] = sorted({int(p) for p in fields["pages"] or [] if str(p).isdigit() and int(p) in valid})
+    current = {"find": "", "replace": "", "kind": "text", "match": "phrase", "scope": "everywhere", "pages": []}
+    if rule is not None:
+        current = {k: getattr(rule, k) for k in current}
+    merged = {**current, **fields}
+    try:
+        check(Spec(merged["find"], merged["replace"], kind=merged["kind"], match=merged["match"],
+                   scope=merged["scope"]), advanced=job.advanced)  # fmt: skip
+    except RuleError as exc:
+        raise ValidationError({"find": str(exc)}) from exc
+    if rule is None:
+        return ReplacementRule.objects.create(job=job, **fields)
+    for k, v in fields.items():
+        setattr(rule, k, v)
+    rule.save()
+    return rule
+
+
+def add_rules(job: MigrationJob, rows: list[dict], user, *, replace_all: bool = False) -> dict:
+    """Many rules at once (a pasted list): every row checked first; none is saved if one is wrong."""
+    from .models import ReplacementRule
+
+    errors = {}
+    with transaction.atomic():
+        if replace_all:
+            job.rules.all().delete()
+        created = 0
+        for i, row in enumerate(rows):
+            try:
+                save_rule(job, row, user)
+                created += 1
+            except ValidationError as exc:
+                errors[i + 1] = "; ".join(m for ms in exc.message_dict.values() for m in ms)
+        if errors:
+            transaction.set_rollback(True)
+            return {"created": 0, "errors": errors}
+    return {"created": created, "total": ReplacementRule.objects.filter(job=job).count()}
+
+
+def dry_run(job: MigrationJob) -> dict:
+    """What the rules would do, before a build: matches per rule, pages changed, old values left. Cached by the
+    snapshot and the rules (the per-page cache of the build is the same one)."""
+    from django.core.cache import cache
+
+    from .build import ruleset_of, transformed
+    from .transform import leftovers
+
+    rules = ruleset_of(job)
+    key = f"migration:dry:{job.pk}:{job.snapshot_hash}:{rules.digest}"
+    if (hit := cache.get(key)) is not None:
+        return hit
+    pages = list(job.pages.filter(status=MigrationPage.Status.SAVED, selected=True))
+    hits, changed, left = {}, 0, {}
+    needles = job.profile.old_values() if job.profile_id else []
+    for page in pages:
+        data, page_hits = transformed(job, page, rules)
+        for k, n in page_hits.items():
+            hits[k] = hits.get(k, 0) + n
+        changed += bool(page_hits)
+        for needle, n in (leftovers(data.decode("utf-8", "replace"), needles) if needles else {}).items():
+            left[needle] = left.get(needle, 0) + n
+    out = {"rules": [{"key": r.key, "id": r.spec.id, "source": r.spec.source, "find": r.spec.find,
+                      "hits": hits.get(r.key, 0)} for r in rules.rules],
+           "pages": len(pages), "pages_changed": changed, "leftovers": left, "rules_hash": rules.digest}  # fmt: skip
+    cache.set(key, out, 3600)
+    return out
+
+
+def diff(job: MigrationJob, page: MigrationPage) -> list[dict]:
+    """A page's changes, region by region: what was there and what will be."""
+    from .build import ruleset_of
+    from .source import snapshot_dir
+    from .transform import transform_page
+
+    source = (snapshot_dir(job) / page.path).read_bytes().decode("utf-8", "replace")
+    result = transform_page(source, ruleset_of(job).for_page(page.pk), record=True)
+    return [{"region": r, "before": b, "after": a} for r, b, a in result.changes]

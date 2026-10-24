@@ -14,7 +14,7 @@ from .source import Fetcher, SourceError, analyze, crawl, download_assets, seal,
 
 def _job(ctx) -> MigrationJob:
     site = Site.objects.select_related("domain").get(pk=ctx.job.object_id)
-    return MigrationJob.objects.select_related("site__domain").get(site=site)
+    return MigrationJob.objects.select_related("site__domain", "profile").get(site=site)
 
 
 def _fetching(fn):
@@ -74,8 +74,9 @@ def seal_step(ctx):
 def build_step(ctx):
     job = _job(ctx)
     out = builder.build(job)
-    MigrationJob.objects.filter(pk=job.pk).update(artifact_hash=out["hash"], report=out["report"],
-                                                  status=MigrationJob.Status.BUILT)  # fmt: skip
+    MigrationJob.objects.filter(pk=job.pk).update(
+        artifact_hash=out["hash"], report=out["report"], rules_hash=out["rules_hash"], status=MigrationJob.Status.BUILT
+    )
     ctx.log(f"artifact {out['hash'][:12]}: {out['report']['files']} files")
     return {"artifact": out["hash"]}
 

@@ -1769,12 +1769,24 @@ export interface Migration {
   snapshot_hash: string;
   artifact_hash: string;
   approved_hash: string;
-  report: { pages?: number; files?: number; pages_failed?: { url: string; error: string }[]; assets_failed?: string[]; cleanup?: Record<string, unknown> };
+  report: {
+    pages?: number;
+    files?: number;
+    pages_failed?: { url: string; error: string }[];
+    assets_failed?: string[];
+    cleanup?: Record<string, unknown>;
+    transform?: { rules?: Record<string, number>; pages_changed?: number; leftovers?: Record<string, Record<string, number>>; brand_images?: { page: string; src: string }[] };
+  };
   approved_by: string | null;
   approved_at: string | null;
   /** the last build, as it would deploy */
   preview: string | null;
   task: { id: number; type: string; status: string; error: string } | null;
+  profile: number | null;
+  /** regular expressions allowed in the rules (admins switch it) */
+  advanced: boolean;
+  rules: number;
+  rules_hash: string;
 }
 export interface MigrationPageRow {
   id: number;
@@ -1785,4 +1797,38 @@ export interface MigrationPageRow {
   http_status: number | null;
   size: number;
   error: string;
+}
+export interface BrandReplacementProfile {
+  id: number;
+  project: number | null;
+  name: string;
+  old_brand: string;
+  new_brand: string;
+  old_domain: string;
+  new_domain: string;
+  old_company: string;
+  new_company: string;
+  old_email: string;
+  new_email: string;
+  old_phone: string;
+  new_phone: string;
+  dictionary: { find: string; replace: string }[];
+}
+export interface ReplacementRule {
+  id: number;
+  find: string;
+  replace: string;
+  kind: "text" | "domain" | "email" | "phone";
+  match: "exact" | "ci" | "word" | "phrase" | "regex";
+  scope: "everywhere" | "main" | "headings" | "navigation" | "metadata" | "contact";
+  pages: number[];
+  priority: number;
+  enabled: boolean;
+}
+export interface MigrationDryRun {
+  rules: { key: string; id: number; source: "rule" | "profile"; find: string; hits: number }[];
+  pages: number;
+  pages_changed: number;
+  leftovers: Record<string, number>;
+  rules_hash: string;
 }

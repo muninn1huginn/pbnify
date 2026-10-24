@@ -225,3 +225,160 @@ def test_the_migration_tab_answers_on_the_users_own_sites(target, admin, live_we
     assert pages["count"] >= 4
     r = api.post(f"/api/sites/{target.pk}/migration/select/", {"all": True, "selected": False}, format="json")
     assert r.json()["changed"] >= 4 and not MigrationPage.objects.filter(selected=True, status="saved").exists()
+
+
+# --- stage 2: replacement rules and brand profiles ----------------------------------------------------------
+from apps.migration.rules import RuleError, RuleSet, Spec, check  # noqa: E402
+from apps.migration.transform import transform_page  # noqa: E402
+
+PAGE = """<html><head><title>Old Cafe &amp; Bar</title><meta name="description" content="Old Cafe in Kyiv">
+<script type="application/ld+json">{"@type":"Organization","name":"Old Cafe","url":"https://oldcafe.test/"}</script>
+<style>.old-cafe{color:red}</style><script>var name = "Old Cafe";</script></head>
+<body><nav><a href="https://www.oldcafe.test/menu/">OLD CAFE menu</a></nav><main><h1>Old Cafe</h1>
+<p class="old-cafe">Old   Cafe roasts. Oldcafe is a word. <code>Old Cafe</code></p></main>
+<footer>Write to <a href="mailto:hi@oldcafe.test?subject=x">hi@oldcafe.test</a>,
+call <a href="tel:+380441234567">+38 (044) 123-45-67</a></footer>
+</body></html>"""
+
+
+def test_rules_change_text_attributes_metadata_and_links_and_nothing_else():
+    rules = RuleSet.of(
+        [
+            Spec("hi@oldcafe.test", "hello@new.test", kind="email"),
+            Spec("+380441234567", "+380500000000", kind="phone"),
+            Spec("oldcafe.test", "new.test", kind="domain"),
+            Spec("Old Cafe", "New Cafe"),
+        ]
+    )
+    r = transform_page(PAGE, rules, record=True)
+    out = r.html
+    assert "<title>New Cafe &amp; Bar</title>" in out and 'content="New Cafe in Kyiv"' in out
+    assert '"name":"New Cafe","url":"https://new.test/"' in out, "JSON-LD, in its own compact layout"
+    assert 'href="https://new.test/menu/">NEW CAFE menu' in out, "the case kept, the host replaced"
+    assert "New Cafe roasts" in out and "Oldcafe is a word" in out, "a phrase across spaces, not inside a word"
+    assert ".old-cafe{color:red}" in out and 'var name = "Old Cafe";' in out and "<code>Old Cafe</code>" in out
+    assert 'class="old-cafe"' in out, "markup untouched"
+    assert 'mailto:hello@new.test?subject=x">hello@new.test' in out and 'href="tel:+380500000000"' in out
+    unchanged = [
+        line for line in PAGE.splitlines() if "Old" not in line and "oldcafe" not in line and "+38" not in line
+    ]
+    assert all(line in out for line in unchanged), "every line no rule touched is byte for byte the same"
+    assert r.hits["rule:0:text:Old Cafe"] >= 5 and {c[0] for c in r.changes} >= {"metadata", "main", "navigation"}
+
+
+def test_match_types_and_scopes():
+    page = (
+        "<html><head><title>Cat</title></head><body><nav>Cat</nav><h1>cat</h1><p>Cat Catalog CAT</p>"
+        "<footer>Cat</footer></body></html>"
+    )
+
+    def run(**kw):
+        return transform_page(page, RuleSet.of([Spec("Cat", "Dog", **kw)])).html
+
+    assert run(match="exact").count("Dog") == 5 and "Dogalog" in run(match="exact"), "a substring, its case"
+    assert "Dog Catalog CAT" in run(match="word"), "a whole word, its case"
+    assert run(match="ci").count("Dog") + run(match="ci").count("DOG") == 7
+    headings = run(match="phrase", scope="headings")
+    assert "<h1>Dog</h1>" in headings and "<nav>Cat</nav>" in headings and "<title>Cat</title>" in headings
+    assert "<title>Dog</title>" in run(match="phrase", scope="metadata") and "<footer>Dog</footer>" in run(
+        match="phrase", scope="contact"
+    )
+    assert transform_page(page, RuleSet.of([Spec("Cat", "Dog", pages=(7,))]).for_page(8)).html == page, "other pages"
+
+
+def test_a_rule_is_checked_before_it_is_kept():
+    with pytest.raises(RuleError, match="Advanced"):
+        check(Spec(r"Old\s+Cafe", "x", match="regex"))
+    with pytest.raises(RuleError, match="forever"):
+        check(Spec(r"(a+)+b", "x", match="regex"), advanced=True)
+    check(Spec(r"Old\s+(Cafe)", r"New \1", match="regex"), advanced=True)
+    for bad in (
+        Spec("", "x"),
+        Spec("12", "3", kind="phone"),
+        Spec("no-at", "x", kind="email"),
+        Spec("a/b", "c", kind="domain"),
+    ):
+        with pytest.raises(RuleError):
+            check(bad)
+
+
+@pytest.fixture
+def imported(target, admin, live_web):
+    return services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+
+
+def test_a_brand_profile_and_rules_go_into_the_build_counted_first_and_the_snapshot_stays(imported, admin):
+    from apps.migration.models import BrandReplacementProfile
+
+    job = imported
+    before = (source.snapshot_dir(job) / "index.html").read_bytes()
+    job.profile = BrandReplacementProfile.objects.create(
+        name="New", old_brand="Old Cafe", new_brand="New Cafe", old_domain="oldcafe.test", new_domain="newcafe.test"
+    )
+    job.save()
+    services.save_rule(job, {"find": "We roast", "replace": "We brew"}, admin)
+    dry = services.dry_run(job)
+    assert {r["find"]: r["hits"] for r in dry["rules"]}["Old Cafe"] >= 1 and dry["pages_changed"] >= 2
+    assert not dry["leftovers"], "nothing of the old brand would be left"
+    diff = services.diff(job, job.pages.get(path="about/index.html"))
+    assert {"region": "main", "before": "We roast.", "after": "We brew."} in diff
+
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    root = build.artifact_dir(job, job.artifact_hash)
+    assert (
+        "<title>New Cafe</title>" in (root / "index.html").read_text()
+        and "We brew" in (root / "about" / "index.html").read_text()
+    )
+    assert job.rules_hash and job.report["transform"]["pages_changed"] >= 2
+    assert (source.snapshot_dir(job) / "index.html").read_bytes() == before, "the snapshot is never written"
+    first = job.artifact_hash
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    assert job.artifact_hash == first, "the same rules: the same artifact (from the page cache)"
+    services.save_rule(job, {"find": "Espresso", "replace": "Ristretto"}, admin)
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    assert job.artifact_hash != first
+
+
+def test_hundreds_of_rules_go_in_at_once_and_none_if_one_is_wrong(imported, admin):
+    api = APIClient()
+    api.force_authenticate(admin)
+    url = f"/api/sites/{imported.site_id}/migration/rules/bulk/"
+    rows = [{"find": f"word{i}", "replace": f"term{i}", "priority": i} for i in range(300)]
+    assert api.post(url, {"rules": rows}, format="json").json() == {"created": 300, "total": 300}
+    bad = rows[:2] + [{"find": "(a+)+", "replace": "x", "match": "regex"}]
+    r = api.post(url, {"rules": bad, "replace": True}, format="json")
+    assert r.status_code == 400 and "3" in r.json()["errors"] and imported.rules.count() == 300, "all or none"
+
+
+def test_branded_images_and_old_values_left_are_reported(imported, admin, live_web):
+    from apps.migration.models import BrandReplacementProfile
+    from apps.migration.transform import brand_images, leftovers
+
+    page = '<img src="/img/old-cafe-logo.png"><img src="/x.jpg" alt="Old Cafe sign"><img src="/y.jpg">'
+    assert brand_images(page, ["Old Cafe"]) == ["/img/old-cafe-logo.png", "/x.jpg"]
+    assert leftovers("<p>OLD cafe and oldcafe.test</p>", ["Old Cafe", "oldcafe.test", "x@y"]) == {
+        "Old Cafe": 1,
+        "oldcafe.test": 1,
+    }
+    imported.profile = BrandReplacementProfile.objects.create(name="Half", old_brand="Old Cafe", new_brand="",
+                                                              old_domain="partner.example")  # fmt: skip
+    imported.save()
+    assert services.dry_run(imported)["leftovers"]["Old Cafe"] >= 1, "a profile without the new name leaves it"
+
+
+def test_profiles_are_seen_within_projects(admin, db):
+    from apps.migration.models import BrandReplacementProfile
+    from apps.projects.models import Project
+
+    alice = User.objects.create_user("alice", password="x", is_staff=True)
+    bob = User.objects.create_user("bob", password="x", is_staff=True)
+    mine = Project.objects.create(name="A", owner=alice)
+    BrandReplacementProfile.objects.create(name="Bob's", project=Project.objects.create(name="B", owner=bob))
+    api = APIClient()
+    api.force_authenticate(alice)
+    assert api.post("/api/migration/profiles/", {"name": "No project"}, format="json").status_code == 400
+    assert api.post("/api/migration/profiles/", {"name": "Mine", "project": mine.pk}, format="json").status_code == 201
+    assert [p["name"] for p in api.get("/api/migration/profiles/").json()] == ["Mine"]

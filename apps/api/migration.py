@@ -49,6 +49,7 @@ def job_json(job: MigrationJob) -> dict:
         "approved_by": job.approved_by.username if job.approved_by else None, "approved_at": job.approved_at,
         "preview": preview_url(job.site_id, "migration") if job.artifact_hash else None,
         "task": {"id": task.pk, "type": task.job_type, "status": task.status, "error": task.error} if task else None,
+        "profile": job.profile_id, "advanced": job.advanced, "rules": job.rules.count(), "rules_hash": job.rules_hash,
     }  # fmt: skip
 
 
@@ -123,3 +124,125 @@ def migration_approve(request, pk: int):
     except ValidationError as exc:
         return _bad(exc)
     return Response(job_json(job))
+
+
+# --- stage 2: brand profiles, rules, dry run, diff -----------------------------------------------------------
+PROFILE_FIELDS = ("name", "old_brand", "new_brand", "old_domain", "new_domain", "old_company", "new_company",
+                  "old_email", "new_email", "old_phone", "new_phone", "dictionary")  # fmt: skip
+RULE_FIELDS = ("id", "find", "replace", "kind", "match", "scope", "pages", "priority", "enabled")
+
+
+def profile_json(p) -> dict:
+    return {"id": p.pk, "project": p.project_id, **{f: getattr(p, f) for f in PROFILE_FIELDS}}
+
+
+def _profile_data(request) -> dict:
+    data = {f: request.data[f] for f in PROFILE_FIELDS if f in request.data}
+    if "dictionary" in data:
+        rows = data["dictionary"] if isinstance(data["dictionary"], list) else []
+        data["dictionary"] = [{"find": str(r.get("find", ""))[:500], "replace": str(r.get("replace", ""))[:500]}
+                              for r in rows if isinstance(r, dict) and r.get("find")][:500]  # fmt: skip
+    for f in PROFILE_FIELDS[:-1]:
+        if f in data:
+            data[f] = str(data[f] or "").strip()[:250]
+    return data
+
+
+@api_view(["GET", "POST"])
+def brand_profiles(request):
+    """The brand profiles the user may use; POST a new one ({"project"} required for an operator)."""
+    from apps.migration.models import BrandReplacementProfile
+    from apps.projects.access import is_admin, projects_for
+
+    if request.method == "GET":
+        return Response([profile_json(p) for p in services.profiles_for(request.user)])
+    data = _profile_data(request)
+    if not data.get("name"):
+        return Response({"name": ["A name"]}, status=400)
+    project = request.data.get("project")
+    if project is not None and not projects_for(request.user).filter(pk=project).exists():
+        return Response({"project": ["No such project"]}, status=400)
+    if project is None and not is_admin(request.user):
+        return Response({"project": ["Choose the project it is for"]}, status=400)
+    p = BrandReplacementProfile.objects.create(project_id=project, created_by=request.user, **data)
+    return Response(profile_json(p), status=201)
+
+
+@api_view(["PATCH", "DELETE"])
+def brand_profile(request, pk: int):
+    p = get_object_or_404(services.profiles_for(request.user), pk=pk)
+    if request.method == "DELETE":
+        p.delete()
+        return Response(status=204)
+    for k, v in _profile_data(request).items():
+        setattr(p, k, v)
+    p.save()
+    return Response(profile_json(p))
+
+
+@api_view(["PATCH"])
+def migration_settings(request, pk: int):
+    """{"profile": id|null, "advanced": bool (admins)}: what the next build applies."""
+    from apps.projects.access import is_admin
+
+    job = _job(request, pk)
+    if "profile" in request.data:
+        pid = request.data["profile"]
+        job.profile = get_object_or_404(services.profiles_for(request.user), pk=pid) if pid else None
+    if "advanced" in request.data:
+        if not is_admin(request.user):
+            return Response({"detail": "Only admins switch the Advanced mode"}, status=403)
+        job.advanced = request.data["advanced"] is True
+    job.save(update_fields=["profile", "advanced", "updated_at"])
+    return Response(job_json(job))
+
+
+@api_view(["GET", "POST"])
+def migration_rules(request, pk: int):
+    job = _job(request, pk)
+    if request.method == "GET":
+        return Response(list(job.rules.values(*RULE_FIELDS)))
+    try:
+        rule = services.save_rule(job, request.data, request.user)
+    except ValidationError as exc:
+        return _bad(exc)
+    return Response({f: getattr(rule, f) if f != "id" else rule.pk for f in RULE_FIELDS}, status=201)
+
+
+@api_view(["PATCH", "DELETE"])
+def migration_rule(request, pk: int, rule_id: int):
+    job = _job(request, pk)
+    rule = get_object_or_404(job.rules, pk=rule_id)
+    if request.method == "DELETE":
+        rule.delete()
+        return Response(status=204)
+    try:
+        rule = services.save_rule(job, request.data, request.user, rule)
+    except ValidationError as exc:
+        return _bad(exc)
+    return Response({f: getattr(rule, f) if f != "id" else rule.pk for f in RULE_FIELDS})
+
+
+@api_view(["POST"])
+def migration_rules_bulk(request, pk: int):
+    """{"rules": [{find, replace, kind?, match?, scope?, priority?}], "replace": bool}: all or none."""
+    job = _job(request, pk)
+    rows = request.data.get("rules")
+    if not isinstance(rows, list) or not rows:
+        return Response({"rules": ["A list of rules"]}, status=400)
+    out = services.add_rules(job, [r for r in rows if isinstance(r, dict)], request.user,
+                             replace_all=request.data.get("replace") is True)  # fmt: skip
+    return Response(out, status=400 if out.get("errors") else 201)
+
+
+@api_view(["GET"])
+def migration_dry_run(request, pk: int):
+    """What the rules would change, counted on the saved pages, before any build."""
+    return Response(services.dry_run(_job(request, pk)))
+
+
+@api_view(["GET"])
+def migration_diff(request, pk: int, page_id: int):
+    job = _job(request, pk)
+    page = get_object_or_404(job.pages.filter(status=MigrationPage.Status.SAVED), pk=page_id)
+    return Response({"page": page.url, "changes": services.diff(job, page)})

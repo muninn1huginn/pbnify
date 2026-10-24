@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { api, post, qs, type Migration, type MigrationPageRow } from "../../api";
 import { Loading, Pager, fmtDate, useMe } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
+import { Rules } from "./Rules";
 
 const STATUS: Record<Migration["status"], { color: string; label: string }> = {
   draft: { color: "gray", label: "Scanned: pick the pages" },
@@ -268,6 +269,7 @@ export function MigrationTab({ siteId }: { siteId: number }) {
           </Stack>
         </Card>
       )}
+      {m.pages.saved > 0 && <Rules m={m} />}
       <Pages siteId={siteId} editable={!running} />
     </Stack>
   );
