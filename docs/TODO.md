@@ -3,6 +3,18 @@
 Стан на 2026-10-23. Усе, що вже зроблено, — у `main` і на https://10.0.60.11; що й як працює — у [`../README.md`](../README.md).
 Тут лише відкрите, від найважливішого. Кожен пункт написано так, щоб за нього можна було взятися без попередньої історії.
 
+## 0. CI/CD: деплоїти образ, який пройшов перевірки
+
+Зараз CI збирає образ, сканує (Trivy), підписує (cosign) і пушить у реєстр, а сервер **збирає свій** (`deploy.sh` →
+`docker compose build`): перевірено одне, працює інше. Зробити:
+1. переконатися, що в Forgejo задано `REGISTRY_TOKEN` (+ `COSIGN_PRIVATE_KEY`), інакше джоба `image` лише попереджає;
+2. `docker-compose.yml`: `x-app` → `image: ${PBNIFY_IMAGE:-pbnify-app}` поруч із `build: .` (один образ для всіх
+   сервісів замість образу на сервіс);
+3. `deploy/ci/server-deploy.sh <sha>`: якщо в `.env` є `PBNIFY_IMAGE_REPO`, то `docker pull $repo:$sha`,
+   `cosign verify --key deploy/cosign.pub` (провал перевірки — зупинка, без збірки), `PBNIFY_IMAGE=$repo:$sha`,
+   `deploy.sh` без `build`; немає змінної — збірка, як зараз;
+4. деплой тоді триває секунди (без збірки на сервері), а відкат — `docker pull` попереднього `<sha>`.
+
 ## 1. Site Translator для Wayback-сайтів — відкрите рішення замовника
 
 Для AI-сайтів мову вже можна додати (Content → ⋯ → Add a language, `apps/aigen/services/locales.py`).

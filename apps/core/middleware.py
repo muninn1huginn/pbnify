@@ -1,7 +1,7 @@
 import ipaddress
 
 from django.conf import settings
-from django.http import HttpResponseForbidden, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseForbidden, HttpResponseNotFound, HttpResponseRedirect
 
 
 def _networks(cidrs) -> list:
@@ -28,6 +28,32 @@ def client_ip(request) -> str:
         if not trusted(hop):
             return hop
     return addr
+
+
+class HealthMiddleware:
+    """GET /healthz: 200 when this process serves and reaches the database, 503 otherwise. For the proxy's load
+    balancing and the deploy's checks (a new web container gets traffic only once it answers), so first in the
+    chain and cheap: no session, no allowlist, no URL resolving. Only asked directly: a request that came through
+    the proxy (it always sets X-Forwarded-For) gets a 404, so the outside never sees the platform's state."""
+
+    PATH = "/healthz"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.path != self.PATH:
+            return self.get_response(request)
+        if "HTTP_X_FORWARDED_FOR" in request.META:
+            return HttpResponseNotFound()
+        from django.db import connection
+
+        try:
+            with connection.cursor() as c:
+                c.execute("SELECT 1")
+        except Exception:  # noqa: BLE001 - any database trouble: not ready for traffic
+            return HttpResponse("database unreachable", status=503, content_type="text/plain")
+        return HttpResponse("ok", content_type="text/plain")
 
 
 class IPAllowlistMiddleware:

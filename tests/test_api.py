@@ -624,3 +624,10 @@ def test_dashboard_answers_are_reused_briefly_per_scope(api, make_site, settings
     assert mine.get("/api/dashboard/?days=7").json()["kpis"]["sites_total"] == 1, "an operator: their own entry"
     cache.clear()  # the entry expired
     assert api.get("/api/dashboard/?days=7").json()["kpis"]["sites_total"] == 2
+
+
+def test_healthz_answers_the_proxy_and_the_deploy_never_the_outside(client, settings):
+    settings.ADMIN_IP_ALLOWLIST = ["10.9.9.0/24"]  # the allowlist does not stand in its way
+    r = client.get("/healthz")
+    assert r.status_code == 200 and r.content == b"ok"
+    assert client.get("/healthz", HTTP_X_FORWARDED_FOR="203.0.113.5").status_code == 404, "came through the proxy"

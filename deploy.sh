@@ -181,6 +181,37 @@ started=$(date +%s)
 say "Building the images"
 docker compose build
 built=$(date +%s)
+# The web app is swapped blue-green: the new container starts beside the old one and gets traffic once its
+# /healthz answers (the proxy balances over every web container: deploy/Caddyfile), then the old one stops,
+# finishing the requests it has. A new one that never comes up is removed and the old one keeps serving.
+healthy() { # container id: its /healthz answers 200 (asked directly, as the proxy does)
+	docker exec "$1" python -c "
+import urllib.request
+print(urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status)" 2>/dev/null | grep -q '^200$'
+}
+old_web=$(docker compose ps -q web 2>/dev/null || true)
+if [ -n "$old_web" ]; then
+	say "Migrating the database (the old web keeps serving: migrations only add, CI checks it)"
+	docker compose up -d db redis
+	docker compose run --rm --no-deps migrate >/dev/null
+	count=$(printf '%s\n' "$old_web" | wc -l)
+	say "Starting the new web beside the old one"
+	docker compose up -d --no-deps --no-recreate --scale web=$((count * 2)) web
+	new_web=$(docker compose ps -q web | grep -vxF "$old_web" || true)
+	[ -n "$new_web" ] || die "no new web container started"
+	for c in $new_web; do
+		for _ in $(seq 90); do healthy "$c" && break; sleep 2; done
+		if ! healthy "$c"; then
+			docker logs --tail 40 "$c" >&2 || true
+			# shellcheck disable=SC2086 # one id a word
+			docker rm -f $new_web >/dev/null
+			die "the new web did not come up: the old one still serves"
+		fi
+	done
+	say "Retiring the old web (it finishes its requests first)"
+	# shellcheck disable=SC2086 # one id a word
+	docker stop -t 30 $old_web >/dev/null && docker rm $old_web >/dev/null
+fi
 say "Starting the services"
 docker compose up -d --remove-orphans
 # deploy/Caddyfile is mounted, not built in: a running proxy keeps its old config until told to read it again.

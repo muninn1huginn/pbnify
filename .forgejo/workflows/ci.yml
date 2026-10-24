@@ -94,22 +94,32 @@ jobs:
           key: uv-py312-${{ hashFiles('uv.lock') }}
           restore-keys: |
             uv-py312-
+      - name: Restore the Ansible collections and Caddy
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ansible/collections
+            /opt/caddy
+          key: tools-${{ hashFiles('ansible/requirements.yml') }}-caddy-2.11.7
       - name: install
         run: |
           apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip
           pip install -q --break-system-packages "uv==$UV_VERSION"
           uv sync --frozen --python 3.12 --all-groups # ops too: the Ansible and compose tests use it
-          # the collections are not in git (ansible/requirements.yml pins them), as in the Dockerfile
-          uv run python ansible/install_collections.py
+          # the collections are not in git (ansible/requirements.yml pins them), as in the Dockerfile; cached by
+          # their pins below, so Galaxy (slow, sometimes down) is asked only when they change
+          [ -d ansible/collections/ansible_collections ] || uv run python ansible/install_collections.py
       - name: Caddy (the redirect and crawler tests validate and serve real configs with it)
         env:
           CADDY_VERSION: 2.11.7
           CADDY_SHA256: 727b91701a392de6ebc5027509f548bf39979e5216340d0faed8fa5e69c84f8b
         run: |
-          curl -fsSLo /tmp/caddy.tgz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
-          echo "${CADDY_SHA256}  /tmp/caddy.tgz" | sha256sum -c -
-          tar -xzf /tmp/caddy.tgz -C /usr/local/bin caddy
-          echo "CADDY_BIN=/usr/local/bin/caddy" >> "$GITHUB_ENV"
+          if [ ! -x /opt/caddy/caddy ]; then
+            curl -fsSLo /tmp/caddy.tgz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+            echo "${CADDY_SHA256}  /tmp/caddy.tgz" | sha256sum -c -
+            mkdir -p /opt/caddy && tar -xzf /tmp/caddy.tgz -C /opt/caddy caddy
+          fi
+          echo "CADDY_BIN=/opt/caddy/caddy" >> "$GITHUB_ENV"
       - name: ruff check
         run: uv run ruff check apps config tests e2e
       - name: ruff format (the Python files this change touches)
@@ -125,15 +135,23 @@ jobs:
           [ -z "$files" ] || echo "$files" | xargs uv run ruff format --check
       - name: migrations are up to date
         run: uv run python manage.py makemigrations --check --dry-run
-      - name: pytest
-        run: uv run pytest -q
+      - name: migrations are safe for a blue-green deploy (they only add; deploy/ci/check_migrations.py)
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          if [ "$BASE" = all ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "no base to compare with: skipped"; exit 0
+          fi
+          uv run python deploy/ci/check_migrations.py "$BASE"
+      - name: pytest (one process a core; each has its own test database)
+        run: uv run pytest -q -n auto --dist loadfile
       - name: pip-audit (the locked dependencies)
         run: |
           uv export --frozen --no-hashes --no-emit-project --all-groups -o /tmp/requirements.txt
           uvx pip-audit==2.10.0 -r /tmp/requirements.txt --no-deps --disable-pip --progress-spinner off
 
   frontend:
-    name: React app (types, build, audit)
+    name: React app (types, audit)
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: docker
@@ -156,8 +174,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: types (tsc)
         run: npm run lint
-      - name: build
-        run: npm run build
+      # no build here: the image and the browser tests build the app (and fail if it does not build)
       - name: dependencies with known vulnerabilities (high and above)
         run: npm audit --audit-level=high
 
@@ -172,9 +189,19 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore npm's, uv's and Playwright's caches
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            /root/.npm
+            /root/.cache/uv
+            /root/.cache/ms-playwright
+          key: e2e-${{ hashFiles('frontend/package-lock.json', 'uv.lock') }}-playwright-1.48.0
+          restore-keys: |
+            e2e-
       - name: build the frontend
         working-directory: frontend
-        run: npm ci --no-audit --no-fund && npm run build
+        run: npm ci --no-audit --no-fund --prefer-offline && npm run build
       - name: stand
         run: |
           apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip
@@ -266,8 +293,8 @@ jobs:
           set -eu
           test "${#COMMIT_SHA}" -eq 40
           image="$IMAGE_REPO:$COMMIT_SHA"
-          # --pull: the base images' latest security fixes
-          docker build --pull --tag "$image" \
+          # --pull: the base images' latest security fixes; BuildKit builds the frontend and Python stages at once
+          DOCKER_BUILDKIT=1 docker build --pull --tag "$image" \
             --label "org.opencontainers.image.revision=$COMMIT_SHA" \
             --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" .
           echo "IMAGE=$image" >> "$GITHUB_ENV"
