@@ -1,7 +1,7 @@
 /**
  * The landing's pixel cursors, drawn from the maps below (2 screen px a pixel) into SVG cursors the browser moves by
  * itself (no script per mouse move): an arrow, a hand over what can be clicked, a green "run" arrow over an .EXE.
- * landing.css uses them, for a fine pointer only; the trail and the click's burst are particles.tsx's.
+ * landing.css uses them, for a fine pointer only; the click's burst is particles.tsx's.
  */
 import type { CSSProperties } from "react";
 

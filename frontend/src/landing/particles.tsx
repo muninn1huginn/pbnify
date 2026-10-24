@@ -1,6 +1,5 @@
 /**
- * One overlay canvas for the short-lived pixels: bursts (a click anywhere, the logo, a floppy) and the cursor's
- * trail of green light.
+ * One overlay canvas for the short-lived pixels: bursts (a click anywhere, the logo, a floppy).
  * Its loop runs only while some pixel is alive and stops by itself; at most MAX pixels exist at once.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
@@ -75,46 +74,23 @@ export function ParticleLayer({ children }: { children: ReactNode }) {
     [run],
   );
 
-  // the cursor's trail and a click's burst: a mouse, FX full, not on a small screen
-  const trail = fx.loops && !fx.lite;
+  // a click's short burst: a mouse, FX full, not on a small screen
+  const clicks = fx.loops && !fx.lite;
   useEffect(() => {
-    if (!trail) return;
-    const pick = () => NEON[(Math.random() * NEON.length) | 0];
-    let lastX = -1;
-    let lastY = -1;
-    const move = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
-      const dist = Math.hypot(e.clientX - lastX, e.clientY - lastY);
-      if (dist < 8) return;
-      // a fast move leaves a line, not dots: the gap filled, a few pixels at most
-      const steps = lastX < 0 ? 1 : Math.min(6, Math.floor(dist / 8));
-      const list: Pixel[] = Array.from({ length: steps }, (_, i) => {
-        const k = (i + 1) / steps;
-        const x = lastX < 0 ? e.clientX : lastX + (e.clientX - lastX) * k;
-        const y = lastY < 0 ? e.clientY : lastY + (e.clientY - lastY) * k;
-        return { x: x - 1, y: y - 1, vx: (Math.random() - 0.5) * 12, vy: -6 - Math.random() * 10, life: 0, ttl: 0.45, size: 3, color: pick(), gravity: 0, glow: true };
-      });
-      lastX = e.clientX;
-      lastY = e.clientY;
-      add(list);
-    };
+    if (!clicks) return;
     const down = (e: PointerEvent) => {
       if (e.pointerType !== "mouse" || e.button !== 0) return;
       add(
         Array.from({ length: 12 }, () => {
           const a = Math.random() * Math.PI * 2;
           const v = 60 + Math.random() * 120;
-          return { x: e.clientX, y: e.clientY, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0, ttl: 0.3 + Math.random() * 0.2, size: 2 + ((Math.random() * 2) | 0) * 2, color: pick(), gravity: 240, glow: true };
+          return { x: e.clientX, y: e.clientY, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0, ttl: 0.3 + Math.random() * 0.2, size: 2 + ((Math.random() * 2) | 0) * 2, color: NEON[(Math.random() * NEON.length) | 0], gravity: 240, glow: true };
         }),
       );
     };
-    addEventListener("pointermove", move, { passive: true });
     addEventListener("pointerdown", down, { passive: true });
-    return () => {
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerdown", down);
-    };
-  }, [trail, add]);
+    return () => removeEventListener("pointerdown", down);
+  }, [clicks, add]);
 
   const api = useMemo<Api>(
     () => ({
