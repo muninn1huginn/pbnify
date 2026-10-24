@@ -6,7 +6,7 @@ import { useFx } from "./fx";
 import { useInView, useTypewriter } from "./hooks";
 import { RetroButton } from "./ui";
 
-const TITLE = ["WELCOME TO PBNIFY.EXE", "YOUR WEBSITE CONTROL SYSTEM IS ONLINE"];
+const TITLE = ["WELCOME TO PBNIFY.NET", "YOUR WEBSITE CONTROL SYSTEM IS ONLINE"];
 
 export default function HeroSection() {
   const fx = useFx();

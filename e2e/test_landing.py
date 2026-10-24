@@ -31,7 +31,7 @@ def visitor(browser: Browser):
 
 def test_the_landing_is_for_visitors_and_its_way_in_is_the_sign_in(visitor, page: Page):
     pg = visitor()
-    expect(pg.get_by_role("heading", name="WELCOME TO PBNIFY.EXE")).to_be_visible()
+    expect(pg.get_by_role("heading", name="WELCOME TO PBNIFY.NET")).to_be_visible()
     expect(pg.get_by_text("YOUR WEBSITE CONTROL SYSTEM IS ONLINE")).to_be_visible()  # typed out
     pg.get_by_role("button", name="EXPLORE SYSTEM").click()
     expect(pg.locator("#modules")).to_be_in_viewport()

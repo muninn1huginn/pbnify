@@ -23,7 +23,7 @@ function Page() {
   const fx = useFx();
   useEffect(() => {
     const before = document.title;
-    document.title = "PBNIFY.EXE — welcome, operator";
+    document.title = "PBNIFY.NET — welcome, operator";
     return () => void (document.title = before);
   }, []);
   // the scroll as a CSS variable (one passive listener, one write a frame): parallax and rotation read it
