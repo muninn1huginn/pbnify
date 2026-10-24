@@ -711,6 +711,7 @@ push у `main`, кожного pull request, щоночі та вручну.
 |---|---|
 | [`docs/TODO.md`](docs/TODO.md) | Що треба зробити: відкрите від найважливішого |
 | [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) | Notification Center: події, правила, доставлення, безпека |
+| [`docs/TRAFFIC.md`](docs/TRAFFIC.md) | Traffic: архітектура збору відвідувачів і ботів з логів Caddy (проєкт) |
 | [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) | Аудит безпеки за OWASP Top 10 і API Top 10: знахідки, виправлення, залишкові ризики |
 
 ## 🗂 Структура репозиторію
