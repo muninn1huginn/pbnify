@@ -28,6 +28,10 @@ class MigrationJob(TimeStamped):
         FULL = "full", "Full website"
         SELECTED = "selected", "Selected pages"
 
+    class TranslateMode(models.TextChoices):
+        REPLACE = "replace", "Replace the original"
+        ADD = "add", "Add languages"
+
     site = models.OneToOneField("sites.Site", related_name="migration", on_delete=models.CASCADE)
     source_url = models.URLField(max_length=500)
     source_host = models.CharField(max_length=253)
@@ -54,6 +58,16 @@ class MigrationJob(TimeStamped):
                                 on_delete=models.SET_NULL)  # fmt: skip
     advanced = models.BooleanField(default=False, help_text="Regular expressions allowed in the rules (admins)")
     rules_hash = models.CharField(max_length=64, blank=True, help_text="The rules the last build applied")
+    # stage 3: translation (docs/MIGRATION.md, section 6)
+    translate = models.BooleanField(default=False)
+    source_lang = models.CharField(max_length=20, blank=True, help_text="Empty: the pages' own lang, else detected")
+    target_langs = models.JSONField(default=list, blank=True, help_text="BCP 47 tags")
+    translate_mode = models.CharField(max_length=8, choices=TranslateMode.choices, default=TranslateMode.REPLACE)
+    translate_slugs = models.BooleanField(default=False)
+    translate_metadata = models.BooleanField(default=True)
+    glossary = models.JSONField(default=list, blank=True,
+                                help_text='[{"term", "translation"}]; no translation: kept as it is')  # fmt: skip
+    translation = models.JSONField(default=dict, blank=True, help_text="The last translation's progress and cost")
 
     def __str__(self):
         return f"{self.source_host} → {self.site}"
@@ -164,3 +178,55 @@ class ReplacementRule(models.Model):
 
     class Meta:
         ordering = ["priority", "id"]
+
+
+class TranslationMemory(models.Model):
+    """A segment translated once (docs/MIGRATION.md, section 6): reused by every page, build and migration that
+    has the same text, languages and glossary, so nothing is paid for twice. Keyed by the source text's hash."""
+
+    class Kind(models.TextChoices):
+        TEXT = "text", "Text"
+        SLUG = "slug", "URL slug"
+
+    source_hash = models.CharField(max_length=64)
+    source_lang = models.CharField(max_length=20)
+    target_lang = models.CharField(max_length=20)
+    glossary_hash = models.CharField(max_length=64, blank=True, help_text="Of the glossary it was translated with")
+    kind = models.CharField(max_length=4, choices=Kind.choices, default=Kind.TEXT)
+    source = models.TextField()
+    target = models.TextField()
+    prompt_version = models.ForeignKey("aigen.PromptVersion", null=True, blank=True, related_name="+",
+                                       on_delete=models.SET_NULL)  # fmt: skip
+    model = models.CharField(max_length=80, blank=True)
+    edited_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                  on_delete=models.SET_NULL, help_text="Set when a person corrected it")  # fmt: skip
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["source_hash", "source_lang", "target_lang", "glossary_hash",
+                                                       "kind"], name="uniq_translation_memory")]  # fmt: skip
+
+
+class BlockRewrite(models.Model):
+    """An AI rewrite of one block of one page, proposed with its diff and applied only once accepted. Keyed by
+    the block's text as the build has it (after the translation), so a rewrite of a block that changed since is
+    no longer applied and shows as stale."""
+
+    class Status(models.TextChoices):
+        PROPOSED = "proposed", "Proposed"
+        ACCEPTED = "accepted", "Accepted"
+        REJECTED = "rejected", "Rejected"
+
+    job = models.ForeignKey(MigrationJob, related_name="rewrites", on_delete=models.CASCADE)
+    page = models.ForeignKey(MigrationPage, related_name="rewrites", on_delete=models.CASCADE)
+    lang = models.CharField(max_length=20, blank=True, help_text="The version it is for; empty: the original")
+    source_hash = models.CharField(max_length=64)
+    source = models.TextField()
+    target = models.TextField()
+    instruction = models.CharField(max_length=500, blank=True)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.PROPOSED)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]

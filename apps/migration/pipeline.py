@@ -2,12 +2,19 @@
 
 Scan: analyze, crawl (the pages saved as they are found). Import: the same two (done ones skip), then the
 pages' files, the snapshot sealed, the artifact built. A page or file that fails is reported, not fatal.
+Translate (on Claude's worker): the segments the memory does not have, then the build; an import with the
+translation on hands over to it instead of building with the text untranslated.
 """
 
-from apps.core.jobs import register_pipeline
+from django.conf import settings
+
+from apps.aigen.providers import ProviderError, backoff
+from apps.core.jobs import StepRetry, register_pipeline
+from apps.core.ratelimit import RateLimited
 from apps.sites.models import Site
 
 from . import build as builder
+from . import translate as translation
 from .models import MigrationJob, MigrationPage
 from .source import Fetcher, SourceError, analyze, crawl, download_assets, seal, sitemap_urls
 
@@ -73,12 +80,35 @@ def seal_step(ctx):
 
 def build_step(ctx):
     job = _job(ctx)
+    if ctx.job.job_type == "migration_import" and translation.missing_any(job):
+        from .services import enqueue_translate  # Claude's worker translates, then builds
+
+        task = enqueue_translate(job, ctx.job.started_by)
+        ctx.log(f"translation first: job {task.pk}")
+        return {"translation": task.pk}
     out = builder.build(job)
     MigrationJob.objects.filter(pk=job.pk).update(
         artifact_hash=out["hash"], report=out["report"], rules_hash=out["rules_hash"], status=MigrationJob.Status.BUILT
     )
     ctx.log(f"artifact {out['hash'][:12]}: {out['report']['files']} files")
     return {"artifact": out["hash"]}
+
+
+def translate_step(ctx):
+    job = _job(ctx)
+    try:
+        out = translation.run(job, log=ctx.log)
+    except (StepRetry, RateLimited):
+        raise
+    except ProviderError as exc:
+        if exc.transient and ctx.step.attempts <= settings.AIGEN_MAX_RETRIES:
+            raise StepRetry(str(exc), countdown=max(exc.retry_after, backoff(ctx.step.attempts))) from exc
+        MigrationJob.objects.filter(pk=job.pk).update(status=MigrationJob.Status.FAILED, error=str(exc)[:500])
+        raise
+    except Exception as exc:
+        MigrationJob.objects.filter(pk=job.pk).update(status=MigrationJob.Status.FAILED, error=str(exc)[:500])
+        raise
+    return out
 
 
 @register_pipeline("migration_scan")
@@ -90,3 +120,8 @@ def scan_steps():
 def import_steps():
     return [("analyze", analyze_step), ("crawl", crawl_step), ("assets", assets_step), ("seal", seal_step),
             ("build", build_step)]  # fmt: skip
+
+
+@register_pipeline("migration_translate")
+def translate_steps():
+    return [("translate", translate_step), ("build", build_step)]

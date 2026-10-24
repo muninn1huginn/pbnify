@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from apps.core.models import Job
 from apps.migration import services
+from apps.migration import translate as translation
 from apps.migration.models import ATTESTATION_TEXT, MigrationJob, MigrationPage
 from apps.projects.access import sites_for
 
@@ -34,8 +35,9 @@ def _bad(exc: ValidationError) -> Response:
 
 def job_json(job: MigrationJob) -> dict:
     pages = job.pages.values("status", "selected")
-    task = (Job.objects.filter(job_type__in=[services.SCAN, services.IMPORT], object_id=str(job.site_id),
-                               content_type__model="site").order_by("-created_at").first())  # fmt: skip
+    types = [services.SCAN, services.IMPORT, services.TRANSLATE]
+    task = (Job.objects.filter(job_type__in=types, object_id=str(job.site_id), content_type__model="site")
+            .order_by("-created_at").first())  # fmt: skip
     return {
         "site": job.site_id, "source_url": job.source_url, "source_host": job.source_host, "mode": job.mode,
         "max_pages": job.max_pages, "status": job.status, "error": job.error, "analysis": job.analysis,
@@ -50,6 +52,9 @@ def job_json(job: MigrationJob) -> dict:
         "preview": preview_url(job.site_id, "migration") if job.artifact_hash else None,
         "task": {"id": task.pk, "type": task.job_type, "status": task.status, "error": task.error} if task else None,
         "profile": job.profile_id, "advanced": job.advanced, "rules": job.rules.count(), "rules_hash": job.rules_hash,
+        "translate": job.translate, "source_lang": job.source_lang, "detected_lang": translation.source_lang(job),
+        "target_langs": job.target_langs, "translate_mode": job.translate_mode,
+        "translate_metadata": job.translate_metadata, "glossary": job.glossary, "translation": job.translation,
     }  # fmt: skip
 
 
@@ -246,3 +251,51 @@ def migration_diff(request, pk: int, page_id: int):
     job = _job(request, pk)
     page = get_object_or_404(job.pages.filter(status=MigrationPage.Status.SAVED), pk=page_id)
     return Response({"page": page.url, "changes": services.diff(job, page)})
+
+
+# --- stage 3: translation ------------------------------------------------------------------------------------
+@api_view(["PATCH"])
+def migration_translation(request, pk: int):
+    """{"translate", "source_lang", "target_langs", "translate_mode", "translate_metadata", "glossary"}."""
+    job = _job(request, pk)
+    try:
+        job = services.save_translation(job, request.data)
+    except ValidationError as exc:
+        return _bad(exc)
+    return Response(job_json(job))
+
+
+@api_view(["GET"])
+def migration_estimate(request, pk: int):
+    """What translating would send and cost (the memory's segments are free), before anything is paid for."""
+    return Response(translation.estimate(_job(request, pk)))
+
+
+@api_view(["POST"])
+def migration_translate(request, pk: int):
+    """Translate the missing segments, then build."""
+    job = _job(request, pk)
+    try:
+        task = services.translate(job, request.user)
+    except ValidationError as exc:
+        return _bad(exc)
+    return Response({"job": task.pk, "status": task.status}, status=status.HTTP_202_ACCEPTED)
+
+
+@api_view(["GET", "POST"])
+def migration_page_translation(request, pk: int, page_id: int):
+    """GET ?lang=: the page's segments and translations. POST {"lang", "source", "target"}: a translation
+    corrected by hand (into the memory: every page with that text gets it at the next build)."""
+    job = _job(request, pk)
+    page = get_object_or_404(job.pages.filter(status=MigrationPage.Status.SAVED), pk=page_id)
+    lang = str(request.data.get("lang") if request.method == "POST" else request.query_params.get("lang") or "")
+    if lang not in (job.target_langs or []):
+        return Response({"lang": ["One of the migration's languages"]}, status=400)
+    if request.method == "GET":
+        return Response({"page": page.url, "lang": lang, "segments": services.translation_pairs(job, page, lang)})
+    try:
+        services.correct_translation(job, page, lang, str(request.data.get("source") or ""),
+                                     str(request.data.get("target") or ""), request.user)  # fmt: skip
+    except ValidationError as exc:
+        return _bad(exc)
+    return Response({"page": page.url, "lang": lang, "segments": services.translation_pairs(job, page, lang)})

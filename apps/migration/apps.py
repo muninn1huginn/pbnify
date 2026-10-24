@@ -7,4 +7,13 @@ class MigrationConfig(AppConfig):
     label = "site_migration"  # "migration" would read as Django's own migrations
 
     def ready(self):
-        from . import pipeline  # noqa: F401 - registers the migration_import pipeline
+        from apps.aigen.prompts import register_default
+        from apps.aigen.providers import register_fake
+
+        from . import pipeline  # noqa: F401 - registers the migration_* pipelines
+        from .prompts import DEFAULTS, PURPOSE
+        from .translate import fake_answer
+
+        for purpose, default in DEFAULTS.items():
+            register_default(purpose, *default)
+        register_fake(PURPOSE["translate"], fake_answer)

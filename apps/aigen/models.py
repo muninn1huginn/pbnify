@@ -45,6 +45,9 @@ class PromptPreset(TimeStamped):
         # Publishing (apps.publishing)
         PUBLISHING_ARTICLE = "publishing_article", "Publishing: a new article"
         PUBLISHING_IDEAS = "publishing_ideas", "Publishing: article topics"
+        # Website Migration (apps.migration)
+        MIGRATION_TRANSLATE = "migration_translate", "Migration: translate a site's text"
+        MIGRATION_REWRITE = "migration_rewrite", "Migration: rewrite a block"
 
     slug = models.SlugField(max_length=64, unique=True)
     purpose = models.CharField(max_length=32, choices=Purpose.choices, unique=True)

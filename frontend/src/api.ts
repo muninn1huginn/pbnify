@@ -1787,6 +1787,25 @@ export interface Migration {
   advanced: boolean;
   rules: number;
   rules_hash: string;
+  translate: boolean;
+  source_lang: string;
+  /** the pages' own <html lang> when no source language is given */
+  detected_lang: string;
+  target_langs: string[];
+  translate_mode: "replace" | "add";
+  translate_metadata: boolean;
+  glossary: { term: string; translation: string }[];
+  translation: { source_lang?: string; usd?: string; langs?: Record<string, { segments: number; translated: number; failed: number }>; failed?: { lang: string; text: string }[] };
+}
+export interface MigrationEstimate {
+  source_lang?: string;
+  langs: Record<string, { segments: number; to_translate: number; chars: number; usd: string }>;
+  usd: string;
+  problems: string[];
+}
+export interface MigrationSegment {
+  source: string;
+  target: string | null;
 }
 export interface MigrationPageRow {
   id: number;

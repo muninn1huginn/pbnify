@@ -17,17 +17,22 @@ import json
 import os
 import shutil
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 from apps.builder.look import Look
 from apps.wayback.postprocess import process_site, write_meta_files
 
+from .languages import Version, file_of, finish, link_tags, localize, page_key, versions
 from .models import MigrationJob, MigrationPage
 from .rules import RuleSet, Spec, profile_specs
+from .segments import apply_translations
 from .source import job_dir, scope_of, snapshot_dir
 from .transform import brand_images, leftovers, transform_page
+from .translate import translations_for
 
 MANIFEST = ".pbnify-artifact.json"
+TRANSFORM_VERSION = 2  # bumped when how a page is transformed changes: every page is transformed again
 
 
 def artifact_dir(job: MigrationJob, digest: str) -> Path:
@@ -47,58 +52,124 @@ def ruleset_of(job: MigrationJob) -> RuleSet:
     return RuleSet.of(specs)
 
 
-def transformed(job: MigrationJob, page: MigrationPage, rules: RuleSet) -> tuple[bytes, dict]:
-    """The page through the rules that apply to it: (bytes, hits). Cached by the page's hash and the rules'."""
-    page_rules = rules.for_page(page.pk)
-    key = hashlib.sha256(f"{page.sha256}:{page_rules.digest}".encode()).hexdigest()
-    cached = job_dir(job) / "objects" / "xform" / key[:2] / key
+@dataclass
+class Plan:
+    """Everything that shapes the pages of a build but the snapshot: the rules and the language versions."""
+
+    rules: RuleSet
+    versions: list[Version]
+    by_address: dict[str, int]  # a page's original address -> its id (how links find the pages)
+    domain: str
+    metadata: bool
+
+    @classmethod
+    def of(cls, job: MigrationJob, pages: list[MigrationPage]) -> "Plan":
+        return cls(ruleset_of(job), versions(job, pages), {page_key(p.url): p.pk for p in pages}, job.site.domain.name,
+                   job.translate_metadata)  # fmt: skip
+
+    @property
+    def digest(self) -> str:
+        data = [TRANSFORM_VERSION, self.rules.digest, [v.digest() for v in self.versions],
+                sorted(self.by_address.items()), self.domain, self.metadata]  # fmt: skip
+        return hashlib.sha256(json.dumps(data).encode()).hexdigest()
+
+    @property
+    def plain(self) -> bool:
+        """Nothing to change: the snapshot is the build's source as it is."""
+        return not self.rules and len(self.versions) == 1 and not self.versions[0].translated
+
+
+def transformed(job: MigrationJob, page: MigrationPage, plan: Plan, version: Version | None = None):
+    """The page as `version` has it (the first one by default): translated, its links to the version's pages,
+    the rules applied. -> (bytes, {"hits", "translated", "untranslated"}). Cached by all that shapes it."""
+    version = version or plan.versions[0]
+    page_rules = plan.rules.for_page(page.pk)
+    translations = translations_for(job, page, version.lang) if version.translated else {}
+    shape = [TRANSFORM_VERSION, page.sha256, page_rules.digest, version.digest(), [v.digest() for v in plan.versions],
+             sorted(plan.by_address.items()), plan.domain, plan.metadata, sorted(translations.items())]  # fmt: skip
+    key = hashlib.sha256(json.dumps(shape, ensure_ascii=False).encode()).hexdigest()
+    cached = _cached(job, key)
     if cached.exists():
-        return cached.read_bytes(), json.loads(cached.with_suffix(".json").read_text())
-    source = (snapshot_dir(job) / page.path).read_bytes().decode("utf-8", "replace")
-    result = transform_page(source, page_rules)
+        return cached.read_bytes(), {**json.loads(cached.with_suffix(".json").read_text()), "key": key}
+    html = (snapshot_dir(job) / page.path).read_bytes().decode("utf-8", "replace")
+    info = {"hits": {}, "translated": 0, "untranslated": []}
+    if version.translated:
+        html, info["translated"], missing = apply_translations(html, translations, lang=version.lang,
+                                                               metadata=plan.metadata)  # fmt: skip
+        info["untranslated"] = missing[:50]
+    if len(plan.versions) > 1 or version.paths[page.pk] != page_key(page.url):
+        html = localize(html, page, version, plan.versions, host=job.source_host, domain=plan.domain,
+                        by_address=plan.by_address)  # fmt: skip
+    result = transform_page(html, page_rules)
+    info["hits"] = result.hits
     data = result.html.encode("utf-8")
     cached.parent.mkdir(parents=True, exist_ok=True)
-    cached.with_suffix(".json").write_text(json.dumps(result.hits))
+    cached.with_suffix(".json").write_text(json.dumps(info, ensure_ascii=False))
     cached.write_bytes(data)
-    return data, result.hits
+    return data, {**info, "key": key}
 
 
-def apply_rules(job: MigrationJob, rules: RuleSet, pages: list[MigrationPage]) -> tuple[Path, dict]:
-    """The snapshot with the rules applied, in a tree of its own (hard links but for the changed pages), and what
-    they did: hits per rule, pages changed, old values left, branded images."""
-    root = job_dir(job) / "transformed" / rules.digest
+def _cached(job: MigrationJob, key: str) -> Path:
+    return job_dir(job) / "objects" / "xform" / key[:2] / key
+
+
+def apply_plan(job: MigrationJob, plan: Plan, pages: list[MigrationPage]) -> tuple[Path, dict, dict, dict]:
+    """The snapshot with the plan applied, in a tree of its own (hard links but for the changed pages), what it
+    did (hits per rule, pages changed, old values left, branded images, translation) and every page file's
+    original-style address: {relpath: url} for the cleanup, and its hreflang links: {relpath: tags}."""
     hits, changed, left, images = Counter(), 0, {}, []
+    langs: dict[str, dict] = {}
     needles = job.profile.old_values() if job.profile_id else []
-    fresh = not root.exists()
-    if fresh:
+    snap = snapshot_dir(job)
+    page_urls, outputs, alternates = (
+        {},
+        [],
+        {},
+    )  # outputs: (relpath, the page's cache key) of every page not as in the snapshot
+    for version in plan.versions:
+        stats = langs.setdefault(version.lang or "original", {"pages": 0, "translated": 0, "untranslated": 0})
+        for page in pages:
+            address = version.paths[page.pk]
+            rel = page.path if address == page_key(page.url) else file_of(job, address)
+            page_urls[rel] = f"https://{job.source_host}{address}"
+            if len(plan.versions) > 1:
+                alternates[rel] = link_tags(page, plan.versions, plan.domain)
+            data, info = transformed(job, page, plan, version)
+            hits.update(info["hits"])
+            stats["pages"] += 1
+            stats["translated"] += info["translated"]
+            stats["untranslated"] += len(info["untranslated"])
+            if rel != page.path or data != (snap / page.path).read_bytes():
+                outputs.append((rel, info["key"]))
+            text = data.decode("utf-8", "replace")
+            if needles and (found := leftovers(text, needles)):
+                left[rel] = found
+            images += [{"page": rel, "src": src} for src in brand_images(text, needles)]
+    changed = len(outputs)
+    # the tree is named by what is in it: a corrected translation is another tree, the same pages the same one
+    root = job_dir(job) / "transformed" / hashlib.sha256(json.dumps([plan.digest, outputs]).encode()).hexdigest()
+    if not root.exists():
         tmp = root.with_name(root.name + ".part")
         shutil.rmtree(tmp, ignore_errors=True)
-        snap = snapshot_dir(job)
         for path in snap.rglob("*"):
             if path.is_file():
                 target = tmp / path.relative_to(snap)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.link(path, target)
-    for page in pages:
-        data, page_hits = transformed(job, page, rules)
-        hits.update(page_hits)
-        changed += bool(page_hits)
-        text = data.decode("utf-8", "replace")
-        if needles and (found := leftovers(text, needles)):
-            left[page.path] = found
-        images += [{"page": page.path, "src": src} for src in brand_images(text, needles)]
-        if fresh and page_hits:
-            target = tmp / page.path
-            target.unlink()
-            target.write_bytes(data)
-    if fresh:
+        for rel, key in outputs:
+            target = tmp / rel
+            if target.is_file():
+                target.unlink()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.link(_cached(job, key), target)
         tmp.replace(root)
-        for old in root.parent.iterdir():  # only the current rules' tree is kept (the cache keeps the pages)
+        for old in root.parent.iterdir():  # only the current tree is kept (the cache keeps the pages)
             if old != root and old.is_dir():
                 shutil.rmtree(old, ignore_errors=True)
+    translated = len(plan.versions) > 1 or plan.versions[0].translated
     report = {"rules": dict(hits), "pages_changed": changed, "leftovers": dict(list(left.items())[:200]),
-              "brand_images": images[:200]}  # fmt: skip
-    return root, report
+              "brand_images": images[:200], "languages": langs if translated else {}}  # fmt: skip
+    return root, report, page_urls, alternates
 
 
 def build(job: MigrationJob) -> dict:
@@ -107,14 +178,17 @@ def build(job: MigrationJob) -> dict:
     pages = list(job.pages.filter(status=MigrationPage.Status.SAVED, selected=True))
     if not pages:
         raise ValueError("No page to build: none saved and selected")
-    page_urls = {p.path: p.url for p in pages}
+    plan = Plan.of(job, pages)
+    if plan.plain:
+        source, transform_report, page_urls, alternates = snapshot_dir(job), {}, {p.path: p.url for p in pages}, {}
+    else:
+        source, transform_report, page_urls, alternates = apply_plan(job, plan, pages)
     only = set(page_urls) | {a.path for a in job.assets.filter(ok=True)}
-    rules = ruleset_of(job)
-    source, transform_report = apply_rules(job, rules, pages) if rules else (snapshot_dir(job), {})
     tmp = job_dir(job) / "artifacts" / ".building"
     look = Look.for_site(site)
     report = process_site(source, tmp, scope_of(job), page_urls, site.domain.name, outbound="keep",
                           only=only, look=look)  # fmt: skip
+    finish(tmp, alternates)  # hreflang on the new domain: after the cleanup, which drops other hosts' links
     write_meta_files(tmp, site.domain.name, look)  # sitemap and robots for the new domain: in what is previewed
     rows, digest = manifest_of(tmp)
     (tmp / MANIFEST).write_text(json.dumps(rows, indent=1))
@@ -130,7 +204,7 @@ def build(job: MigrationJob) -> dict:
         "cleanup": dataclasses.asdict(report),
     }  # fmt: skip
     data["transform"] = transform_report
-    return {"hash": digest, "report": data, "rules_hash": rules.digest if rules else ""}
+    return {"hash": digest, "report": data, "rules_hash": plan.rules.digest if plan.rules else ""}
 
 
 def verified(job: MigrationJob, digest: str) -> Path:

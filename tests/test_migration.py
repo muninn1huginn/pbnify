@@ -382,3 +382,116 @@ def test_profiles_are_seen_within_projects(admin, db):
     assert api.post("/api/migration/profiles/", {"name": "No project"}, format="json").status_code == 400
     assert api.post("/api/migration/profiles/", {"name": "Mine", "project": mine.pk}, format="json").status_code == 201
     assert [p["name"] for p in api.get("/api/migration/profiles/").json()] == ["Mine"]
+
+
+# --- stage 3: translation ------------------------------------------------------------------------------------
+def test_a_block_is_translated_whole_with_its_markup_as_placeholders_and_rebuilt_exactly():
+    from apps.migration.segments import apply_translations, page_segments
+
+    src = ('<html><head><title>Old Cafe</title><meta name="description" content="Best coffee">'
+           '<script type="application/ld+json">{"@type":"Cafe","name":"Old Cafe","url":"https://oldcafe.test/"}</script>'
+           '</head><body><p>Read <a href="/m" title="The menu">our <b>menu</b></a> today!<br>Open 9-5.</p>'
+           '<img src="x.png" alt="A cup"><p translate="no">Brand</p><script>var t="Do not";</script>'
+           "<pre>code here</pre></body></html>")  # fmt: skip
+    segs = page_segments(src)
+    assert "Read <1>our <2>menu</2></1> today!<3/>Open 9-5." in segs
+    assert {"Old Cafe", "Best coffee", "The menu", "A cup"} <= set(segs)
+    assert not {"Brand", "Do not", "code here"} & set(" ".join(segs).split(" ")), "no-translate, scripts, code"
+    tr = {
+        "Read <1>our <2>menu</2></1> today!<3/>Open 9-5.": "Heute <1>unsere <2>Karte</2></1> lesen!<3/>9-17 Uhr.",
+        "Old Cafe": "Altes Café", "Best coffee": "Bester Kaffee", "The menu": "Die Karte", "A cup": "Eine Tasse",
+    }  # fmt: skip
+    out, done, missing = apply_translations(src, tr, lang="de")
+    assert '<html lang="de">' in out and "<title>Altes Café</title>" in out and 'content="Bester Kaffee"' in out
+    assert '<p>Heute <a href="/m" title="Die Karte">unsere <b>Karte</b></a> lesen!<br>9-17 Uhr.</p>' in out
+    assert 'alt="Eine Tasse"' in out and '"name":"Altes Café"' in out and '"url":"https://oldcafe.test/"' in out
+    assert '<p translate="no">Brand</p>' in out and 'var t="Do not"' in out and not missing and done == 5
+
+    broken = {**tr, "Read <1>our <2>menu</2></1> today!<3/>Open 9-5.": "Heute <1>unsere Karte</1> lesen!"}
+    out, _, missing = apply_translations(src, broken)
+    assert "Read <a" in out and missing == ["Read <1>our <2>menu</2></1> today!<3/>Open 9-5."], "a lost tag: kept"
+
+
+@pytest.fixture
+def fake_claude(settings):
+    from apps.aigen.providers import FakeProvider
+
+    settings.AIGEN_PROVIDER = "fake"
+    FakeProvider.reset()
+    yield FakeProvider
+    FakeProvider.reset()
+
+
+def test_the_site_is_translated_once_into_the_memory_and_the_build_replaces_the_original(imported, admin, fake_claude):
+    from apps.migration.models import TranslationMemory
+
+    job = imported
+    with pytest.raises(ValidationError):
+        services.save_translation(job, {"translate": True, "target_langs": ["de", "fr"]})  # replace: one language
+    job.refresh_from_db()
+    services.save_translation(job, {"translate": True, "target_langs": ["de"], "source_lang": "en",
+                                    "glossary": [{"term": "Old Cafe"}]})  # fmt: skip
+    from apps.migration import translate
+
+    estimate = translate.estimate(job)
+    assert estimate["langs"]["de"]["to_translate"] > 0 and not estimate["problems"]
+    services.translate(job, admin)
+    job.refresh_from_db()
+    assert job.status == MigrationJob.Status.BUILT, job.error
+    calls = len(fake_claude.calls)
+    assert calls >= 1 and "Old Cafe (keep as it is)" in fake_claude.calls[0].prompt
+    root = build.artifact_dir(job, job.artifact_hash)
+    about = (root / "about" / "index.html").read_text()
+    assert '<html lang="de">' in about and "<p>[de] We roast.</p>" in about and "<title>[de] About</title>" in about
+    assert job.translation["langs"]["de"]["failed"] == 0 and job.report["transform"]["languages"]["de"]["translated"]
+    after = translate.estimate(job)["langs"]["de"]
+    assert TranslationMemory.objects.filter(target_lang="de").count() == after["segments"]
+    assert after["to_translate"] == 0, "all in the memory now"
+
+    first = job.artifact_hash
+    services.translate(job, admin)
+    job.refresh_from_db()
+    assert len(fake_claude.calls) == calls and job.artifact_hash == first, "nothing paid twice, the same artifact"
+
+    page = job.pages.get(path="about/index.html")
+    with pytest.raises(ValidationError):
+        services.correct_translation(job, page, "de", "<1>Home</1>", "Start", admin)  # its tag lost
+    services.correct_translation(job, page, "de", "We roast.", "Wir rösten.", admin)
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    assert "<p>Wir rösten.</p>" in (build.artifact_dir(job, job.artifact_hash) / "about" / "index.html").read_text()
+    assert len(fake_claude.calls) == calls, "a correction is not sent to Claude"
+
+
+def test_added_languages_live_under_their_folder_linked_to_each_other_with_hreflang(imported, admin, fake_claude):
+    job = imported
+    services.save_translation(job, {"translate": True, "target_langs": ["de", "pt-BR"], "translate_mode": "add",
+                                    "source_lang": "en"})  # fmt: skip
+    services.translate(job, admin)
+    job.refresh_from_db()
+    assert job.status == MigrationJob.Status.BUILT, job.error
+    root = build.artifact_dir(job, job.artifact_hash)
+    home, de_home = (root / "index.html").read_text(), (root / "de" / "index.html").read_text()
+    de_about = (root / "de" / "about" / "index.html").read_text()
+    assert "<p>We roast.</p>" in (root / "about" / "index.html").read_text(), "the original stays"
+    assert "[de] We roast." in de_about and '<html lang="de">' in de_about
+    assert (root / "pt-br" / "about" / "index.html").exists()
+    assert 'hreflang="de" href="https://newcafe.test/de/about/"' in de_about
+    assert 'hreflang="x-default" href="https://newcafe.test/about/"' in de_about
+    assert 'hreflang="pt-BR"' in home and "pbnify-lang" in home
+    assert 'href="about/"' in de_home, "a copy links to the copy's pages"
+    assert 'href="../css/site.css"' in de_home and 'src="../img/a.jpg"' in de_home, "and to the original's files"
+    assert job.report["transform"]["languages"]["en"]["pages"] == job.report["pages"]
+
+
+def test_the_budget_is_checked_before_anything_is_sent(imported, admin, fake_claude, monkeypatch):
+    from decimal import Decimal
+
+    from apps.migration import translate
+
+    job = imported
+    services.save_translation(job, {"translate": True, "target_langs": ["de"], "source_lang": "en"})
+    monkeypatch.setattr(translate, "claude_quota", lambda: Decimal("0"))
+    with pytest.raises(ValidationError):
+        services.translate(job, admin)
+    assert not fake_claude.calls

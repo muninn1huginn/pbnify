@@ -14,7 +14,8 @@ from apps.core.tasks import enqueue_job
 from .models import ATTESTATION_TEXT, ATTESTATION_VERSION, MigrationJob, MigrationPage
 
 QUEUE = "wayback"  # the network worker that restores archives: crawling is the same kind of work
-SCAN, IMPORT = "migration_scan", "migration_import"
+SCAN, IMPORT, TRANSLATE = "migration_scan", "migration_import", "migration_translate"
+TRANSLATE_QUEUE = "generation"  # Claude's worker: the crawler and the deploys are not held up by it
 
 
 def check_source(url: str) -> tuple[str, str]:
@@ -54,8 +55,8 @@ def start(site, user, *, source_url: str, attested: bool, mode: str = "full", ma
 
 
 def busy(job: MigrationJob) -> bool:
-    return Job.objects.filter(job_type__in=[SCAN, IMPORT], object_id=str(job.site_id), content_type__model="site",
-                              status__in=Job.ACTIVE).exists()  # fmt: skip
+    return Job.objects.filter(job_type__in=[SCAN, IMPORT, TRANSLATE], object_id=str(job.site_id),
+                              content_type__model="site", status__in=Job.ACTIVE).exists()  # fmt: skip
 
 
 def run(job: MigrationJob, user, job_type: str = IMPORT) -> Job:
@@ -156,18 +157,20 @@ def dry_run(job: MigrationJob) -> dict:
     snapshot and the rules (the per-page cache of the build is the same one)."""
     from django.core.cache import cache
 
-    from .build import ruleset_of, transformed
+    from .build import Plan, transformed
     from .transform import leftovers
 
-    rules = ruleset_of(job)
-    key = f"migration:dry:{job.pk}:{job.snapshot_hash}:{rules.digest}"
+    pages = list(job.pages.filter(status=MigrationPage.Status.SAVED, selected=True))
+    plan = Plan.of(job, pages)  # the first version's pages: the translation's, when the original is replaced
+    rules = plan.rules
+    key = f"migration:dry:{job.pk}:{job.snapshot_hash}:{plan.digest}"
     if (hit := cache.get(key)) is not None:
         return hit
-    pages = list(job.pages.filter(status=MigrationPage.Status.SAVED, selected=True))
     hits, changed, left = {}, 0, {}
     needles = job.profile.old_values() if job.profile_id else []
     for page in pages:
-        data, page_hits = transformed(job, page, rules)
+        data, info = transformed(job, page, plan)
+        page_hits = info["hits"]
         for k, n in page_hits.items():
             hits[k] = hits.get(k, 0) + n
         changed += bool(page_hits)
@@ -181,11 +184,96 @@ def dry_run(job: MigrationJob) -> dict:
 
 
 def diff(job: MigrationJob, page: MigrationPage) -> list[dict]:
-    """A page's changes, region by region: what was there and what will be."""
+    """A page's changes, region by region: what was there and what will be (the rules', on the translated text
+    when the original is replaced)."""
     from .build import ruleset_of
+    from .segments import apply_translations
     from .source import snapshot_dir
     from .transform import transform_page
+    from .translate import settings_problems, translations_for
 
     source = (snapshot_dir(job) / page.path).read_bytes().decode("utf-8", "replace")
+    if job.translate and job.translate_mode == MigrationJob.TranslateMode.REPLACE and not settings_problems(job):
+        source = apply_translations(source, translations_for(job, page, job.target_langs[0]),
+                                    metadata=job.translate_metadata)[0]  # fmt: skip
     result = transform_page(source, ruleset_of(job).for_page(page.pk), record=True)
     return [{"region": r, "before": b, "after": a} for r, b, a in result.changes]
+
+
+# --- stage 3: translation ----------------------------------------------------------------------------------
+LANG_FIELDS = ("translate", "source_lang", "target_langs", "translate_mode", "translate_metadata", "glossary")
+
+
+def save_translation(job: MigrationJob, data: dict) -> MigrationJob:
+    """The translation settings; checked (the languages, the mode) before they are kept."""
+    from .translate import clean_glossary, settings_problems
+
+    for name in LANG_FIELDS:
+        if name not in data:
+            continue
+        value = data[name]
+        if name in ("translate", "translate_metadata"):
+            value = value is True
+        elif name == "target_langs":
+            value = list(dict.fromkeys(str(v).strip() for v in value or [] if str(v).strip()))
+        elif name == "glossary":
+            value = clean_glossary(value)
+        elif name == "translate_mode":
+            value = value if value in MigrationJob.TranslateMode.values else MigrationJob.TranslateMode.REPLACE
+        else:
+            value = str(value or "").strip()[:20]
+        setattr(job, name, value)
+    if problems := settings_problems(job):
+        raise ValidationError({"translation": problems})
+    job.save(update_fields=[*LANG_FIELDS, "updated_at"])
+    return job
+
+
+def translate(job: MigrationJob, user) -> Job:
+    """Translate what the memory does not have yet, then build (the steps of migration_translate)."""
+    from .translate import estimate
+
+    if busy(job):
+        raise ValidationError("A migration step is already running for this site")
+    if not job.translate:
+        raise ValidationError("Turn the translation on first")
+    if not job.snapshot_hash:
+        raise ValidationError("Import the site first")
+    if problems := estimate(job)["problems"]:
+        raise ValidationError({"translation": problems})
+    return enqueue_translate(job, user)
+
+
+def enqueue_translate(job: MigrationJob, user) -> Job:
+    MigrationJob.objects.filter(pk=job.pk).update(status=MigrationJob.Status.IMPORTING, error="")
+    task = create_job(TRANSLATE, job.site, user=user)
+    enqueue_job(task, queue=TRANSLATE_QUEUE)
+    return task
+
+
+def translation_pairs(job: MigrationJob, page: MigrationPage, lang: str) -> list[dict]:
+    """A page's segments and their translations, for review: the untranslated ones too."""
+    from .translate import segments_of, translations_for
+
+    have = translations_for(job, page, lang)
+    return [{"source": t, "target": have.get(t)} for t in segments_of(job, page)]
+
+
+def correct_translation(job: MigrationJob, page: MigrationPage, lang: str, source: str, target: str, user) -> None:
+    """A person's translation of one of the page's segments, kept in the memory in place of Claude's."""
+    from .models import TranslationMemory
+    from .segments import key_of
+    from .translate import checked, glossary_hash, segments_of, source_lang
+
+    if source not in segments_of(job, page):
+        raise ValidationError({"source": "Not a segment of this page"})
+    value = checked("text", source, target)
+    if value is None:
+        raise ValidationError({"target": "Keep every <n>…</n> and <n/> tag of the source exactly once"})
+    TranslationMemory.objects.update_or_create(
+        source_hash=key_of(source), source_lang=source_lang(job) or "auto", target_lang=lang,
+        glossary_hash=glossary_hash(job), kind=TranslationMemory.Kind.TEXT,
+        defaults={"source": source, "target": value, "edited_by": user},
+    )  # fmt: skip
+    AuditLog.record(AuditLog.Kind.CONFIG, job.site, actor=user, action="migration_translation_edited", lang=lang,
+                    page=page.url)  # fmt: skip
