@@ -9,6 +9,10 @@ x-app: &app
   build: .
   restart: unless-stopped
   env_file: .env
+  # Names outside the stack through public resolvers, as the world sees them: the LAN's resolver kept a new domain's
+  # old delegation (its parking address) for 12 h, so a launch's health check failed on a site that was up.
+  # The services' own names still come from Docker's resolver.
+  dns: [1.1.1.1, 8.8.8.8]
   volumes:
     - data:/data
   secrets: *public-keys
