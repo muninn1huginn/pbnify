@@ -6,7 +6,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api, post, qs, type Migration, type MigrationPageRow } from "../../api";
+import { api, patch, post, qs, type Migration, type MigrationPageRow } from "../../api";
 import { Loading, Pager, fmtDate, useMe } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { Rules } from "./Rules";
@@ -28,8 +28,9 @@ function Start({ siteId, attestation, renderer, onDone }: { siteId: number; atte
   const [mode, setMode] = useState("full");
   const [attested, setAttested] = useState(false);
   const [renderJs, setRenderJs] = useState(false);
+  const [noJs, setNoJs] = useState(false);
   const start = useMutation({
-    mutationFn: () => post(`/sites/${siteId}/migration/start/`, { source_url: url.trim(), mode, attested, render_js: renderJs }),
+    mutationFn: () => post(`/sites/${siteId}/migration/start/`, { source_url: url.trim(), mode, attested, render_js: renderJs, strip_scripts: noJs }),
     onSuccess: () => (notifyOk("Migration started"), onDone()),
     onError: notifyError,
   });
@@ -54,6 +55,7 @@ function Start({ siteId, attestation, renderer, onDone }: { siteId: number; atte
             description="Opened in an isolated browser; the copy keeps what the scripts drew but not the scripts, so menus and widgets they run stay static."
           />
         )}
+        <Checkbox checked={noJs} onChange={(e) => setNoJs(e.currentTarget.checked)} label="Remove all JavaScript" description="Trackers and other sites' scripts are always removed. This also removes the site's own scripts (menus, sliders), and the site is served with scripts forbidden." />
         <Checkbox checked={attested} onChange={(e) => setAttested(e.currentTarget.checked)} label={attestation} />
         <Text size="xs" c="dimmed">
           A declaration, kept in the audit log with your name and the time. The copy is made politely (a few requests a second, a page and size limit) and never gets past a
@@ -192,6 +194,11 @@ export function MigrationTab({ siteId }: { siteId: number }) {
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["migration", siteId] });
   const runImport = useMutation({ mutationFn: () => post(`/sites/${siteId}/migration/import/`), onSuccess: () => (notifyOk("Importing"), refresh()), onError: notifyError });
+  const noScripts = useMutation({
+    mutationFn: (on: boolean) => patch<Migration>(`/sites/${siteId}/migration/settings/`, { strip_scripts: on }),
+    onSuccess: () => (notifyOk("Saved: Build again to apply"), refresh()),
+    onError: notifyError,
+  });
   const approve = useMutation({
     mutationFn: () => post<Migration>(`/sites/${siteId}/migration/approve/`, { accept_incomplete: incomplete }),
     onSuccess: () => (notifyOk("Approved: Launch (or Redeploy) the site to put this build live"), refresh(), qc.invalidateQueries({ queryKey: ["site"] })),
@@ -252,6 +259,13 @@ export function MigrationTab({ siteId }: { siteId: number }) {
           </Button>
         </Group>
       </Group>
+      <Checkbox
+        checked={m.strip_scripts}
+        disabled={running || noScripts.isPending}
+        onChange={(e) => noScripts.mutate(e.currentTarget.checked)}
+        label="Remove all JavaScript"
+        description="Trackers and other sites' scripts are always removed. This also removes the site's own scripts and serves the site with scripts forbidden. Applies on the next build."
+      />
       {m.error && (
         <Alert color="red" variant="light">
           {m.error}

@@ -33,6 +33,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const [migrateMode, setMigrateMode] = useState("full");
   const [attested, setAttested] = useState(false);
   const [renderJs, setRenderJs] = useState(false);
+  const [noJs, setNoJs] = useState(false);
   const [locale, setLocale] = useState("en");
   const current = useCurrentProject().id;
   const [project, setProject] = useState<string | null>(current);
@@ -64,7 +65,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
     onSuccess: async (site) => {
       if (method === "migrate") {
         // the site exists either way: a refused start is shown on its Migration tab, where it can be started again
-        await post(`/sites/${site.id}/migration/start/`, { source_url: sourceUrl.trim(), attested, mode: migrateMode, render_js: renderJs }).catch(notifyError);
+        await post(`/sites/${site.id}/migration/start/`, { source_url: sourceUrl.trim(), attested, mode: migrateMode, render_js: renderJs, strip_scripts: noJs }).catch(notifyError);
       }
       onClose();
       navigate(method === "ai" ? `/sites/${site.id}?tab=ai` : method === "migrate" ? `/sites/${site.id}?tab=migration` : `/sites/${site.id}`);
@@ -175,6 +176,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
                 description="Opened in an isolated browser; the copy keeps what the scripts drew but not the scripts, so menus and widgets they run stay static."
               />
             )}
+            <Checkbox checked={noJs} onChange={(e) => setNoJs(e.currentTarget.checked)} label="Remove all JavaScript" description="Trackers and other sites' scripts are always removed. This also removes the site's own scripts (menus, sliders), and the site is served with scripts forbidden." />
             <Checkbox checked={attested} onChange={(e) => setAttested(e.currentTarget.checked)} label={meta.data?.migration_attestation ?? "…"} />
           </Stack>
         )}

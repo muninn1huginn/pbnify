@@ -204,7 +204,7 @@ def build(job: MigrationJob) -> dict:
     tmp = job_dir(job) / "artifacts" / ".building"
     look = Look.for_site(site)
     report = process_site(source, tmp, scope_of(job), page_urls, site.domain.name, outbound="keep",
-                          only=only, look=look)  # fmt: skip
+                          only=only, look=look, strip_scripts=job.strip_scripts)  # fmt: skip
     finish(tmp, alternates)  # hreflang on the new domain: after the cleanup, which drops other hosts' links
     write_meta_files(tmp, site.domain.name, look)  # sitemap and robots for the new domain: in what is previewed
     rows, digest = manifest_of(tmp)

@@ -554,3 +554,73 @@ def test_a_block_is_rewritten_by_claude_proposed_and_applied_only_once_accepted(
     data = c.get(f"/api/sites/{job.site_id}/migration/blocks/{page.pk}/").json()
     assert {"text": "We roast.", "rewrites": [data["blocks"][1]["rewrites"][0]]} in data["blocks"]
     assert data["blocks"][1]["rewrites"][0]["status"] == "accepted" and not data["stale"]
+
+
+# --- trackers, other sites' scripts, no JavaScript at all ---------------------------------------------------
+TRACKED = """<!doctype html><html><head><title>T</title>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-ABC123"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}
+gtag('config','G-ABC123');</script>
+<script>!function(f,b,e,v){var t=b.createElement(e);t.src=v}(window,document,'script','https://connect.facebook.net/x.js');
+fbq('init','1');</script>
+<script>(function(m,e,t,r,i){m[i]=function(){}})(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");
+ym(12345,"init",{});</script>
+<script src="https://widgets.somevendor.io/chat.js"></script>
+<script src="/js/own.js"></script><script src="/js/track.js"></script><script>console.log('own inline')</script>
+<link rel="stylesheet" href="https://fonts.someother.com/font.css"><meta name="google-site-verification" content="abc">
+</head><body><h1 onclick="menu()">Hello</h1>
+<noscript><img height="1" width="1" src="https://www.facebook.com/tr?id=1&ev=PageView"></noscript>
+<iframe src="https://www.youtube.com/embed/xyz"></iframe><img src="https://ads.network.example/banner.png">
+<a href="https://partner.example/" onclick="gtag('event','click')">Partner</a></body></html>"""
+
+
+@pytest.fixture
+def tracked_site(live_web, monkeypatch):
+    monkeypatch.setitem(ROUTES, "https://oldcafe.test/", (200, TRACKED, "text/html"))
+    monkeypatch.setitem(ROUTES, "https://oldcafe.test/js/own.js", (200, "document.title='x'", "text/javascript"))
+    monkeypatch.setitem(ROUTES, "https://oldcafe.test/js/track.js", (200, "gtag('config','G-1')", "text/javascript"))
+
+
+def test_analytics_and_other_sites_scripts_never_reach_the_new_site(target, admin, tracked_site):
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job.refresh_from_db()
+    root = build.artifact_dir(job, job.artifact_hash)
+    home = (root / "index.html").read_text()
+    for gone in ("googletagmanager", "gtag(", "facebook", "fbq", "yandex", "ym(", "somevendor", "someother",
+                 "youtube", "ads.network", "google-site-verification", "<iframe", "<noscript"):  # fmt: skip
+        assert gone not in home, gone
+    assert "own inline" in home and 'src="js/own.js"' in home and 'onclick="menu()"' in home, "the site's own code"
+    assert "https://partner.example/" in home, "the owner's links stay, their tracking does not"
+    assert "gtag" not in (root / "js/track.js").read_text() and (root / "js/own.js").read_text() == "document.title='x'"
+    cleanup = job.report["cleanup"]
+    assert cleanup["trackers_removed"] >= 4 and cleanup["dead_scripts_removed"] >= 1
+
+
+def test_no_javascript_at_all_removes_the_sites_own_and_forbids_scripts_when_served(target, admin, tracked_site):
+    from apps.deploy.caddy import CSP_LEGACY, CSP_NO_SCRIPTS, csp
+    from apps.deploy.services import site_web_config
+
+    class Deployer:
+        def render_web(self, domain, **kw):
+            return kw
+
+    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    target.refresh_from_db()
+    kw = site_web_config(target, Deployer(), access=object(), redirects="")
+    assert (kw["legacy"], kw["scripts"]) == (True, True), "a migrated site keeps its inline code: not the AI policy"
+    assert csp("legacy") == CSP_LEGACY
+
+    api = APIClient()
+    api.force_authenticate(admin)
+    assert api.patch(f"/api/sites/{target.pk}/migration/settings/", {"strip_scripts": True}, format="json").json()[
+        "strip_scripts"
+    ]
+    services.run(job, admin, services.IMPORT)
+    job.refresh_from_db()
+    root = build.artifact_dir(job, job.artifact_hash)
+    home = (root / "index.html").read_text()
+    assert "<script" not in home and "onclick" not in home and not (root / "js/own.js").exists()
+    assert "Hello" in home and "https://partner.example/" in home
+    target.refresh_from_db()
+    kw = site_web_config(target, Deployer(), access=object(), redirects="")
+    assert (kw["legacy"], kw["scripts"]) == (True, False) and "script-src 'none'" in CSP_NO_SCRIPTS

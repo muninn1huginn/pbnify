@@ -97,8 +97,13 @@ def site_web_config(site, deployer, access=None, redirects: str | None = None) -
     from apps.crawlers.policy import effective_policy
     from apps.redirects.services import live_config
 
-    # Restored sites keep their inline scripts and styles (or no scripts at all); generated ones get the strict policy.
-    plan = getattr(site, "wayback_plan", None) if site.kind == site.Kind.WAYBACK else None
+    # Restored and migrated sites keep their inline scripts and styles (or no scripts at all); generated ones get the
+    # strict policy.
+    plan = None
+    if site.kind == site.Kind.WAYBACK:
+        plan = getattr(site, "wayback_plan", None)
+    elif site.kind == site.Kind.MIGRATED:
+        plan = getattr(site, "migration", None)
     return deployer.render_web(site.domain.name, legacy=plan is not None, scripts=not (plan and plan.strip_scripts),
                                look=Look.for_site(site), access=access or effective_policy(site),
                                redirects=live_config(site) if redirects is None else redirects)  # fmt: skip

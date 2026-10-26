@@ -70,6 +70,11 @@ class MigrationJob(TimeStamped):
     translation = models.JSONField(default=dict, blank=True, help_text="The last translation's progress and cost")
     # stage 4: pages written by JavaScript, opened by the isolated renderer (docs/MIGRATION.md, section 7)
     render_js = models.BooleanField(default=False)
+    strip_scripts = models.BooleanField(
+        default=False,
+        help_text="Remove all JavaScript, the site's own too (scripts, event handlers, javascript: links); the site "
+        "is then served with scripts forbidden",
+    )
 
     def __str__(self):
         return f"{self.source_host} → {self.site}"

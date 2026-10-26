@@ -1813,6 +1813,8 @@ export interface Migration {
   /** pages written by JavaScript opened by the isolated renderer (their copy is static: scripts removed) */
   render_js: boolean;
   renderer_available: boolean;
+  /** no JavaScript at all on the new site, its own included (served with scripts forbidden) */
+  strip_scripts: boolean;
 }
 export interface MigrationEstimate {
   source_lang?: string;

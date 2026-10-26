@@ -56,7 +56,7 @@ def job_json(job: MigrationJob) -> dict:
         "target_langs": job.target_langs, "translate_mode": job.translate_mode,
         "translate_metadata": job.translate_metadata, "translate_slugs": job.translate_slugs,
         "glossary": job.glossary, "translation": job.translation,
-        "render_js": job.render_js, "renderer_available": render.enabled(),
+        "render_js": job.render_js, "renderer_available": render.enabled(), "strip_scripts": job.strip_scripts,
     }  # fmt: skip
 
 
@@ -72,13 +72,15 @@ def migration(request, pk: int):
 
 @api_view(["POST"])
 def migration_start(request, pk: int):
-    """{"source_url", "attested": true, "mode": "full"|"selected", "max_pages", "render_js"}: a new migration."""
+    """{"source_url", "attested": true, "mode": "full"|"selected", "max_pages", "render_js", "strip_scripts"}: a new
+    migration."""
     site = _site(request, pk)
     d = request.data
     try:
         job = services.start(site, request.user, source_url=str(d.get("source_url") or ""),
                              attested=d.get("attested") is True, mode=d.get("mode") or "full",
-                             max_pages=d.get("max_pages") or 200, render_js=d.get("render_js") is True)  # fmt: skip
+                             max_pages=d.get("max_pages") or 200, render_js=d.get("render_js") is True,
+                             strip_scripts=d.get("strip_scripts") is True)  # fmt: skip
     except ValidationError as exc:
         return _bad(exc)
     return Response(job_json(job), status=status.HTTP_201_CREATED)
@@ -191,7 +193,8 @@ def brand_profile(request, pk: int):
 
 @api_view(["PATCH"])
 def migration_settings(request, pk: int):
-    """{"profile": id|null, "advanced": bool (admins), "render_js": bool}: what the next build (or scan) applies.
+    """{"profile": id|null, "advanced": bool (admins), "render_js": bool, "strip_scripts": bool}: what the next
+    build (or scan) applies.
     Rendering takes effect on pages not yet saved: a scan already done is redone by starting the migration again."""
     from apps.projects.access import is_admin
 
@@ -207,7 +210,9 @@ def migration_settings(request, pk: int):
         if request.data["render_js"] is True and not render.enabled():
             return Response({"render_js": ["Rendering is not set up on this platform"]}, status=400)
         job.render_js = request.data["render_js"] is True
-    job.save(update_fields=["profile", "advanced", "render_js", "updated_at"])
+    if "strip_scripts" in request.data:
+        job.strip_scripts = request.data["strip_scripts"] is True
+    job.save(update_fields=["profile", "advanced", "render_js", "strip_scripts", "updated_at"])
     return Response(job_json(job))
 
 

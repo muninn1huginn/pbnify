@@ -30,11 +30,20 @@ def check_source(url: str) -> tuple[str, str]:
 
 
 def start(
-    site, user, *, source_url: str, attested: bool, mode: str = "full", max_pages: int = 200, render_js: bool = False
+    site,
+    user,
+    *,
+    source_url: str,
+    attested: bool,
+    mode: str = "full",
+    max_pages: int = 200,
+    render_js: bool = False,
+    strip_scripts: bool = False,
 ) -> MigrationJob:
     """A new migration of `site` from `source_url`. Each needs its own declaration: the operator owns the source
     or may copy, move and change its content. It is a declaration, not a check, and is kept in the audit log.
-    `render_js`: pages written by JavaScript opened by the isolated renderer (only when one is configured)."""
+    `render_js`: pages written by JavaScript opened by the isolated renderer (only when one is configured).
+    `strip_scripts`: no JavaScript at all on the new site, its own included."""
     from . import render
 
     if not attested:
@@ -50,6 +59,7 @@ def start(
         MigrationJob.objects.filter(site=site).delete()  # a new migration starts clean (a new declaration too)
         job = MigrationJob.objects.create(
             site=site, source_url=url, source_host=host, mode=mode, max_pages=max_pages, render_js=render_js,
+            strip_scripts=strip_scripts,
             attested_by=user, attested_at=now, attestation_text=ATTESTATION_TEXT,
             attestation_version=ATTESTATION_VERSION,
         )  # fmt: skip
