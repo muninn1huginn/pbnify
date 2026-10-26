@@ -1,6 +1,6 @@
 # Website Migration: архітектура (v2.1)
 
-Стан: етапи 1–4 реалізовано (`apps/migration`: імпорт, знімок, артефакт, затвердження; правила заміни й бренд-профілі — `rules.py`, `transform.py`; переклад і AI Rewrite — `translate.py`, `rewrite.py`; JS-рендеринг — `render.py`, `deploy/renderer/`). Ізоляцію рендерера ще не перевірено наживо (див. `TODO.md`, M1).
+Стан: етапи 1–4 реалізовано (`apps/migration`: імпорт, знімок, артефакт, затвердження; правила заміни й бренд-профілі — `rules.py`, `transform.py`; переклад і AI Rewrite — `translate.py`, `rewrite.py`; JS-рендеринг — `render.py`, `deploy/renderer/`). Задеплоєно 2026-10-26, рендерер увімкнено, ізоляцію перевірено наживо (етап 4 нижче).
 
 Один застосунок `apps/migration`: перенести **власний** живий сайт за URL на домен і сервер платформи, за бажанням
 перекласти, замінити бренд і тексти. Без окремих пунктів меню: вхід — **Sites → New site → «Migrate a website»**,
@@ -171,7 +171,7 @@ self-canonical, перемикач, `lang`, локалізовані внутр�
      блок береться таким, яким його має збірка (перекладений, до правил), з плейсхолдерами. Пропозиція показується
      поруч з оригіналом і застосовується лише після Accept. Ключ — текст блоку: якщо блок змінився, rewrite
      показується як stale і не застосовується.
-4. ✅ **JS-рендеринг:** ізольований контейнер Playwright (див. нижче). Ізоляцію ще треба перевірити наживо.
+4. ✅ **JS-рендеринг:** ізольований контейнер Playwright (див. нижче).
 
 **Як це влаштовано (етап 4, JS-рендеринг).** Перемикач «Render pages written by JavaScript» під час старту
 міграції (`MigrationJob.render_js`), видно лише коли рендерер налаштовано. Під час crawl кожна сторінка, що
@@ -195,6 +195,17 @@ worker-wayback. Обидва контейнери `read_only`, `cap_drop: ALL`, 
 Увімкнути: у `.env` — `COMPOSE_PROFILES=renderer` і `MIGRATION_RENDERER_URL=http://renderer:8080`, потім
 `docker compose up -d --build renderer render-proxy worker-wayback`. Образ Playwright ~1,5 ГБ, тож перша збірка
 довша. Без цих змінних нічого не запускається, і перемикача в UI немає.
+
+**Перевірка ізоляції наживо (2026-10-26, прод).** З контейнера renderer напряму: `db`, `redis`, `web`, `proxy`
+не резолвляться; `10.0.60.11:443` і `:22`, `172.31.250.1`, `169.254.169.254`, `1.1.1.1`, публічний
+`93.184.215.14` — недосяжні (мережа `internal`). Через render-proxy: CONNECT на `10.0.60.11:443`, `db:5432`,
+`web:8000`, `172.31.250.1:443`, `localhost:3128`, `example.com:22` і GET на `169.254.169.254` — 403; CONNECT
+`example.com:443` і GET `http://example.com/` — 200. Рендер `https://example.com/` з worker-wayback — 200, а
+`http://10.0.60.11/`, `http://localhost:8000/`, `file:///etc/passwd` рендерер відхиляє. `docker inspect`:
+у env лише `RENDER_PROXY`, `RENDER_TIMEOUT_MS`, `PATH`, `PLAYWRIGHT_BROWSERS_PATH` (у проксі — лише змінні
+образу Python), томів немає, `ReadonlyRootfs`, `CapDrop ALL`, `no-new-privileges`, ліміти 1 CPU / 1 ГБ / 256 pids
+(проксі: 0,5 CPU / 128 МБ / 64), користувачі `pwuser` і `nobody`. У мережі `render` лише renderer, render-proxy і
+worker-wayback; worker-wayback не слухає жодного порту, крім вбудованого DNS Docker на 127.0.0.11.
 
 Кожен етап — окремий деплой; Wayback, AI Generator, Publishing і Link Placement не змінюються, крім точки
 `deploy.services.build` (нова гілка для `MIGRATED`).
