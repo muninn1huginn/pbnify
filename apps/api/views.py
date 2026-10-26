@@ -204,6 +204,7 @@ def meta(request):
         "niches": ch(CosmeticNiche.choices),
         "job_statuses": ch(Job.Status.choices),
         "migration_attestation": MIGRATION_ATTESTATION,  # the declaration a migration starts with (and keeps)
+        "migration_renderer": bool(settings.MIGRATION_RENDERER_URL),  # pages written by JavaScript can be rendered
         "review_statuses": ch(WaybackSnapshotPlan.Review.choices),
         "registrars": [
             r if is_admin(request.user) else {k: r[k] for k in ("id", "name", "api_type")}

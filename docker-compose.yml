@@ -102,6 +102,9 @@ services:
     <<: *app
     # Restores at once. Each one uses the whole proxy pool, so more than ~the number of proxies gains little.
     command: celery -A config worker -Q wayback -c ${WAYBACK_WORKERS:-2} -n wayback@%h
+    # and the renderer's network, to ask it for pages written by JavaScript (it listens on no port the
+    # renderer could reach: a worker serves nothing)
+    networks: [default, render]
   worker-monitoring:
     <<: *app
     command: celery -A config worker -Q monitoring -c 8 -n monitoring@%h
@@ -116,6 +119,37 @@ services:
   worker-notifications:
     <<: *app
     command: celery -A config worker -Q notifications -c 4 -n notifications@%h
+  # Website Migration, stage 4 (docs/MIGRATION.md, section 7): pages written by JavaScript, rendered by Chromium
+  # in a container of its own. Off unless COMPOSE_PROFILES includes "renderer" (and MIGRATION_RENDERER_URL is
+  # set). Its network has no route out but the render proxy, which connects to public addresses only: not the
+  # platform, the host or the LAN. No secrets, no volumes, a read-only file system, CPU, memory and process limits.
+  renderer:
+    profiles: [renderer]
+    build: { context: deploy/renderer, dockerfile: Dockerfile.renderer }
+    restart: unless-stopped
+    networks: [render]
+    environment: { RENDER_PROXY: "http://render-proxy:3128", RENDER_TIMEOUT_MS: "30000" }
+    read_only: true
+    tmpfs: ["/tmp:size=512m", "/home/pwuser:size=128m"]
+    shm_size: 256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 256
+    depends_on: [render-proxy]
+  render-proxy:
+    profiles: [renderer]
+    build: { context: deploy/renderer, dockerfile: Dockerfile.proxy }
+    restart: unless-stopped
+    networks: [render, egress]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
   beat:
     <<: *app
     command: celery -A config beat -s /data/celerybeat-schedule
@@ -170,3 +204,8 @@ networks:
     ipam:
       config:
         - subnet: ${PBNIFY_SUBNET:-172.31.250.0/24}
+  # The renderer's: no route out (internal); only the render proxy and the wayback worker are on it besides.
+  render:
+    internal: true
+  # The render proxy's way out: a bridge of its own, not the app's network (it checks every address anyway).
+  egress: {}

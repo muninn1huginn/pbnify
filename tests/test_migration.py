@@ -217,7 +217,11 @@ def test_a_migrated_site_launches_through_the_usual_pipeline_and_its_pages_are_e
 def test_the_migration_tab_answers_on_the_users_own_sites(target, admin, live_web):
     api = APIClient()
     api.force_authenticate(admin)
-    assert api.get(f"/api/sites/{target.pk}/migration/").json() == {"migration": None, "attestation": ATTESTATION_TEXT}
+    assert api.get(f"/api/sites/{target.pk}/migration/").json() == {
+        "migration": None,
+        "attestation": ATTESTATION_TEXT,
+        "renderer": False,
+    }
     r = api.post(f"/api/sites/{target.pk}/migration/start/", {"source_url": "https://oldcafe.test/", "attested": True},
                  format="json")  # fmt: skip
     assert r.status_code == 201 and r.json()["status"] == "built"

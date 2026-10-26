@@ -15,6 +15,95 @@
    `deploy.sh` без `build`; немає змінної — збірка, як зараз;
 4. деплой тоді триває секунди (без збірки на сервері), а відкат — `docker pull` попереднього `<sha>`.
 
+## M. Website Migration: що залишилось (стан на 2026-10-24)
+
+Архітектура і зроблене — у [`MIGRATION.md`](MIGRATION.md). Етапи 1, 2, 3a, 3b закомічено з `[skip ci]`
+(`3a018e4`, `ad88e8b`, `f40086e`, `0f40515`), але **не задеплоєно**: деплой — лише з окремого дозволу замовника.
+Наступний звичайний push без `[skip ci]` задеплоїть усе з `main` разом.
+
+### M1. Етап 4: ізольований рендеринг JS-сторінок
+
+Закомічено з `[skip ci]` і не задеплоєно. Пункти 1–6 і 8–9 зроблено (2026-10-26), лишилась перевірка
+ізоляції наживо (п. 7).
+
+Що написано:
+- `deploy/renderer/proxy.py`: єдиний вихід рендерера назовні, HTTP/CONNECT-проксі. Ім'я резолвиться в проксі;
+  дозволено, лише якщо **всі** адреси публічні (`is_global`); з'єднання йде на перевірену адресу; порти 80, 443,
+  8080, 8443; тунель живе до 90 с. Лише стандартна бібліотека.
+- `deploy/renderer/server.py`: Chromium через Playwright, `POST /render {"url"}` → `{status, url, html, requests,
+  blocked}`. Кожен запит сторінки перевіряється (`request_allowed`: лише http/https/ws/data/blob, без літеральних
+  приватних IP і локальних імен, не більше 400 запитів на сторінку). Service workers, завантаження, pop-up і
+  діалоги вимкнено; новий context на сторінку; браузер перезапускається кожні 50 сторінок; один рендер за раз
+  (sync API Playwright тримається одного потоку). `GET /healthz`.
+- `deploy/renderer/Dockerfile.renderer` (`mcr.microsoft.com/playwright/python:v1.48.0-jammy`, користувач
+  `pwuser`) і `Dockerfile.proxy` (`python:3.12-slim`, `nobody`). Код вбудовано в образ, без томів.
+- `docker-compose.yml`: сервіси `renderer` і `render-proxy` у profile `renderer` (без
+  `COMPOSE_PROFILES=renderer` не запускаються). Мережа `render` `internal: true` (у ній renderer, render-proxy,
+  worker-wayback), мережа `egress` — лише для render-proxy. Обидва `read_only`, `cap_drop: ALL`,
+  `no-new-privileges`, ліміти: renderer — 1 CPU, 1 ГБ RAM, 256 процесів; proxy — 0,5 CPU, 128 МБ, 64 процеси.
+  У worker-wayback додано `networks: [default, render]`.
+- `config/settings.py`: `MIGRATION_RENDERER_URL` (порожній — вимкнено), `MIGRATION_RENDER_TIMEOUT` = 60 с.
+- `apps/migration/render.py`: клієнт. Перевіряє адресу (http(s), власний хост джерела, публічний), рахує HTML у
+  ліміти джоби, відмовляє, якщо сторінка пішла на інший хост. `static()` прибирає `<script>` (крім JSON-LD).
+  `TRANSPORT_OVERRIDE` для тестів.
+
+План (✅ — зроблено):
+1. ✅ **Модель:** поле `MigrationJob.render_js` (bool, default False) і міграція `0006_render_js`.
+2. ✅ **`source.crawl`:** якщо `job.render_js and render.enabled()`, то після звичайного `fetcher.get` (статус,
+   content-type, перевірки) — `fetcher._pace()`, `render.render(job, url)`. У знімок зберігається `static(html)`
+   рендереної сторінки, посилання для черги беруться з рендереного HTML. Якщо рендер не вдався, зберігається
+   звичайний HTML, а помилка йде в `MigrationPage.error` з префіксом `render:`, щоб сторінка не падала. У звіт
+   (`job.analysis["render"]`): скільки сторінок відрендерено, скільки скриптів прибрано, заблоковані запити (до 50).
+3. ✅ **`source.analyze`:** якщо `js_rendered` і рендеринг вимкнено, у `will_not_move` додати «pages written by
+   JavaScript (turn on rendering)»; у `analysis` — `renderer_available: render.enabled()`.
+4. ✅ **`services.start`:** параметр `render_js` (відмова, якщо `render.enabled()` false). API `migration_start` і
+   `migration_settings` (PATCH `render_js`) і поле в `job_json`. Доступність рендерера — `GET /meta/`
+   (`migration_renderer`) і `GET /sites/<id>/migration/` (`renderer`).
+5. ✅ **UI:** у `NewSiteModal` (`pages/Sites.tsx`) і `MigrationTab.tsx` — перемикач «Render pages written by
+   JavaScript (isolated browser)»; показувати, лише коли рендерер доступний (`analysis.renderer_available` або поле
+   в `GET /migration/`). Попередження, що скрипти з рендереної копії прибираються (копія статична). Типи в `api.ts`.
+6. ✅ **Тести** (`tests/test_migration.py` і новий `tests/test_renderer.py`):
+   - `proxy.allowed`: 127.0.0.1, 10.x, 172.16.x, 192.168.x, 169.254.169.254, `::1`, `localhost`, порт 22 — відмова;
+     публічний IP — дозвіл (monkeypatch `socket.getaddrinfo`); ім'я з однією приватною адресою серед публічних —
+     відмова; `target_of` для CONNECT і absolute-URI.
+   - `server.request_allowed` (імпорт файлу через `importlib`, з підміною модуля `playwright`): file:, ftp:,
+     `http://10.0.0.1/`, `http://localhost:8000/`, `http://intranet/` — ні; `https://cdn.example.com/x.js`, data: — так.
+   - `render.render` з `TRANSPORT_OVERRIDE`: чужий хост і перехід на інший хост — відмова; ліміт розміру;
+     `static()` прибирає скрипти, але лишає JSON-LD.
+   - crawl з `render_js` (рендерер підмінено): у знімку рендерений DOM без скриптів, нові посилання з нього
+     обійдено; помилка рендера — звичайна сторінка з `render:` в error.
+7. ⏳ **Перевірка ізоляції наживо** (після дозволу на деплой, `COMPOSE_PROFILES=renderer`, `docker compose up -d
+   renderer render-proxy`): з контейнера renderer `curl` на `db:5432`, `web:8000`, `10.0.60.11`,
+   `169.254.169.254`, `172.31.250.1` — недосяжні; через проксі на приватні адреси — 403; на публічний сайт — 200;
+   `docker inspect` — жодних секретів у env і жодних томів. Записати результати в `MIGRATION.md`.
+8. ✅ **Документація:** `MIGRATION.md`, розділ 7 і етап 4 — ✅ з описом; як увімкнути: `.env` →
+   `COMPOSE_PROFILES=renderer`, `MIGRATION_RENDERER_URL=http://renderer:8080`. Образ Playwright важить ~1,5 ГБ:
+   перша збірка на сервері довша.
+9. ✅ Ruff, `makemigrations --check`, `check_migrations.py`, повний pytest, `tsc`; коміт з `[skip ci]` — **лише з
+   дозволу**.
+
+### M2. Перед деплоєм міграції (етапи 1–4)
+
+- Зібрати frontend (`npm run build`) і пройти вручну в браузері: New Site → Migrate a website → Scan/Import →
+  Rules → Translation (Estimate, Translate and build, Review) → AI Rewrite (Rewrite, Accept) → Old → new addresses →
+  Approve → Launch. Досі UI перевірено лише `tsc`.
+- e2e-тест (`e2e/`) на шлях міграції з фейковим джерелом і `AIGEN_PROVIDER=fake` — поки немає.
+- Деплой: міграції `site_migration` 0001–0005(6), `aigen` 0018, `sites` 0007 — лише додають (перевірено
+  `check_migrations.py`). Промпти `migration_translate` / `migration_rewrite` засіваються міграцією 0004.
+
+### M3. Відомі обмеження (свідомі рішення або на потім)
+
+- Правило доменної заміни (етап 2) переписує абсолютні посилання сайту на самого себе на новий домен ще до cleanup,
+  тож у Preview такі посилання ведуть на живий новий домен, а не всередину прев'ю. На задеплоєному сайті все
+  працює. Виправлення: застосовувати доменні правила до власних абсолютних URL після `process_site`, або
+  передавати новий домен у `Scope.site_hosts`.
+- Рендерена копія JS-сторінки статична (скрипти прибрано): меню й віджети, які малює JS, не інтерактивні.
+- Переклад: слова в зображеннях, SVG-текст, тексти всередині JS не перекладаються; блок, де Claude загубив
+  плейсхолдер, лишається мовою оригіналу (є у звіті, виправляється в Review the translation).
+- Перемикач мов — маленька фіксована плашка з inline-стилем; власного дизайну під тему сайту немає.
+- Translation Memory спільна для всіх міграцій (ключ — хеш точного тексту): тексти одного проєкту можуть
+  повторно використовуватися в іншому, якщо збігаються дослівно. Якщо треба розділити — додати `project` у ключ.
+
 ## 1. Site Translator для Wayback-сайтів — відкрите рішення замовника
 
 Для AI-сайтів мову вже можна додати (Content → ⋯ → Add a language, `apps/aigen/services/locales.py`).

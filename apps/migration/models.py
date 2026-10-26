@@ -68,6 +68,8 @@ class MigrationJob(TimeStamped):
     glossary = models.JSONField(default=list, blank=True,
                                 help_text='[{"term", "translation"}]; no translation: kept as it is')  # fmt: skip
     translation = models.JSONField(default=dict, blank=True, help_text="The last translation's progress and cost")
+    # stage 4: pages written by JavaScript, opened by the isolated renderer (docs/MIGRATION.md, section 7)
+    render_js = models.BooleanField(default=False)
 
     def __str__(self):
         return f"{self.source_host} → {self.site}"

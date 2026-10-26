@@ -84,6 +84,8 @@ export interface Meta {
   job_statuses: Choice[];
   /** the declaration a Website Migration starts with: shown as is, kept in the audit log */
   migration_attestation: string;
+  /** the isolated renderer is set up: a migration may render pages written by JavaScript */
+  migration_renderer: boolean;
   review_statuses: Choice[];
   registrars: { id: number; name: string; api_type: string; balance: string | null }[];
   templates: { id: number; name: string; engine: string }[];
@@ -1760,7 +1762,17 @@ export interface Migration {
   max_pages: number;
   status: "draft" | "analyzing" | "importing" | "built" | "approved" | "failed";
   error: string;
-  analysis: { sitemap_urls?: number; forms?: number; logins?: boolean; uses_api?: boolean; js_rendered?: boolean; will_not_move?: string[] };
+  analysis: {
+    sitemap_urls?: number;
+    forms?: number;
+    logins?: boolean;
+    uses_api?: boolean;
+    js_rendered?: boolean;
+    renderer_available?: boolean;
+    will_not_move?: string[];
+    /** what the isolated renderer did during the scan (rendering on) */
+    render?: { rendered: number; render_failed: number; scripts_removed: number; blocked: string[] };
+  };
   attested_by: string | null;
   attested_at: string | null;
   pages: { found: number; saved: number; failed: number; selected: number };
@@ -1798,6 +1810,9 @@ export interface Migration {
   translate_slugs: boolean;
   glossary: { term: string; translation: string }[];
   translation: { source_lang?: string; usd?: string; langs?: Record<string, { segments: number; translated: number; failed: number }>; failed?: { lang: string; text: string }[] };
+  /** pages written by JavaScript opened by the isolated renderer (their copy is static: scripts removed) */
+  render_js: boolean;
+  renderer_available: boolean;
 }
 export interface MigrationEstimate {
   source_lang?: string;

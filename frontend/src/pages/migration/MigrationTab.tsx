@@ -23,12 +23,13 @@ const STATUS: Record<Migration["status"], { color: string; label: string }> = {
 };
 const RUNNING = ["pending", "running", "waiting"];
 
-function Start({ siteId, attestation, onDone }: { siteId: number; attestation: string; onDone: () => void }) {
+function Start({ siteId, attestation, renderer, onDone }: { siteId: number; attestation: string; renderer: boolean; onDone: () => void }) {
   const [url, setUrl] = useState("");
   const [mode, setMode] = useState("full");
   const [attested, setAttested] = useState(false);
+  const [renderJs, setRenderJs] = useState(false);
   const start = useMutation({
-    mutationFn: () => post(`/sites/${siteId}/migration/start/`, { source_url: url.trim(), mode, attested }),
+    mutationFn: () => post(`/sites/${siteId}/migration/start/`, { source_url: url.trim(), mode, attested, render_js: renderJs }),
     onSuccess: () => (notifyOk("Migration started"), onDone()),
     onError: notifyError,
   });
@@ -45,6 +46,14 @@ function Start({ siteId, attestation, onDone }: { siteId: number; attestation: s
             { value: "selected", label: "Selected pages" },
           ]}
         />
+        {renderer && (
+          <Checkbox
+            checked={renderJs}
+            onChange={(e) => setRenderJs(e.currentTarget.checked)}
+            label="Render pages written by JavaScript (isolated browser)"
+            description="Opened in an isolated browser; the copy keeps what the scripts drew but not the scripts, so menus and widgets they run stay static."
+          />
+        )}
         <Checkbox checked={attested} onChange={(e) => setAttested(e.currentTarget.checked)} label={attestation} />
         <Text size="xs" c="dimmed">
           A declaration, kept in the audit log with your name and the time. The copy is made politely (a few requests a second, a page and size limit) and never gets past a
@@ -178,7 +187,7 @@ export function MigrationTab({ siteId }: { siteId: number }) {
   const [urlMap, setUrlMap] = useState(false);
   const q = useQuery({
     queryKey: ["migration", siteId],
-    queryFn: () => api<{ migration: Migration | null; attestation: string }>(`/sites/${siteId}/migration/`),
+    queryFn: () => api<{ migration: Migration | null; attestation: string; renderer: boolean }>(`/sites/${siteId}/migration/`),
     refetchInterval: (query) => (RUNNING.includes(query.state.data?.migration?.task?.status ?? "") ? 3000 : false),
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["migration", siteId] });
@@ -190,7 +199,7 @@ export function MigrationTab({ siteId }: { siteId: number }) {
   });
   if (!q.data) return <Loading />;
   const m = q.data.migration;
-  if (!m) return <Start siteId={siteId} attestation={q.data.attestation} onDone={refresh} />;
+  if (!m) return <Start siteId={siteId} attestation={q.data.attestation} renderer={q.data.renderer} onDone={refresh} />;
   const running = RUNNING.includes(m.task?.status ?? "");
   const st = STATUS[m.status];
   const failedPages = m.report.pages_failed?.length ?? m.pages.failed;
@@ -253,10 +262,23 @@ export function MigrationTab({ siteId }: { siteId: number }) {
           {m.analysis.will_not_move!.join(", ")}: a static copy shows them, but they do nothing on the new domain.
         </Alert>
       )}
-      {m.analysis.js_rendered && (
-        <Alert color="orange" variant="light">
-          The home page is written by JavaScript: its copy may come thin until rendering is added (stage 4).
+      {m.analysis.render ? (
+        <Alert color="blue" variant="light" title="Rendered in an isolated browser">
+          {m.analysis.render.rendered} page(s) rendered
+          {m.analysis.render.render_failed > 0 && `, ${m.analysis.render.render_failed} kept as fetched (see their errors)`}; {m.analysis.render.scripts_removed} script(s) removed: the
+          copy is static.
+          {m.analysis.render.blocked.length > 0 && ` ${m.analysis.render.blocked.length} request(s) the pages made were blocked (not public addresses, or too many).`}
         </Alert>
+      ) : (
+        m.analysis.js_rendered &&
+        !m.render_js && (
+          <Alert color="orange" variant="light">
+            The home page is written by JavaScript: its copy may come thin.{" "}
+            {m.renderer_available
+              ? "Start the migration again with “Render pages written by JavaScript” on."
+              : "Rendering in an isolated browser is not set up on this platform."}
+          </Alert>
+        )
       )}
       <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
         <Card withBorder padding="sm">

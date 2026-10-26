@@ -1,0 +1,7 @@
+# The renderer: Chromium through Playwright, the platform's code and secrets not in it (docs/MIGRATION.md, 7).
+FROM mcr.microsoft.com/playwright/python:v1.48.0-jammy
+COPY server.py /app/server.py
+USER pwuser
+WORKDIR /app
+EXPOSE 8080
+CMD ["python3", "-I", "/app/server.py"]

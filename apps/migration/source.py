@@ -27,6 +27,7 @@ from apps.wayback.ids import local_relpath
 from apps.wayback.requisites import extract_assets, extract_links
 from apps.wayback.scope import Scope
 
+from . import render
 from .models import MigrationAsset, MigrationJob, MigrationPage
 
 USER_AGENT = "PBNify-Migration/1.0 (+site owner's own migration)"
@@ -152,7 +153,7 @@ def text_of(html: str) -> str:
 
 def analyze(job: MigrationJob, fetcher: Fetcher) -> dict:
     """What the source is before anything is copied: reachable, its sitemap, what will not move (forms, logins,
-    an API), whether its pages are written by JavaScript (stage 4 renders those; until then they come thin)."""
+    an API), whether its pages are written by JavaScript (the isolated renderer opens those, if it is on)."""
     home = fetcher.get(job.source_url)
     if home.status >= 400:
         raise SourceError(f"the home page answered {home.status}")
@@ -162,15 +163,18 @@ def analyze(job: MigrationJob, fetcher: Fetcher) -> dict:
     words = len(text_of(html).split())
     scripts = len(SCRIPT_RE.findall(html))
     sitemap = sitemap_urls(job, fetcher)
+    js_rendered = words < 80 and scripts >= 3
+    rendering = job.render_js and render.enabled()
     return {
         "home": home.url, "sitemap_urls": len(sitemap),
         "forms": len(FORM_RE.findall(html)), "logins": bool(PASSWORD_RE.search(html)),
         "uses_api": bool(API_RE.search(html)), "scripts": scripts,
-        "js_rendered": words < 80 and scripts >= 3,
+        "js_rendered": js_rendered, "renderer_available": render.enabled(),
         "will_not_move": [w for w, on in (
             ("forms (they post to the old server)", FORM_RE.search(html)),
             ("sign-in", PASSWORD_RE.search(html)),
             ("calls to an API or backend", API_RE.search(html)),
+            ("pages written by JavaScript (turn on rendering)", js_rendered and not rendering),
         ) if on],
     }  # fmt: skip
 
@@ -194,11 +198,19 @@ def sitemap_urls(job: MigrationJob, fetcher: Fetcher, limit: int = 3) -> list[st
     return found
 
 
-def crawl(job: MigrationJob, fetcher: Fetcher, sitemap: list[str]) -> int:
+def crawl(job: MigrationJob, fetcher: Fetcher, sitemap: list[str], stats: dict | None = None) -> int:
     """The pages: the sitemap's and those linked from the pages, on the source's host, up to max_pages. Each
     page fetched here is stored as it is (no second request later); which ones the site gets is the operator's
-    selection, applied to the assets and the build."""
+    selection, applied to the assets and the build.
+
+    With rendering on (job.render_js and a renderer configured), a page that answered is also opened by the isolated
+    renderer: its DOM without scripts is what is stored, and its links are followed. A render that fails keeps the
+    page as fetched, the reason in its error ("render: ..."). `stats` gets what rendering did."""
     scope = scope_of(job)
+    rendering = job.render_js and render.enabled()
+    stats = stats if stats is not None else {}
+    if rendering:
+        stats.update(rendered=0, render_failed=0, scripts_removed=0, blocked=[])
     limit = min(job.max_pages, settings.MIGRATION_MAX_PAGES)
     queue = deque(dict.fromkeys([normalize(job.source_url), *map(normalize, sitemap)]))
     seen: set[str] = set()
@@ -222,19 +234,33 @@ def crawl(job: MigrationJob, fetcher: Fetcher, sitemap: list[str]) -> int:
                 error=f"{got.status} {got.content_type}"[:500],
             )
             continue
+        body, note = got.body, ""
+        if rendering:
+            fetcher._pace()  # the renderer's requests to the source count against the same pace
+            try:
+                out = render.render(job, url)
+            except render.RenderError as exc:
+                note = f"render: {exc}"[:500]
+                stats["render_failed"] += 1
+            else:
+                html, removed = render.static(out.html)
+                body = html.encode()
+                stats["rendered"] += 1
+                stats["scripts_removed"] += removed
+                stats["blocked"] = [*stats["blocked"], *out.blocked][:50]
         rel = local_relpath(scope.file_id(url))  # /about/ -> about/index.html, as the Wayback layout has it
-        sha = store(job, rel, got.body)
+        sha = store(job, rel, body)
         _mark(
             MigrationPage,
             page,
             status=MigrationPage.Status.SAVED,
             path=rel,
             sha256=sha,
-            size=len(got.body),
+            size=len(body),
             http_status=got.status,
-            error="",
+            error=note,
         )
-        html = got.body.decode("utf-8", "replace")
+        html = body.decode("utf-8", "replace")
         for link in extract_links(html, url):
             link = normalize(link)
             if link not in seen and scope.in_site(link) and is_page(link):

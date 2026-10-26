@@ -1,0 +1,6 @@
+# The renderer's only way out: public addresses only (proxy.py). Standard library, no secrets.
+FROM python:3.12-slim
+COPY proxy.py /app/proxy.py
+USER nobody
+EXPOSE 3128
+CMD ["python3", "-I", "/app/proxy.py"]

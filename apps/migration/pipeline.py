@@ -54,9 +54,16 @@ def analyze_step(ctx, job, fetcher):
 def crawl_step(ctx, job, fetcher):
     if job.pages.filter(status=MigrationPage.Status.SAVED).exists():
         return {"skipped": "scanned"}
-    found = crawl(job, fetcher, sitemap_urls(job, fetcher))
+    stats: dict = {}
+    found = crawl(job, fetcher, sitemap_urls(job, fetcher), stats)
     saved = job.pages.filter(status=MigrationPage.Status.SAVED).count()
     ctx.log(f"{found} pages found, {saved} saved")
+    if stats:
+        MigrationJob.objects.filter(pk=job.pk).update(analysis={**job.analysis, "render": stats})
+        ctx.log(
+            f"{stats['rendered']} rendered by the isolated browser, {stats['render_failed']} could not be, "
+            f"{stats['scripts_removed']} scripts removed, {len(stats['blocked'])} requests blocked"
+        )
     if not saved:
         raise ValueError("No page could be saved")
     MigrationJob.objects.filter(pk=job.pk).update(status=MigrationJob.Status.DRAFT)  # scanned: pick the pages

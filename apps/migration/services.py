@@ -29,11 +29,18 @@ def check_source(url: str) -> tuple[str, str]:
     return f"{parts.scheme}://{parts.netloc.lower()}{parts.path or '/'}", host
 
 
-def start(site, user, *, source_url: str, attested: bool, mode: str = "full", max_pages: int = 200) -> MigrationJob:
+def start(
+    site, user, *, source_url: str, attested: bool, mode: str = "full", max_pages: int = 200, render_js: bool = False
+) -> MigrationJob:
     """A new migration of `site` from `source_url`. Each needs its own declaration: the operator owns the source
-    or may copy, move and change its content. It is a declaration, not a check, and is kept in the audit log."""
+    or may copy, move and change its content. It is a declaration, not a check, and is kept in the audit log.
+    `render_js`: pages written by JavaScript opened by the isolated renderer (only when one is configured)."""
+    from . import render
+
     if not attested:
         raise ValidationError({"attested": "Confirm that you own the site or may copy, move and change its content"})
+    if render_js and not render.enabled():
+        raise ValidationError({"render_js": "Rendering pages written by JavaScript is not set up on this platform"})
     url, host = check_source(url=source_url)
     if host in (site.domain.name, f"www.{site.domain.name}"):
         raise ValidationError({"source_url": "The source is the site's own new domain"})
@@ -42,7 +49,7 @@ def start(site, user, *, source_url: str, attested: bool, mode: str = "full", ma
     with transaction.atomic():
         MigrationJob.objects.filter(site=site).delete()  # a new migration starts clean (a new declaration too)
         job = MigrationJob.objects.create(
-            site=site, source_url=url, source_host=host, mode=mode, max_pages=max_pages,
+            site=site, source_url=url, source_host=host, mode=mode, max_pages=max_pages, render_js=render_js,
             attested_by=user, attested_at=now, attestation_text=ATTESTATION_TEXT,
             attestation_version=ATTESTATION_VERSION,
         )  # fmt: skip

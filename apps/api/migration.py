@@ -9,7 +9,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
 from apps.core.models import Job
-from apps.migration import services
+from apps.migration import render, services
 from apps.migration import translate as translation
 from apps.migration.models import ATTESTATION_TEXT, MigrationJob, MigrationPage
 from apps.projects.access import sites_for
@@ -56,26 +56,29 @@ def job_json(job: MigrationJob) -> dict:
         "target_langs": job.target_langs, "translate_mode": job.translate_mode,
         "translate_metadata": job.translate_metadata, "translate_slugs": job.translate_slugs,
         "glossary": job.glossary, "translation": job.translation,
+        "render_js": job.render_js, "renderer_available": render.enabled(),
     }  # fmt: skip
 
 
 @api_view(["GET"])
 def migration(request, pk: int):
-    """The site's migration, or {"migration": null, "attestation": the text to confirm} before one starts."""
+    """The site's migration, or {"migration": null, "attestation": the text to confirm} before one starts;
+    "renderer": whether pages written by JavaScript can be rendered."""
     site = _site(request, pk)
     job = MigrationJob.objects.filter(site=site).select_related("site__domain", "attested_by", "approved_by").first()
-    return Response({"migration": job_json(job) if job else None, "attestation": ATTESTATION_TEXT})
+    return Response({"migration": job_json(job) if job else None, "attestation": ATTESTATION_TEXT,
+                     "renderer": render.enabled()})  # fmt: skip
 
 
 @api_view(["POST"])
 def migration_start(request, pk: int):
-    """{"source_url", "attested": true, "mode": "full"|"selected", "max_pages"}: a new migration of this site."""
+    """{"source_url", "attested": true, "mode": "full"|"selected", "max_pages", "render_js"}: a new migration."""
     site = _site(request, pk)
     d = request.data
     try:
         job = services.start(site, request.user, source_url=str(d.get("source_url") or ""),
                              attested=d.get("attested") is True, mode=d.get("mode") or "full",
-                             max_pages=d.get("max_pages") or 200)  # fmt: skip
+                             max_pages=d.get("max_pages") or 200, render_js=d.get("render_js") is True)  # fmt: skip
     except ValidationError as exc:
         return _bad(exc)
     return Response(job_json(job), status=status.HTTP_201_CREATED)
@@ -188,7 +191,8 @@ def brand_profile(request, pk: int):
 
 @api_view(["PATCH"])
 def migration_settings(request, pk: int):
-    """{"profile": id|null, "advanced": bool (admins)}: what the next build applies."""
+    """{"profile": id|null, "advanced": bool (admins), "render_js": bool}: what the next build (or scan) applies.
+    Rendering takes effect on pages not yet saved: a scan already done is redone by starting the migration again."""
     from apps.projects.access import is_admin
 
     job = _job(request, pk)
@@ -199,7 +203,11 @@ def migration_settings(request, pk: int):
         if not is_admin(request.user):
             return Response({"detail": "Only admins switch the Advanced mode"}, status=403)
         job.advanced = request.data["advanced"] is True
-    job.save(update_fields=["profile", "advanced", "updated_at"])
+    if "render_js" in request.data:
+        if request.data["render_js"] is True and not render.enabled():
+            return Response({"render_js": ["Rendering is not set up on this platform"]}, status=400)
+        job.render_js = request.data["render_js"] is True
+    job.save(update_fields=["profile", "advanced", "render_js", "updated_at"])
     return Response(job_json(job))
 
 

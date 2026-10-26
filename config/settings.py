@@ -220,6 +220,9 @@ MIGRATION_MAX_PAGES = int(os.environ.get("MIGRATION_MAX_PAGES", "500"))  # a job
 MIGRATION_MAX_BYTES = int(os.environ.get("MIGRATION_MAX_BYTES", str(500 * 1024 * 1024)))  # downloaded per job
 MIGRATION_FILE_BYTES = int(os.environ.get("MIGRATION_FILE_BYTES", str(20 * 1024 * 1024)))  # one file
 MIGRATION_REQUESTS_PER_SECOND = float(os.environ.get("MIGRATION_REQUESTS_PER_SECOND", "4"))  # to one source
+# The isolated renderer for pages written by JavaScript (docker compose profile "renderer"): empty, it is off.
+MIGRATION_RENDERER_URL = os.environ.get("MIGRATION_RENDERER_URL", "")  # http://renderer:8080
+MIGRATION_RENDER_TIMEOUT = float(os.environ.get("MIGRATION_RENDER_TIMEOUT", "60"))  # one page, waiting included
 
 # A `caddy` binary to validate snippets with in fake mode (empty: the one on PATH, if any).
 CADDY_BIN = os.environ.get("CADDY_BIN", "")
