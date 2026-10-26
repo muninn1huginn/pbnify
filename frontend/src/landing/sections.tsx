@@ -119,23 +119,55 @@ export function LiveTerminal() {
 
 // --- marquees ------------------------------------------------------------------------------------------------
 
-const MARQUEE = "★ PBNIFY ★ SYSTEM ONLINE ★ BUILD ★ GENERATE ★ DEPLOY ★ AUTOMATE ";
+// Caution tape across the page, the kind strung around a site: in the brand's green, with its own words.
+const TAPES = [
+  {
+    cls: "",
+    speed: 34,
+    words: [
+      "PBN zone",
+      "Do not cross",
+      "Operators only",
+      "Sites under construction",
+      "Deploy in progress",
+    ],
+  },
+  {
+    cls: " is-dark",
+    speed: 46,
+    words: [
+      "Caution",
+      "Automation at work",
+      "Keep out of the crawl",
+      "Rankings ahead",
+      "Authorized operators",
+    ],
+  },
+];
 
 export function RetroMarquee() {
   return (
-    <div className="rl-marquees" aria-hidden>
-      {[
-        { cls: "", speed: 38 },
-        { cls: " is-reverse", speed: 26 },
-        { cls: " is-slow", speed: 60 },
-      ].map((row, i) => (
-        <div key={i} className={`rl-marquee${row.cls}`} style={{ "--speed": `${row.speed}s` } as CSSProperties}>
-          <div className="rl-marquee-track fx-loop">
-            <span>{MARQUEE.repeat(4)}</span>
-            <span>{MARQUEE.repeat(4)}</span>
+    <div className="rl-tapes" aria-hidden>
+      {TAPES.map((tape, i) => {
+        const run = [...tape.words, ...tape.words].map((w, j) => (
+          <span key={j} className="rl-tape-item">
+            <b className="rl-tape-sign">!</b>
+            {w}
+          </span>
+        ));
+        return (
+          <div
+            key={i}
+            className={`rl-tape${tape.cls}`}
+            style={{ "--speed": `${tape.speed}s` } as CSSProperties}
+          >
+            <div className="rl-tape-track fx-loop">
+              <span className="rl-tape-run">{run}</span>
+              <span className="rl-tape-run">{run}</span>
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
