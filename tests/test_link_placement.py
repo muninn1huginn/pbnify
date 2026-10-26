@@ -906,3 +906,35 @@ def test_a_new_page_is_known_by_the_build_not_by_a_mark_in_it(tmp_path):
                                  host="tea.test")  # fmt: skip
     assert clash.problems == ["/taken/ is already a page of the site"], "nor is the site's own"
     assert overlay.REGISTRY.startswith("."), "a dot-file: the node never serves it"
+
+
+def test_a_migrated_site_is_a_donor_once_its_build_is_approved(admin, make_site):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from apps.linkplacement.donors import buildable, rows
+    from apps.migration.models import MigrationJob
+
+    def migrated(name, approved=""):
+        site = make_site(name)
+        Site.objects.filter(pk=site.pk).update(kind=Site.Kind.MIGRATED)
+        MigrationJob.objects.create(site=site, source_url=f"https://old-{name}/", source_host=f"old-{name}",
+                                    artifact_hash="a" * 64, approved_hash=approved)  # fmt: skip
+        site.refresh_from_db()
+        return site
+
+    waiting, approved = migrated("wait.test"), migrated("ok.test", "a" * 64)
+    assert buildable(waiting) == "the migration's build is not approved", "not the brand it never has"
+    assert buildable(approved) == ""
+
+    def queries():
+        with CaptureQueriesContext(connection) as q:
+            found = {r["domain"]: r["problems"] for r in rows(Site.objects.all())}
+        return len(q), found
+
+    few, found = queries()
+    assert "the migration's build is not approved" in found["wait.test"]
+    assert not [p for p in found["ok.test"] if "approved" in p or "brand" in p]
+    for i in range(5):
+        migrated(f"m{i}.test", "a" * 64)
+    assert queries()[0] == few, "the migration comes with the site, not a query a site"

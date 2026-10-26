@@ -19,6 +19,7 @@ SITE_FIELDS = (
     "domain__name", "server__name",
     "brand__brand_name", "brand__tagline", "brand__cosmetic_niche", "brand__approval_status",
     "ai_spec__topic", "ai_spec__brand_name", "wayback_plan__review_status", "wayback_plan__output_dir",
+    "migration__approved_hash",
 )  # fmt: skip
 ACTIVE = Job.ACTIVE
 PUBLISH_JOB = "link_placement_publish"
@@ -67,6 +68,9 @@ def buildable(site, *, released: set[int] | None = None) -> str:
         return (
             "" if plan is not None and plan.quality_ok and plan.output_dir else "the restored archive is not approved"
         )
+    if site.kind == Site.Kind.MIGRATED:  # its deploy copies the approved build of the migration
+        migration = getattr(site, "migration", None)
+        return "" if migration is not None and migration.approved_hash else "the migration's build is not approved"
     if getattr(site, "ai_spec", None) is not None:  # one query less a site where the list selected it already
         has_release = site.pk in released if released is not None else approved_release(site) is not None
         return "" if has_release else "the AI site has no approved release"
@@ -116,7 +120,7 @@ def rows(sites) -> list[dict]:
     # sites as a subquery, not 20 000 ids in each query
     chosen = sites
     sites = list(
-        chosen.select_related("domain", "server", "brand", "ai_spec", "wayback_plan")
+        chosen.select_related("domain", "server", "brand", "ai_spec", "wayback_plan", "migration")
         .only(*SITE_FIELDS)
         .order_by("domain__name")
     )
