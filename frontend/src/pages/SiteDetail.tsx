@@ -831,9 +831,13 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
                 </Button>
               </span>
             </Tooltip>
-            <Button size="xs" variant="light" onClick={() => run.mutate("redeploy")} disabled={!site.server} loading={run.isPending && run.variables === "redeploy"}>
-              Rebuild & redeploy
-            </Button>
+            <Tooltip label={site.build_blocker} disabled={!site.build_blocker} withArrow multiline w={320}>
+              <span>
+                <Button size="xs" variant="light" onClick={() => run.mutate("redeploy")} disabled={!site.server || !!site.build_blocker} loading={run.isPending && run.variables === "redeploy"}>
+                  Rebuild & redeploy
+                </Button>
+              </span>
+            </Tooltip>
             <Tooltip label="Other markup, paths, colours, robots.txt, sitemap and headers from the next build" withArrow>
               <Button size="xs" variant="subtle" onClick={() => newLook.mutate()} loading={newLook.isPending}>
                 New look

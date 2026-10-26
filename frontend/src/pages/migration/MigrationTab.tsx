@@ -257,6 +257,35 @@ export function MigrationTab({ siteId }: { siteId: number }) {
           </Button>
         </Group>
       </Group>
+      {m.status === "built" && (
+        <Alert color="yellow" variant="light" title="Review and approve: the site cannot launch or deploy until this build is approved">
+          <Stack gap="xs">
+            <Text size="sm">
+              Open the preview: it is this build exactly, and the deploy copies only the approved one.
+              {failedPages + failedFiles > 0 && ` ${failedPages} page(s) and ${failedFiles} file(s) could not be copied.`}
+            </Text>
+            <Group>
+              {m.preview && (
+                <Button component="a" href={m.preview} target="_blank" variant="default">
+                  Preview
+                </Button>
+              )}
+              {isAdmin ? (
+                <>
+                  {failedPages + failedFiles > 0 && <Checkbox checked={incomplete} onChange={(e) => setIncomplete(e.currentTarget.checked)} label="Approve as incomplete" />}
+                  <Button color="teal" onClick={() => approve.mutate()} loading={approve.isPending} disabled={running || (failedPages + failedFiles > 0 && !incomplete)}>
+                    Approve this build
+                  </Button>
+                </>
+              ) : (
+                <Text size="sm" c="dimmed">
+                  An admin approves it.
+                </Text>
+              )}
+            </Group>
+          </Stack>
+        </Alert>
+      )}
       <Checkbox
         checked={m.strip_scripts}
         disabled={running || noScripts.isPending}
@@ -335,29 +364,6 @@ export function MigrationTab({ siteId }: { siteId: number }) {
           )}
         </Card>
       </SimpleGrid>
-      {m.status === "built" && (
-        <Card withBorder>
-          <Stack gap="xs">
-            <Text fw={600}>Review and approve</Text>
-            <Text size="sm">
-              Open the preview: it is this build exactly, and the deploy copies only the approved one.
-              {failedPages + failedFiles > 0 && ` ${failedPages} page(s) and ${failedFiles} file(s) could not be copied.`}
-            </Text>
-            {isAdmin ? (
-              <Group>
-                {failedPages + failedFiles > 0 && <Checkbox checked={incomplete} onChange={(e) => setIncomplete(e.currentTarget.checked)} label="Approve as incomplete" />}
-                <Button onClick={() => approve.mutate()} loading={approve.isPending} disabled={failedPages + failedFiles > 0 && !incomplete}>
-                  Approve this build
-                </Button>
-              </Group>
-            ) : (
-              <Text size="sm" c="dimmed">
-                An admin approves it.
-              </Text>
-            )}
-          </Stack>
-        </Card>
-      )}
       {rewrite && <RewriteModal m={m} onClose={() => setRewrite(false)} />}
       {urlMap && <UrlMap rows={m.report.url_map ?? []} onClose={() => setUrlMap(false)} />}
       {m.pages.saved > 0 && <Translation key={`${m.translate}:${m.target_langs.join()}`} m={m} running={running} />}

@@ -473,8 +473,13 @@ class SiteViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def redeploy(self, request):
-        jobs = [_enqueue("redeploy_site", site, request.user, "deploy")
-                for site in sites_for(request.user).filter(pk__in=_ids(request)).exclude(server=None)]  # fmt: skip
+        from apps.pipeline.launch import build_blocker
+
+        sites = list(sites_for(request.user).filter(pk__in=_ids(request)).exclude(server=None).select_related("domain"))
+        blocked = [f"{site.domain.name}: {reason}" for site in sites if (reason := build_blocker(site))]
+        if blocked:
+            return Response({"detail": "; ".join(blocked)}, status=status.HTTP_400_BAD_REQUEST)
+        jobs = [_enqueue("redeploy_site", site, request.user, "deploy") for site in sites]
         return Response(s.JobListSerializer(jobs, many=True).data)
 
     @action(detail=True, methods=["post"])

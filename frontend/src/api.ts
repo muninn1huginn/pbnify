@@ -285,6 +285,8 @@ export interface SiteRow {
 export interface SiteDetail extends SiteRow {
   /** why Launch would be refused now (the content's approval), or null */
   launch_blocker: string | null;
+  /** why Rebuild & redeploy would be refused now (a build or release not approved), or null */
+  build_blocker: string | null;
   /** its domain's */
   tags: Tag[];
   template: number | null;

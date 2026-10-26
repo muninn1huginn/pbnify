@@ -30,6 +30,22 @@ def _site(ctx: StepContext) -> Site:
     return Site.objects.select_related("domain", "server__provider", "brand").get(pk=ctx.job.object_id)
 
 
+def build_blocker(site: Site) -> str | None:
+    """Why a release cannot be built (a launch or a redeploy): a migration's build or an AI site's release not
+    approved. None otherwise."""
+    if site.kind == Site.Kind.MIGRATED:
+        job = getattr(site, "migration", None)
+        if job is None or not job.artifact_hash:
+            return "The migration has no build yet: import the site on the Migration tab first"
+        if not job.approved_hash:
+            return (
+                "The migration's build is not approved: an admin approves it on the Migration tab (Review and approve)"
+            )
+    elif site.kind != Site.Kind.WAYBACK and has_generator(site) and approved_release(site) is None:
+        return "The AI site has no approved release: approve one in the AI Generator first"
+    return None
+
+
 def launch_blocker(site: Site) -> str | None:
     """Why the site's content is not ready to go live (its kind's approval), or None. Asked before a launch job is
     made, so a site that cannot launch says so at once instead of a job failing; `validate` asks it again."""
@@ -42,18 +58,9 @@ def launch_blocker(site: Site) -> str | None:
             return "No restore plan — run wayback_restore first"
         if not plan.quality_ok:
             return "Restored site has not passed quality review (manual review required)"
-    elif site.kind == Site.Kind.MIGRATED:
-        job = getattr(site, "migration", None)
-        if job is None or not job.artifact_hash:
-            return "The migration has no build yet: import the site on the Migration tab first"
-        if not job.approved_hash:
-            return (
-                "The migration's build is not approved: an admin approves it on the Migration tab (Review and approve)"
-            )
-    elif has_generator(site):
-        if approved_release(site) is None:
-            return "The AI site has no approved release: approve one in the AI Generator first"
-    else:
+    elif blocker := build_blocker(site):
+        return blocker
+    elif site.kind != Site.Kind.MIGRATED and not has_generator(site):
         try:
             brand = site.brand
         except BrandProfile.DoesNotExist:
