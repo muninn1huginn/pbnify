@@ -437,6 +437,10 @@ def test_the_site_is_translated_once_into_the_memory_and_the_build_replaces_the_
     about = (root / "about" / "index.html").read_text()
     assert '<html lang="de">' in about and "<p>[de] We roast.</p>" in about and "<title>[de] About</title>" in about
     assert job.translation["langs"]["de"]["failed"] == 0 and job.report["transform"]["languages"]["de"]["translated"]
+    from apps.core.models import Job
+
+    log = Job.objects.filter(job_type=services.TRANSLATE).latest("created_at").log
+    assert "[translate] de: " in log and " to translate in " in log and "batch 1/" in log, "progress as it goes"
     after = translate.estimate(job)["langs"]["de"]
     assert TranslationMemory.objects.filter(target_lang="de").count() == after["segments"]
     assert after["to_translate"] == 0, "all in the memory now"

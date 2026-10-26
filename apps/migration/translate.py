@@ -13,6 +13,7 @@ page keeps that text in the source language).
 import hashlib
 import json
 import re
+import time
 from collections import Counter
 from decimal import Decimal
 
@@ -297,13 +298,25 @@ def run(job: MigrationJob, log=lambda msg: None) -> dict:
         rest = [(kind, t) for kind, texts in todo.items() for t in texts
                 if t not in memory(texts, source, lang, ghash, kind)]  # fmt: skip
         failed = []
-        for batch in batches(rest):
+        total = sum(len(v) for v in todo.values())
+        parts = list(batches(rest))
+        log(f"{lang}: {total} segments, {total - len(rest)} in the memory already, {len(rest)} to translate in "
+            f"{len(parts)} batch(es)")  # fmt: skip
+        for n, batch in enumerate(parts, 1):
             quota = claude_quota()
             if quota is not None and claude_month_spend() >= quota:
                 raise BudgetExceeded(f"The monthly Claude budget (${quota}) is used up: raise it in Costs; what is "
                                      "translated is kept")  # fmt: skip
-            failed += translate_batch(job, lang, batch, version)
-        total = sum(len(v) for v in todo.values())
+            started = time.monotonic()
+            wrong = translate_batch(job, lang, batch, version)
+            failed += wrong
+            log(f"{lang}: batch {n}/{len(parts)}: {len(batch) - len(wrong)} of {len(batch)} segments translated "
+                f"in {time.monotonic() - started:.0f} s")  # fmt: skip
+            # the tab shows how far it is while it runs
+            sent = sum(map(len, parts[:n]))
+            progress["langs"][lang] = {"segments": total, "translated": total - len(rest) + sent - len(failed),
+                                       "failed": len(failed), "batch": n, "batches": len(parts)}  # fmt: skip
+            MigrationJob.objects.filter(pk=job.pk).update(translation=progress)
         progress["langs"][lang] = {"segments": total, "translated": total - len(failed), "failed": len(failed)}
         progress["failed"] += [{"lang": lang, "text": t[:300]} for t in failed[:50]]
         log(f"{lang}: {total - len(failed)} of {total} segments translated ({len(rest)} sent)")

@@ -1807,7 +1807,7 @@ export interface Migration {
   translate_metadata: boolean;
   translate_slugs: boolean;
   glossary: { term: string; translation: string }[];
-  translation: { source_lang?: string; usd?: string; langs?: Record<string, { segments: number; translated: number; failed: number }>; failed?: { lang: string; text: string }[] };
+  translation: { source_lang?: string; usd?: string; langs?: Record<string, { segments: number; translated: number; failed: number; batch?: number; batches?: number }>; failed?: { lang: string; text: string }[] };
   /** pages written by JavaScript opened by the isolated renderer (their copy is static: scripts removed) */
   render_js: boolean;
   renderer_available: boolean;

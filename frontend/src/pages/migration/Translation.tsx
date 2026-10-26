@@ -211,6 +211,11 @@ export function Translation({ m, running }: { m: Migration; running: boolean }) 
                       {done[lang] ? (
                         <>
                           {done[lang].translated}/{done[lang].segments}
+                          {done[lang].batch !== undefined && (
+                            <Badge ml="xs" color="blue" variant="light">
+                              batch {done[lang].batch}/{done[lang].batches}
+                            </Badge>
+                          )}
                           {done[lang].failed > 0 && (
                             <Badge ml="xs" color="orange">
                               {done[lang].failed} kept in the original
