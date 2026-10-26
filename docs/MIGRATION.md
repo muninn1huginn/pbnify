@@ -6,12 +6,12 @@
 перекласти, замінити бренд і тексти. Без окремих пунктів меню: вхід — **Sites → New site → «Migrate a website»**,
 далі сторінка сайту, вкладка **Migration** (як Wayback для відновлених сайтів). Archive / ZIP / TAR не робимо.
 
-## 1. Підтвердження права на джерело (декларація)
+## 1. Старт міграції
 
-Технічної перевірки власності немає (ні TXT, ні файлу, ні домену в реєстрі). Міграція стартує лише з
-обов'язковою галочкою: «I confirm that I own this website or am permitted to copy, move and change its content».
-Це **декларація користувача, а не перевірка**: в Audit Log (`migration_declared`) — user, source_domain, URL,
-текст, його версія (`ATTESTATION_VERSION`) і час; кожна нова міграція — нова декларація.
+Окремого підтвердження права на джерело немає: оператор мігрує власні сайти, це само собою зрозуміло (галочку-
+декларацію прибрано 2026-10-26). Хто й коли запустив міграцію, пишеться в Audit Log (`migration_started`: user,
+source_domain, URL, час) і в `MigrationJob.attested_by` / `attested_at`. Поля `attestation_text` /
+`attestation_version` лишились від міграцій, запущених із декларацією.
 
 Обмеження: темп (`MIGRATION_REQUESTS_PER_SECOND`, 4/с на джерело), сторінки (`MIGRATION_MAX_PAGES`, 500),
 обсяг (`MIGRATION_MAX_BYTES` на джобу, `MIGRATION_FILE_BYTES` на файл). 401 / 403 / 407 / 429 — помилка в звіті:

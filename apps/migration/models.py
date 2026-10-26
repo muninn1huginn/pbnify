@@ -11,9 +11,6 @@ from django.db import models
 
 from apps.core.models import TimeStamped
 
-ATTESTATION_VERSION = 1
-ATTESTATION_TEXT = "I confirm that I own this website or am permitted to copy, move and change its content."
-
 
 class MigrationJob(TimeStamped):
     class Status(models.TextChoices):
@@ -38,7 +35,7 @@ class MigrationJob(TimeStamped):
     mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.FULL)
     max_pages = models.PositiveIntegerField(default=200)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
-    # the operator's declaration (not a technical proof of ownership): who, when, which text
+    # who started it and when (attestation_*: the declaration migrations started with before 2026-10-26)
     attested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
     attested_at = models.DateTimeField(null=True, blank=True)
     attestation_text = models.TextField(blank=True)

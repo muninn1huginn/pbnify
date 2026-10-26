@@ -25,7 +25,6 @@ from apps.deploy.services import BuildFailed, SiteBusy, UndeployFailed
 from apps.domains.models import Domain, Registrar, Tag
 from apps.infra import tasks as infra_tasks
 from apps.infra.models import Server
-from apps.migration.models import ATTESTATION_TEXT as MIGRATION_ATTESTATION
 from apps.pipeline.launch import approve_purchase
 from apps.pipeline.services import launch_sites
 from apps.projects.access import (
@@ -203,7 +202,6 @@ def meta(request):
         "site_kinds": ch(Site.Kind.choices),
         "niches": ch(CosmeticNiche.choices),
         "job_statuses": ch(Job.Status.choices),
-        "migration_attestation": MIGRATION_ATTESTATION,  # the declaration a migration starts with (and keeps)
         "migration_renderer": bool(settings.MIGRATION_RENDERER_URL),  # pages written by JavaScript can be rendered
         "review_statuses": ch(WaybackSnapshotPlan.Review.choices),
         "registrars": [

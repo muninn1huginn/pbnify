@@ -1,4 +1,4 @@
-"""Starting a migration (with the operator's declaration), scanning, importing, approving the artifact."""
+"""Starting a migration, scanning, importing, approving the artifact."""
 
 from urllib.parse import urlsplit
 
@@ -11,7 +11,7 @@ from apps.core.jobs import create_job
 from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
 
-from .models import ATTESTATION_TEXT, ATTESTATION_VERSION, MigrationJob, MigrationPage
+from .models import MigrationJob, MigrationPage
 
 QUEUE = "wayback"  # the network worker that restores archives: crawling is the same kind of work
 SCAN, IMPORT, TRANSLATE = "migration_scan", "migration_import", "migration_translate"
@@ -34,20 +34,16 @@ def start(
     user,
     *,
     source_url: str,
-    attested: bool,
     mode: str = "full",
     max_pages: int = 200,
     render_js: bool = False,
     strip_scripts: bool = False,
 ) -> MigrationJob:
-    """A new migration of `site` from `source_url`. Each needs its own declaration: the operator owns the source
-    or may copy, move and change its content. It is a declaration, not a check, and is kept in the audit log.
+    """A new migration of `site` from `source_url`: who started it and when are kept in the audit log.
     `render_js`: pages written by JavaScript opened by the isolated renderer (only when one is configured).
     `strip_scripts`: no JavaScript at all on the new site, its own included."""
     from . import render
 
-    if not attested:
-        raise ValidationError({"attested": "Confirm that you own the site or may copy, move and change its content"})
     if render_js and not render.enabled():
         raise ValidationError({"render_js": "Rendering pages written by JavaScript is not set up on this platform"})
     url, host = check_source(url=source_url)
@@ -56,16 +52,14 @@ def start(
     max_pages = max(1, min(int(max_pages or 0), settings.MIGRATION_MAX_PAGES))
     now = timezone.now()
     with transaction.atomic():
-        MigrationJob.objects.filter(site=site).delete()  # a new migration starts clean (a new declaration too)
+        MigrationJob.objects.filter(site=site).delete()  # a new migration starts clean
         job = MigrationJob.objects.create(
             site=site, source_url=url, source_host=host, mode=mode, max_pages=max_pages, render_js=render_js,
             strip_scripts=strip_scripts,
-            attested_by=user, attested_at=now, attestation_text=ATTESTATION_TEXT,
-            attestation_version=ATTESTATION_VERSION,
+            attested_by=user, attested_at=now,
         )  # fmt: skip
-        AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="migration_declared", source_domain=host,
-                        source_url=url, text=ATTESTATION_TEXT, version=ATTESTATION_VERSION,
-                        at=now.isoformat())  # fmt: skip
+        AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="migration_started", source_domain=host,
+                        source_url=url, at=now.isoformat())  # fmt: skip
     run(job, user, SCAN if mode == MigrationJob.Mode.SELECTED else IMPORT)
     job.refresh_from_db()  # the steps may have run already (no worker in between: tests, dev)
     return job

@@ -1,4 +1,4 @@
-"""A site's Migration tab (apps.migration): start with the declaration, scan, pick pages, import, preview,
+"""A site's Migration tab (apps.migration): start, scan, pick pages, import, preview,
 approve. Everything on a site the user may see; approving for deploy is an admin's, as an AI release's is."""
 
 from django.core.exceptions import ValidationError
@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from apps.core.models import Job
 from apps.migration import render, services
 from apps.migration import translate as translation
-from apps.migration.models import ATTESTATION_TEXT, MigrationJob, MigrationPage
+from apps.migration.models import MigrationJob, MigrationPage
 from apps.projects.access import sites_for
 
 from .permissions import IsAdmin
@@ -62,23 +62,22 @@ def job_json(job: MigrationJob) -> dict:
 
 @api_view(["GET"])
 def migration(request, pk: int):
-    """The site's migration, or {"migration": null, "attestation": the text to confirm} before one starts;
-    "renderer": whether pages written by JavaScript can be rendered."""
+    """The site's migration, or {"migration": null} before one starts; "renderer": whether pages written by
+    JavaScript can be rendered."""
     site = _site(request, pk)
     job = MigrationJob.objects.filter(site=site).select_related("site__domain", "attested_by", "approved_by").first()
-    return Response({"migration": job_json(job) if job else None, "attestation": ATTESTATION_TEXT,
-                     "renderer": render.enabled()})  # fmt: skip
+    return Response({"migration": job_json(job) if job else None, "renderer": render.enabled()})
 
 
 @api_view(["POST"])
 def migration_start(request, pk: int):
-    """{"source_url", "attested": true, "mode": "full"|"selected", "max_pages", "render_js", "strip_scripts"}: a new
+    """{"source_url", "mode": "full"|"selected", "max_pages", "render_js", "strip_scripts"}: a new
     migration."""
     site = _site(request, pk)
     d = request.data
     try:
         job = services.start(site, request.user, source_url=str(d.get("source_url") or ""),
-                             attested=d.get("attested") is True, mode=d.get("mode") or "full",
+                             mode=d.get("mode") or "full",
                              max_pages=d.get("max_pages") or 200, render_js=d.get("render_js") is True,
                              strip_scripts=d.get("strip_scripts") is True)  # fmt: skip
     except ValidationError as exc:

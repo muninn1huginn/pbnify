@@ -31,7 +31,6 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
   const kind = ({ ai: "generated", wayback: "wayback", migrate: "migrated" } as Record<string, string>)[method];
   const [sourceUrl, setSourceUrl] = useState("");
   const [migrateMode, setMigrateMode] = useState("full");
-  const [attested, setAttested] = useState(false);
   const [renderJs, setRenderJs] = useState(false);
   const [noJs, setNoJs] = useState(false);
   const [locale, setLocale] = useState("en");
@@ -65,13 +64,13 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
     onSuccess: async (site) => {
       if (method === "migrate") {
         // the site exists either way: a refused start is shown on its Migration tab, where it can be started again
-        await post(`/sites/${site.id}/migration/start/`, { source_url: sourceUrl.trim(), attested, mode: migrateMode, render_js: renderJs, strip_scripts: noJs }).catch(notifyError);
+        await post(`/sites/${site.id}/migration/start/`, { source_url: sourceUrl.trim(), mode: migrateMode, render_js: renderJs, strip_scripts: noJs }).catch(notifyError);
       }
       onClose();
       navigate(method === "ai" ? `/sites/${site.id}?tab=ai` : method === "migrate" ? `/sites/${site.id}?tab=migration` : `/sites/${site.id}`);
     },
   });
-  const ready = (existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar)) && (method !== "migrate" || (/^https?:\/\/\S+\.\S+/.test(sourceUrl.trim()) && attested));
+  const ready = (existing ? Boolean(fixed || domain) : Boolean(newDomain.trim() && registrar)) && (method !== "migrate" || (/^https?:\/\/\S+\.\S+/.test(sourceUrl.trim())));
   return (
     <Modal opened={opened} onClose={onClose} title={fixed ? `New site on ${fixed.name}` : "New site"} size="lg">
       <Stack>
@@ -177,7 +176,6 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
               />
             )}
             <Checkbox checked={noJs} onChange={(e) => setNoJs(e.currentTarget.checked)} label="Remove all JavaScript" description="Trackers and other sites' scripts are always removed. This also removes the site's own scripts (menus, sliders), and the site is served with scripts forbidden." />
-            <Checkbox checked={attested} onChange={(e) => setAttested(e.currentTarget.checked)} label={meta.data?.migration_attestation ?? "…"} />
           </Stack>
         )}
         <TextInput label="Locale" value={locale} onChange={(e) => setLocale(e.currentTarget.value)} />

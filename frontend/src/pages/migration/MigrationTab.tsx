@@ -1,4 +1,4 @@
-/** A migrated site's Migration tab: start (with the declaration), the import's progress, what will not move,
+/** A migrated site's Migration tab: start, the import's progress, what will not move,
  * the pages to take, the build's report and preview, the admin's approval. */
 import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, CopyButton, Group, Modal, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -23,14 +23,13 @@ const STATUS: Record<Migration["status"], { color: string; label: string }> = {
 };
 const RUNNING = ["pending", "running", "waiting"];
 
-function Start({ siteId, attestation, renderer, onDone }: { siteId: number; attestation: string; renderer: boolean; onDone: () => void }) {
+function Start({ siteId, renderer, onDone }: { siteId: number; renderer: boolean; onDone: () => void }) {
   const [url, setUrl] = useState("");
   const [mode, setMode] = useState("full");
-  const [attested, setAttested] = useState(false);
   const [renderJs, setRenderJs] = useState(false);
   const [noJs, setNoJs] = useState(false);
   const start = useMutation({
-    mutationFn: () => post(`/sites/${siteId}/migration/start/`, { source_url: url.trim(), mode, attested, render_js: renderJs, strip_scripts: noJs }),
+    mutationFn: () => post(`/sites/${siteId}/migration/start/`, { source_url: url.trim(), mode, render_js: renderJs, strip_scripts: noJs }),
     onSuccess: () => (notifyOk("Migration started"), onDone()),
     onError: notifyError,
   });
@@ -56,13 +55,12 @@ function Start({ siteId, attestation, renderer, onDone }: { siteId: number; atte
           />
         )}
         <Checkbox checked={noJs} onChange={(e) => setNoJs(e.currentTarget.checked)} label="Remove all JavaScript" description="Trackers and other sites' scripts are always removed. This also removes the site's own scripts (menus, sliders), and the site is served with scripts forbidden." />
-        <Checkbox checked={attested} onChange={(e) => setAttested(e.currentTarget.checked)} label={attestation} />
         <Text size="xs" c="dimmed">
-          A declaration, kept in the audit log with your name and the time. The copy is made politely (a few requests a second, a page and size limit) and never gets past a
+          The copy is made politely (a few requests a second, a page and size limit) and never gets past a
           sign-in, a CAPTCHA or a block.
         </Text>
         <Group justify="end">
-          <Button onClick={() => start.mutate()} disabled={!attested || !/^https?:\/\/\S+\.\S+/.test(url.trim())} loading={start.isPending}>
+          <Button onClick={() => start.mutate()} disabled={!/^https?:\/\/\S+\.\S+/.test(url.trim())} loading={start.isPending}>
             Start
           </Button>
         </Group>
@@ -189,7 +187,7 @@ export function MigrationTab({ siteId }: { siteId: number }) {
   const [urlMap, setUrlMap] = useState(false);
   const q = useQuery({
     queryKey: ["migration", siteId],
-    queryFn: () => api<{ migration: Migration | null; attestation: string; renderer: boolean }>(`/sites/${siteId}/migration/`),
+    queryFn: () => api<{ migration: Migration | null; renderer: boolean }>(`/sites/${siteId}/migration/`),
     refetchInterval: (query) => (RUNNING.includes(query.state.data?.migration?.task?.status ?? "") ? 3000 : false),
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["migration", siteId] });
@@ -206,7 +204,7 @@ export function MigrationTab({ siteId }: { siteId: number }) {
   });
   if (!q.data) return <Loading />;
   const m = q.data.migration;
-  if (!m) return <Start siteId={siteId} attestation={q.data.attestation} renderer={q.data.renderer} onDone={refresh} />;
+  if (!m) return <Start siteId={siteId} renderer={q.data.renderer} onDone={refresh} />;
   const running = RUNNING.includes(m.task?.status ?? "");
   const st = STATUS[m.status];
   const failedPages = m.report.pages_failed?.length ?? m.pages.failed;
@@ -227,7 +225,7 @@ export function MigrationTab({ siteId }: { siteId: number }) {
             </Text>
           </Group>
           <Text size="xs" c="dimmed">
-            Declared by {m.attested_by ?? "—"} {m.attested_at ? fmtDate(m.attested_at) : ""}
+            Started by {m.attested_by ?? "—"} {m.attested_at ? fmtDate(m.attested_at) : ""}
             {m.task && (
               <>
                 {" · "}

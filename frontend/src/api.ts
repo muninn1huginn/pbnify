@@ -82,8 +82,6 @@ export interface Meta {
   site_kinds: Choice[];
   niches: Choice[];
   job_statuses: Choice[];
-  /** the declaration a Website Migration starts with: shown as is, kept in the audit log */
-  migration_attestation: string;
   /** the isolated renderer is set up: a migration may render pages written by JavaScript */
   migration_renderer: boolean;
   review_statuses: Choice[];

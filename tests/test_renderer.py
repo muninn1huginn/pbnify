@@ -170,7 +170,7 @@ def test_the_rendered_copy_is_static_but_keeps_its_json_ld():
 def test_rendering_is_only_asked_for_when_the_platform_has_a_renderer(target, admin, live_web, settings):
     settings.MIGRATION_RENDERER_URL = ""
     with pytest.raises(Exception, match="not set up"):
-        services.start(target, admin, source_url="https://oldcafe.test/", attested=True, render_js=True)
+        services.start(target, admin, source_url="https://oldcafe.test/", render_js=True)
 
 
 def test_a_scan_with_rendering_keeps_the_drawn_pages_without_scripts_and_follows_their_links(
@@ -185,7 +185,7 @@ def test_a_scan_with_rendering_keeps_the_drawn_pages_without_scripts_and_follows
 
     asked = renderer_answers(monkeypatch, settings, answer)
     monkeypatch.setitem(ROUTES, "https://oldcafe.test/only-in-js/", (200, "<html><body></body></html>", "text/html"))
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True, mode="selected",
+    job = services.start(target, admin, source_url="https://oldcafe.test/", mode="selected",
                          render_js=True)  # fmt: skip
     assert job.render_js and "https://oldcafe.test/" in asked
     home = job.pages.get(url="https://oldcafe.test/")

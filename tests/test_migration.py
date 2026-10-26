@@ -11,7 +11,7 @@ from apps.core import http
 from apps.core.jobs import create_job, run_job
 from apps.core.models import AuditLog
 from apps.migration import build, services, source
-from apps.migration.models import ATTESTATION_TEXT, MigrationJob, MigrationPage
+from apps.migration.models import MigrationJob, MigrationPage
 from apps.sites.models import Site
 
 pytestmark = pytest.mark.django_db
@@ -83,27 +83,21 @@ def target(make_site):
     return site
 
 
-def test_nothing_starts_without_the_operators_declaration_and_it_is_kept(target, admin, live_web):
+def test_a_migration_starts_from_a_plain_public_address_and_who_started_it_is_kept(target, admin, live_web):
     with pytest.raises(ValidationError):
-        services.start(target, admin, source_url="https://oldcafe.test/", attested=False)
+        services.start(target, admin, source_url="https://newcafe.test/")  # its own new domain
     with pytest.raises(ValidationError):
-        services.start(target, admin, source_url="https://newcafe.test/", attested=True)  # its own new domain
-    with pytest.raises(ValidationError):
-        services.start(target, admin, source_url="ftp://oldcafe.test/", attested=True)
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
-    assert (job.attested_by, job.attestation_text, job.attestation_version) == (admin, ATTESTATION_TEXT, 1)
-    log = AuditLog.objects.get(details__action="migration_declared")
-    assert (
-        log.actor == admin
-        and log.details["source_domain"] == "oldcafe.test"
-        and log.details["text"] == ATTESTATION_TEXT
-    )
+        services.start(target, admin, source_url="ftp://oldcafe.test/")
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
+    assert job.attested_by == admin and job.attested_at
+    log = AuditLog.objects.get(details__action="migration_started")
+    assert log.actor == admin and log.details["source_domain"] == "oldcafe.test" and "text" not in log.details
 
 
 def test_a_site_is_imported_whole_files_and_links_kept_and_the_artifact_is_named_by_its_checksum(
     target, admin, live_web
 ):
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     job.refresh_from_db()
     assert job.status == MigrationJob.Status.BUILT, job.error
     saved = set(job.pages.filter(status="saved").values_list("path", flat=True))
@@ -125,7 +119,7 @@ def test_a_site_is_imported_whole_files_and_links_kept_and_the_artifact_is_named
 
 
 def test_import_again_reuses_the_snapshot_and_builds_the_same_artifact(target, admin, live_web):
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     job.refresh_from_db()
     first, fetched = job.artifact_hash, len(live_web)
     run_job(create_job(services.IMPORT, target, user=admin).pk)
@@ -135,7 +129,7 @@ def test_import_again_reuses_the_snapshot_and_builds_the_same_artifact(target, a
 
 
 def test_selected_pages_scan_first_and_only_those_go_into_the_site(target, admin, live_web):
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True, mode="selected")
+    job = services.start(target, admin, source_url="https://oldcafe.test/", mode="selected")
     job.refresh_from_db()
     assert job.status == MigrationJob.Status.DRAFT and not job.artifact_hash, "scanned: the operator picks"
     menu = job.pages.get(path="menu.html")
@@ -154,21 +148,21 @@ def test_the_crawler_stays_on_the_public_internet_and_never_works_around_a_refus
         "https://oldcafe.test/": (302, "http://127.0.0.1:8000/admin/", ""),
     }))  # fmt: skip
     monkeypatch.setattr(source, "public_host", lambda host: host.endswith(".test"))
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     job.refresh_from_db()
     assert job.status == MigrationJob.Status.FAILED and "not on the public internet" in job.error
 
     monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", site_of({"https://oldcafe.test/": (403, "no", "text/html")}))
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     job.refresh_from_db()
     assert "not worked around" in job.error
 
 
 def test_limits_on_pages_and_bytes(target, admin, live_web, settings):
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True, max_pages=2)
+    job = services.start(target, admin, source_url="https://oldcafe.test/", max_pages=2)
     assert job.pages.count() <= 2
     settings.MIGRATION_MAX_BYTES = 10
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     job.refresh_from_db()
     assert "download limit" in job.error
 
@@ -179,7 +173,7 @@ def test_approval_is_an_admins_incomplete_only_on_purpose_and_the_deploy_takes_e
     from apps.builder.static_builder import build_migrated
 
     operator = User.objects.create_user("op", password="x", is_staff=True)
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     api = APIClient()
     api.force_authenticate(operator)
     assert api.post(f"/api/sites/{target.pk}/migration/approve/", {}, format="json").status_code == 403
@@ -203,7 +197,7 @@ def test_approval_is_an_admins_incomplete_only_on_purpose_and_the_deploy_takes_e
 def test_a_migrated_site_launches_through_the_usual_pipeline_and_its_pages_are_editable(target, admin, live_web):
     from apps.cms.sources import source_for
 
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     services.approve(MigrationJob.objects.get(pk=job.pk), admin, accept_incomplete=True)
     result = run_job(create_job("launch_site", target, user=admin).pk)
     assert result.status == "succeeded", result.error
@@ -217,13 +211,8 @@ def test_a_migrated_site_launches_through_the_usual_pipeline_and_its_pages_are_e
 def test_the_migration_tab_answers_on_the_users_own_sites(target, admin, live_web):
     api = APIClient()
     api.force_authenticate(admin)
-    assert api.get(f"/api/sites/{target.pk}/migration/").json() == {
-        "migration": None,
-        "attestation": ATTESTATION_TEXT,
-        "renderer": False,
-    }
-    r = api.post(f"/api/sites/{target.pk}/migration/start/", {"source_url": "https://oldcafe.test/", "attested": True},
-                 format="json")  # fmt: skip
+    assert api.get(f"/api/sites/{target.pk}/migration/").json() == {"migration": None, "renderer": False}
+    r = api.post(f"/api/sites/{target.pk}/migration/start/", {"source_url": "https://oldcafe.test/"}, format="json")
     assert r.status_code == 201 and r.json()["status"] == "built"
     pages = api.get(f"/api/sites/{target.pk}/migration/pages/?status=saved").json()
     assert pages["count"] >= 4
@@ -308,7 +297,7 @@ def test_a_rule_is_checked_before_it_is_kept():
 
 @pytest.fixture
 def imported(target, admin, live_web):
-    return services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    return services.start(target, admin, source_url="https://oldcafe.test/")
 
 
 def test_a_brand_profile_and_rules_go_into_the_build_counted_first_and_the_snapshot_stays(imported, admin):
@@ -582,7 +571,7 @@ def tracked_site(live_web, monkeypatch):
 
 
 def test_analytics_and_other_sites_scripts_never_reach_the_new_site(target, admin, tracked_site):
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     job.refresh_from_db()
     root = build.artifact_dir(job, job.artifact_hash)
     home = (root / "index.html").read_text()
@@ -604,7 +593,7 @@ def test_no_javascript_at_all_removes_the_sites_own_and_forbids_scripts_when_ser
         def render_web(self, domain, **kw):
             return kw
 
-    job = services.start(target, admin, source_url="https://oldcafe.test/", attested=True)
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
     target.refresh_from_db()
     kw = site_web_config(target, Deployer(), access=object(), redirects="")
     assert (kw["legacy"], kw["scripts"]) == (True, True), "a migrated site keeps its inline code: not the AI policy"
