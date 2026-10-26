@@ -613,7 +613,10 @@ export interface Placement {
     id: number | null;
     name: string | null;
     reason: string;
-    options: { id: number; name: string; api_type: string; zones: number; max_zones: number | null }[];
+    /** network sites on the chosen account and the NS pair it gives its zones ("" before its first zone) */
+    sites: number;
+    nameservers: string;
+    options: { id: number; name: string; api_type: string; zones: number; max_zones: number | null; sites: number; nameservers: string }[];
   };
   conflict: string;
 }

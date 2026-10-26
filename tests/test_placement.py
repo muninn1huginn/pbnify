@@ -190,3 +190,59 @@ def test_capacity_defaults_to_25_and_can_be_changed(api, make_site, own):
     assert api.post(f"/api/servers/{server.pk}/capacity/", {"capacity": 0}, format="json").status_code == 400
     r = api.post(f"/api/servers/{server.pk}/capacity/", {"capacity": 30}, format="json")
     assert r.status_code == 200 and r.json()["capacity"] == 30
+
+
+def _on_dns(site, provider, pair=("aspen.ns.cloudflare.com", "corey.ns.cloudflare.com")):
+    site.domain.dns_provider, site.domain.dns_zone_id, site.domain.nameservers = provider, f"z{site.pk}", list(pair)
+    site.domain.save()
+    return site
+
+
+def test_dns_goes_to_the_least_used_account_within_the_limit_per_ns_pair(api, make_site, own):
+    from apps.infra.models import PlacementPolicy
+    from apps.infra.placement import recommend_dns
+
+    busy, used, empty = (DnsProvider.objects.create(name=n, api_type="cloudflare") for n in ("busy", "used", "empty"))
+    for i in range(2):
+        _on_dns(make_site(f"b{i}.test"), busy)
+    _on_dns(make_site("u0.test"), used, ("kim.ns.cloudflare.com", "lou.ns.cloudflare.com"))
+    site = make_site("new.test")
+    provider, why, _ = recommend_dns(site)
+    assert provider == empty and "least used of 3 DNS accounts (0 network sites" in why
+
+    _on_dns(make_site("e0.test"), empty, ("ada.ns.cloudflare.com", "bob.ns.cloudflare.com"))
+    provider, why, _ = recommend_dns(site)
+    assert provider in (used, empty) and "1 network sites, NS " in why, "never the busiest while others have room"
+
+    PlacementPolicy.objects.update_or_create(pk=1, defaults={"max_sites_per_dns_account": 1})
+    provider, why, _ = recommend_dns(site)
+    assert provider is None and "add a DNS account" in why, "every NS pair is at the limit: said, not broken"
+
+    p = api.get("/api/servers/placement_policy/").json()
+    rows = {r["name"]: r for r in p["dns_accounts"]}
+    assert p["max_sites_per_dns_account"] == 1 and rows["busy"]["sites"] == 2
+    assert rows["busy"]["nameservers"] == "aspen.ns.cloudflare.com + corey.ns.cloudflare.com"
+    card = api.get(f"/api/sites/{site.pk}/placement/").json()["dns"]
+    assert {o["name"]: o["sites"] for o in card["options"]}["busy"] == 2
+
+
+def test_a_tunnel_server_counts_its_accounts_ns_pair(make_site, own):
+    from apps.infra.models import PlacementPolicy
+    from apps.infra.placement import choose, describe_server, recommend_dns
+
+    cf_a = DnsProvider.objects.create(name="cf-a", api_type="cloudflare")
+    tunnel = Server.objects.create(provider=own, name="tun", ssh_host="10.0.60.20", ingress="cloudflare_tunnel",
+                                   tunnel_provider=cf_a, tunnel_id="t1", status="active")  # fmt: skip
+    for i in range(2):
+        s = _on_dns(make_site(f"t{i}.test"), cf_a)
+        s.server = tunnel
+        s.save()
+    site = make_site("new.test")
+    assert choose(site).server == tunnel and "cf-a" in recommend_dns(site)[0].name
+
+    PlacementPolicy.objects.update_or_create(pk=1, defaults={"max_sites_per_dns_account": 2})
+    c = choose(site)
+    assert c.server is None and "DNS account 'cf-a'" in c.why, "the tunnel would put a third site on its NS pair"
+    assert any("breaks the rule" in w for w in describe_server(tunnel, site)["warnings"])
+    other = Server.objects.create(provider=own, name="own-ip", ipv4="198.51.100.7", status="active")
+    assert choose(site).server == other

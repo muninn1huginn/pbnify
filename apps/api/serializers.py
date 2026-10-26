@@ -440,8 +440,8 @@ class PlacementPolicySerializer(serializers.ModelSerializer):
         from apps.infra.models import PlacementPolicy
 
         model = PlacementPolicy
-        fields = ["max_sites_per_subnet24", "max_sites_per_asn", "max_sites_per_provider", "failover_after_hours",
-                  "updated_at"]  # fmt: skip
+        fields = ["max_sites_per_subnet24", "max_sites_per_asn", "max_sites_per_provider",
+                  "max_sites_per_dns_account", "failover_after_hours", "updated_at"]  # fmt: skip
         read_only_fields = ["updated_at"]
 
 

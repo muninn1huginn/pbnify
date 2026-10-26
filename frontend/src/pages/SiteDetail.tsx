@@ -779,7 +779,7 @@ function PlacementCard({ siteId }: { siteId: number }) {
               { value: "auto", label: `Automatic${!p.dns.manual && p.dns.name ? ` → ${p.dns.name}` : ""}` },
               ...p.dns.options.map((o) => ({
                 value: String(o.id),
-                label: `${o.name} (${o.api_type}) · ${o.zones}${o.max_zones ? `/${o.max_zones}` : ""} zones`,
+                label: `${o.name} (${o.api_type}) · ${o.zones}${o.max_zones ? `/${o.max_zones}` : ""} zones · ${o.sites} network sites${o.nameservers ? ` · NS ${o.nameservers}` : ""}`,
               })),
             ]}
           />

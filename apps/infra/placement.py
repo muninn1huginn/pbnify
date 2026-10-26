@@ -14,8 +14,9 @@ from .models import HostingProvider, PlacementPolicy, Server
 
 # How much sharing each footprint costs when servers are compared (a shared /24 is the strongest signal).
 # Sharing the server itself is the strongest (it also tells servers apart that have no public IP of their own,
-# like tunnel servers), then the /24, the ASN and the provider.
-WEIGHTS = {"server": 4, "subnet24": 3, "asn": 2, "provider": 1}
+# like tunnel servers), then the /24 and, for a tunnel server, its DNS account (the NS pair every domain of that
+# Cloudflare account shows, public to anyone), the ASN and the provider.
+WEIGHTS = {"server": 4, "subnet24": 3, "dns": 3, "asn": 2, "provider": 1}
 
 
 @dataclass
@@ -26,14 +27,16 @@ class Footprint:
     subnet24: int = 0
     asn: int = 0
     provider: int = 0
+    dns: int = 0  # a tunnel server's: the sites on the DNS account (NS pair) its tunnel ties a domain to
 
     @property
     def penalty(self) -> int:
         return sum(WEIGHTS[k] * getattr(self, k) for k in WEIGHTS)
 
     def text(self) -> str:
-        return (f"{self.server} network sites on it; shares its /24 with {self.subnet24}, ASN with {self.asn}, "
+        text = (f"{self.server} network sites on it; shares its /24 with {self.subnet24}, ASN with {self.asn}, "
                 f"provider with {self.provider}")  # fmt: skip
+        return text + (f", its DNS account's NS pair with {self.dns}" if self.dns else "")
 
 
 def _others(exclude_site_id=None):
@@ -41,6 +44,33 @@ def _others(exclude_site_id=None):
 
     qs = Site.objects.exclude(status="archived").exclude(server=None)
     return qs.exclude(pk=exclude_site_id) if exclude_site_id else qs
+
+
+def dns_sites(exclude_site_id=None) -> dict[int, int]:
+    """Network sites on each DNS account (whatever their server): the domains that show its NS pair."""
+    from apps.sites.models import Site
+
+    qs = Site.objects.exclude(status="archived").exclude(domain__dns_provider=None)
+    if exclude_site_id:
+        qs = qs.exclude(pk=exclude_site_id)
+    return {
+        r["domain__dns_provider"]: r["n"] for r in qs.values("domain__dns_provider").annotate(n=Count("pk")).order_by()
+    }
+
+
+def ns_pairs() -> dict[int, str]:
+    """The NS pair each DNS account gives its zones, as its domains show it ("" before its first zone)."""
+    from collections import Counter
+
+    from apps.domains.models import Domain
+
+    seen: dict[int, Counter] = {}
+    for provider_id, nameservers in (
+        Domain.objects.exclude(dns_provider=None).exclude(dns_zone_id="").values_list("dns_provider", "nameservers")
+    ):
+        if nameservers:
+            seen.setdefault(provider_id, Counter())[" + ".join(sorted(nameservers))] += 1
+    return {pid: c.most_common(1)[0][0] for pid, c in seen.items()}
 
 
 def footprint(server: Server, exclude_site_id=None) -> Footprint:
@@ -61,6 +91,7 @@ def footprints(exclude_site_id=None):
         by("server__asn"),
         by("server__provider"),
     )
+    on_dns = dns_sites(exclude_site_id)
 
     def of(server: Server) -> Footprint:
         return Footprint(
@@ -68,6 +99,7 @@ def footprints(exclude_site_id=None):
             subnet24=in_subnet.get(server.subnet24, 0) if server.subnet24 else 0,
             asn=in_asn.get(server.asn, 0) if server.asn else 0,
             provider=at_provider.get(server.provider_id, 0),
+            dns=on_dns.get(server.tunnel_provider_id, 0) if server.uses_tunnel and server.tunnel_provider_id else 0,
         )
 
     return of
@@ -83,6 +115,10 @@ def broken_rules(fp: Footprint, policy: PlacementPolicy, server: Server) -> list
         out.append(f"more than {policy.max_sites_per_asn} sites in {server.asn}")
     if policy.max_sites_per_provider is not None and fp.provider + 1 > policy.max_sites_per_provider:
         out.append(f"more than {policy.max_sites_per_provider} sites at {server.provider.name}")
+    cap = policy.max_sites_per_dns_account
+    if cap is not None and server.uses_tunnel and server.tunnel_provider_id and fp.dns + 1 > cap:
+        out.append(f"more than {cap} sites on the DNS account '{server.tunnel_provider}' its tunnel ties them to "
+                   f"(one NS pair)")  # fmt: skip
     return out
 
 
@@ -105,6 +141,8 @@ def describe_server(
         warnings.append(f"{fp.subnet24} other sites in the same /24 ({server.subnet24})")
     if fp.asn:
         warnings.append(f"{fp.asn} other sites in the same ASN ({server.asn})")
+    if fp.dns:
+        warnings.append(f"{fp.dns} other sites on its tunnel's DNS account (the same NS pair)")
     return {
         "id": server.pk,
         "name": server.name,
@@ -130,7 +168,9 @@ def rank_servers(
     extra_load = extra_load or {}
     ranked = []
     footprint_of = footprints(site.pk)
-    for server in Server.objects.with_free_capacity().select_related("provider").exclude(pk__in=list(exclude)):
+    for server in (
+        Server.objects.with_free_capacity().select_related("provider", "tunnel_provider").exclude(pk__in=list(exclude))
+    ):
         load = server.site_count + extra_load.get(server.pk, 0)
         if load >= server.capacity or (dns is not None and tunnel_conflict(server, dns)):
             continue
@@ -197,13 +237,23 @@ def _dns_pool() -> list[DnsProvider]:
     return real or pool
 
 
-def _random_dns(domain_name: str) -> tuple[DnsProvider | None, int]:
-    """A random account from the pool, the same one every time for this domain (so the Placement card and
-    the launch agree), different across domains: the network does not pile up in one account."""
+def _least_used_dns(site, policy: PlacementPolicy) -> tuple[DnsProvider | None, int, int]:
+    """(account, accounts in the pool, its network sites): the account with the fewest network sites under the
+    limit; among equals one picked at random, the same every time for this domain (the Placement card and the
+    launch agree). None when every account is at the limit."""
     import random
 
-    pool = _dns_pool()
-    return (random.Random(domain_name).choice(pool) if pool else None), len(pool)
+    pool, load, cap = _dns_pool(), dns_sites(site.pk), policy.max_sites_per_dns_account
+    allowed = [p for p in pool if cap is None or load.get(p.pk, 0) + 1 <= cap]
+    if not allowed:
+        return None, len(pool), 0
+    best = min(allowed, key=lambda p: (load.get(p.pk, 0), random.Random(f"{site.domain.name}:{p.pk}").random()))
+    return best, len(pool), load.get(best.pk, 0)
+
+
+def _ns(provider: DnsProvider) -> str:
+    pair = ns_pairs().get(provider.pk)
+    return f", NS {pair}" if pair else ""
 
 
 def recommend_dns(site, server: Server | None = None) -> tuple[DnsProvider | None, str, bool]:
@@ -213,15 +263,24 @@ def recommend_dns(site, server: Server | None = None) -> tuple[DnsProvider | Non
         return domain.dns_provider, "the zone exists here; use Change provider on the DNS card to move it", True
     if domain.dns_provider_id:
         return domain.dns_provider, "set for this domain", False
+    policy = PlacementPolicy.current()
     server = server if server is not None else recommend_server(site)[0]
     if server is not None and server.uses_tunnel and server.tunnel_provider_id:
-        return server.tunnel_provider, f"{server.name} serves through a tunnel in this Cloudflare account", False
-    provider, pool = _random_dns(domain.name)
+        provider = server.tunnel_provider
+        n, cap = dns_sites(site.pk).get(provider.pk, 0), policy.max_sites_per_dns_account
+        why = f"{server.name} serves through a tunnel in this Cloudflare account ({n} network sites{_ns(provider)})"
+        if cap is not None and n + 1 > cap:
+            why += f"; breaks the rule: more than {cap} sites on one DNS account"
+        return provider, why, False
+    provider, pool, n = _least_used_dns(site, policy)
     if provider is None:
+        if pool and policy.max_sites_per_dns_account is not None:
+            return None, (f"every DNS account already has {policy.max_sites_per_dns_account} network sites (the limit "
+                          "per NS pair): add a DNS account in Providers → DNS, or raise the limit"), False  # fmt: skip
         return None, "no active DNS provider with free zones", False
     if pool == 1:
-        return provider, "the only DNS account with room", False
-    return provider, f"picked at random among {pool} DNS accounts, to spread the network", False
+        return provider, f"the only DNS account with room ({n} network sites{_ns(provider)})", False
+    return provider, f"the least used of {pool} DNS accounts ({n} network sites{_ns(provider)})", False
 
 
 def tunnel_conflict(server: Server | None, dns: DnsProvider | None) -> str:
@@ -245,6 +304,7 @@ def placement(site) -> dict:
     dns_options = DnsProvider.objects.filter(is_active=True).annotate(
         n=Count("domain", filter=~Q(domain__dns_zone_id=""))
     )  # fmt: skip
+    on_dns, pairs = dns_sites(site.pk), ns_pairs()
     return {
         "deployed": bool(site.current_release),
         "server": {
@@ -260,8 +320,18 @@ def placement(site) -> dict:
             "id": dns.pk if dns else None,
             "name": str(dns) if dns else None,
             "reason": dns_why,
+            "sites": on_dns.get(dns.pk, 0) if dns else 0,
+            "nameservers": pairs.get(dns.pk, "") if dns else "",
             "options": [
-                {"id": p.pk, "name": p.name, "api_type": p.api_type, "zones": p.n, "max_zones": p.max_zones}
+                {
+                    "id": p.pk,
+                    "name": p.name,
+                    "api_type": p.api_type,
+                    "zones": p.n,
+                    "max_zones": p.max_zones,
+                    "sites": on_dns.get(p.pk, 0),
+                    "nameservers": pairs.get(p.pk, ""),
+                }
                 for p in dns_options
             ],  # fmt: skip
         },

@@ -168,6 +168,10 @@ class PlacementPolicy(models.Model):
     max_sites_per_provider = models.PositiveSmallIntegerField(
         null=True, blank=True, help_text="Most sites at one hosting provider"
     )
+    max_sites_per_dns_account = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text="Most network sites on one DNS account: Cloudflare gives an account one NS pair for all its zones",
+    )  # fmt: skip
     failover_after_hours = models.PositiveSmallIntegerField(
         null=True, blank=True,
         help_text="Move a server's sites to other servers once all of them have been down this long (empty: never)",
@@ -179,8 +183,9 @@ class PlacementPolicy(models.Model):
         return cls.objects.get_or_create(pk=1)[0]
 
     def __str__(self):
-        limits = (self.max_sites_per_subnet24, self.max_sites_per_asn, self.max_sites_per_provider)
-        return "/24 ≤ {} · ASN ≤ {} · provider ≤ {}".format(*limits)
+        limits = (self.max_sites_per_subnet24, self.max_sites_per_asn, self.max_sites_per_provider,
+                  self.max_sites_per_dns_account)  # fmt: skip
+        return "/24 ≤ {} · ASN ≤ {} · provider ≤ {} · DNS account ≤ {}".format(*limits)
 
 
 class FileVersion(models.Model):

@@ -908,7 +908,8 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
 
     @action(detail=False, methods=["get", "put"], url_path="placement_policy")
     def placement_policy(self, request):
-        """Limits that spread the network: most sites per /24, ASN and hosting provider (empty = no limit)."""
+        """Limits that spread the network: most sites per /24, ASN, hosting provider and DNS account (empty = no
+        limit); with each DNS account's NS pair and network sites."""
         from apps.infra.models import PlacementPolicy
 
         policy = PlacementPolicy.current()
@@ -918,7 +919,18 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
             ser.save()
             AuditLog.record(AuditLog.Kind.CONFIG, policy, actor=request.user, action="placement_policy",
                             **{k: v for k, v in ser.validated_data.items()})  # fmt: skip
-        return Response(s.PlacementPolicySerializer(policy).data)
+        data = s.PlacementPolicySerializer(policy).data
+        if is_admin(request.user):  # the whole network's DNS accounts: where it shares an NS pair
+            from apps.dns.models import DnsProvider
+            from apps.infra.placement import dns_sites, ns_pairs
+
+            on_dns, pairs = dns_sites(), ns_pairs()
+            data["dns_accounts"] = [
+                {"id": p.pk, "name": p.name, "api_type": p.api_type, "nameservers": pairs.get(p.pk, ""),
+                 "sites": on_dns.get(p.pk, 0)}
+                for p in DnsProvider.objects.filter(is_active=True).order_by("name")
+            ]  # fmt: skip
+        return Response(data)
 
     @action(detail=False, methods=["post"], url_path="test_connection", throttle_classes=[Heavy])
     def test_connection(self, request):

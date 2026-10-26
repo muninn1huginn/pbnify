@@ -241,8 +241,12 @@ type Policy = {
   max_sites_per_subnet24: number | null;
   max_sites_per_asn: number | null;
   max_sites_per_provider: number | null;
+  /** most network sites on one DNS account: Cloudflare gives an account one NS pair for all its zones */
+  max_sites_per_dns_account: number | null;
   /** move a dead server's sites to other servers after this many hours down (null: never) */
   failover_after_hours: number | null;
+  /** admins: each active DNS account, its NS pair and the network sites on it */
+  dns_accounts?: { id: number; name: string; api_type: string; nameservers: string; sites: number }[];
 };
 
 /** Limits that keep the network spread out; automatic placement never breaks them (a hand pick may, with a warning). */
@@ -252,7 +256,10 @@ function PlacementRules() {
   const [form, setForm] = useState<Policy | null>(null);
   const value = form ?? policy.data;
   const save = useMutation({
-    mutationFn: () => put<Policy>("/servers/placement_policy/", value),
+    mutationFn: () => {
+      const { dns_accounts: _, ...limits } = value ?? ({} as Policy);
+      return put<Policy>("/servers/placement_policy/", limits);
+    },
     onSuccess: (p) => {
       qc.setQueryData(["placement-policy"], p);
       setForm(null);
@@ -260,7 +267,7 @@ function PlacementRules() {
     },
   });
   if (!value) return null;
-  const field = (key: keyof Policy, label: string, description: string) => (
+  const field = (key: Exclude<keyof Policy, "dns_accounts">, label: string, description: string) => (
     <NumberInput
       label={label}
       description={description}
@@ -276,17 +283,57 @@ function PlacementRules() {
         <Text size="xs" c="dimmed" maw={720}>
           Automatic placement picks the server whose /24, ASN and provider are shared with the fewest network sites, then the
           lightest one, and never breaks these limits: if every server with room would, a new VPS is ordered where it adds the
-          least footprint. Hand-picked servers may break them, with a warning.
+          least footprint. Hand-picked servers may break them, with a warning. A domain goes to the DNS account with the fewest
+          network sites: Cloudflare gives every zone of an account the same NS pair, and anyone can see it.
         </Text>
         <Button size="xs" onClick={() => save.mutate()} disabled={!form} loading={save.isPending}>
           Save
         </Button>
       </Group>
-      <SimpleGrid cols={{ base: 1, sm: 3 }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
         {field("max_sites_per_subnet24", "Sites per /24", "Most network sites on servers in one /24")}
         {field("max_sites_per_asn", "Sites per ASN", "Most sites in one network (e.g. AS24940 Hetzner)")}
         {field("max_sites_per_provider", "Sites per provider", "Most sites at one hosting provider")}
+        {field("max_sites_per_dns_account", "Sites per DNS account", "Most sites on one NS pair (a Cloudflare account has one)")}
       </SimpleGrid>
+      {!!value.dns_accounts?.length && (
+        <Table withTableBorder fz="sm" maw={720}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>DNS account</Table.Th>
+              <Table.Th>NS pair its zones get</Table.Th>
+              <Table.Th>Network sites</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {value.dns_accounts.map((a) => {
+              const over = value.max_sites_per_dns_account != null && a.sites > value.max_sites_per_dns_account;
+              return (
+                <Table.Tr key={a.id}>
+                  <Table.Td>
+                    {a.name}{" "}
+                    <Text span size="xs" c="dimmed">
+                      ({a.api_type})
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>{a.nameservers ? <Code>{a.nameservers}</Code> : <Text span size="xs" c="dimmed">no zone yet</Text>}</Table.Td>
+                  <Table.Td>
+                    <Text span c={over ? "red" : a.sites > 1 ? "orange" : undefined} fw={a.sites > 1 ? 600 : undefined}>
+                      {a.sites}
+                    </Text>
+                    {over && (
+                      <Text span size="xs" c="red">
+                        {" "}
+                        over the limit
+                      </Text>
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })}
+          </Table.Tbody>
+        </Table>
+      )}
       <NumberInput
         label="Move sites off a dead server after, hours"
         description="When every site on a server has been down this long, each one is moved to the server placement would pick (a tunnel server only takes its Cloudflare account's domains). At most once a day per site; the old copy is removed when the server is back. Empty: never."
@@ -484,7 +531,8 @@ function PlacementSummary() {
           </Text>
           {v && (
             <Text size="sm" c="dimmed" visibleFrom="sm">
-              {limit(v.max_sites_per_subnet24, "/24")} · {limit(v.max_sites_per_asn, "ASN")} · {limit(v.max_sites_per_provider, "provider")}
+              {limit(v.max_sites_per_subnet24, "/24")} · {limit(v.max_sites_per_asn, "ASN")} · {limit(v.max_sites_per_provider, "provider")} ·{" "}
+              {limit(v.max_sites_per_dns_account, "DNS account")}
             </Text>
           )}
         </Group>
