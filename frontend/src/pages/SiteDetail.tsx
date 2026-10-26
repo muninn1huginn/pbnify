@@ -26,7 +26,7 @@ import {
   Title,
   Tooltip,
 } from "@mantine/core";
-import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconEdit, IconExternalLink, IconFolder, IconRefresh, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconEdit, IconExternalLink, IconFolder, IconRefresh, IconSparkles, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -1695,9 +1695,16 @@ export default function SiteDetailPage() {
         </div>
         <Group gap="sm">
           {s.has_content && (
-            <Button component={Link} to={`/sites/${s.id}/content`} variant="light" leftSection={<IconEdit size={16} />}>
-              Content
-            </Button>
+            <>
+              <Button component={Link} to={`/sites/${s.id}/content`} variant="light" leftSection={<IconEdit size={16} />}>
+                Content
+              </Button>
+              <Tooltip label="Change a page by asking in words: Claude proposes, you review and apply" withArrow>
+                <Button component={Link} to={`/sites/${s.id}/content?ai=1`} variant="light" color="violet" leftSection={<IconSparkles size={16} />}>
+                  AI Editor
+                </Button>
+              </Tooltip>
+            </>
           )}
           <Anchor href={`https://${s.domain_name}`} target="_blank" size="sm">
             https://{s.domain_name}

@@ -95,6 +95,11 @@ def _spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def blocks_of(text: str) -> list[str]:
+    """The top-level blocks of a fragment, as written (what merge() keeps or replaces one by one)."""
+    return [text[a:b] for a, b in _spans(text)]
+
+
 def _separator(text: str, spans: list[tuple[int, int]]) -> str:
     gaps = Counter(text[a[1] : b[0]] for a, b in zip(spans, spans[1:], strict=False))
     return gaps.most_common(1)[0][0] if gaps else "\n"

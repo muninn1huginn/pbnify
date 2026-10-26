@@ -167,20 +167,51 @@ def content_ai_preview_url(site_id: int, build: str) -> str:
     return f"/preview/{token}/"
 
 
-def _content_transform(site_id: int):
+def content_edit_preview_url(site_id: int, edit: int) -> str:
+    """The Content preview with one page as an AI Editor proposal (apps.aieditor.EditRun), read when served."""
+    token = signing.dumps({"s": site_id, "k": "content_edit", "e": edit}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
+def _content_transform(site_id: int, edit: int | None = None):
+    from apps.cms import restored
     from apps.cms.overlay import apply_page, draft_of
     from apps.cms.placements import with_placements
 
     site = Site.objects.get(pk=site_id)
+    proposal = None
+    if edit is not None:
+        from apps.aieditor.models import EditRun
+
+        run = EditRun.objects.filter(pk=edit, site=site).exclude(proposed={}).first()
+        if run is None:
+            raise Http404
+        proposal = (restored.file_of(run.path), run.proposed)
 
     def transform(rel: str, text: str) -> str:
-        revision = draft_of(site, rel)
-        if revision is not None:
+        if proposal is not None and rel == proposal[0]:
+            result = restored.apply(text, proposal[1], restored.read(text)[1])
+            text = text if result.problems else result.text
+        elif (revision := draft_of(site, rel)) is not None:
             result = apply_page(text, revision)
             text = text if result.problems else result.text
         return with_placements(site, rel, text)  # the order of a deploy's build: content, then placements
 
     return transform
+
+
+def _content_root(site_id: int) -> Path:
+    """What a restored or migrated site's edits are made on: the restored archive, or the approved migration."""
+    site = Site.objects.filter(pk=site_id).first()
+    if site is not None and site.kind == Site.Kind.MIGRATED:
+        from apps.migration.build import artifact_dir
+        from apps.migration.models import MigrationJob
+
+        job = MigrationJob.objects.filter(site_id=site_id).first()
+        if job is None or not job.approved_hash or not artifact_dir(job, job.approved_hash).is_dir():
+            raise Http404
+        return artifact_dir(job, job.approved_hash)
+    return _wayback_root(site_id)
 
 
 def _content_ai_root(site_id: int, build: str) -> Path:
@@ -235,7 +266,9 @@ def preview(request, token: str, path: str = ""):
     if data["k"] == "wayback":
         return _serve(request, _wayback_root(data["s"]), path)
     if data["k"] == "content":
-        return _serve(request, _wayback_root(data["s"]), path, transform=_content_transform(data["s"]))
+        return _serve(request, _content_root(data["s"]), path, transform=_content_transform(data["s"]))
+    if data["k"] == "content_edit":
+        return _serve(request, _content_root(data["s"]), path, transform=_content_transform(data["s"], data["e"]))
     if data["k"] == "content_ai":
         return _serve(request, _content_ai_root(data["s"], data.get("b", "")), path, rewrite_root=True)
     if data["k"] == "migration":

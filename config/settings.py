@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     "apps.redirects",
     "apps.traffic",
     "apps.migration",
+    "apps.aieditor",
     "rest_framework",
     "apps.api",
 ]

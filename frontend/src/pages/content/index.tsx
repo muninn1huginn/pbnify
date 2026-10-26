@@ -37,6 +37,7 @@ import {
   IconRefresh,
   IconRocket,
   IconSearch,
+  IconSparkles,
   IconTrashX,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -47,6 +48,7 @@ import { api, type SiteDetail } from "../../api";
 import { Loading, Pager, ago } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { contentApi, type Capabilities, type Doc, type PageState, type PageStatus } from "./api";
+import AiEditor from "./AiEditor";
 import History from "./History";
 import RichEditor from "./RichEditor";
 import SeoFields from "./SeoFields";
@@ -134,6 +136,18 @@ function PageEditor({ site, path, source, canPublish, siteUrl, onDirty }: {
   const stateKey = (p: PageState) => String(p.revision?.id ?? "none");
   const [editorKey, setEditorKey] = useState(0);
   const [history, setHistory] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const aiOpen = params.get("ai") === "1";
+  const setAi = (on: boolean) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (on) next.set("ai", "1");
+        else next.delete("ai");
+        return next;
+      },
+      { replace: true },
+    );
   const [preview, setPreview] = useState<string | null>(null);
   const dirty = !!page && !!doc && JSON.stringify(doc) !== JSON.stringify(page.document);
 
@@ -232,6 +246,11 @@ function PageEditor({ site, path, source, canPublish, siteUrl, onDirty }: {
               <IconEye size={18} />
             </ActionIcon>
           </Tooltip>
+          <Tooltip label="Change this page by asking in words: a proposal to review, applied as a draft">
+            <Button variant="light" color="violet" leftSection={<IconSparkles size={16} />} onClick={() => setAi(true)}>
+              AI Editor
+            </Button>
+          </Tooltip>
           <Tooltip label="History">
             <ActionIcon variant="light" size="lg" onClick={() => setHistory(true)} aria-label="History">
               <IconHistory size={18} />
@@ -320,6 +339,15 @@ function PageEditor({ site, path, source, canPublish, siteUrl, onDirty }: {
         </Grid.Col>
       </Grid>
 
+      <AiEditor
+        site={site}
+        path={path}
+        current={page.document}
+        dirty={dirty}
+        opened={aiOpen}
+        onClose={() => setAi(false)}
+        onApplied={(p, run) => loaded(p, p.revision ? `AI edit #${run.id} saved as a draft (r${p.revision.number}): publish it to put it live` : "Nothing changed")}
+      />
       <History site={site} path={path} current={doc} original={page.original} opened={history} onClose={() => setHistory(false)} onRestore={(r) => restore.mutate(r)} restoring={restore.isPending} />
       <Drawer opened={!!preview} onClose={() => setPreview(null)} position="right" size="70%" title="Preview: the site with the saved drafts">
         {preview && (

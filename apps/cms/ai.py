@@ -136,15 +136,21 @@ class AiSource:
                 for r in page.revisions.select_related("author")]  # fmt: skip
 
     # --- writing -------------------------------------------------------------------------------------------------
-    def save(self, path: str, data: dict, user, *, base: int | None, note: str = "") -> dict:
-        page = self._find(path)
-        doc = document(data, AI_BODY, extra=self.capabilities.fields)
-        current = page.current_revision.content
+    def normalized(self, data: dict) -> dict:
+        return document(data, AI_BODY, extra=self.capabilities.fields)
+
+    def _content(self, page: GeneratedPage, doc: dict) -> dict:
+        """The page's content with the editor's document in it: its typed blocks from the HTML."""
         new_blocks = blocks.from_html(doc["body"])
         if not new_blocks:
             raise ValidationError("The page has no content blocks")
-        content = {**current, "title": doc["title"], "meta_description": doc["description"],
-                   "summary": doc["summary"], "blocks": new_blocks}  # fmt: skip
+        return {**page.current_revision.content, "title": doc["title"], "meta_description": doc["description"],
+                "summary": doc["summary"], "blocks": new_blocks}  # fmt: skip
+
+    def save(self, path: str, data: dict, user, *, base: int | None, note: str = "") -> dict:
+        page = self._find(path)
+        doc = document(data, AI_BODY, extra=self.capabilities.fields)
+        content = self._content(page, doc)
         if _document(_Rev(content)) == _document(page.current_revision):
             return self.open(path)  # nothing a reader could tell apart: no new revision
         aigen.edit_page(page, content, user, base_revision=base)
@@ -191,6 +197,21 @@ class AiSource:
 
     def preview_url(self) -> str | None:
         """The site as the next release would be, built now (the same builder as a release; not a release)."""
+        return self._preview()
+
+    def build_problems(self, path: str, document: dict) -> list[str]:
+        try:
+            self._content(self._find(path), document)
+        except ValidationError as exc:
+            return exc.messages
+        return []
+
+    def preview_document(self, path: str, document: dict, *, edit: int) -> str | None:
+        """The next release's preview with this page as the proposal (its content not saved as a revision)."""
+        page = self._find(path)
+        return self._preview(override=(page, self._content(page, document)))
+
+    def _preview(self, override: tuple[GeneratedPage, dict] | None = None) -> str | None:
         from apps.api.preview import content_ai_preview_url
 
         manifest = aigen.release_manifest(self.run)
@@ -202,10 +223,22 @@ class AiSource:
         from .placements import live
 
         placed = [p.published_revision_id for p in live(self.site)]  # the preview is the site as it will be
-        key = hashlib.sha256(json.dumps([manifest["pages"], manifest["tokens"], placed], sort_keys=True).encode())
+        replaced = None
+        if override is not None:
+            page, content = override
+            if page.current_revision_id not in {e["revision"] for e in manifest["pages"]}:
+                raise ValidationError("This page is not in the next release (a QA blocker): it cannot be previewed")
+            replaced = [page.logical_id, page.locale, content]
+        key = hashlib.sha256(json.dumps([manifest["pages"], manifest["tokens"], placed, replaced], sort_keys=True,
+                                        ensure_ascii=False).encode())  # fmt: skip
         out = preview_root(self.site) / key.hexdigest()[:16]
         if not (out / "index.html").is_file():
-            get_builder(manifest["builder"]).build(aigen.build_input(self.run, manifest, date.today().isoformat()), out)
+            data = aigen.build_input(self.run, manifest, date.today().isoformat())
+            if replaced is not None:
+                for row in data["pages"]:
+                    if (row["logical_id"], row["locale"]) == (replaced[0], replaced[1]):
+                        row["content"] = replaced[2]
+            get_builder(manifest["builder"]).build(data, out)
             apply_live(self.site, out)
             _prune(out.parent)
         return content_ai_preview_url(self.site.pk, out.name)

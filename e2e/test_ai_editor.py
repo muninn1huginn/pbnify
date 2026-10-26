@@ -1,0 +1,28 @@
+"""AI Editor in the browser: ask in words, wait for the proposal, preview it, apply it as a draft of the page."""
+
+import re
+
+from playwright.sync_api import expect
+
+
+def test_a_page_is_changed_by_asking_reviewed_and_applied(page):
+    sites = page.request.get("/api/sites/?q=old.test").json()["results"]
+    site = next(s for s in sites if s["domain_name"] == "old.test")
+    page.goto(f"/sites/{site['id']}/content?path=/&ai=1")
+    drawer = page.get_by_role("dialog")
+    expect(drawer.get_by_text("Changes this page only")).to_be_visible()
+    drawer.get_by_placeholder("What should change on this page?").fill("Rewrite the lead paragraph")
+    drawer.get_by_role("button", name="Propose", exact=True).click()
+    expect(drawer.get_by_text("Proposed", exact=True)).to_be_visible(timeout=20_000)
+    expect(drawer.get_by_text("Rewritten by AI.").first).to_be_visible()
+
+    drawer.get_by_role("button", name="Preview").click()
+    frame = page.frame_locator("iframe[title='Proposal preview']")
+    expect(frame.get_by_text("Rewritten by AI.").first).to_be_visible(timeout=20_000)
+    page.get_by_text("Mobile", exact=True).click()
+    expect(page.locator("iframe[title='Proposal preview']")).to_have_attribute("style", re.compile(r"width: 390px"))
+    page.keyboard.press("Escape")
+
+    page.get_by_role("button", name="Apply changes").click()
+    expect(page.get_by_text(re.compile(r"AI edit #\d+ saved as a draft"))).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("Applied by")).to_be_visible()

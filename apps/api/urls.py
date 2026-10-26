@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from . import (
     accounts,
+    aieditor,
     aigen,
     content,
     costs,
@@ -133,6 +134,15 @@ urlpatterns = [
     path("sites/<int:site_id>/content/revert/", content.revert),
     path("sites/<int:site_id>/content/publish/", content.publish),
     path("sites/<int:site_id>/content/preview/", content.preview),
+    # AI Site Editor (apps.aieditor): a page changed as asked, proposed, applied as a Content revision
+    path("sites/<int:site_id>/ai-editor/", aieditor.editor),
+    path("sites/<int:site_id>/ai-editor/runs/", aieditor.start),
+    path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/", aieditor.run_detail),
+    path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/apply/", aieditor.apply),
+    path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/discard/", aieditor.discard),
+    path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/cancel/", aieditor.cancel),
+    path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/regenerate/", aieditor.regenerate),
+    path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/preview/", aieditor.preview),
     path("monitoring/alerts/<int:pk>/resolve/", monitoring.resolve_alert),
     path("notifications/", notifications.notifications),
     path("notifications/meta/", notifications.meta),

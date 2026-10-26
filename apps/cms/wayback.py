@@ -160,6 +160,9 @@ class RestoredSource:
         ContentRevision.objects.filter(pk__in=[r.pk for r in old]).delete()
         return rev
 
+    def normalized(self, data: dict) -> dict:
+        return document(data, PAGE)
+
     def save(self, path: str, data: dict, user, *, base: int | None, note: str = "") -> dict:
         source = self._file(path).read_text(encoding="utf-8", errors="replace")
         original, region = restored.read(source)
@@ -244,6 +247,19 @@ class RestoredSource:
         from apps.api.preview import content_preview_url
 
         return content_preview_url(self.site.pk)
+
+    def build_problems(self, path: str, document: dict) -> list[str]:
+        """The document applied to the page as a build applies a revision: what would keep it out of the page."""
+        text = self._file(path).read_text(encoding="utf-8", errors="replace")
+        return restored.apply(text, document, restored.read(text)[1]).problems
+
+    def preview_document(self, path: str, document: dict, *, edit: int) -> str | None:
+        """The drafts' preview with this page as the proposal: applied when the page is served (the archive and
+        the drafts are not written)."""
+        from apps.api.preview import content_edit_preview_url
+
+        self._file(path)  # a page of the site
+        return content_edit_preview_url(self.site.pk, edit)
 
 
 class MigratedSource(RestoredSource):

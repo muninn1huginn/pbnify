@@ -34,6 +34,17 @@ for name in ('kava.test', 'chai.test', 'sik.test'):
     domain = Domain.objects.create(name=name, registrar=fr)
     approve_purchase(domain, None, Decimal('15'))
     Site.objects.create(domain=domain, kind=Site.Kind.GENERATED, template=Template.objects.first(), locale='uk')
+# a restored site with two pages, for the Content editor and the AI Editor (e2e/test_ai_editor.py)
+from apps.wayback.models import WaybackSnapshotPlan
+old = Domain.objects.create(name='old.test', registrar=fr, source=Domain.Source.OWNED)
+site = Site.objects.create(domain=old, kind=Site.Kind.WAYBACK)
+plan = WaybackSnapshotPlan.objects.create(site=site, source_host='old.test', output_dir='restored',
+                                          review_status=WaybackSnapshotPlan.Review.PASSED)
+(plan.output_path / 'about').mkdir(parents=True)
+(plan.output_path / 'index.html').write_text('<html><head><title>Old Glow</title></head><body><main>'
+    '<h1>Old Glow</h1><p>Skin care since 2009.</p><p>Second paragraph.</p><ul><li>Serums</li></ul></main></body></html>')
+(plan.output_path / 'about' / 'index.html').write_text('<html><head><title>About</title></head><body><main>'
+    '<h1>About</h1><p>A small team.</p></main></body></html>')
 "
 nohup uv run python manage.py runserver 127.0.0.1:8000 --noreload >"$state/server.log" 2>&1 &
 for _ in $(seq 60); do

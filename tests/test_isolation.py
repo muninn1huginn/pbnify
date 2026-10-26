@@ -115,6 +115,13 @@ RULES: dict[str, dict[str, str]] = {
         f"api/sites/<int:site_id>/content/{a}/": {"post": THEIRS}
         for a in ("restore", "discard", "revert", "publish", "preview")
     },
+    "api/sites/<int:site_id>/ai-editor/": {"get": THEIRS},
+    "api/sites/<int:site_id>/ai-editor/runs/": {"post": THEIRS},
+    "api/sites/<int:site_id>/ai-editor/runs/<int:run_id>/": {"get": THEIRS},
+    **{
+        f"api/sites/<int:site_id>/ai-editor/runs/<int:run_id>/{a}/": {"post": THEIRS}
+        for a in ("apply", "discard", "cancel", "regenerate", "preview")
+    },
     "api/monitoring/alerts/<int:pk>/resolve/": {"post": ADMIN},
     "api/providers/": {"get": SCOPED, "post": ADMIN},
     "api/providers/<str:kind>/<int:pk>/": {"patch": ADMIN, "delete": ADMIN},
@@ -476,7 +483,7 @@ def url_for(route: str, w) -> str:
     path = "/" + route.replace("(?P<pk>[^/.]+)", str(pk)).replace(r"(?P<server_pk>\d+)", str(pk))
     path = path.replace(r"(?P<version_pk>\d+)", "1").replace("^", "").replace("$", "")
     path = path.replace("<str:kind>", "registrar").replace("<str:channel>", "telegram")
-    path = path.replace("<int:site_id>", str(w["site"].pk))
+    path = path.replace("<int:site_id>", str(w["site"].pk)).replace("<int:run_id>", "1")
     if kind == "redirects":
         target = w["redirects"]["batch" if "/import/" in route else "rule"]
         return path.replace("<int:pk>", str(target.pk))

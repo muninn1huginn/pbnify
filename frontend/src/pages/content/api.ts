@@ -67,3 +67,58 @@ export const contentApi = {
   publish: (site: number, paths: string[]) => post<{ published: string[]; job: number | null; release?: number }>(`${base(site)}/publish/`, { paths }),
   preview: (site: number) => post<{ url: string | null }>(`${base(site)}/preview/`),
 };
+
+// --- AI Site Editor (apps/api/aieditor.py): a change asked in words, proposed, applied as the page's next revision ---
+export type EditStatus = "queued" | "planning" | "proposed" | "clarify" | "failed" | "applied" | "discarded" | "stale" | "cancelled";
+
+export type EditCheck = { level: "blocker" | "warning" | "info"; message: string };
+
+export type EditChange = { kind: "field" | "block"; id: string; status: string; before: string; after: string };
+
+export type EditRun = {
+  id: number;
+  path: string;
+  prompt: string;
+  status: EditStatus;
+  status_label: string;
+  summary: string;
+  clarification: string;
+  operations: { op: string; [k: string]: string }[];
+  changes: EditChange[];
+  checks: EditCheck[];
+  blockers: string[];
+  proposed: Doc | null;
+  base_revision: number | null;
+  applied_revision: number | null;
+  error: string;
+  usd: string;
+  model: string;
+  prompt_version: number | null;
+  created_by: string | null;
+  created_at: string;
+  applied_by: string | null;
+  applied_at: string | null;
+  regenerated_from: number | null;
+  job: number | null;
+  /** the page is still what the plan was made on (only on a single run's GET) */
+  current: boolean | null;
+};
+
+export type EditorInfo = {
+  capabilities: { available: boolean; reason?: string; kind?: string; modes: Record<string, string>; not_supported: Record<string, string> };
+  runs: EditRun[];
+  estimate: { chars: number; too_large: boolean; usd: string; usd_max: string } | null;
+};
+
+const ai = (site: number) => `/sites/${site}/ai-editor`;
+
+export const aiEditorApi = {
+  info: (site: number, path: string) => api<EditorInfo>(`${ai(site)}/${q(path)}`),
+  start: (site: number, path: string, prompt: string, key: string) => post<EditRun>(`${ai(site)}/runs/`, { path, prompt, key }),
+  run: (site: number, id: number) => api<EditRun>(`${ai(site)}/runs/${id}/`),
+  apply: (site: number, id: number) => post<{ run: EditRun; page: PageState }>(`${ai(site)}/runs/${id}/apply/`),
+  discard: (site: number, id: number) => post<EditRun>(`${ai(site)}/runs/${id}/discard/`),
+  cancel: (site: number, id: number) => post<EditRun>(`${ai(site)}/runs/${id}/cancel/`),
+  regenerate: (site: number, id: number, key: string, prompt = "") => post<EditRun>(`${ai(site)}/runs/${id}/regenerate/`, { key, prompt }),
+  preview: (site: number, id: number) => post<{ url: string | null }>(`${ai(site)}/runs/${id}/preview/`),
+};

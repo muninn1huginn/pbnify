@@ -8,7 +8,7 @@ import { contentApi, type Doc, type HistoryRow } from "./api";
 
 const DiffView = lazy(() => import("../../files/editors").then((m) => ({ default: m.DiffView })));
 
-const asText = (d: Doc) => `<title>${d.title}</title>\n<meta description="${d.description}">\n${d.summary ? `<summary>${d.summary}</summary>\n` : ""}\n${d.body.replace(/></g, ">\n<")}`;
+export const asText = (d: Doc) => `<title>${d.title}</title>\n<meta description="${d.description}">\n${d.summary ? `<summary>${d.summary}</summary>\n` : ""}\n${d.body.replace(/></g, ">\n<")}`;
 
 export default function History({ site, path, current, original, opened, onClose, onRestore, restoring }: {
   site: number;
