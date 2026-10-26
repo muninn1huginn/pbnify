@@ -617,3 +617,18 @@ def test_no_javascript_at_all_removes_the_sites_own_and_forbids_scripts_when_ser
     target.refresh_from_db()
     kw = site_web_config(target, Deployer(), access=object(), redirects="")
     assert (kw["legacy"], kw["scripts"]) == (True, False) and "script-src 'none'" in CSP_NO_SCRIPTS
+
+
+def test_launch_says_at_once_that_the_build_waits_for_approval(target, admin, live_web):
+    from apps.core.models import Job
+
+    api = APIClient()
+    api.force_authenticate(admin)
+    assert "no build yet" in api.get(f"/api/sites/{target.pk}/").json()["launch_blocker"]
+    services.start(target, admin, source_url="https://oldcafe.test/")
+    assert "not approved" in api.get(f"/api/sites/{target.pk}/").json()["launch_blocker"]
+    r = api.post("/api/sites/launch/", {"ids": [target.pk]}, format="json")
+    assert r.status_code == 400 and "not approved" in r.json()["detail"] and "newcafe.test" in r.json()["detail"]
+    assert not Job.objects.filter(job_type="launch_site").exists(), "no job made only to fail"
+    services.approve(target.migration, admin, accept_incomplete=True)
+    assert api.get(f"/api/sites/{target.pk}/").json()["launch_blocker"] is None

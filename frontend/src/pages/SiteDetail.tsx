@@ -824,9 +824,13 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
         <Group justify="space-between" mb="xs">
           <Text fw={600}>Site</Text>
           <Group gap="xs">
-            <Button size="xs" onClick={() => run.mutate("launch")} loading={run.isPending && run.variables === "launch"}>
-              Launch
-            </Button>
+            <Tooltip label={site.launch_blocker} disabled={!site.launch_blocker} withArrow multiline w={320}>
+              <span>
+                <Button size="xs" onClick={() => run.mutate("launch")} disabled={!!site.launch_blocker} loading={run.isPending && run.variables === "launch"}>
+                  Launch
+                </Button>
+              </span>
+            </Tooltip>
             <Button size="xs" variant="light" onClick={() => run.mutate("redeploy")} disabled={!site.server} loading={run.isPending && run.variables === "redeploy"}>
               Rebuild & redeploy
             </Button>
@@ -840,6 +844,18 @@ function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string) =>
             </Button>
           </Group>
         </Group>
+        {site.launch_blocker && (
+          <Alert color="yellow" variant="light" mb="xs" p="xs">
+            <Text size="sm">
+              Launch waits: {site.launch_blocker}.{" "}
+              {site.kind === "migrated" && (
+                <Anchor component="button" size="sm" onClick={() => onOpen("migration")}>
+                  Open the Migration tab
+                </Anchor>
+              )}
+            </Text>
+          </Alert>
+        )}
         <Rows
           rows={[
             ["Status", <StatusBadge value={site.status} label={labelOf(meta.data?.site_statuses, site.status)} />],

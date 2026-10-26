@@ -320,12 +320,13 @@ class SiteDetailSerializer(SiteListSerializer):
     overview = serializers.SerializerMethodField()
     has_ai = serializers.SerializerMethodField()
     has_content = serializers.SerializerMethodField()
+    launch_blocker = serializers.SerializerMethodField()
     tags = TagSerializer(source="domain.tags", many=True, read_only=True)
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
             "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
-            "preview_urls", "overview", "has_ai", "has_content", "tags",
+            "preview_urls", "overview", "has_ai", "has_content", "launch_blocker", "tags",
         ]  # fmt: skip
         # The domain is fixed once the site exists: a PATCH must not re-point it at another domain.
         # So are the platform's own records of what is deployed and how it answered.
@@ -339,6 +340,12 @@ class SiteDetailSerializer(SiteListSerializer):
 
         request = self.context.get("request")
         return site_overview(site, admin=bool(request and is_admin(request.user)))
+
+    def get_launch_blocker(self, site) -> str | None:
+        """Why Launch would be refused now (the content's approval), or None."""
+        from apps.pipeline.launch import launch_blocker
+
+        return launch_blocker(site)
 
     def get_has_content(self, site) -> bool:
         return has_content(site)

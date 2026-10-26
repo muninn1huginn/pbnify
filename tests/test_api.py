@@ -77,12 +77,13 @@ def test_generated_site_flow(api, fakes):
     site = api.post("/api/sites/", {"domain": domain.pk, "kind": "generated", "locale": "en"}, format="json").json()
     brand = {"brand_name": "Glow Notes", "cosmetic_niche": "skincare", "market": "PL", "locale": "en"}
     assert api.put(f"/api/sites/{site['id']}/brand/", brand, format="json").status_code == 200
-    jobs = api.post("/api/sites/launch/", {"ids": [site["id"]]}, format="json").json()
-    assert jobs[0]["status"] == "failed" and "not approved" in jobs[0]["error"]
+    refused = api.post("/api/sites/launch/", {"ids": [site["id"]]}, format="json")
+    assert refused.status_code == 400 and "not approved" in refused.json()["detail"], "said at once, no job to fail"
     api.post(f"/api/sites/{site['id']}/approve_brand/")
-    retried = api.post(f"/api/jobs/{jobs[0]['id']}/retry/").json()
-    assert retried["status"] == "succeeded", retried["error"]
-    assert [st["status"] for st in retried["steps"]] == ["done"] * 9
+    job = api.post("/api/sites/launch/", {"ids": [site["id"]]}, format="json").json()[0]
+    launched = api.get(f"/api/jobs/{job['id']}/").json()
+    assert launched["status"] == "succeeded", launched["error"]
+    assert [st["status"] for st in launched["steps"]] == ["done"] * 9
     detail = api.get(f"/api/sites/{site['id']}/").json()
     assert detail["status"] == "live" and detail["brand"]["brand_name"] == "Glow Notes"
     # editing an approved brand requires re-approval

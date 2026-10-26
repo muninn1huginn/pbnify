@@ -30,35 +30,47 @@ def _site(ctx: StepContext) -> Site:
     return Site.objects.select_related("domain", "server__provider", "brand").get(pk=ctx.job.object_id)
 
 
-def validate(ctx):
-    site = _site(ctx)
-    domain = site.domain
+def launch_blocker(site: Site) -> str | None:
+    """Why the site's content is not ready to go live (its kind's approval), or None. Asked before a launch job is
+    made, so a site that cannot launch says so at once instead of a job failing; `validate` asks it again."""
     if site.kind == Site.Kind.WAYBACK:
         from apps.wayback.models import WaybackSnapshotPlan
 
         try:
             plan = site.wayback_plan
-        except WaybackSnapshotPlan.DoesNotExist as exc:
-            raise ValueError("No restore plan — run wayback_restore first") from exc
+        except WaybackSnapshotPlan.DoesNotExist:
+            return "No restore plan — run wayback_restore first"
         if not plan.quality_ok:
-            raise ValueError("Restored site has not passed quality review (manual review required)")
+            return "Restored site has not passed quality review (manual review required)"
     elif site.kind == Site.Kind.MIGRATED:
         job = getattr(site, "migration", None)
-        if job is None or not job.approved_hash:
-            raise ValueError("The migrated site has no approved build: import it and approve the result first")
+        if job is None or not job.artifact_hash:
+            return "The migration has no build yet: import the site on the Migration tab first"
+        if not job.approved_hash:
+            return (
+                "The migration's build is not approved: an admin approves it on the Migration tab (Review and approve)"
+            )
     elif has_generator(site):
         if approved_release(site) is None:
-            raise ValueError("The AI site has no approved release: approve one in the AI Generator first")
+            return "The AI site has no approved release: approve one in the AI Generator first"
     else:
         try:
             brand = site.brand
-        except BrandProfile.DoesNotExist as exc:
-            raise ValueError("No BrandProfile — create the brand profile first") from exc
+        except BrandProfile.DoesNotExist:
+            return "No BrandProfile — create the brand profile first"
         missing = [f for f in ("brand_name", "cosmetic_niche", "market", "locale") if not getattr(brand, f)]
         if missing:
-            raise ValueError(f"BrandProfile: missing {', '.join(missing)}")
+            return f"BrandProfile: missing {', '.join(missing)}"
         if brand.approval_status != BrandProfile.Approval.APPROVED:
-            raise ValueError("BrandProfile is not approved by an operator")
+            return "BrandProfile is not approved by an operator"
+    return None
+
+
+def validate(ctx):
+    site = _site(ctx)
+    domain = site.domain
+    if blocker := launch_blocker(site):
+        raise ValueError(blocker)
     if domain.registrar_id is None:
         raise ValueError("Domain has no registrar")
     if domain.source != Domain.Source.OWNED and domain.status in (Domain.Status.CANDIDATE, Domain.Status.CHECKED):

@@ -461,8 +461,14 @@ class SiteViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def launch(self, request):
-        jobs = launch_sites(sites_for(request.user).filter(pk__in=_ids(request)).select_related("domain"),
-                            user=request.user)  # fmt: skip
+        """A launch job per site; none if a site's content is not ready (its approval missing), said at once."""
+        from apps.pipeline.launch import launch_blocker
+
+        sites = list(sites_for(request.user).filter(pk__in=_ids(request)).select_related("domain"))
+        blocked = [f"{site.domain.name}: {reason}" for site in sites if (reason := launch_blocker(site))]
+        if blocked:
+            return Response({"detail": "; ".join(blocked)}, status=status.HTTP_400_BAD_REQUEST)
+        jobs = launch_sites(sites, user=request.user)
         return Response(s.JobListSerializer(jobs, many=True).data)
 
     @action(detail=False, methods=["post"])
