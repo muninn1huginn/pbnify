@@ -19,6 +19,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from apps.builder.dom import Edits, parse
 from apps.wayback.ids import local_relpath
+from apps.wayback.sanitize import CSS_URL, css_url
 
 from .models import MigrationJob, MigrationPage
 from .segments import with_attrs
@@ -26,7 +27,6 @@ from .source import scope_of
 
 URL_ATTRS = ("href", "src", "action", "poster", "data-src")
 PAGE_LINKS = {"a", "area"}
-CSS_URL = re.compile(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)""", re.I)
 SWITCHER_CSS = ("position:fixed;right:12px;bottom:12px;z-index:2147483000;display:flex;gap:4px;padding:4px;"
                 "background:#fff;border:1px solid #ccc;border-radius:6px;font:12px/1.4 sans-serif")  # fmt: skip
 
@@ -138,7 +138,7 @@ def localize(src: str, page: MigrationPage, version: Version, all_versions: list
         return absolute
 
     def mapped(url: str, *, page_link: bool) -> str:
-        if not url.strip() or url.strip().startswith(("#", "data:", "mailto:", "tel:", "javascript:")):
+        if not url.strip() or url.strip().lower().startswith(("#", "%23", "data:", "mailto:", "tel:", "javascript:")):
             return url
         absolute = own(url)
         if absolute is None:
@@ -150,6 +150,11 @@ def localize(src: str, page: MigrationPage, version: Version, all_versions: list
         if moved and not url.strip().startswith(("/", "http:", "https:", "//")):
             return key + (f"#{p.fragment}" if p.fragment else "")  # a file of the original: from the site's root
         return url
+
+    def css_mapped(m: re.Match) -> str:
+        q, value = css_url(m)
+        new = mapped(value, page_link=False)
+        return m.group(0) if new == value else f"url({q}{new}{q})"
 
     for node in tree.iter():
         if node.tag == "link" and "alternate" in node.attrs.get("rel", "").lower().split() and "hreflang" in node.attrs:
@@ -168,13 +173,12 @@ def localize(src: str, page: MigrationPage, version: Version, all_versions: list
             if new != node.attrs["srcset"]:
                 changes["srcset"] = new
         if moved and "url(" in node.attrs.get("style", ""):
-            new = CSS_URL.sub(lambda m: f"url({m.group(1)}{mapped(m.group(2), page_link=False)}{m.group(1)})",
-                              node.attrs["style"])  # fmt: skip
+            new = CSS_URL.sub(css_mapped, node.attrs["style"])
             if new != node.attrs["style"]:
                 changes["style"] = new
         if moved and node.tag == "style":
             raw = src[node.inner_start : node.inner_end]
-            new = CSS_URL.sub(lambda m: f"url({m.group(1)}{mapped(m.group(2), page_link=False)}{m.group(1)})", raw)
+            new = CSS_URL.sub(css_mapped, raw)
             if new != raw:
                 edits.replace(node.inner_start, node.inner_end, new)
         if changes:

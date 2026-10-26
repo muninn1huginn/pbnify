@@ -639,3 +639,22 @@ def test_launch_says_at_once_that_the_build_waits_for_approval(target, admin, li
     services.approve(target.migration, admin, accept_incomplete=True)
     detail = api.get(f"/api/sites/{target.pk}/").json()
     assert detail["launch_blocker"] is None and detail["build_blocker"] is None
+
+
+def test_an_svg_drawn_in_css_keeps_its_own_references(target, admin, live_web, monkeypatch):
+    # an icon drawn in a data: URI refers to its own filter as url(%23a): neither a file nor the end of the url()
+    icon = (
+        "url(\"data:image/svg+xml;charset=utf-8,%3Csvg width='36' xmlns='http://www.w3.org/2000/svg'%3E"
+        "%3Cg filter='url(%23a)'%3E%3Cpath d='M0 0h1'/%3E%3C/g%3E%3C/svg%3E\")"
+    )
+    style = (
+        f"<style>.faq{{background:{icon} no-repeat}} .x{{mask:url(%23b)}} .bg{{background:url('/img/bg.png')}}</style>"
+    )
+    page = f"<html><head><title>Icons</title>{style}</head><body><p>Hi</p></body></html>"
+    monkeypatch.setitem(ROUTES, "https://oldcafe.test/", (200, page, "text/html"))
+    job = services.start(target, admin, source_url="https://oldcafe.test/")
+    job.refresh_from_db()
+    home = (build.artifact_dir(job, job.artifact_hash) / "index.html").read_text()
+    assert icon in home and "url(%23b)" in home, "the icon and the fragment reference as they were"
+    assert 'url("img/bg.png")' in home, "a real file is still rewritten"
+    assert not [m for m in job.report["cleanup"]["missing_assets"] if "#" in m]

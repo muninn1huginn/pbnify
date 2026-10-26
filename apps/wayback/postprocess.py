@@ -29,11 +29,13 @@ from .ids import local_relpath
 from .malware import clamav_scan, hidden_spam_links, leaves_site, outdated_library, script_threat
 from .requisites import WAYBACK_PREFIX
 from .sanitize import (
+    CSS_URL,
     DROP_LINK_RELS,
     TRACKERS,
     VERIFICATION_META,
     audit_css,
     audit_html,
+    css_url,
     host_of,
     injects_external,
     is_external,
@@ -42,7 +44,6 @@ from .scope import Scope
 
 ARCHIVE_LEFTOVER = re.compile(r"web\.archive\.org|archive\.org/web|wombat\.js|__wm\.|_wb_wombat|wm-ipp", re.I)
 URL_ATTRS = ("href", "src", "data-src", "data-url", "poster", "background")
-CSS_URL = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.I)
 META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?([\w-]+)""", re.I)
 STYLE_BLOCK = re.compile(r"(<style[^>]*>)(.*?)(</style>)", re.I | re.S)
 META_CHARSET_TAG = re.compile(r"<meta[^>]+(?:charset\s*=|http-equiv\s*=\s*[\"']?content-type)[^>]*>", re.I)
@@ -137,8 +138,8 @@ class Rewriter:
         With asset=True, files on library CDNs also resolve (to their localized /_ext/ copy).
         """
         url = url.strip()
-        if not url or url.startswith(("#", "data:", "mailto:", "tel:", "javascript:")):
-            return None
+        if not url or url.lower().startswith(("#", "%23", "data:", "mailto:", "tel:", "javascript:")):
+            return None  # %23: a fragment written encoded (inside SVG markup), not a file
         url = WAYBACK_PREFIX.sub("", url)
         absolute = urljoin(page_url, url)
         if not (self.scope.in_site(absolute) or (asset and self.scope.is_localizable_asset(absolute))):
@@ -428,7 +429,9 @@ def _dedupe(nodes):
 
 def rewrite_css(css: str, rel: str, base_url: str, rw: Rewriter) -> str:
     def repl(m):
-        value = m.group(2)
+        value = css_url(m)[1]
+        if not value.strip():
+            return m.group(0)
         resolved = rw.resolve(value, base_url, asset=True)
         if resolved is None:
             if rw.is_external(value, base_url):

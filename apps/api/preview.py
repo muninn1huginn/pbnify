@@ -22,6 +22,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from apps.domains.models import domain_dir
 from apps.sites.models import Site
+from apps.wayback.sanitize import CSS_URL, css_url
 
 SANDBOX_CSP = (
     "sandbox allow-scripts allow-popups allow-forms; default-src 'self' data: 'unsafe-inline'; img-src * data:"
@@ -41,7 +42,6 @@ def _relative(target: str, page_dir: str) -> str:
 
 STYLESHEET = re.compile(r"""<link\b[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*>""", re.I)
 HREF = re.compile(r"""\bhref\s*=\s*["']([^"']+)["']""", re.I)
-CSS_URL = re.compile(r"""url\(\s*(["']?)([^"')]+)\1\s*\)""", re.I)
 
 
 def _inline_stylesheets(root: Path, page_dir: str, html: str) -> str:
@@ -60,8 +60,8 @@ def _inline_stylesheets(root: Path, page_dir: str, html: str) -> str:
         css_dir = posixpath.dirname(css_path)
 
         def rebase(u):
-            url = u.group(2).strip()
-            if re.match(r"[a-z][a-z0-9+.-]*:|//|#", url, re.I):
+            url = css_url(u)[1].strip()
+            if not url or re.match(r"[a-z][a-z0-9+.-]*:|//|#|%23", url, re.I):
                 return u.group(0)
             target = url[1:] if url.startswith("/") else posixpath.normpath(posixpath.join(css_dir, url))
             return f'url("{_relative(target, page_dir)}")'

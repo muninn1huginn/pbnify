@@ -73,7 +73,19 @@ AUTOLOAD_ATTRS = {
     "object": ("data",), "source": ("src", "srcset"), "video": ("src", "poster"), "audio": ("src",),
     "track": ("src",), "input": ("src",), "body": ("background",), "table": ("background",), "td": ("background",),
 }  # fmt: skip
-CSS_REF = re.compile(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)|@import\s+['\"]([^'\"]+)['\"]", re.I)
+# A CSS url(): a quoted value is read whole, the other quote and brackets included, so an SVG drawn in a data: URI
+# (url("data:image/svg+xml,...<g filter='url(%23a)'>...")) is one value, not a url(%23a) of its own.
+CSS_URL = re.compile(r"""url\(\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<bare>[^'")\s]*))\s*\)""", re.I)
+CSS_IMPORT_REF = re.compile(r"""@import\s+['"]([^'"]+)['"]""", re.I)
+
+
+def css_url(m: re.Match) -> tuple[str, str]:
+    """(quote, value) of a CSS_URL match."""
+    if m.group("dq") is not None:
+        return '"', m.group("dq")
+    if m.group("sq") is not None:
+        return "'", m.group("sq")
+    return "", m.group("bare")
 
 
 def host_of(url: str) -> str:
@@ -141,7 +153,7 @@ def audit_html(html: str, base_url: str, site_hosts: set[str]) -> list[str]:
 
 
 def css_refs(css: str) -> list[str]:
-    return [a or b for a, b in CSS_REF.findall(css)]
+    return [v for m in CSS_URL.finditer(css) if (v := css_url(m)[1])] + CSS_IMPORT_REF.findall(css)
 
 
 def audit_css(css: str, base_url: str, site_hosts: set[str]) -> list[str]:
