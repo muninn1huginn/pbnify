@@ -7,7 +7,7 @@ export type BlockStyle = Partial<Record<Breakpoint, StyleProps>>;
 
 export type Block = {
   id: string;
-  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "section";
+  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "image" | "section";
   /** a section's blocks (one level: never a section) */
   children?: Block[];
   text?: string;
@@ -18,6 +18,10 @@ export type Block = {
   qa?: { q: string; a: string; a_html?: string }[];
   href?: string;
   html?: string;
+  /** an image: one of the site's library (its id), its alt text and caption */
+  asset?: number;
+  alt?: string;
+  caption?: string;
   style?: BlockStyle;
   /** an instance of the site's reusable component (its master at that version) */
   component?: { ref: string; version: number; variant?: string };
@@ -97,6 +101,20 @@ export type Design = {
   history: { revision: number; author: string; created_at: string }[];
 };
 
+/** An image of the site's library as the editor shows it: its rights' state and the pages that show it. */
+export type Asset = {
+  id: number;
+  filename: string;
+  width: number;
+  height: number;
+  status: "pending" | "approved" | "rejected";
+  /** why a release would not take it now (rights, licence): empty when it would */
+  problems: string[];
+  url: string;
+  alt: Record<string, string>;
+  used_on: string[];
+};
+
 /** A page as the Page Manager shows it (apps/visualeditor/services.page_list). */
 export type ManagedPage = {
   path: string;
@@ -162,6 +180,7 @@ export const visualApi = {
   revertImpact: (site: number, ref: string, version: number) => post<Impact>(`${base(site)}/components/${ref}/revert/`, { version, dry_run: true }),
   revert: (site: number, ref: string, version: number) => post<{ version: number; pages: number }>(`${base(site)}/components/${ref}/revert/`, { version }),
   sync: (site: number, ref: string) => post<{ pages: number }>(`${base(site)}/components/${ref}/sync/`),
+  assets: (site: number) => api<{ assets: Asset[] }>(`${base(site)}/assets/`),
   pages: (site: number) => api<{ pages: ManagedPage[]; types: string[]; categories: { id: string; title: string }[] }>(`${base(site)}/pages/`),
   createPage: (site: number, body: { title: string; page_type: string; category_id?: string; slug?: string; in_menu: boolean }) =>
     post<{ path: string }>(`${base(site)}/pages/`, body),

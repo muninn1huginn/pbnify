@@ -63,18 +63,33 @@ def save(site: Site, path: str, doc: dict, user, *, base: int | None) -> dict:
         raise ValidationError("The page changed since you opened it (another editor or tab): reload it")
     content = document.content_of(page.current_revision.content, doc)
     components.check_refs(src.run, content["blocks"], page.current_revision.content.get("blocks"))
+    _own_images(site, content["blocks"])
     if content != page.current_revision.content:
         aigen.edit_page(page, content, user, base_revision=base)
     return open_page(site, path)
 
 
+def _own_images(site: Site, blocks: list[dict]) -> None:
+    """An image block shows one of this site's library: another site's is refused, not saved to fail later."""
+    from apps.aigen.validation import IMAGE
+
+    wanted = {b["asset"] for b in blockstyle.walk(blocks) if b.get("type") == IMAGE}
+    foreign = wanted - set(site.ai_media.filter(pk__in=wanted).values_list("pk", flat=True))
+    if foreign:
+        raise ValidationError(f"Image {', '.join(map(str, sorted(foreign)))}: not in this site's library")
+
+
 def render(site: Site, blocks) -> dict:
     """Blocks as the canvas shows them (editor mode: a wrapper per block, no class) and their live CSS."""
+    from apps.aigen.services.release import media_files
+
     src = source(site)
     checked = document.checked_blocks(blocks)
     look = _look(src)
-    return {"blocks": {b["id"]: render_blocks([b], look, editor=True) for b in checked},  # top level: sections whole
-            "css": blockstyle.css(checked, look.seed, editor=True)}  # fmt: skip
+    own = set(site.ai_media.values_list("pk", flat=True))  # another site's library is never shown here
+    assets = {k: v for k, v in media_files([{"content": {"blocks": checked}}], editor=True).items() if k in own}
+    rendered = {b["id"]: render_blocks([b], look, editor=True, assets=assets) for b in checked}  # sections whole
+    return {"blocks": rendered, "css": blockstyle.css(checked, look.seed, editor=True)}
 
 
 def canvas_url(site: Site) -> str | None:
@@ -331,3 +346,24 @@ def _any_page(src: AiSource, path: str):
     if page is None:
         raise ValidationError(f"{path} is not a page of this site")
     return page
+
+
+# --- Assets: the site's image library (apps.aigen.media), as the editor uses it --------------------------------
+def assets(site: Site) -> dict:
+    """The site's library, each image with the pages that show it now (their media or image blocks) and whether a
+    release would take it (its rights)."""
+    from apps.aigen.media import page_images
+    from apps.api.aigen import media_json
+
+    src = source(site)
+    every = src._all()
+    where = src._paths(every)
+    used: dict[int, set[str]] = {}
+    for p in every:
+        if p.current_revision is None or p.archived_at:
+            continue
+        for m in page_images(p.current_revision.content):
+            if isinstance(m.get("asset"), int):
+                used.setdefault(m["asset"], set()).add(where[p.pk])
+    items = site.ai_media.select_related("site__domain", "rights_confirmed_by")
+    return {"assets": [{**media_json(a), "used_on": sorted(used.get(a.pk, ()))} for a in items]}

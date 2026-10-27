@@ -9,7 +9,8 @@ looks at it before keeping it. Nothing is published by you.
 
 The page is given as JSON: its title, description and summary, and its blocks in order. Each block has an id, a \
 type and its fields: heading (text, level 2-4), paragraph (text), list (text, items), faq (text, qa: [(q, a)]), \
-callout (text), quote (text), cta (text, href: a page of this site such as /about/). A section holds blocks \
+callout (text), quote (text), cta (text, href: a page of this site such as /about/), image (alt, caption: you may \
+improve them; which image it is, is chosen by a person and never changed or added by you). A section holds blocks \
 (children) side by side in columns; a section is never inside another. A block may have a style per breakpoint \
 (base = every width, tablet ≤991px, mobile_l ≤767px, mobile_p ≤479px; a narrower one overrides the wider ones).
 

@@ -27,7 +27,7 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from apps.aigen.validation import MAX_BLOCKS, MAX_TEXT
+from apps.aigen.validation import IMAGE, MAX_BLOCKS, MAX_TEXT
 from apps.builder import blockstyle
 
 from .. import components, document
@@ -50,6 +50,7 @@ FIELDS = {
     "callout": ("text",),
     "quote": ("text",),
     "cta": ("text", "href"),
+    "image": ("alt", "caption"),  # never its asset: images are chosen by a person, from the library
     "section": (),
 }
 FORMATTING = {"text": "html", "items": "items_html"}  # plain text set: the inline formatting it had goes
@@ -64,16 +65,18 @@ _FIELDS_SCHEMA = {
                                                                           "a": {"type": "string"}},
                                           "required": ["q", "a"], "additionalProperties": False}},
         "href": {"type": "string"},
+        "alt": {"type": "string"},
+        "caption": {"type": "string"},
     },
     "additionalProperties": False,
 }  # fmt: skip
 _BLOCK_SCHEMA = {
     "type": "object",
     "properties": {
-        "type": {"type": "string", "enum": list(FIELDS)},
+        "type": {"type": "string", "enum": [t for t in FIELDS if t != IMAGE]},
         **_FIELDS_SCHEMA["properties"],
         "children": {"type": "array", "items": {"type": "object", "properties": {
-            "type": {"type": "string", "enum": [t for t in FIELDS if t != blockstyle.CONTAINER]},
+            "type": {"type": "string", "enum": [t for t in FIELDS if t not in (blockstyle.CONTAINER, IMAGE)]},
             **_FIELDS_SCHEMA["properties"]}, "required": ["type"], "additionalProperties": False}},
     },
     "required": ["type"],
@@ -255,6 +258,8 @@ def _fields(kind: str, fields, where: str) -> dict:
         elif key == "qa" and not (isinstance(value, list) and 0 < len(value) <= MAX_ITEMS
                                   and all(_question(x) for x in value)):  # fmt: skip
             raise Refused(f"{where}: questions are 1 to {MAX_ITEMS} {{q, a}}")
+        elif key in ("alt", "caption") and not (isinstance(value, str) and len(value) <= 500):
+            raise Refused(f"{where}: {key} is a text of up to 500 characters")
         elif key == "href" and not (isinstance(value, str) and HREF.match(value)):
             raise Refused(f"{where}: a call to action links to a page of this site (/…)")
         out[key] = value
@@ -330,6 +335,8 @@ def _place(d: _Doc, op: dict) -> tuple[list[dict], int, str | None]:
 def _new_block(d: _Doc, spec, *, nested: bool) -> dict:
     if not isinstance(spec, dict) or spec.get("type") not in FIELDS:
         raise Refused("a new block of a known type")
+    if spec["type"] == IMAGE:
+        raise Refused("images are chosen from the site's library by a person, not added by the AI")
     kind = spec["type"]
     if kind == blockstyle.CONTAINER and nested:
         raise Refused("a section inside a section (one level of sections)")

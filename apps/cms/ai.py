@@ -257,6 +257,10 @@ class AiSource:
         if not (out / "index.html").is_file():
             data = aigen.build_input(self.run, manifest, date.today().isoformat())
             data["editor"] = editor
+            if editor:  # the canvas shows the library's files (the console's origin, as the canvas's)
+                from apps.aigen.services.release import media_files
+
+                data["media"] = media_files(data["pages"], editor=True)
             if editor:  # the canvas's blocks carry the ids the editor's document gives them
                 from apps.builder.blockstyle import with_ids
 

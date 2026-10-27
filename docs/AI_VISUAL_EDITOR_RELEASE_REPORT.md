@@ -56,6 +56,11 @@
 | 44 | Знайдено e2e, баг ширший за Page Manager: canvas будувався як наступний реліз, а той виключає сторінки з блокерами QA — така сторінка (нова, або відредагована до блокера) зникала з canvas і її не можна було виправити у Visual Editor. Canvas тепер з чернеток (`release_manifest(drafts=True)`), реліз — без змін | |
 | 45 | Повідомлення про збереження налаштувань компонента — «The component's settings are saved» замість «Saved» (збігалось зі статусом збереження сторінки) | |
 | 46 | Контрольна точка: pytest — 905 passed, 13 skipped (новий `tests/test_page_manager.py`: нова сторінка в меню → у релізі й меню сайту; копія з новими ID; адреса → посилання переписані, redirect при виході релізу; категорія переносить статті; архів → посилання переведені, redirect-чернетка, поза релізом, відновлення; canvas показує сторінку з блокером); e2e — 46/46 (новий `test_the_page_manager_…`) | |
+| 47 | Assets і блок Image (план, розділ 10): тип `image` у документі, перевірках AI Generator і білдері (`figure` спільна з `media`); `page_images` для прав, alt і файлів релізу; canvas — файли бібліотеки; вкладка Assets (стан прав, сторінки, що показують, Insert / Use here, відкриття `MediaLibrary`); Inspector — прев'ю, alt (обов'язковий), підпис, «Another image…»; Content-редактор — вузол `imageBlock`; асистент — лише alt і підпис | ТЗ 8, 2.2 (Assets), 3.1 (Image) |
+| 48 | Захист: зображення іншого сайту відхиляється при збереженні сторінки й не рендериться на canvas; AI Editor не може додати чи замінити зображення (блокер) | ТЗ 5.3, 14 |
+| 49 | Промпт асистента v2 — міграцією, яка не перезаписує версію, опубліковану оператором | вже засіяна v1 на проді інакше не змінилась би |
+| 50 | e2e: клік по координатах блоку canvas чекає, доки блок має розмір (canvas підміняє HTML блоку живим рендером — мить без розміру); точніший текст очікуваного сповіщення варіанта | нестабільні тести, не продукт |
+| 51 | Контрольна точка: pytest — 909 passed, 13 skipped (новий `tests/test_visual_images.py`); e2e — 47/47 (новий `test_an_image_of_the_library_…`: upload → права → Insert → canvas → alt і підпис → Save → Content-редактор показує й при збереженні зберігає) | |
 | 24 | Баг autosave: зміна, зроблена під час збереження, не зберігалась сама (ефект не перезапускався після завершення збереження). Виправлено: ефект залежить і від стану збереження | інакше «Unsaved · autosave» висіло б без збереження |
 
 ## Стан функцій
@@ -79,13 +84,15 @@
 | Дизайн-токени сайту в редакторі | ПРАЦЮЄ | `test_design_tokens_change_every_page…`, e2e `test_the_sites_design_tokens…` |
 | Повторно використовувані компоненти: master / instance / override / detach, вплив перед глобальною зміною, відкат версії | ПРАЦЮЄ, з variants, типізованими properties і slot секції | `test_a_component_used_on_two_pages_…`, `test_a_change_one_page_would_refuse_…`, e2e `test_a_component_on_two_pages_…` |
 | Серверний autosave (debounce, retry, зупинка при конфлікті) | ПРАЦЮЄ | e2e `test_autosave…` |
+| Assets і блок Image: бібліотека з правами й використанням, вставка й заміна, alt і підпис, Content-редактор зберігає | ПРАЦЮЄ (srcset — ні) | `tests/test_visual_images.py`, e2e `test_an_image_of_the_library_…` |
 | Page Manager: нова сторінка, копія, адреса з перенесенням посилань і redirect, меню, архів / відновлення, биті посилання, дерево маршрутів, пошук | ПРАЦЮЄ (нові сторінки — основною мовою; шаблони — тип сторінки й копія) | `tests/test_page_manager.py`, e2e `test_the_page_manager_…` |
 | AI Assistant у редакторі: scope, план, перевірки, diff, Try on canvas / Keep / Discard | ПРАЦЮЄ на fake-провайдері; реальний Claude — NOT TESTED | `tests/test_visual_assistant.py`, e2e `test_the_assistant_…` |
 
 ## Наступні кроки (порядок)
 
-Зроблено: зріз 1–8, секції, дизайн-токени, autosave, компоненти з variants, properties і slot, AI Assistant, Page Manager (кроки 1–46).
+Зроблено: зріз 1–8, секції, дизайн-токени, autosave, компоненти з variants, properties і slot, AI Assistant, Page Manager, Assets і Image (кроки 1–50).
 
 1. Перший запуск асистента на реальному Claude на одній сторінці (якість плану; промпт правиться в AI prompts).
-2. Assets і блок Image у Visual Editor; inline-редагування на canvas; breadcrumb, пошук і collapse у Navigator.
-3. Медіа, SEO по сайту, пакетні зміни, hardening (фази 5–7).
+2. Нові типи елементів (button, card, spacer, table, video/embed) і розширені стилі (рамки, тіні, градієнти, flex, height).
+3. Inline-редагування на canvas; breadcrumb, пошук і collapse у Navigator; пакетні зміни кількох сторінок асистентом.
+4. Interactions (hover / focus, accordion, tabs), SEO по сайту, навантажувальні тести (фази 5–7).

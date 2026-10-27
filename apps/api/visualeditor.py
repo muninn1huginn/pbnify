@@ -19,6 +19,8 @@
                                                     version, on every page; dry_run: what it would do, nothing saved
     POST sites/<id>/visual-editor/components/<ref>/revert/      {version, dry_run} → an earlier version back
     POST sites/<id>/visual-editor/components/<ref>/sync/        older instances to the current version
+    GET  sites/<id>/visual-editor/assets/           the site's image library, each image with the pages that show it
+                                                    (uploads and rights: ai-generator/sites/<id>/media/)
     GET  sites/<id>/visual-editor/pages/            the Page Manager: every page, its address, menu, links, archive
     POST sites/<id>/visual-editor/pages/            {title, page_type, category_id, slug, in_menu} → {path}
     POST sites/<id>/visual-editor/pages/<action>/?path=  duplicate | slug {slug} (links to it follow) | menu {on} |
@@ -242,3 +244,9 @@ def page_action(request, site_id: int, action: str):
         raise Http404("No such action")
     site, path = _site(request, site_id), _path(request)
     return _call(lambda: Response(services.page_action(site, path, action, request.user, request.data)))
+
+
+@api_view(["GET"])
+def assets(request, site_id: int):
+    site = _site(request, site_id)
+    return _call(lambda: Response(services.assets(site)))

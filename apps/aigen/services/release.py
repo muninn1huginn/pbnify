@@ -89,16 +89,20 @@ def release_manifest(run: GenerationRun, *, drafts: bool = False) -> dict:
     }
 
 
-def media_files(pages: list[dict]) -> dict[int, dict]:
-    """Asset id → what the builder needs to copy and show it (attribution when the licence asks for it)."""
+def media_files(pages: list[dict], *, editor: bool = False) -> dict[int, dict]:
+    """Asset id → what the builder needs to copy and show it (attribution when the licence asks for it), for every
+    image of the pages (their media and their image blocks). `editor`: the Visual Editor's canvas, which shows the
+    library's file (the console's origin, as the canvas) instead of the site's copy."""
+    from ..media import page_images
 
-    ids = {m.get("asset") for p in pages for m in p["content"].get("media") or [] if isinstance(m, dict)}
+    ids = {m.get("asset") for p in pages for m in page_images(p["content"]) if isinstance(m.get("asset"), int)}
     out = {}
     for a in MediaAsset.objects.filter(pk__in=ids):
+        own = f"/media/{a.sha256[:16]}.{a.path.rsplit('.', 1)[-1]}"  # the site's copy of it
         credit = a.attribution if a.license in (*a.NEEDS_ATTRIBUTION, a.License.STOCK) else ""
         out[a.pk] = {
             "path": a.path,
-            "src": f"/media/{a.sha256[:16]}.{a.path.rsplit('.', 1)[-1]}",
+            "src": f"/api/ai-generator/media/{a.pk}/file/" if editor else own,
             "width": a.width,
             "height": a.height,
             "attribution": credit,

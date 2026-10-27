@@ -26,7 +26,8 @@ import { api, type SiteDetail } from "../../api";
 import { ago, Loading } from "../../components/common";
 import { notifications } from "@mantine/notifications";
 import { contentApi } from "../content/api";
-import { type AssistantRun, type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
+import { type Asset, type AssistantRun, type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
+import Assets from "./Assets";
 import Assistant, { scopes, type Tried } from "./Assistant";
 import Canvas from "./Canvas";
 import { ComponentsTab, InstanceBox, lockedOf, materialize, useComponents } from "./Components";
@@ -47,7 +48,7 @@ const RETRIES = [2000, 5000, 15000]; // a save that failed for another reason th
 type History = { past: VisualDoc[]; future: VisualDoc[]; group: string; at: number };
 const GROUP_MS = 800; // typing in one field is one step of undo
 
-const words = (b: Block) => (b.text || b.items?.join(", ") || b.qa?.[0]?.q || "").slice(0, 60);
+const words = (b: Block) => (b.text || b.items?.join(", ") || b.qa?.[0]?.q || (b.type === "image" ? b.alt || `image #${b.asset}` : "")).slice(0, 60);
 const storeKey = (site: number, path: string) => `pbnify:ve:${site}:${path}`;
 const same = (a: VisualDoc | null, b: VisualDoc | null) => JSON.stringify(a) === JSON.stringify(b);
 const docOf = (p: PageDoc): VisualDoc => ({ schema_version: p.schema_version, title: p.title, description: p.description, summary: p.summary, blocks: p.blocks });
@@ -267,7 +268,15 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     setSelected(b.id);
     setTab("navigator");
   };
+  /** An image of the library as a new block (its default alt text in the page's language, to be checked). */
+  const insertImage = (a: Asset) => {
+    const locale = info.pages.find((p) => p.path === path)?.locale ?? "";
+    const alt = a.alt[locale] ?? Object.values(a.alt)[0] ?? "";
+    insertBlock({ id: newId(tree.allIds(blocks)), type: "image", asset: a.id, alt, caption: "" });
+  };
+  const replaceImage = (a: Asset) => block && setBlocks(tree.update(blocks, { ...block, asset: a.id }), `image:${block.id}`);
   const add = (type: Block["type"]) => {
+    if (type === "image") return setTab("assets"); // an image is chosen from the library
     const proto = info.schema.blocks.find((b) => b.type === type)!.new;
     insertBlock({ ...structuredClone(proto), id: newId(tree.allIds(blocks)) } as Block);
   };
@@ -503,6 +512,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <Tabs.Tab value="pages">Pages</Tabs.Tab>
               <Tabs.Tab value="navigator">Navigator</Tabs.Tab>
               <Tabs.Tab value="add">Add</Tabs.Tab>
+              <Tabs.Tab value="assets">Assets</Tabs.Tab>
               <Tabs.Tab value="components">Components</Tabs.Tab>
               <Tabs.Tab value="design">Design</Tabs.Tab>
             </Tabs.List>
@@ -520,6 +530,9 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                 </UnstyledButton>
                 {blocks.map((b, i) => row(b, i, blocks, null))}
               </ScrollArea>
+            </Tabs.Panel>
+            <Tabs.Panel value="assets" style={{ flex: 1, minHeight: 0 }}>
+              {tab === "assets" && <Assets site={site} siteName={siteName} selected={block} onInsert={insertImage} onReplace={replaceImage} />}
             </Tabs.Panel>
             <Tabs.Panel value="components" style={{ flex: 1, minHeight: 0 }}>
               {tab === "components" && (
@@ -605,6 +618,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                   onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
                   onPage={(fields, group) => change({ ...doc, ...fields }, group)}
                   locked={lockedFor(block)}
+                  onPickImage={() => setTab("assets")}
                 />
               </Box>
             </>

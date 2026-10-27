@@ -26,7 +26,7 @@ from apps.builder.look import DEFAULT_COLORS, DEFAULT_FONTS, Look
 from apps.builder.sanitize import INLINE, clean
 from apps.builder.static_builder import MANIFEST, validate_build
 
-from .validation import FONTS
+from .validation import FONTS, IMAGE
 
 TEMPLATES = ("ai-editorial", "editorial-classic")
 # Header buttons are newer than the Look's class pools: their names come from their own pick, so adding them
@@ -93,19 +93,20 @@ def _classed(markup: str, cls: str) -> str:
     return "".join(out) + markup[pos:]
 
 
-def render_blocks(blocks: list[dict], look: Look, *, editor: bool = False) -> str:
+def render_blocks(blocks: list[dict], look: Look, *, editor: bool = False, assets: dict | None = None) -> str:
     """The page's blocks as HTML. A block with its own style (apps.builder.blockstyle) gets its class on each of its
-    elements. `editor`: each block in a wrapper the Visual Editor's canvas selects by (never on a site)."""
-    return "\n".join(_blocks(blocks, look, editor))
+    elements. `editor`: each block in a wrapper the Visual Editor's canvas selects by (never on a site). `assets`:
+    the images the page's image blocks show (release.media_files); an image block without its asset is nothing."""
+    return "\n".join(_blocks(blocks, look, editor, assets or {}))
 
 
-def _blocks(blocks: list[dict], look: Look, editor: bool) -> list[str]:
+def _blocks(blocks: list[dict], look: Look, editor: bool, assets: dict) -> list[str]:
     out: list[str] = []
     for b in blocks:
         if b.get("type") == blockstyle.CONTAINER:
-            parts = [_section(b, look, editor)]
+            parts = [_section(b, look, editor, assets)]
         else:
-            parts = render_block(b, look)
+            parts = render_block(b, look, assets)
         parts = [p for p in parts if p]
         if blockstyle.styled(b) and not editor:
             cls = blockstyle.class_of(look.seed, b["id"])
@@ -118,17 +119,17 @@ def _blocks(blocks: list[dict], look: Look, editor: bool) -> list[str]:
     return out
 
 
-def _section(b: dict, look: Look, editor: bool) -> str:
+def _section(b: dict, look: Look, editor: bool, assets: dict) -> str:
     """A section: its children, each in a cell of its layout (a child may be several elements: an FAQ). Empty, it is
     nothing on a site and a place to drop blocks on the canvas."""
-    cells = [f"<div>{chr(10).join(_blocks([c], look, editor))}</div>" if not editor else
-             "\n".join(_blocks([c], look, editor)) for c in b.get("children") or []]  # fmt: skip
+    cells = [f"<div>{chr(10).join(_blocks([c], look, editor, assets))}</div>" if not editor else
+             "\n".join(_blocks([c], look, editor, assets)) for c in b.get("children") or []]  # fmt: skip
     if not cells:
         return '<section><p data-ve-empty="">Empty section: add blocks to it</p></section>' if editor else ""
     return "<section>" + "\n".join(cells) + "</section>"
 
 
-def render_block(b: dict, look: Look) -> list[str]:
+def render_block(b: dict, look: Look, assets: dict | None = None) -> list[str]:
     """One block as its elements (a block may be several: a list's lead, the questions of an FAQ)."""
     c, out, e = look.cls, [], html.escape
     t, text = b.get("type"), _inline(b.get("html"), b.get("text"))
@@ -157,23 +158,29 @@ def render_block(b: dict, look: Look) -> list[str]:
         out.append(f"<blockquote><p>{text}</p></blockquote>")
     elif t == "cta" and b.get("href"):
         out.append(f'<p><a href="{e(b["href"])}">{text}</a></p>')
+    elif t == IMAGE:
+        asset = (assets or {}).get(b.get("asset")) or (assets or {}).get(str(b.get("asset")))
+        if asset:
+            out.append(figure(asset, b.get("alt") or "", b.get("caption") or ""))
     return out
 
 
+def figure(asset: dict, alt: str, caption: str, *, eager: bool = False) -> str:
+    """An image as the site shows one: alt and caption escaped, the credit when its licence asks for it."""
+    e = html.escape
+    caption = " ".join(x for x in (caption, asset["attribution"]) if x)
+    return (f'<figure><img src="{e(asset["src"])}" alt="{e(alt)}" width="{asset["width"]}" '
+            f'height="{asset["height"]}" loading="{"eager" if eager else "lazy"}">'
+            + (f"<figcaption>{e(caption)}</figcaption>" if caption else "") + "</figure>")  # fmt: skip
+
+
 def render_media(content: dict, assets: dict, placement: str) -> str:
-    """Figures for the page's images in this placement: alt and caption escaped, credit when the licence asks."""
-    e, out = html.escape, []
+    """Figures for the page's images in this placement (hero: before its text; inline: after it)."""
+    out = []
     for m in content.get("media") or []:
         asset = assets.get(m.get("asset")) or assets.get(str(m.get("asset")))
-        if not asset or m.get("placement") != placement:
-            continue
-        caption = " ".join(x for x in (m.get("caption") or "", asset["attribution"]) if x)
-        out.append(
-            f'<figure><img src="{e(asset["src"])}" alt="{e(m.get("alt") or "")}" width="{asset["width"]}" '
-            f'height="{asset["height"]}" loading="{"eager" if placement == "hero" else "lazy"}">'
-            + (f"<figcaption>{e(caption)}</figcaption>" if caption else "")
-            + "</figure>"
-        )
+        if asset and m.get("placement") == placement:
+            out.append(figure(asset, m.get("alt") or "", m.get("caption") or "", eager=placement == "hero"))
     return "\n".join(out)
 
 
@@ -409,7 +416,7 @@ class JinjaBuilder:
                 if data.get("schema")
                 else "",
                 "body_html": render_media(content, data.get("media") or {}, "hero")
-                + render_blocks(content.get("blocks") or [], look, editor=editor)
+                + render_blocks(content.get("blocks") or [], look, editor=editor, assets=data.get("media") or {})
                 + render_media(content, data.get("media") or {}, "inline"),
             }
             if p["page_type"] == "home":

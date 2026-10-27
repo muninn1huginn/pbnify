@@ -7,6 +7,17 @@ import re
 from playwright.sync_api import expect
 
 
+def box_of(page, locator):
+    """Where a canvas block is once it stands still: the canvas swaps a block's HTML for the live render after it
+    loads, and a block being swapped has no box for a moment."""
+    for _ in range(100):
+        box = locator.bounding_box()
+        if box:
+            return box
+        page.wait_for_timeout(100)
+    raise AssertionError(f"{locator} has no box")
+
+
 def test_a_page_is_edited_on_the_canvas_saved_reloaded_previewed_and_restored(page):
     found = page.request.get("/api/sites/?q=kava.test").json()["results"]
     site = next(s for s in found if s["domain_name"] == "kava.test")
@@ -24,7 +35,7 @@ def test_a_page_is_edited_on_the_canvas_saved_reloaded_previewed_and_restored(pa
     page.get_by_role("switch", name="Autosave").uncheck()  # saved by hand here: autosave has its own test
 
     # select on the canvas (where the heading is), change its text and its spacing
-    box = heading.bounding_box()
+    box = box_of(page, heading)
     page.mouse.click(box["x"] + 10, box["y"] + box["height"] / 2)
     expect(page.get_by_text("Style · Desktop")).to_be_visible()
     page.get_by_label("Text", exact=True).fill("Edited on the canvas")
@@ -298,7 +309,7 @@ def test_a_variant_of_a_component_and_its_locked_properties(page):
     expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
     page.once("dialog", lambda d: d.accept("spaced"))
     page.get_by_role("button", name="Save as a variant…").click()
-    expect(page.get_by_text("A new variant")).to_be_visible(timeout=20_000)
+    expect(page.get_by_text(re.compile(r"^A new variant: this instance is of it now"))).to_be_visible(timeout=20_000)
     nav.locator("[data-testid^='nav-']").filter(has_text="◆ Lead paragraph").locator("button").first.click()
     expect(page.get_by_role("textbox", name="Variant")).to_have_value("spaced")
 
@@ -431,3 +442,76 @@ def test_the_page_manager_makes_moves_copies_archives_and_restores_a_page(page):
     expect(page.get_by_text("Back, as it was")).to_be_visible(timeout=20_000)
     pages = {p["path"]: p for p in page.request.get(f"{api}/visual-editor/pages/").json()["pages"]}
     assert not pages["/services-copy/"]["archived"]
+
+
+def _png() -> bytes:
+    """A small real PNG (the library reads an image by its bytes)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    raw = b"".join(b"\x00" + bytes((200, 120, 40)) * 16 for _ in range(16))
+    ihdr = struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def test_an_image_of_the_library_is_put_on_the_page_and_kept_by_the_content_editor(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    csrf = {"X-CSRFToken": next(c["value"] for c in page.context.cookies() if c["name"] == "csrftoken")}
+    uploaded = page.request.post(f"/api/ai-generator/sites/{site['id']}/media/", headers=csrf, multipart={
+        "file": {"name": "comb.png", "mimeType": "image/png", "buffer": _png()}, "license": "own"})  # fmt: skip
+    assert uploaded.status == 201, uploaded.text()
+    asset = uploaded.json()["id"]
+    assert page.request.post(f"/api/ai-generator/media/{asset}/approve/", headers=csrf).ok
+
+    info = page.request.get(f"{api}/visual-editor/").json()
+    paths = [p["path"] for p in info["pages"] if p["page_type"] == "article"]
+    path = paths[-2] if len(paths) > 1 else paths[0]
+    before = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    para = next(b for b in before["blocks"] if b["type"] == "paragraph")
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+    page.get_by_test_id(f"nav-{para['id']}").locator("button").first.click()
+
+    page.get_by_role("tab", name="Assets").click()
+    page.get_by_test_id(f"asset-{asset}").get_by_role("button", name="Insert").click()
+    shown = canvas.locator("[data-ve-type='image'] img")
+    expect(shown).to_have_attribute("src", f"/api/ai-generator/media/{asset}/file/", timeout=20_000)
+    expect(page.get_by_label("Alt text")).to_be_visible()
+    page.get_by_label("Alt text").fill("An orange square")
+    page.get_by_label("Caption (optional)").fill("Our colour")
+    expect(canvas.locator("[data-ve-type='image'] figcaption")).to_have_text("Our colour")
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+
+    saved = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    blocks = [b["id"] for b in saved["blocks"]]
+    image = next(b for b in saved["blocks"] if b["type"] == "image")
+    assert image["asset"] == asset and image["alt"] == "An orange square" and image["caption"] == "Our colour"
+    assert blocks.index(image["id"]) == blocks.index(para["id"]) + 1, "after the selected block"
+    used = {a["id"]: a for a in page.request.get(f"{api}/visual-editor/assets/").json()["assets"]}
+    assert used[asset]["used_on"] == [path]
+    content = page.request.get(f"{api}/content/page/?path={path}").json()
+    assert f'data-asset="{asset}"' in content["document"]["body"], "the Content editor has it as a block of its own"
+
+    # the Content editor shows it, and a save there (of other text) keeps it whole
+    page.goto(f"/sites/{site['id']}/content?path={path}")
+    editor = page.locator(".ProseMirror")
+    expect(editor.locator('figure[data-block="image"] img')).to_have_attribute(
+        "src", f"/api/ai-generator/media/{asset}/file/", timeout=30_000)  # fmt: skip
+    editor.locator("p").first.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" Edited in Content.")
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text(re.compile(r"^Saved"))).to_be_visible(timeout=20_000)
+    after = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    kept = next(b for b in after["blocks"] if b["type"] == "image")
+    assert {k: kept[k] for k in ("id", "asset", "alt", "caption")} == {k: image[k] for k in ("id", "asset", "alt",
+                                                                                            "caption")}  # fmt: skip
+    assert "Edited in Content." in str(after["blocks"]) and after["revision"] != saved["revision"]

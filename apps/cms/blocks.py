@@ -6,6 +6,8 @@ cta) that the site builder renders. Blocks with no plain-HTML form are wrapped f
     faq      <section data-block="faq"><h2>title</h2><h3>question</h3><p>answer</p>…</section>
     callout  <aside data-block="callout"><p>text</p></aside>
     cta      <p data-block="cta"><a href="/path/">label</a></p>
+    image    <figure data-block="image" data-asset="12" data-alt="…"><img …><figcaption>caption</figcaption></figure>
+             (the img only shows it in the editor: the asset, alt and caption are what is kept)
 
 These marks exist between the editor and this module: pages are built from the blocks, never from this HTML.
 
@@ -58,6 +60,11 @@ def to_html(blocks: list[dict]) -> str:
             out.append(f"<blockquote><p>{_rich(b)}</p></blockquote>")
         elif t == "cta":
             out.append(f'<p data-block="cta"><a href="{e(b.get("href") or "")}">{e(b.get("text") or "")}</a></p>')
+        elif t == "image":
+            alt, caption = e(b.get("alt") or ""), e(b.get("caption") or "")
+            out.append(f'<figure data-block="image" data-asset="{int(b.get("asset") or 0)}" data-alt="{alt}">'
+                       f'<img src="/api/ai-generator/media/{int(b.get("asset") or 0)}/file/" alt="{alt}">'
+                       + (f"<figcaption>{caption}</figcaption>" if caption else "") + "</figure>")  # fmt: skip
         elif t == "section":  # the Visual Editor's container: its blocks inside, the layout stays on the block
             out.append(f'<section data-block="section">{to_html(b.get("children") or [])}</section>')
     return "\n".join(out)
@@ -107,6 +114,12 @@ def _parse(page: str, nodes, *, inside: bool = False) -> list[dict]:
                 if any(m for _, m in pairs):
                     block["items_html"] = [m for _, m in pairs]
                 blocks.append(block)
+        elif node.tag == "figure" and kind == "image":
+            asset = node.attrs.get("data-asset") or ""
+            if asset.isdigit():
+                caption = node.find("figcaption")
+                blocks.append({"type": "image", "asset": int(asset), "alt": node.attrs.get("data-alt") or "",
+                               "caption": caption.text() if caption is not None else ""})  # fmt: skip
         elif node.tag == "section" and kind == "faq":
             blocks.append(_faq(page, node))
         elif node.tag == "section" and kind == "section":
@@ -136,7 +149,7 @@ def carry_visual(old: list[dict], new: list[dict]) -> list[dict]:
     def sig(b):
         if b.get("type") == "section":
             return ("section", tuple(sig(c) for c in b.get("children") or []))
-        return (b.get("type"), b.get("text"), tuple(b.get("items") or ()), str(b.get("qa") or ""))
+        return (b.get("type"), b.get("text"), tuple(b.get("items") or ()), str(b.get("qa") or ""), b.get("asset"))
 
     out = [dict(b) for b in new]
     pairs = SequenceMatcher(None, [sig(b) for b in old], [sig(b) for b in new], autojunk=False).get_opcodes()

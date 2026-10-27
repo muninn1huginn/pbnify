@@ -73,6 +73,26 @@ export const Cta = dataBlock("cta", "p", "cta", "text*");
 // The Visual Editor's container: kept around its blocks here; its layout is edited there.
 export const Section = dataBlock("section", "section", "section", "block+");
 
+/** The Visual Editor's image block: one image of the site's library, shown here and kept whole (its asset, alt text
+ * and caption are changed in the Visual Editor; here it may be moved or deleted). */
+export const ImageBlock = Node.create({
+  name: "imageBlock",
+  group: "block",
+  atom: true,
+  draggable: true,
+  addAttributes: () => ({
+    asset: { default: null, parseHTML: (el: HTMLElement) => el.getAttribute("data-asset") },
+    alt: { default: "", parseHTML: (el: HTMLElement) => el.getAttribute("data-alt") ?? "" },
+    caption: { default: "", parseHTML: (el: HTMLElement) => el.querySelector("figcaption")?.textContent ?? "" },
+  }),
+  parseHTML: () => [{ tag: 'figure[data-block="image"]', priority: 100 }],
+  renderHTML: ({ node }) => {
+    const { asset, alt, caption } = node.attrs as { asset: string; alt: string; caption: string };
+    const img = ["img", { src: `/api/ai-generator/media/${asset}/file/`, alt }];
+    return ["figure", { "data-block": "image", "data-asset": asset, "data-alt": alt }, img, ...(caption ? [["figcaption", {}, caption]] : [])];
+  },
+});
+
 const links = Link.configure({
   openOnClick: false,
   autolink: false,
@@ -97,7 +117,7 @@ export function extensionsFor(kind: SourceKind, nodes: string[], placeholder: st
     links,
     Placeholder.configure({ placeholder }),
   ];
-  if (kind === "ai") return [...common, Faq, Callout, Cta, Section];
+  if (kind === "ai") return [...common, Faq, Callout, Cta, Section, ImageBlock];
   return [
     ...common,
     KeepAttributes,

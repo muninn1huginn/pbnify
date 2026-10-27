@@ -45,6 +45,7 @@ PROPERTIES = {
     "callout": {"text": "text", "style": "style"},
     "quote": {"text": "text", "style": "style"},
     "cta": {"text": "text", "href": "link", "style": "style"},
+    "image": {"asset": "image", "alt": "text", "caption": "text", "style": "style"},
     "section": {"style": "style", "children": "slot"},
 }
 _PART_OF = {"html": "text", "items_html": "items", "ordered": "items"}  # a field that goes with a property

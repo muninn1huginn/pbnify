@@ -19,6 +19,11 @@ HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
 PAGE_TYPES = ("home", "category", "article", "about", "contact", "legal", "custom")
 BLOCK_TYPES = ("heading", "paragraph", "list", "faq", "callout", "cta", "quote")
+# An image of the site's library in the page's flow (the Visual Editor's): never in Claude's answer schema, since an
+# image is chosen from the library, not written; its rights and alt text are checked with the page's other images
+# (apps.aigen.media.check_media).
+IMAGE = "image"
+IMAGE_FIELDS = {"asset", "alt", "caption"}
 CLAIM_BASIS = ("verified_fact", "general_knowledge", "needs_source")
 MAX_BLOCKS = 80
 MAX_TEXT = 6000
@@ -601,6 +606,14 @@ def check_content(data: dict) -> list[str]:
                 problems.append(f"Block {i + 1}: a component's section holds no other component")
     for i, b in enumerate(every):
         if b.get("type") == CONTAINER:
+            problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
+            continue
+        if b.get("type") == IMAGE:
+            if not isinstance(b.get("asset"), int) or isinstance(b.get("asset"), bool):
+                problems.append(f"Block {i + 1}: an image is one of the site's library (its id)")
+            texts_ok = all(isinstance(b.get(k, ""), str) and len(b.get(k, "")) <= 500 for k in ("alt", "caption"))
+            if set(b) - IMAGE_FIELDS - {"type", "id", "style", "component"} or not texts_ok:
+                problems.append(f"Block {i + 1}: an image has its asset, alt text and caption only")
             problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
             continue
         if b.get("type") not in BLOCK_TYPES:

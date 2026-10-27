@@ -35,6 +35,13 @@ def _links(body: str) -> set[str]:
     return {a.attrs.get("href", "") for a in parse(body).find_all("a") if a.attrs.get("href")}
 
 
+IMAGES = re.compile(r'<figure[^>]*\bdata-block="image"[^>]*\bdata-asset="(\d+)"')
+
+
+def _images(body: str) -> list[str]:
+    return sorted(IMAGES.findall(body or ""))
+
+
 def _headings(body: str, tag: str) -> int:
     return len(parse(body).find_all(tag))
 
@@ -70,6 +77,13 @@ def gate(base: dict, proposed: dict, *, normalize, prompt: str, ai_warnings: lis
         out.append(_row("warning", f"Links taken out: {', '.join(links_gone[:12])}"))
     if links_new:
         out.append(_row("warning", f"New links: {', '.join(links_new[:12])}"))
+    # images are chosen from the site's library by a person, never by the AI (it may keep or take one out)
+    images_before, images_after = _images(base.get("body", "")), _images(proposed["body"])
+    if set(images_after) - set(images_before) or len(images_after) > len(images_before):
+        out.append(_row("blocker", "The proposal adds or replaces an image: images are chosen from the site's "
+                                   "library in the Visual Editor, not by the AI"))  # fmt: skip
+    elif len(images_after) < len(images_before):
+        out.append(_row("warning", f"{len(images_before) - len(images_after)} image(s) taken out"))
     h1_before, h1_after = _headings(base.get("body", ""), "h1"), _headings(proposed["body"], "h1")
     if h1_before and not h1_after:
         out.append(_row("warning", "The page's main heading (h1) is gone"))

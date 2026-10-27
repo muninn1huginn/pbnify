@@ -72,10 +72,11 @@ AI_BODY = Policy(
     tags=_tags({
         "h2": "", "h3": "", "h4": "", "p": "data-block", "ul": "", "ol": "", "li": "", "blockquote": "",
         "section": "data-block", "aside": "data-block", "strong": "", "em": "", "a": "href", "br": "",
+        "figure": "data-block data-asset data-alt", "img": "src alt", "figcaption": "",
     }),
     rename={"b": "strong", "i": "em", "h1": "h2", "h5": "h4", "h6": "h4"},
     attr_values={"p.data-block": frozenset({"cta"}), "section.data-block": frozenset({"faq", "section"}),
-                 "aside.data-block": frozenset({"callout"})},
+                 "aside.data-block": frozenset({"callout"}), "figure.data-block": frozenset({"image"})},
 )  # fmt: skip
 
 

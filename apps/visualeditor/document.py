@@ -14,7 +14,7 @@ through untouched: the editor never drops what it does not show.
 
 from django.core.exceptions import ValidationError
 
-from apps.aigen.validation import BLOCK_TYPES, MAX_BLOCKS, MAX_TEXT
+from apps.aigen.validation import BLOCK_TYPES, IMAGE, MAX_BLOCKS, MAX_TEXT
 from apps.builder import blockstyle
 from apps.builder.blockstyle import with_ids
 from apps.builder.sanitize import INLINE, clean
@@ -26,8 +26,8 @@ SCHEMA_VERSION = 1
 # editor saves only those (cms.blocks.from_html). Stored pages have both forms, so both are accepted, values checked
 # by type; new blocks get their type's fields only. Anything else is refused.
 FIELDS = {"text": str, "level": int, "items": list, "qa": list, "href": str, "html": str, "items_html": list,
-          "ordered": bool}  # fmt: skip
-TYPES = BLOCK_TYPES
+          "ordered": bool, "asset": int, "alt": str, "caption": str}  # fmt: skip
+TYPES = (*BLOCK_TYPES, IMAGE)  # an image: one of the site's library, chosen in the editor's Assets
 CONTAINER = blockstyle.CONTAINER  # "section": blocks inside, laid out in columns; one level deep
 
 
@@ -39,10 +39,11 @@ NEW_BLOCK = {  # what "Add" inserts: each type with only its own fields, as the 
     "callout": {"type": "callout", "text": "Something to notice."},
     "quote": {"type": "quote", "text": "A quotation."},
     "cta": {"type": "cta", "text": "Learn more", "href": "/"},
+    "image": {"type": "image", "asset": 0, "alt": "", "caption": ""},  # its asset: chosen in Assets
     "section": {"type": "section", "children": [], "style": {"base": {"columns": "2", "gap": "24px"}}},
 }
 LABELS = {"heading": "Heading", "paragraph": "Paragraph", "list": "List", "faq": "FAQ", "callout": "Callout",
-          "quote": "Quote", "cta": "Call to action", "section": "Section (columns)"}  # fmt: skip
+          "quote": "Quote", "cta": "Call to action", "image": "Image", "section": "Section (columns)"}  # fmt: skip
 
 
 def of_content(content: dict, revision: int | None) -> dict:
@@ -106,6 +107,10 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
             problems.append(f"{where}: {key} is a {allowed[key].__name__}")
         else:
             out[key] = value
+    if kind == IMAGE and (not isinstance(out.get("asset"), int) or out["asset"] <= 0):
+        problems.append(f"{where}: an image is one of the site's library: choose it in Assets")
+    if kind != IMAGE and set(out) & {"asset", "alt", "caption"}:
+        problems.append(f"{where}: only an image has an asset, alt text and caption")
     if isinstance(out.get("text"), str) and len(out["text"]) > MAX_TEXT:
         problems.append(f"{where}: text longer than {MAX_TEXT}")
     for key in ("html",):

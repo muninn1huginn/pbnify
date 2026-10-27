@@ -128,6 +128,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/sites/<int:site_id>/visual-editor/components/<str:ref>/sync/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/components/<str:ref>/revert/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/components/<str:ref>/variants/": {"post": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/assets/": {"get": THEIRS},
     "api/sites/<int:site_id>/visual-editor/pages/": {"get": THEIRS, "post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/pages/<str:action>/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/assistant/": {"get": THEIRS, "post": THEIRS},

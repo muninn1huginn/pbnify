@@ -182,13 +182,27 @@ def review(asset: MediaAsset, user, *, approve: bool, notes: str = "") -> MediaA
     return asset
 
 
+def page_images(content: dict) -> list[dict]:
+    """Every image a page shows: its media (hero, inline: {asset, placement, alt, caption}) and its image blocks
+    in the flow of its text (a section's too), as {asset, alt, caption, placement: "block"}."""
+    from apps.builder.blockstyle import walk
+
+    from .validation import IMAGE
+
+    items = [m for m in content.get("media") or [] if isinstance(m, dict)]
+    blocks = [{"asset": b.get("asset"), "alt": b.get("alt") or "", "caption": b.get("caption") or "",
+               "placement": "block"} for b in walk(content.get("blocks") or []) if b.get("type") == IMAGE]  # fmt: skip
+    return items + blocks
+
+
 def check_media(content: dict, site, locale: str) -> list[tuple[str, str]]:
-    """(severity, message) for the images of one page revision."""
+    """(severity, message) for the images of one page revision (its media and its image blocks)."""
     issues = []
-    items = content.get("media") or []
-    if not isinstance(items, list):
+    if not isinstance(content.get("media") or [], list):
         return [("blocker", "media must be a list")]
-    assets = {a.pk: a for a in MediaAsset.objects.filter(pk__in=[m.get("asset") for m in items if isinstance(m, dict)])}
+    items = page_images(content)
+    assets = {a.pk: a for a in MediaAsset.objects.filter(pk__in=[m.get("asset") for m in items
+                                                                 if isinstance(m.get("asset"), int)])}  # fmt: skip
     for m in items:
         asset = assets.get(m.get("asset")) if isinstance(m, dict) else None
         if asset is None or asset.site_id != site.pk:
@@ -200,7 +214,7 @@ def check_media(content: dict, site, locale: str) -> list[tuple[str, str]]:
             issues.append(("blocker", f"Image {asset.filename}: alt text is required ({locale})"))
         for problem in asset.rights_problems(site.domain.name):
             issues.append(("blocker", f"Image {asset.filename}: {problem}"))
-        if m.get("placement") not in ("hero", "inline"):
+        if m.get("placement") not in ("hero", "inline", "block"):
             issues.append(("blocker", f"Image {asset.filename}: placement is hero or inline"))
     return issues
 

@@ -1,7 +1,7 @@
 /** The right panel: what the selected block says and how it looks on the breakpoint being edited; the page's own
  * fields when nothing is selected. Every style field shows where its value comes from (set here, or inherited from a
  * wider breakpoint) and clears back to the inherited one. */
-import { ActionIcon, Alert, Badge, Button, ColorInput, Divider, Group, ScrollArea, Select, Stack, Switch, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, ColorInput, Divider, Group, Image, ScrollArea, Select, Stack, Switch, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
@@ -17,6 +17,8 @@ type Props = {
   onPage: (fields: Partial<VisualDoc>, group: string) => void;
   /** properties the block's component keeps its own ("all": a block of a component's section without a slot) */
   locked?: Set<string> | "all";
+  /** an image block: choose another image of the library (the editor's Assets) */
+  onPickImage?: () => void;
 };
 
 /** A part of the Inspector the component keeps its own: shown, not changed. */
@@ -127,7 +129,7 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
   );
 }
 
-function ContentFields({ block, onBlock, locked }: { block: Block; onBlock: Props["onBlock"]; locked: (p: string) => boolean }) {
+function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; onBlock: Props["onBlock"]; locked: (p: string) => boolean; onPickImage?: () => void }) {
   if (block.type === "section")
     return (
       <Text size="xs" c="dimmed">
@@ -137,6 +139,23 @@ function ContentFields({ block, onBlock, locked }: { block: Block; onBlock: Prop
       </Text>
     );
   const set = (fields: Partial<Block>) => onBlock({ ...block, ...fields }, `content:${block.id}`);
+  if (block.type === "image")
+    return (
+      <Stack gap="xs">
+        <Image src={`/api/ai-generator/media/${block.asset}/file/`} alt={block.alt || ""} mah={140} fit="contain" radius="sm" />
+        <Lock on={locked("asset")}>
+          <Button size="compact-xs" variant="light" onClick={onPickImage}>
+            Another image…
+          </Button>
+        </Lock>
+        <Lock on={locked("alt")}>
+          <TextInput size="xs" label="Alt text" description="What the image shows, for those who cannot see it: required to publish" value={block.alt ?? ""} error={!block.alt?.trim() ? "Required" : undefined} onChange={(e) => set({ alt: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("caption")}>
+          <TextInput size="xs" label="Caption (optional)" value={block.caption ?? ""} onChange={(e) => set({ caption: e.currentTarget.value })} />
+        </Lock>
+      </Stack>
+    );
   // Plain text replaces the inline formatting (bold, links) the block had: said, not done silently.
   const formatted = !!(block.html || block.items_html?.length || block.qa?.some((x) => x.a_html));
   const note = formatted && (
@@ -204,7 +223,7 @@ function ContentFields({ block, onBlock, locked }: { block: Block; onBlock: Prop
   );
 }
 
-export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage, locked }: Props) {
+export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage, locked, onPickImage }: Props) {
   const isLocked = (p: string) => locked === "all" || !!locked?.has(p);
   if (!block)
     return (
@@ -237,7 +256,7 @@ export default function Inspector({ doc, block, breakpoint, schema, onBlock, onP
             {block.id}
           </Text>
         </Group>
-        <ContentFields block={block} onBlock={onBlock} locked={isLocked} />
+        <ContentFields block={block} onBlock={onBlock} locked={isLocked} onPickImage={onPickImage} />
         <Text fw={600} size="sm" mt="xs">
           Style · {schema.breakpoints.find((b) => b.key === breakpoint)?.label}
         </Text>
