@@ -144,7 +144,8 @@ def test_a_block_is_dragged_on_the_canvas_and_the_page_panned(page):
 
     # Space and a drag pan the page: the canvas sideways (it is wider than its place here), the page in it down
     layer = page.get_by_test_id("canvas-layer")
-    panned = "e => e.parentElement.parentElement.scrollLeft + e.nextElementSibling.contentWindow.scrollY"
+    frame = "e.parentElement.querySelector('iframe[title=Canvas]')"
+    panned = f"e => e.parentElement.parentElement.scrollLeft + {frame}.contentWindow.scrollY"
     at = layer.evaluate(panned)
     box = layer.bounding_box()
     page.mouse.move(box["x"] + 400, box["y"] + 300)

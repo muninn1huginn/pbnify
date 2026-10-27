@@ -22,16 +22,8 @@ from apps.publishing import answers, render, research, schedule, services
 from apps.publishing.models import Post, PublishingPlan, TopicIdea
 from apps.sites.models import Site
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fake_claude")]
 S = Post.Status
-
-
-@pytest.fixture(autouse=True)
-def fake_claude(settings):
-    settings.AIGEN_PROVIDER = "fake"
-    FakeProvider.reset()
-    yield
-    FakeProvider.reset()
 
 
 @pytest.fixture

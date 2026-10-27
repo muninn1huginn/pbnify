@@ -15,7 +15,7 @@ from apps.linkplacement.models import Acceptor, AnchorPlan, LinkPlacementSetting
 from apps.linkplacement.safety import UnsafeUrl, check_acceptor_url, donor_path, page_file
 from apps.sites.models import Site
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fake_claude")]
 User = get_user_model()
 S = Placement.Status
 
@@ -223,14 +223,6 @@ def test_a_new_page_answer_needs_a_real_page():
 
 
 # --- the workflow on the fake stack ----------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def fake_claude(settings):
-    settings.AIGEN_PROVIDER = "fake"
-    FakeProvider.reset()
-    yield
-    FakeProvider.reset()
 
 
 @pytest.fixture

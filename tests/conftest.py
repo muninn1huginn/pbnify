@@ -70,3 +70,14 @@ def make_site(fakes):
         return site
 
     return _make
+
+
+@pytest.fixture
+def fake_claude(settings):
+    """Claude answered by the fake provider (apps.aigen.providers): its calls recorded, its script set by a test."""
+    from apps.aigen.providers import FakeProvider
+
+    settings.AIGEN_PROVIDER = "fake"
+    FakeProvider.reset()
+    yield FakeProvider
+    FakeProvider.reset()

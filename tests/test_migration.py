@@ -405,16 +405,6 @@ def test_a_block_is_translated_whole_with_its_markup_as_placeholders_and_rebuilt
     assert "Read <a" in out and missing == ["Read <1>our <2>menu</2></1> today!<3/>Open 9-5."], "a lost tag: kept"
 
 
-@pytest.fixture
-def fake_claude(settings):
-    from apps.aigen.providers import FakeProvider
-
-    settings.AIGEN_PROVIDER = "fake"
-    FakeProvider.reset()
-    yield FakeProvider
-    FakeProvider.reset()
-
-
 def test_the_site_is_translated_once_into_the_memory_and_the_build_replaces_the_original(imported, admin, fake_claude):
     from apps.migration.models import TranslationMemory
 

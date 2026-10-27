@@ -380,10 +380,16 @@ BUTTON_HREF = re.compile(r"^(#|/[A-Za-z0-9/._~%-]*|https?://[^\s\"'<>`]+)$")
 DESIGN_EXTRAS = ("custom_css", "header_buttons")
 
 
+# the Visual Editor's tokens: what its blocks' styles refer to, set in its design (by hand or by its assistant); the
+# AI Generator's design is never asked for them, a new site starts with its Look's own
+EDITOR_TOKENS = ("spacing", "shadow")
+
+
 def design_schema() -> dict:
     schema = tokens_schema()
+    schema["required"] = [k for k in schema["required"] if k not in EDITOR_TOKENS]
     schema["properties"] = {
-        **schema["properties"],
+        **{k: v for k, v in schema["properties"].items() if k not in EDITOR_TOKENS},
         "custom_css": {"type": "string", "description": "CSS appended after the theme; empty when not needed"},
         "header_buttons": {
             "type": "array",

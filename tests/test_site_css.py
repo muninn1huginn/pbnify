@@ -98,16 +98,6 @@ def test_an_ai_site_has_its_design_not_this(ai_run, admin):
     assert r.status_code == 400 and "design" in r.json()["detail"]
 
 
-@pytest.fixture
-def fake_claude(settings):
-    from apps.aigen.providers import FakeProvider
-
-    settings.AIGEN_PROVIDER = "fake"
-    FakeProvider.reset()
-    yield FakeProvider
-    FakeProvider.reset()
-
-
 def test_the_ai_editor_proposes_the_css_and_its_draft_is_the_operators_to_keep(restored, operator, fake_claude):
     c = api(operator)
     c.put(url(restored), {"css": "a{color:#003366}", "base": None}, format="json")

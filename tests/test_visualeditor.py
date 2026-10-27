@@ -362,6 +362,12 @@ def test_a_spacing_step_and_a_shadow_follow_the_sites_tokens():
     assert "margin-top:18px" in css and "padding-left:96px" in css
     assert blockstyle.SHADOWS["strong"]["md"] in css and blockstyle.SHADOWS["strong"]["lg"] in css
     assert "margin-top:24px" in blockstyle.css([styled], "seed", unit=99), "an unknown unit: the default"
+    from apps.aigen.validation import design_schema
+
+    generator = design_schema()
+    assert not {"spacing", "shadow"} & (set(generator["properties"]) | set(generator["required"])), (
+        "the AI Generator's design is not asked for the editor's tokens: a new site starts with its Look's own"
+    )
 
 
 def test_the_spacing_and_shadow_tokens_reach_the_built_site(ai_run, admin, settings):
@@ -700,3 +706,38 @@ def test_properties_say_what_an_instance_may_change_and_a_slot_is_a_sections_blo
     assert c.patch(url(site, f"components/{sref}/"), {"properties": ["style", "children"]},
                    format="json").status_code == 200  # fmt: skip
     assert save(a, doc, edit(doc["blocks"], "bsec00001", children=two)).status_code == 200
+
+
+# --- the assistant on the design system -------------------------------------------------------------------------
+def test_the_assistant_proposes_design_tokens_and_the_operator_applies_them(ai_run, admin, fake_claude):
+    site = ai_run.site
+    c = api(admin)
+    before = c.get(url(site, "design/")).json()
+    r = c.post(url(site, "design/ai/"), {"prompt": "Softer, rounder cards", "key": "d1"}, format="json")
+    assert r.status_code == 202, r.json()
+    run = c.get(url(site, f"design/ai/{r.json()['id']}/")).json()
+    assert run["status"] == "proposed", run
+    assert {x["name"]: x["after"] for x in run["changes"]}["shadow"] == "soft"
+    assert next(x for x in run["changes"] if x["name"] == "shadow")["before"] == before["shown"]["shadow"]
+    asked = [x for x in fake_claude.calls if x.kind == "design_edit"][0]
+    assert site.domain.name in asked.prompt and '"radius"' in asked.prompt and "serif-1" in asked.prompt
+    assert c.get(url(site, "design/")).json()["revision"] == before["revision"], "nothing changed until applied"
+
+    state = c.post(url(site, f"design/ai/{run['id']}/apply/")).json()
+    assert state["revision"] == before["revision"] + 1 and state["set"]["shadow"] == "soft"
+    assert c.get(url(site, f"design/ai/{run['id']}/")).json()["status"] == "applied"
+
+    # what the operator's own change may not do, Claude's may not either: refused twice, failed, nothing kept
+    for prompt, why in (("Pale headings", "contrast"), ("Some css", "custom_css: not a design token")):
+        bad = c.post(url(site, "design/ai/"), {"prompt": prompt, "key": prompt}, format="json").json()
+        bad = c.get(url(site, f"design/ai/{bad['id']}/")).json()
+        assert bad["status"] == "failed" and why in bad["error"], (prompt, bad)
+    asks = c.post(url(site, "design/ai/"), {"prompt": "ask me", "key": "d4"}, format="json").json()
+    assert c.get(url(site, f"design/ai/{asks['id']}/")).json()["status"] == "clarify"
+
+    # asked on an older design: stale, asked again
+    old = c.post(url(site, "design/ai/"), {"prompt": "Rounder", "key": "d5"}, format="json").json()
+    c.put(url(site, "design/"), {"changes": {"radius": "2"}, "base": state["revision"]}, format="json")
+    r = c.post(url(site, f"design/ai/{old['id']}/apply/"))
+    assert r.status_code == 400 and "ask again" in r.json()["detail"]
+    assert c.get(url(site, f"design/ai/{old['id']}/")).json()["status"] == "stale"

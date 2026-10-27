@@ -9,6 +9,9 @@
     GET  sites/<id>/visual-editor/design/           the site's design tokens: set, shown, allowed, history
     PUT  sites/<id>/visual-editor/design/           {changes, base} → the design's next revision (every page)
     POST sites/<id>/visual-editor/design/restore/   {revision, base} → an earlier design back
+    POST sites/<id>/visual-editor/design/ai/        {prompt, key} → the assistant on the design system: a run (202)
+    GET  sites/<id>/visual-editor/design/ai/<run>/  the run: its summary, the tokens it changes (before → after)
+    POST sites/<id>/visual-editor/design/ai/<run>/<action>/  apply (the design's next revision) | discard | cancel
     GET  sites/<id>/visual-editor/components/       the site's reusable components, each with its master and uses
     POST sites/<id>/visual-editor/components/?path= {block, name, description, base} → the saved block as a new
                                                     component
@@ -120,6 +123,43 @@ def design_restore(request, site_id: int):
     revision = revision if isinstance(revision, int) else -1
     base = base if isinstance(base, int) else -1
     return _call(lambda: Response(services.restore_design(site, revision, request.user, base=base)))
+
+
+@api_view(["POST"])
+def design_ai(request, site_id: int):
+    """{prompt, key}: the assistant on the design system, an AI Editor run proposing token changes (202)."""
+    from apps.visualeditor import design_ai as ai
+
+    site = _site(request, site_id)
+    return _call(lambda: Response(run_json(ai.start(site, str(request.data.get("prompt") or ""), request.user,
+                                                    key=str(request.data.get("key") or ""))), status=202))  # fmt: skip
+
+
+@api_view(["GET"])
+def design_ai_run(request, site_id: int, run_id: int):
+    return Response(run_json(_design_run(request, site_id, run_id)))
+
+
+@api_view(["POST"])
+def design_ai_action(request, site_id: int, run_id: int, action: str):
+    """apply (the design's next revision) | discard | cancel."""
+    from apps.aieditor import services as runs
+    from apps.visualeditor import design_ai as ai
+
+    run = _design_run(request, site_id, run_id)
+    if action == "apply":
+        return _call(lambda: Response(ai.apply(run, request.user)))
+    act = {"discard": runs.discard, "cancel": runs.cancel}.get(action)
+    if act is None:
+        raise Http404("No such action")
+    return _call(lambda: Response(run_json(act(run, request.user))))
+
+
+def _design_run(request, site_id: int, run_id: int):
+    from apps.visualeditor.design_ai import ENGINE
+
+    qs = EditRun.objects.select_related("site__domain", "created_by", "applied_by", "prompt_version")
+    return get_object_or_404(qs, pk=run_id, site=_site(request, site_id), engine=ENGINE)
 
 
 def _base(request):

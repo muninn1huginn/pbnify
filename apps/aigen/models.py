@@ -54,6 +54,8 @@ class PromptPreset(TimeStamped):
         VISUAL_EDIT = "visual_edit", "Visual Editor: change the page's blocks and styles"
         # A restored site's own CSS (apps.cms.sitecss_ai)
         SITE_CSS_EDIT = "site_css_edit", "Content: a restored site's CSS changed"
+        # An AI site's design tokens (apps.visualeditor.design_ai)
+        DESIGN_EDIT = "design_edit", "Visual Editor: the design system changed"
 
     slug = models.SlugField(max_length=64, unique=True)
     purpose = models.CharField(max_length=32, choices=Purpose.choices, unique=True)

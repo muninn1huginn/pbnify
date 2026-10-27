@@ -12,17 +12,9 @@ from apps.core.models import AuditLog
 
 from . import test_cms as cms
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fake_claude")]
 admin, operator, ai_run = cms.admin, cms.operator, cms.ai_run
 api = cms.api
-
-
-@pytest.fixture(autouse=True)
-def fake_claude(settings):
-    settings.AIGEN_PROVIDER = "fake"
-    FakeProvider.reset()
-    yield
-    FakeProvider.reset()
 
 
 def url(site, what=""):

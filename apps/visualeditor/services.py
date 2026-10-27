@@ -154,6 +154,37 @@ def design(site: Site) -> dict:
     }
 
 
+def merged_tokens(tokens: dict, changes: dict) -> dict:
+    """The design's tokens with the changes in: a select's "14" is the token's 14, None is back to the Look's own."""
+    from apps.aigen.validation import TOKENS
+
+    tokens = dict(tokens)
+    for name, value in changes.items():
+        allowed = TOKENS.get(name, (None, None))[1]
+        if isinstance(value, str) and allowed and not isinstance(allowed[0], str):
+            value = next((a for a in allowed if str(a) == value), value)
+        if value is None:
+            tokens.pop(name, None)
+        else:
+            tokens[name] = value
+    return tokens
+
+
+def design_problems(site: Site, tokens: dict) -> list[str]:
+    """What is wrong with the design's tokens (empty: they may be applied): allowlisted names and values, and
+    headings readable on the background (a Look below 4.5:1 already: not made worse)."""
+    from apps.aigen.validation import MIN_CONTRAST, TOKENS, contrast, validate_tokens
+
+    problems = validate_tokens({k: v for k, v in tokens.items() if k in TOKENS})
+    was = design(site)["shown"]
+    shown = was | {k: v for k, v in tokens.items() if k in TOKENS}
+    before = contrast(was["primary_color"], was["background_color"])
+    after = contrast(shown["primary_color"], shown["background_color"])
+    if not problems and after < MIN_CONTRAST and after < before:
+        problems.append(f"Headings on the background: contrast below {MIN_CONTRAST}:1 (WCAG AA)")
+    return problems
+
+
 def set_design(site: Site, changes: dict, user, *, base: int) -> dict:
     """The tokens changed for the whole site, as the design's next revision (the operator's; Claude's CSS and the
     header buttons kept). The site's release must be approved again. `base`: the revision the editor showed."""
@@ -161,7 +192,7 @@ def set_design(site: Site, changes: dict, user, *, base: int) -> dict:
 
     from apps.aigen.models import LookAdaptation
     from apps.aigen.runtime import ensure_editable, void_release
-    from apps.aigen.validation import MIN_CONTRAST, TOKENS, contrast, validate_tokens
+    from apps.aigen.validation import TOKENS
     from apps.core.models import AuditLog
 
     src = source(site)
@@ -176,22 +207,9 @@ def set_design(site: Site, changes: dict, user, *, base: int) -> dict:
         current = run.look_adaptations.select_for_update().first()
         if (current.revision if current else 0) != base:
             raise ValidationError("The site's design changed since you opened it: reload it")
-        tokens = dict(current.tokens if current else (run.snapshot["spec"].get("design_tokens") or {}))
-        for name, value in changes.items():
-            allowed = TOKENS.get(name, (None, None))[1]
-            if isinstance(value, str) and allowed and not isinstance(allowed[0], str):
-                value = next((a for a in allowed if str(a) == value), value)  # "14" from a select → 14
-            if value is None:
-                tokens.pop(name, None)  # back to the Look's own
-            else:
-                tokens[name] = value
-        problems = validate_tokens({k: v for k, v in tokens.items() if k in TOKENS})
-        was = design(site)["shown"]
-        shown = was | {k: v for k, v in tokens.items() if k in TOKENS}
-        before = contrast(was["primary_color"], was["background_color"])
-        after = contrast(shown["primary_color"], shown["background_color"])
-        if not problems and after < MIN_CONTRAST and after < before:  # a Look below it already: not made worse
-            problems.append(f"Headings on the background: contrast below {MIN_CONTRAST}:1 (WCAG AA)")
+        tokens = merged_tokens(dict(current.tokens if current else (run.snapshot["spec"].get("design_tokens") or {})),
+                               changes)  # fmt: skip
+        problems = design_problems(site, tokens)
         if problems:
             raise ValidationError(problems)
         revision = (current.revision if current else 0) + 1

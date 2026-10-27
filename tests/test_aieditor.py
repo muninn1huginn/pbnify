@@ -7,7 +7,6 @@ from django.contrib.auth.models import User
 from apps.aieditor import checks, operations
 from apps.aieditor.models import EditRun
 from apps.aigen.models import UsageRecord
-from apps.aigen.providers import FakeProvider
 from apps.builder.sanitize import AI_BODY, PAGE
 from apps.cms.models import ContentPage
 from apps.cms.sources import source_for
@@ -15,18 +14,10 @@ from apps.core.models import AuditLog
 
 from . import test_cms as cms
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fake_claude")]
 
 admin, operator, restored, ai_run = cms.admin, cms.operator, cms.restored, cms.ai_run
 api, page_url, HOME = cms.api, cms.page_url, cms.HOME
-
-
-@pytest.fixture(autouse=True)
-def fake_claude(settings):
-    settings.AIGEN_PROVIDER = "fake"
-    FakeProvider.reset()
-    yield
-    FakeProvider.reset()
 
 
 def runs_url(site, run=None, action=""):
