@@ -51,6 +51,9 @@ PROPERTIES = {
     "divider": {"line": "choice", "style": "style"},
     "table": {"text": "text", "rows": "table", "header": "choice", "style": "style"},
     "tabs": {"tabs": "tabs", "style": "style"},
+    "link": {"text": "text", "href": "link", "rel": "choice", "style": "style"},
+    "icon": {"icon": "choice", "text": "text", "size": "choice", "style": "style"},
+    "navigation": {"text": "text", "links": "links", "style": "style"},
     "section": {"style": "style", "children": "slot"},
 }
 _PART_OF = {"html": "text", "items_html": "items", "ordered": "items"}  # a field that goes with a property

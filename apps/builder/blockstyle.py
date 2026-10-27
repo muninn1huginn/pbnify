@@ -82,6 +82,13 @@ PROPERTIES = {
     "background_gradient": ("background-image", _re(_GRADIENT), "Gradient"),
     "opacity": ("opacity", _re(r"(?:0(?:\.\d{1,2})?|1(?:\.0{1,2})?)"), "Opacity"),
     "min_height": ("min-height", _re(_LENGTH), "Min height"),
+    "height": ("height", _re(_LENGTH), "Height"),
+    "overflow": ("overflow", _one_of("visible", "hidden", "auto"), "Overflow"),
+    # in the page's flow always: relative (a layer of its own) or sticky (it stays at `top` while its section scrolls);
+    # never fixed or absolute, which could lay a block over the page's text
+    "position": ("position", _one_of("static", "relative", "sticky"), "Position"),
+    "top": ("top", _re(_LENGTH), "Top (sticky)"),
+    "z_index": ("z-index", _re(r"(?:0|[1-9]\d?|100)"), "Layer (z-index)"),
     "font_family": ("font-family", _one_of("heading", "body"), "Font"),
     "text_decoration": ("text-decoration", _one_of("none", "underline", "line-through"), "Decoration"),
     "text_wrap": ("text-wrap", _one_of("wrap", "balance", "pretty", "nowrap"), "Wrapping"),
@@ -92,6 +99,9 @@ PROPERTIES = {
     "gap": ("gap", _re(_LENGTH), "Gap"),
     "align_items": ("align-items", _one_of("start", "center", "end", "stretch"), "Align items"),
     "justify_content": ("justify-content", _one_of("start", "center", "end", "space-between"), "Justify"),
+    # or a row / a column of blocks each as wide as it needs (flex), instead of equal columns
+    "direction": ("flex-direction", _one_of("row", "column", "row-reverse", "column-reverse"), "Direction"),
+    "wrap": ("flex-wrap", _one_of("wrap", "nowrap"), "Wrap"),
 }
 # a choice that is a name, written as the CSS it stands for: shadows of a fixed few depths, the site's own fonts
 PRESETS = {
@@ -99,7 +109,7 @@ PRESETS = {
                    "lg": "0 14px 36px rgba(0,0,0,.18)"},
     "font_family": {"heading": "var(--font-heading)", "body": "var(--font-body)"},
 }  # fmt: skip
-LAYOUT = ("columns", "gap", "align_items", "justify_content")  # a section's only
+LAYOUT = ("columns", "gap", "align_items", "justify_content", "direction", "wrap")  # a section's only
 # what the hover state may change: what a pointer or the focus may light up, never the layout (nothing moves)
 HOVER_PROPERTIES = ("color", "background_color", "border_color", "box_shadow", "opacity", "text_decoration",
                     "transition")  # fmt: skip
@@ -188,6 +198,9 @@ def _declarations(props: dict, *, editor: bool = False) -> str:
             continue
         if name == "columns":  # n equal columns; one is a plain stack
             out.append(f"display:grid;grid-template-columns:repeat({value},minmax(0,1fr))")
+            continue
+        if name == "direction":  # a row or a column (flex): after columns (sorted), so it is what the section is
+            out.append(f"display:flex;flex-direction:{value}")
             continue
         out.append(f"{prop}:{PRESETS[name][value] if name in PRESETS else value}")
     return ";".join(out)

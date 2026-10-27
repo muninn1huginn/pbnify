@@ -86,12 +86,42 @@ export const Faq = Node.create({
 });
 // Tabs: a heading per tab, its paragraphs after it; one shown at a time on the site (built there, not here).
 export const Tabs = dataBlock("tabs", "section", "tabs", "block+");
+// A navigation: a list of links to the site's pages; its name for screen readers kept.
+export const Navigation = Node.create({
+  name: "navigationBlock",
+  group: "block",
+  content: "block+",
+  defining: true,
+  addAttributes: () => ({ "data-label": kept("data-label", "") }),
+  parseHTML: () => [{ tag: 'section[data-block="navigation"]', priority: 100 }],
+  renderHTML: ({ HTMLAttributes }) => ["section", mergeAttributes(HTMLAttributes, { "data-block": "navigation" }), 0],
+});
 export const Callout = dataBlock("callout", "aside", "callout", "paragraph+");
 export const Cta = dataBlock("cta", "p", "cta", "text*");
 // The Visual Editor's container: kept around its blocks here; its layout is edited there.
 export const Section = dataBlock("section", "section", "section", "block+");
 
 // The Visual Editor's blocks: their words edited here, what they are (a variant, a link, a header row) kept.
+export const LinkBlock = Node.create({
+  name: "linkBlock",
+  group: "block",
+  content: "text*",
+  marks: "link",
+  defining: true,
+  addAttributes: () => ({ "data-rel": kept("data-rel") }),
+  parseHTML: () => [{ tag: 'p[data-block="link"]', priority: 100 }],
+  renderHTML: ({ HTMLAttributes }) => ["p", mergeAttributes(HTMLAttributes, { "data-block": "link" }), 0],
+});
+export const IconBlock = Node.create({
+  name: "iconBlock",
+  group: "block",
+  content: "text*",
+  marks: "",
+  defining: true,
+  addAttributes: () => ({ "data-icon": kept("data-icon", "check"), "data-size": kept("data-size", "md") }),
+  parseHTML: () => [{ tag: 'p[data-block="icon"]', priority: 100 }],
+  renderHTML: ({ HTMLAttributes }) => ["p", mergeAttributes(HTMLAttributes, { "data-block": "icon" }), 0],
+});
 export const ButtonBlock = Node.create({
   name: "buttonBlock",
   group: "block",
@@ -170,7 +200,7 @@ export function extensionsFor(kind: SourceKind, nodes: string[], placeholder: st
     links,
     Placeholder.configure({ placeholder }),
   ];
-  if (kind === "ai") return [...common, Faq, Tabs, Callout, Cta, Section, ImageBlock, ButtonBlock, CardBlock, DividerBlock, AiTable, TableRow, TableHeader, TableCell];
+  if (kind === "ai") return [...common, Faq, Tabs, Navigation, LinkBlock, IconBlock, Callout, Cta, Section, ImageBlock, ButtonBlock, CardBlock, DividerBlock, AiTable, TableRow, TableHeader, TableCell];
   return [
     ...common,
     KeepAttributes,

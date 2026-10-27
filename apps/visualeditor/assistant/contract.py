@@ -27,8 +27,9 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from apps.aigen.validation import COLLAPSE, EDITOR_BLOCKS, IMAGE, MAX_BLOCKS, MAX_TEXT
+from apps.aigen.validation import COLLAPSE, EDITOR_BLOCKS, IMAGE, MAX_BLOCKS, MAX_TEXT, RELS
 from apps.builder import blockstyle
+from apps.builder.icons import ICONS
 
 from .. import components, document
 
@@ -56,6 +57,9 @@ FIELDS = {
     "divider": ("line",),
     "table": ("text", "rows", "header"),
     "tabs": ("tabs",),
+    "link": ("text", "href", "rel"),
+    "icon": ("icon", "text", "size"),
+    "navigation": ("text", "links"),
     "section": (),
 }
 FORMATTING = {"text": "html", "items": "items_html"}  # plain text set: the inline formatting it had goes
@@ -79,6 +83,12 @@ _FIELDS_SCHEMA = {
         "header": {"type": "boolean"},
         "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
         "collapse": {"type": "string", "enum": ["all", "one", "open"]},
+        "rel": {"type": "string", "enum": list(RELS)},
+        "icon": {"type": "string", "enum": sorted(ICONS)},
+        "size": {"type": "string", "enum": ["sm", "md", "lg"]},
+        "links": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"},
+                                                                             "href": {"type": "string"}},
+                                             "required": ["text", "href"], "additionalProperties": False}},
         "tabs": {"type": "array", "items": {"type": "object", "properties": {"label": {"type": "string"},
                                                                             "text": {"type": "string"}},
                                             "required": ["label", "text"], "additionalProperties": False}},
@@ -275,7 +285,7 @@ def _fields(kind: str, fields, where: str) -> dict:
             raise Refused(f"{where}: questions are 1 to {MAX_ITEMS} {{q, a}}")
         elif kind in EDITOR_BLOCKS and key in EDITOR_BLOCKS[kind] and not EDITOR_BLOCKS[kind][key](value):
             raise Refused(f"{where}: {key} of a {kind} is not valid")  # the AI Generator's own rule for it
-        elif key == "href" and not (isinstance(value, str) and HREF.match(value)):
+        elif key == "href" and kind not in EDITOR_BLOCKS and not (isinstance(value, str) and HREF.match(value)):
             raise Refused(f"{where}: a call to action links to a page of this site (/…)")
         elif key == "collapse" and value not in (*COLLAPSE, "open"):
             raise Refused(f"{where}: an FAQ is {', '.join(COLLAPSE)} or open")

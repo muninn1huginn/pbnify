@@ -9,7 +9,7 @@ export type BlockStyle = Partial<Record<StyleKey, StyleProps>>;
 
 export type Block = {
   id: string;
-  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "image" | "button" | "card" | "divider" | "table" | "tabs" | "section";
+  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "image" | "button" | "card" | "divider" | "table" | "tabs" | "link" | "icon" | "navigation" | "section";
   /** a section's blocks (one level: never a section) */
   children?: Block[];
   text?: string;
@@ -38,6 +38,13 @@ export type Block = {
   collapse?: "all" | "one";
   /** tabs: 2-6, one shown at a time */
   tabs?: { label: string; text: string }[];
+  /** a link's rel ("": none) */
+  rel?: "" | "nofollow" | "sponsored" | "ugc";
+  /** an icon of the set (schema.icons) and its size */
+  icon?: string;
+  size?: "sm" | "md" | "lg";
+  /** a navigation's links: pages of this site */
+  links?: { text: string; href: string }[];
   style?: BlockStyle;
   /** its own name in the Navigator (never on the page) */
   name?: string;
@@ -107,6 +114,8 @@ export type EditorInfo = {
     hover: string[];
     /** ready sections for Add: a section with its blocks, ids given on insert */
     presets: { key: string; label: string; block: Omit<Block, "id"> }[];
+    /** the icons an icon block may show */
+    icons: string[];
   };
   pages: { path: string; title: string; status: string; locale?: string; page_type?: string }[];
   can_publish: boolean;

@@ -35,9 +35,10 @@ function Lock({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 const GROUPS: { title: string; props: string[]; section?: boolean }[] = [
-  { title: "Layout", props: ["columns", "gap", "align_items", "justify_content"], section: true },
+  { title: "Layout", props: ["columns", "direction", "wrap", "gap", "align_items", "justify_content"], section: true },
   { title: "Spacing", props: ["margin_top", "margin_bottom", "padding_top", "padding_bottom", "padding_left", "padding_right"] },
-  { title: "Size", props: ["max_width", "min_height"] },
+  { title: "Size", props: ["max_width", "min_height", "height", "overflow"] },
+  { title: "Position", props: ["position", "top", "z_index"] },
   { title: "Typography", props: ["font_family", "font_size", "font_weight", "line_height", "letter_spacing", "text_align", "text_transform", "text_decoration", "text_wrap", "color"] },
   { title: "Background", props: ["background_color", "background_gradient"] },
   { title: "Border", props: ["border_width", "border_style", "border_color", "border_radius"] },
@@ -57,6 +58,10 @@ const CHOICES: Record<string, string[]> = {
   text_decoration: ["none", "underline", "line-through"],
   text_wrap: ["wrap", "balance", "pretty", "nowrap"],
   transition: ["none", "fast", "slow"],
+  overflow: ["visible", "hidden", "auto"],
+  position: ["static", "relative", "sticky"],
+  direction: ["row", "column", "row-reverse", "column-reverse"],
+  wrap: ["wrap", "nowrap"],
 };
 const COLORS = ["color", "background_color", "border_color"];
 const GRADIENT = /^linear-gradient\((\d+)deg, ?([^,]+), ?([^)]+)\)$/;
@@ -258,7 +263,7 @@ function TableFields({ block, set, locked }: { block: Block; set: (f: Partial<Bl
   );
 }
 
-function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; onBlock: Props["onBlock"]; locked: (p: string) => boolean; onPickImage?: () => void }) {
+function ContentFields({ block, onBlock, locked, onPickImage, icons }: { block: Block; onBlock: Props["onBlock"]; locked: (p: string) => boolean; onPickImage?: () => void; icons: string[] }) {
   if (block.type === "section")
     return (
       <Text size="xs" c="dimmed">
@@ -313,6 +318,73 @@ function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; 
     );
   if (block.type === "table") return <TableFields block={block} set={set} locked={locked} />;
   if (block.type === "tabs") return <TabsFields block={block} set={set} locked={locked} />;
+  if (block.type === "link")
+    return (
+      <Stack gap="xs">
+        <Lock on={locked("text")}>
+          <TextInput size="xs" label="Label" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("href")}>
+          <TextInput size="xs" label="Link" description="A page of this site (/about/) or another site (https://…)" placeholder="/about/" value={block.href ?? ""} onChange={(e) => set({ href: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("rel")}>
+          <Select
+            size="xs"
+            label="Rel"
+            allowDeselect={false}
+            data={[
+              { value: "", label: "None (a followed link)" },
+              { value: "nofollow", label: "nofollow" },
+              { value: "sponsored", label: "sponsored (paid)" },
+              { value: "ugc", label: "ugc (by visitors)" },
+            ]}
+            value={block.rel ?? ""}
+            onChange={(v) => set({ rel: (v ?? "") as Block["rel"] })}
+          />
+        </Lock>
+      </Stack>
+    );
+  if (block.type === "icon")
+    return (
+      <Stack gap="xs">
+        <Lock on={locked("icon")}>
+          <Select size="xs" label="Icon" searchable allowDeselect={false} data={icons.map((n) => ({ value: n, label: n.replace(/_/g, " ") }))} value={block.icon ?? null} onChange={(v) => v && set({ icon: v })} />
+        </Lock>
+        <Lock on={locked("text")}>
+          <TextInput size="xs" label="Its words" description="What it stands for: the icon itself is decoration" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("size")}>
+          <SegmentedControl size="xs" data={[{ value: "sm", label: "Small" }, { value: "md", label: "Medium" }, { value: "lg", label: "Large" }]} value={block.size ?? "md"} onChange={(v) => set({ size: v as Block["size"] })} />
+        </Lock>
+      </Stack>
+    );
+  if (block.type === "navigation") {
+    const links = block.links ?? [];
+    const put = (i: number, f: Partial<{ text: string; href: string }>) => set({ links: links.map((x, k) => (k === i ? { ...x, ...f } : x)) });
+    return (
+      <Stack gap="xs">
+        <Lock on={locked("text")}>
+          <TextInput size="xs" label="Its name (for screen readers, optional)" placeholder="On this page" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("links")}>
+          <Stack gap={4}>
+            {links.map((x, i) => (
+              <Group key={i} gap={2} wrap="nowrap">
+                <TextInput size="xs" style={{ flex: 1 }} aria-label={`Link ${i + 1} label`} placeholder="Label" value={x.text} onChange={(e) => put(i, { text: e.currentTarget.value })} />
+                <TextInput size="xs" style={{ flex: 1 }} aria-label={`Link ${i + 1} page`} placeholder="/page/" value={x.href} onChange={(e) => put(i, { href: e.currentTarget.value })} />
+                <ActionIcon size="xs" variant="subtle" color="red" disabled={links.length === 1} onClick={() => set({ links: links.filter((_, k) => k !== i) })} aria-label={`Remove link ${i + 1}`}>
+                  <IconTrash size={12} />
+                </ActionIcon>
+              </Group>
+            ))}
+            <Button size="compact-xs" variant="light" leftSection={<IconPlus size={12} />} disabled={links.length >= 12} onClick={() => set({ links: [...links, { text: "", href: "/" }] })}>
+              Add a link
+            </Button>
+          </Stack>
+        </Lock>
+      </Stack>
+    );
+  }
   if (block.type === "image")
     return (
       <Stack gap="xs">
@@ -444,7 +516,7 @@ export default function Inspector({ doc, block, breakpoint, schema, onBlock, onP
             {block.id}
           </Text>
         </Group>
-        <ContentFields block={block} onBlock={onBlock} locked={isLocked} onPickImage={onPickImage} />
+        <ContentFields block={block} onBlock={onBlock} locked={isLocked} onPickImage={onPickImage} icons={schema.icons} />
         <Group justify="space-between" mt="xs" wrap="nowrap">
           <Text fw={600} size="sm">
             Style · {state === "hover" ? "every width" : schema.breakpoints.find((b) => b.key === breakpoint)?.label}

@@ -60,11 +60,15 @@ NEW_BLOCK = {  # what "Add" inserts: each type with only its own fields, as the 
             {"label": "Second", "text": "What the second tab says."},
         ],
     },
+    "link": {"type": "link", "text": "A link", "href": "/", "rel": ""},
+    "icon": {"type": "icon", "icon": "check", "text": "What it stands for", "size": "md"},
+    "navigation": {"type": "navigation", "text": "", "links": [{"text": "Home", "href": "/"}]},
     "section": {"type": "section", "children": [], "style": {"base": {"columns": "2", "gap": "24px"}}},
 }
 LABELS = {"heading": "Heading", "paragraph": "Paragraph", "list": "List", "faq": "FAQ", "callout": "Callout",
           "quote": "Quote", "cta": "Call to action", "image": "Image", "button": "Button", "card": "Card",
-          "divider": "Divider / space", "table": "Table", "tabs": "Tabs", "section": "Section (columns)"}  # fmt: skip
+          "divider": "Divider / space", "table": "Table", "tabs": "Tabs", "link": "Link", "icon": "Icon",
+          "navigation": "Navigation (links)", "section": "Section (columns)"}  # fmt: skip
 
 # Ready sections for Add (each a section with its blocks, its style a starting point): words to replace, links to
 # the home page to point somewhere, never an image (chosen from the library by a person). The page's header and

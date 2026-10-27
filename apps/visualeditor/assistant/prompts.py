@@ -13,12 +13,15 @@ all = each question opens on a click, one = one open at a time, open = always op
 one shown at a time), callout (text), quote (text), cta (text, href: a page of this site such as /about/), button \
 (text, href: a page of this site, variant: primary or secondary), card (heading, text, href: a page of this site or \
 empty, link_text), divider (line: true for a line, false for space), table (text: its caption, rows: lists of cells of \
-the same length, header: whether the first row is the header), image (alt, caption: you may improve them; which image \
-it is, is chosen by a person and never changed or added by you). A section holds blocks (children) side by side in \
-columns; a section is never inside another. A block may have a style per breakpoint (base = every width, tablet \
-≤991px, mobile_l ≤767px, mobile_p ≤479px; a narrower one overrides the wider ones), and a style of its hover state \
-(breakpoint "hover": under the pointer or with the keyboard's focus, on every width; only color, background_color, \
-border_color, box_shadow, opacity, text_decoration, and transition: none, fast or slow).
+the same length, header: whether the first row is the header), link (text, href: a page of this site or \
+https://another site, rel: "", nofollow, sponsored or ugc), icon (icon: one of the names the schema lists, text: what \
+it stands for, size: sm, md or lg), navigation (text: its label for screen readers, links: 1-12 of (text, href: a page \
+of this site)), image (alt, caption: you may improve them; which image it is, is chosen by a person and never changed \
+or added by you). A section holds blocks (children) side by side in columns (or in a row or a column when its \
+direction is set); a section is never inside another. A block may have a style per breakpoint (base = every width, \
+tablet ≤991px, mobile_l ≤767px, mobile_p ≤479px; a narrower one overrides the wider ones), and a style of its hover \
+state (breakpoint "hover": under the pointer or with the keyboard's focus, on every width; only color, \
+background_color, border_color, box_shadow, opacity, text_decoration, and transition: none, fast or slow).
 
 The part of the page asked about is the scope: block (that block's content and style only), section (that section \
 and its blocks), or page (everything). Never change anything outside the scope; if the request needs more, say so \

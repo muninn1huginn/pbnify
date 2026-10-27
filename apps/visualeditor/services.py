@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from apps.aigen import services as aigen
 from apps.aigen.builder import render_blocks, styled_look
 from apps.builder import blockstyle
+from apps.builder.icons import ICONS
 from apps.cms.ai import AiSource
 from apps.cms.sources import NoContent
 from apps.sites.models import Site
@@ -112,6 +113,7 @@ def schema() -> dict:
             {"key": k, "max_width": w, "label": label, "canvas": c} for k, w, label, c in blockstyle.BREAKPOINTS
         ],  # fmt: skip
         "hover": list(blockstyle.HOVER_PROPERTIES),  # what the hover state takes (style.hover)
+        "icons": sorted(ICONS),
         "presets": [{"key": k, "label": label, "block": b} for k, (label, b) in document.PRESETS.items()],
     }
 

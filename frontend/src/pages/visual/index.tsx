@@ -56,13 +56,13 @@ type History = { past: VisualDoc[]; future: VisualDoc[]; group: string; at: numb
 const GROUP_MS = 800; // typing in one field is one step of undo
 
 const words = (b: Block) =>
-  (b.text || b.heading || b.items?.join(", ") || b.qa?.[0]?.q || b.rows?.[0]?.join(" · ") || b.tabs?.map((t) => t.label).join(" · ") || (b.type === "image" ? b.alt || `image #${b.asset}` : b.type === "divider" ? (b.line === false ? "space" : "line") : "")).slice(0, 60);
+  (b.text || b.heading || b.items?.join(", ") || b.qa?.[0]?.q || b.rows?.[0]?.join(" · ") || b.tabs?.map((t) => t.label).join(" · ") || b.links?.map((x) => x.text).join(" · ") || (b.type === "icon" ? b.icon : "") || (b.type === "image" ? b.alt || `image #${b.asset}` : b.type === "divider" ? (b.line === false ? "space" : "line") : "")).slice(0, 60);
 const storeKey = (site: number, path: string) => `pbnify:ve:${site}:${path}`;
 // Add's groups of block types; a type not listed (a new one) is in "More"
 const CATEGORIES: [string, Block["type"][]][] = [
   ["Text", ["heading", "paragraph", "list", "quote", "callout"]],
-  ["Links and buttons", ["cta", "button", "card"]],
-  ["Media and data", ["image", "table"]],
+  ["Links and buttons", ["cta", "button", "link", "navigation", "card"]],
+  ["Media and data", ["image", "icon", "table"]],
   ["Interactive", ["faq", "tabs"]],
   ["Layout", ["section", "divider"]],
 ];

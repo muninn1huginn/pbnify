@@ -108,8 +108,11 @@ def check_page(page, content: dict, ctx: dict) -> list[Issue]:
     if levels and levels[0] != 2 or any(b - a > 1 for a, b in zip(levels, levels[1:], strict=False)):
         issues.append(Issue("warning", "headings", "Headings skip a level"))
     for b in flat(content.get("blocks") or []):
-        if b.get("type") in ("cta", "button", "card") and b.get("href") and b["href"] not in ctx.get("paths", set()):
-            issues.append(Issue("blocker", "broken_link", f"A {b['type']} links to a missing page {b['href']}"))
+        hrefs = [b.get("href")] if b.get("type") in ("cta", "button", "card", "link") else []
+        hrefs += [x.get("href") for x in b.get("links") or []]  # a navigation's
+        for href in hrefs:  # a page of the site that is not there (a link to another site is not checked here)
+            if href and href.startswith("/") and href not in ctx.get("paths", set()):
+                issues.append(Issue("blocker", "broken_link", f"A {b['type']} links to a missing page {href}"))
 
     if ctx.get("site") is not None:
         from .media import check_media

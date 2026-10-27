@@ -21,7 +21,7 @@ from pathlib import Path
 from django.conf import settings
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, select_autoescape
 
-from apps.builder import blockstyle
+from apps.builder import blockstyle, icons
 from apps.builder.look import DEFAULT_COLORS, DEFAULT_FONTS, Look
 from apps.builder.sanitize import INLINE, clean
 from apps.builder.static_builder import MANIFEST, validate_build
@@ -34,6 +34,8 @@ TEMPLATES = ("ai-editorial", "editorial-classic")
 BUTTON_POOLS = (["actions", "header-actions", "cta", "auth", "user-links"], ["btn", "button", "action", "cta-btn"])
 # A collapsible FAQ and tabs (the Visual Editor's interactions, CSS only) have their own pick too.
 INTERACTION_POOLS = (["faq-item", "qa", "toggle", "disclosure", "fold"], ["tabs", "tabset", "switcher", "panes"])
+# An icon with its words and a navigation of links: their own pick again.
+ELEMENT_POOLS = (["icon-line", "feature", "with-icon", "iconed", "point"], ["page-nav", "subnav", "links", "jump"])
 
 
 class BuilderUnavailable(Exception):
@@ -198,6 +200,18 @@ def render_block(b: dict, look: Look, assets: dict | None = None, *, editor: boo
         out.append(f"<table>{caption}{thead}<tbody>{tbody}</tbody></table>")
     elif t == "tabs" and b.get("tabs"):
         out.append(tabs_html(b, look.seed))
+    elif t == "link" and b.get("href"):
+        rel = f' rel="{e(b["rel"])}"' if b.get("rel") in ("nofollow", "sponsored", "ugc") else ""
+        out.append(f'<p><a href="{e(b["href"])}"{rel}>{e(b.get("text") or "")}</a></p>')
+    elif t == "icon" and (drawn := icons.svg(b.get("icon") or "", b.get("size") or "md")):
+        cls, _ = element_classes(look.seed)
+        words = f"<span>{e(b['text'])}</span>" if b.get("text") else ""
+        out.append(f'<p class="{cls}">{drawn}{words}</p>')
+    elif t == "navigation" and b.get("links"):
+        _, cls = element_classes(look.seed)
+        label = f' aria-label="{e(b["text"])}"' if b.get("text") else ""
+        items = "".join(f'<li><a href="{e(x.get("href") or "")}">{e(x.get("text") or "")}</a></li>' for x in b["links"])
+        out.append(f'<nav class="{cls}"{label}><ul>{items}</ul></nav>')
     return out
 
 
@@ -342,6 +356,20 @@ def interaction_css(fold: str, tabs: str) -> str:
     )
 
 
+def element_classes(seed: str) -> tuple[str, str]:
+    """(an icon with its words, a navigation) class names on this site."""
+    rnd = random.Random(f"{seed}:elements")
+    return rnd.choice(ELEMENT_POOLS[0]), rnd.choice(ELEMENT_POOLS[1])
+
+
+def element_css(icon: str, nav: str) -> str:
+    """A plain look for an icon beside its words and for a row of links; Claude's CSS, after it, may restyle them."""
+    return (
+        f".{icon}{{display:flex;align-items:center;gap:.6rem}}\n.{icon}>svg{{flex-shrink:0;color:var(--accent,currentColor)}}\n"
+        f".{nav}>ul{{display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;list-style:none;margin:0;padding:0}}\n"
+    )
+
+
 def styled_look(seed: str, tokens: dict) -> Look:
     """The site's Look with the allowlisted tokens applied on top; the Look itself is never stored changed."""
     look = Look.from_seed(seed) if seed else Look.neutral()
@@ -404,8 +432,10 @@ class JinjaBuilder:
                                         for b in blockstyle.walk(p["content"].get("blocks") or []))  # fmt: skip
         every = [b for p in data["pages"] for b in blockstyle.walk(p["content"].get("blocks") or [])]
         interactive = editor or any(b.get("type") == "tabs" or b.get("collapse") for b in every)
+        elements = editor or any(b.get("type") in ("icon", "navigation") for b in every)
         extra = (button_css(actions, button) if used else "") + (
-            interaction_css(*interaction_classes(data["look_seed"])) if interactive else "")  # fmt: skip
+            interaction_css(*interaction_classes(data["look_seed"])) if interactive else "") + (
+            element_css(*element_classes(data["look_seed"])) if elements else "")  # fmt: skip
         extra += data["tokens"].get("custom_css") or ""
         if not editor:
             styled = [b for p in data["pages"] for b in blockstyle.walk(p["content"].get("blocks") or [])

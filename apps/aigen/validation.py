@@ -21,10 +21,13 @@ PAGE_TYPES = ("home", "category", "article", "about", "contact", "legal", "custo
 BLOCK_TYPES = ("heading", "paragraph", "list", "faq", "callout", "cta", "quote")
 # Blocks a person builds in the Visual Editor, never in Claude's answer schema: an image of the site's library (its
 # rights and alt text checked with the page's other images, apps.aigen.media.check_media), a button, a card, a
-# divider (a line, or space), a table of plain text, tabs (a label and a text each, one shown at a time, no script).
-# Each: its fields and the check of each.
+# divider (a line, or space), a table of plain text, tabs (a label and a text each, one shown at a time, no script),
+# a link (inside the site or to another, its rel chosen), an icon of a fixed set with its words, a navigation (links
+# to pages of the site). Each: its fields and the check of each.
 IMAGE = "image"
 _INTERNAL = re.compile(r"^/[a-z0-9/._-]*$")  # a page of this site, as a call to action's
+_EXTERNAL = re.compile(r"^https://[a-z0-9.-]+\.[a-z]{2,}(?:[/?#][^\s\"'<>`]*)?$", re.I)  # another site, https only
+RELS = ("", "nofollow", "sponsored", "ugc")
 
 
 def _text(limit: int, *, required: bool = False):
@@ -45,6 +48,19 @@ def _tabs(v) -> bool:
                     and _text(3000)(t["text"]) for t in v))  # fmt: skip
 
 
+def _links(v) -> bool:
+    """A navigation's links: 1-12, each a label (up to 80) and a page of this site."""
+    return (isinstance(v, list) and 0 < len(v) <= 12
+            and all(isinstance(x, dict) and set(x) == {"text", "href"} and _text(80, required=True)(x["text"])
+                    and isinstance(x["href"], str) and bool(_INTERNAL.match(x["href"])) for x in v))  # fmt: skip
+
+
+def _icon(v) -> bool:
+    from apps.builder.icons import ICONS
+
+    return v in ICONS
+
+
 EDITOR_BLOCKS = {
     IMAGE: {"asset": lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0, "alt": _text(500),
             "caption": _text(500)},
@@ -55,8 +71,13 @@ EDITOR_BLOCKS = {
     "divider": {"line": lambda v: isinstance(v, bool)},
     "table": {"text": _text(300), "rows": _rows, "header": lambda v: isinstance(v, bool)},
     "tabs": {"tabs": _tabs},
+    "link": {"text": _text(200, required=True), "href": lambda v: isinstance(v, str) and len(v) <= 500 and bool(
+             _INTERNAL.match(v) or _EXTERNAL.match(v)), "rel": lambda v: v in RELS},
+    "icon": {"icon": _icon, "text": _text(300), "size": lambda v: v in ("sm", "md", "lg")},
+    "navigation": {"text": _text(100), "links": _links},
 }  # fmt: skip
-REQUIRED = {IMAGE: ("asset",), "button": ("text", "href"), "table": ("rows",), "tabs": ("tabs",)}
+REQUIRED = {IMAGE: ("asset",), "button": ("text", "href"), "table": ("rows",), "tabs": ("tabs",),
+            "link": ("text", "href"), "icon": ("icon",), "navigation": ("links",)}  # fmt: skip
 # An FAQ the editor made collapsible (absent: open, as Claude writes it): every question a <details> that opens on its
 # own ("all"), or one open at a time ("one": <details name>). No script: what is folded is in the page, for search too.
 COLLAPSE = ("all", "one")

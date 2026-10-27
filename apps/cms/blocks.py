@@ -6,6 +6,9 @@ cta) that the site builder renders. Blocks with no plain-HTML form are wrapped f
     faq      <section data-block="faq"><h2>title</h2><h3>question</h3><p>answer</p>…</section>
              (data-collapse="all" or "one" when the Visual Editor made it collapsible)
     tabs     <section data-block="tabs"><h3>label</h3><p>text</p>…</section> (a tab: its label, its paragraphs)
+    link     <p data-block="link" data-rel="nofollow"><a href="https://…">label</a></p>
+    icon     <p data-block="icon" data-icon="star" data-size="md">its words</p>
+    navigation <section data-block="navigation" data-label="…"><ul><li><a href="/path/">label</a></li>…</ul></section>
     callout  <aside data-block="callout"><p>text</p></aside>
     cta      <p data-block="cta"><a href="/path/">label</a></p>
     image    <figure data-block="image" data-asset="12" data-alt="…"><img …><figcaption>caption</figcaption></figure>
@@ -62,6 +65,17 @@ def to_html(blocks: list[dict]) -> str:
                 inner += f"<h3>{e(qa.get('q') or '')}</h3><p>{answer}</p>"
             fold = f' data-collapse="{e(b["collapse"])}"' if b.get("collapse") else ""
             out.append(f'<section data-block="faq"{fold}>{inner}</section>')
+        elif t == "link":
+            rel = f' data-rel="{e(b["rel"])}"' if b.get("rel") else ""
+            out.append(f'<p data-block="link"{rel}><a href="{e(b.get("href") or "")}">{e(b.get("text") or "")}</a></p>')
+        elif t == "icon":
+            icon, size = e(b.get("icon") or ""), e(b.get("size") or "md")
+            out.append(f'<p data-block="icon" data-icon="{icon}" data-size="{size}">{e(b.get("text") or "")}</p>')
+        elif t == "navigation":
+            lis = "".join(f'<li><a href="{e(x.get("href") or "")}">{e(x.get("text") or "")}</a></li>'
+                          for x in b.get("links") or [])  # fmt: skip
+            label = e(b.get("text") or "")
+            out.append(f'<section data-block="navigation" data-label="{label}"><ul>{lis}</ul></section>')
         elif t == "tabs":
             inner = "".join(f"<h3>{e(tab.get('label') or '')}</h3>"
                             + "".join(f"<p>{e(p)}</p>" for p in (tab.get("text") or "").split("\n\n") if p.strip())
@@ -145,6 +159,20 @@ def _parse(page: str, nodes, *, inside: bool = False) -> list[dict]:
             if rows and len({len(r) for r in rows}) == 1:
                 blocks.append({"type": "table", "text": node.attrs.get("data-caption") or "", "rows": rows,
                                "header": node.attrs.get("data-header") == "true"})  # fmt: skip
+        elif node.tag == "p" and kind == "link":
+            link = node.find("a")
+            if link is not None and link.attrs.get("href") and link.text():
+                blocks.append({"type": "link", "text": link.text(), "href": link.attrs["href"],
+                               "rel": node.attrs.get("data-rel") or ""})  # fmt: skip
+        elif node.tag == "p" and kind == "icon":
+            if node.attrs.get("data-icon"):
+                blocks.append({"type": "icon", "icon": node.attrs["data-icon"], "text": node.text(),
+                               "size": node.attrs.get("data-size") or "md"})  # fmt: skip
+        elif node.tag == "section" and kind == "navigation":
+            anchors = [li.find("a") for ul in node.children if ul.tag == "ul" for li in ul.children if li.tag == "li"]
+            links = [{"text": a.text(), "href": a.attrs.get("href") or ""} for a in anchors if a and a.text()]
+            if links:
+                blocks.append({"type": "navigation", "text": node.attrs.get("data-label") or "", "links": links})
         elif node.tag == "p" and kind == "cta":
             link = node.find("a")
             if link is not None and link.attrs.get("href") and link.text():
@@ -214,7 +242,8 @@ def carry_visual(old: list[dict], new: list[dict]) -> list[dict]:
         if b.get("type") == "section":
             return ("section", tuple(sig(c) for c in b.get("children") or []))
         return (b.get("type"), b.get("text"), tuple(b.get("items") or ()), str(b.get("qa") or ""), b.get("asset"),
-                b.get("heading"), str(b.get("rows") or ""), str(b.get("tabs") or ""))  # fmt: skip
+                b.get("heading"), str(b.get("rows") or ""), str(b.get("tabs") or ""), str(b.get("links") or ""),
+                b.get("icon"))  # fmt: skip
 
     out = [dict(b) for b in new]
     pairs = SequenceMatcher(None, [sig(b) for b in old], [sig(b) for b in new], autojunk=False).get_opcodes()

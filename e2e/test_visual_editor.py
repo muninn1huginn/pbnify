@@ -710,3 +710,48 @@ def test_ready_sections_the_navigators_search_and_names_and_editing_on_the_canva
     section = next(b for b in saved["blocks"] if b.get("name") == "Our strengths")
     assert [c["type"] for c in section["children"]] == ["card", "card", "card"]
     assert sum(1 for b in saved["blocks"] if b.get("text") == "Edited in place") == before + 2
+
+
+def test_a_link_an_icon_and_a_navigation_are_added_on_the_canvas(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    docs = {p["path"]: page.request.get(f"{api}/visual-editor/page/?path={p['path']}").json()
+            for p in info["pages"] if p["page_type"] == "article"}  # fmt: skip
+    path = next(p for p, d in docs.items() if not any(b.get("component") for b in d["blocks"]))
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+
+    def add(label):
+        page.get_by_role("tab", name="Add").click()
+        page.get_by_role("button", name=label, exact=True).click()
+
+    add("Link")
+    page.get_by_label("Link", exact=True).fill("https://example.org/study")
+    page.get_by_role("textbox", name="Rel").click()
+    page.get_by_role("option", name="nofollow", exact=True).click()
+    expect(canvas.locator("[data-ve-type='link'] a")).to_have_attribute("rel", "nofollow")
+
+    add("Icon")
+    page.get_by_role("textbox", name="Icon").click()
+    page.get_by_role("option", name="truck", exact=True).click()
+    expect(canvas.locator("[data-ve-type='icon'] svg")).to_have_count(1)
+    page.get_by_role("textbox", name="Position").click()
+    page.get_by_role("option", name="sticky", exact=True).click()
+    expect(canvas.locator("[data-ve-type='icon'] > *").first).to_have_css("position", "sticky")
+
+    add("Navigation (links)")
+    page.get_by_role("button", name="Add a link").click()
+    page.get_by_label("Link 2 label").fill("Start")
+    expect(canvas.locator("[data-ve-type='navigation'] nav a")).to_have_count(2)
+
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    saved = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    kinds = {b["type"]: b for b in saved["blocks"]}
+    assert kinds["link"]["rel"] == "nofollow" and kinds["link"]["href"] == "https://example.org/study"
+    assert kinds["icon"]["icon"] == "truck" and kinds["icon"]["style"]["base"]["position"] == "sticky"
+    assert [x["text"] for x in kinds["navigation"]["links"]] == ["Home", "Start"]
