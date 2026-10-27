@@ -17,7 +17,7 @@ import re
 
 from django.conf import settings
 
-from apps.builder.blockstyle import CONTAINER
+from apps.builder.blockstyle import CONTAINER, walk
 from apps.builder.sanitize import text_of
 
 from .. import prompts
@@ -32,8 +32,6 @@ _LOST = {"style", "component", "name", "children", "html", "items_html", "collap
 
 def designed(content: dict) -> bool:
     """Whether a translation of the whole page would lose something of how it is made."""
-    from apps.builder.blockstyle import walk
-
     return any(b.get("type") not in BLOCK_TYPES or _LOST & set(b) or any("a_html" in x for x in b.get("qa") or [])
                for b in walk(content.get("blocks") or []))  # fmt: skip
 
@@ -131,7 +129,7 @@ def segments(content: dict, revision: int, version: int) -> list[dict]:
 
 # --- asking and putting back ----------------------------------------------------------------------------------
 def request(run: GenerationRun, page: GeneratedPage, source: PageRevision) -> Request:
-    from apps.migration.translate import prompt_version
+    from apps.migration.translate import SCHEMA, prompt_version
 
     version = prompt_version(PURPOSE)
     items = segments(source.content, source.pk, version.pk)
@@ -139,14 +137,8 @@ def request(run: GenerationRun, page: GeneratedPage, source: PageRevision) -> Re
               "site": run.site.domain.name, "glossary": f"- {run.snapshot['spec']['brand_name']} (keep as it is)",
               "segments": json.dumps(items, ensure_ascii=False)}  # fmt: skip
     return Request(kind=PURPOSE, model=run.snapshot["model"], system=prompts.fill(version.system, values),
-                   prompt=prompts.fill(version.template, values), schema=_schema(),
+                   prompt=prompts.fill(version.template, values), schema=SCHEMA,
                    max_tokens=settings.AIGEN_MAX_TOKENS, context={"lang": page.locale, "items": items})  # fmt: skip
-
-
-def _schema() -> dict:
-    from apps.migration.translate import SCHEMA
-
-    return SCHEMA
 
 
 def answered(data) -> bool:

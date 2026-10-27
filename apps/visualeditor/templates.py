@@ -43,8 +43,8 @@ def listing(site) -> dict:
     return {"templates": [_row(t) for t in services.source(site).run.page_templates.select_related("author")]}
 
 
-def _get(site, template_id) -> PageTemplate:
-    template = services.source(site).run.page_templates.filter(pk=template_id).first()
+def _get(run: GenerationRun, template_id) -> PageTemplate:
+    template = run.page_templates.filter(pk=template_id).first()
     if template is None:
         raise ValidationError("No such template on this site")
     return template
@@ -74,7 +74,7 @@ def save(site, path: str, name, user, *, base: int | None, description: str = ""
 
 
 def delete(site, template_id, user) -> None:
-    template = _get(site, template_id)
+    template = _get(services.source(site).run, template_id)
     AuditLog.record(AuditLog.Kind.CONFIG, template.run, actor=user, action="visual_template_deleted",
                     template=template.pk, name=template.name)  # fmt: skip
     template.delete()
@@ -94,7 +94,7 @@ def blocks_of(site, template: PageTemplate) -> tuple[list[dict], list[str]]:
         out = dict(b)
         if isinstance(b.get("component"), dict):
             mark, comp = b["component"], comps.get(b["component"].get("ref"))
-            if comp is None or (mark.get("version"), components.variant_of(b)) not in components._masters(comp):
+            if comp is None or not components.has_master(comp, mark.get("version"), components.variant_of(b)):
                 notes.append(f"{mark.get('ref')}: no longer a component of the site (or not at that version): "
                              "its blocks are plain ones")  # fmt: skip
                 del out["component"]
@@ -115,7 +115,7 @@ def apply(site, path: str, template_id, user, *, base: int | None, dry_run: bool
     page = src._find(path)
     if base != page.current_revision_id:
         raise ValidationError("The page changed since you opened it: reload it")
-    template = _get(site, template_id)
+    template = _get(src.run, template_id)
     blocks, notes = blocks_of(site, template)
     before = document.of_content(page.current_revision.content, page.current_revision_id)
     after = {**before, "blocks": document.checked_blocks(blocks)}
@@ -132,7 +132,7 @@ def apply(site, path: str, template_id, user, *, base: int | None, dry_run: bool
 def new_page_blocks(site, template_id) -> list[dict]:
     """A new page's blocks from the template (Page Manager), checked as a save checks them."""
     src = services.source(site)
-    blocks, _ = blocks_of(site, _get(site, template_id))
+    blocks, _ = blocks_of(site, _get(src.run, template_id))
     checked = document.checked_blocks(blocks)
     components.check_refs(src.run, checked)
     services.own_images(site, checked)

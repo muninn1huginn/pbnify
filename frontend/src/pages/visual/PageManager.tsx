@@ -12,6 +12,7 @@ import { useMemo, useState } from "react";
 import { Loading } from "../../components/common";
 import BatchAssistant from "./BatchAssistant";
 import Templates, { useTemplates } from "./Templates";
+import TranslatePage from "./TranslatePage";
 import { type ManagedPage, visualApi } from "./api";
 
 const TYPES: Record<string, string> = {
@@ -53,11 +54,6 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
   const [batchOpen, setBatchOpen] = useState(false);
   const [form, setForm] = useState({ title: "", page_type: "custom", category_id: "", slug: "", in_menu: false, redirect_to: "", template: "", locales: [] as string[] });
   const translating = dialog?.kind === "translate" ? dialog.page : null;
-  const estimate = useQuery({
-    queryKey: ["visual", site, "translation-estimate", translating?.path, form.locales],
-    queryFn: () => visualApi.translationEstimate(site, translating!.path, form.locales),
-    enabled: !!translating && form.locales.length > 0,
-  });
   const close = () => (setDialog(null), setError(""));
   /** The lists again; the page being edited too when the server may have changed it (its links rewritten). */
   const done = (message: string, open?: string, pageChanged = false) => {
@@ -187,7 +183,7 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
                 Duplicate
               </Menu.Item>
               {p.primary && !!p.untranslated.length && (
-                <Menu.Item disabled={dirty || p.status === "planned"} onClick={() => (setForm((f) => ({ ...f, locales: [...p.untranslated] })), setDialog({ kind: "translate", page: p }))}>
+                <Menu.Item disabled={dirty || p.status === "planned"} onClick={() => setDialog({ kind: "translate", page: p })}>
                   Translate into {p.untranslated.join(", ")}…
                 </Menu.Item>
               )}
@@ -320,41 +316,14 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
         </Stack>
       </Modal>
 
-      <Modal opened={dialog?.kind === "translate"} onClose={close} title={`Translate «${translating?.title}»`} zIndex={400}>
-        {translating && (
-          <Stack gap="xs">
-            <Checkbox.Group label="Into" value={form.locales} onChange={(v) => setForm({ ...form, locales: v })}>
-              <Group gap="xs" mt={4}>
-                {translating.untranslated.map((l) => (
-                  <Checkbox key={l} value={l} label={l} />
-                ))}
-              </Group>
-            </Checkbox.Group>
-            <Text size="xs" c="dimmed">
-              From the page as saved. A page made in the editor keeps its layout, only its texts are translated; each language&apos;s page is checked like any and goes live with the next release.
-            </Text>
-            {estimate.data && (
-              <Text size="sm">
-                About ${estimate.data.usd}
-                {estimate.data.problems.length ? "" : " (an estimate)"}
-              </Text>
-            )}
-            {(error || !!estimate.data?.problems.length) && (
-              <Alert color="red" variant="light" p={6}>
-                <Text size="xs">{error || estimate.data?.problems.join("; ")}</Text>
-              </Alert>
-            )}
-            <Button
-              size="xs"
-              loading={action.isPending}
-              disabled={!form.locales.length || !estimate.data || !!estimate.data.problems.length}
-              onClick={() => action.mutate({ page: translating, kind: "translate", body: { locales: form.locales } })}
-            >
-              Translate
-            </Button>
-          </Stack>
-        )}
-      </Modal>
+      <TranslatePage
+        site={site}
+        page={translating}
+        pending={action.isPending}
+        error={error}
+        onClose={close}
+        onTranslate={(locales) => translating && action.mutate({ page: translating, kind: "translate", body: { locales } })}
+      />
 
       <Modal opened={dialog?.kind === "slug"} onClose={close} title={`Address of «${page?.title}»`} zIndex={400}>
         {page && (

@@ -32,9 +32,9 @@ def assets(site, text: str) -> dict:
     return {a.pk: a for a in MediaAsset.objects.filter(site=site, pk__in=wanted)} if wanted else {}
 
 
-def problems(site, text: str) -> list[str]:
-    """Why the text's library images may not be published (empty: they may)."""
-    found = assets(site, text)
+def problems(site, text: str, found: dict | None = None) -> list[str]:
+    """Why the text's library images may not be published (empty: they may); `found`: assets(site, text) already."""
+    found = assets(site, text) if found is None else found
     out = [f"Image {i}: not in this site's library" for i in sorted(ids(text) - found.keys())]
     for a in found.values():
         out += [f"Image {a.filename}: {p}" for p in a.rights_problems(site.domain.name)]
@@ -51,9 +51,9 @@ def localized(site, rel: str, text: str) -> tuple[str, list, list[str]]:
     """The page (`rel` in the site) with its library images at the site's copies: (text, the assets, problems)."""
     from apps.aigen.media import site_path
 
-    found = assets(site, text)
-    if not found and not ids(text):
+    if not ids(text):
         return text, [], []
+    found = assets(site, text)
     folder = posixpath.dirname(rel) or "."
 
     def local(m):
@@ -62,7 +62,7 @@ def localized(site, rel: str, text: str) -> tuple[str, list, list[str]]:
             return m.group(0)
         return m.group(1) + posixpath.relpath(site_path(asset), folder) + m.group(3)
 
-    return EDITOR_SRC.sub(local, text), list(found.values()), problems(site, text)
+    return EDITOR_SRC.sub(local, text), list(found.values()), problems(site, text, found)
 
 
 def file_for(site, rel: str) -> Path | None:

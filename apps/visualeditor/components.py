@@ -166,6 +166,11 @@ def _masters(comp: Component) -> dict[tuple[int, str], dict]:
     return out
 
 
+def has_master(comp: Component, version, variant: str) -> bool:
+    """Whether the component had a master of this variant at this version (an instance of it is valid)."""
+    return (version, variant) in _masters(comp)
+
+
 def _current(comp: Component) -> dict[str, dict]:
     """{variant: master} at the component's current version."""
     v = comp.versions.get(version=comp.version)
