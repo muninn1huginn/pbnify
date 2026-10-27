@@ -48,7 +48,8 @@ const RETRIES = [2000, 5000, 15000]; // a save that failed for another reason th
 type History = { past: VisualDoc[]; future: VisualDoc[]; group: string; at: number };
 const GROUP_MS = 800; // typing in one field is one step of undo
 
-const words = (b: Block) => (b.text || b.items?.join(", ") || b.qa?.[0]?.q || (b.type === "image" ? b.alt || `image #${b.asset}` : "")).slice(0, 60);
+const words = (b: Block) =>
+  (b.text || b.heading || b.items?.join(", ") || b.qa?.[0]?.q || b.rows?.[0]?.join(" · ") || (b.type === "image" ? b.alt || `image #${b.asset}` : b.type === "divider" ? (b.line === false ? "space" : "line") : "")).slice(0, 60);
 const storeKey = (site: number, path: string) => `pbnify:ve:${site}:${path}`;
 const same = (a: VisualDoc | null, b: VisualDoc | null) => JSON.stringify(a) === JSON.stringify(b);
 const docOf = (p: PageDoc): VisualDoc => ({ schema_version: p.schema_version, title: p.title, description: p.description, summary: p.summary, blocks: p.blocks });

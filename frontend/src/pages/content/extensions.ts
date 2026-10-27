@@ -73,6 +73,48 @@ export const Cta = dataBlock("cta", "p", "cta", "text*");
 // The Visual Editor's container: kept around its blocks here; its layout is edited there.
 export const Section = dataBlock("section", "section", "section", "block+");
 
+/** An attribute kept as it is: what the editor does not show of a block, carried through it to the server. */
+const kept = (name: string, fallback: string | null = null) => ({
+  default: fallback,
+  parseHTML: (el: HTMLElement) => el.getAttribute(name) ?? fallback,
+  renderHTML: (attrs: Record<string, string | null>) => (attrs[name] != null ? { [name]: attrs[name] } : {}),
+});
+
+// The Visual Editor's blocks: their words edited here, what they are (a variant, a link, a header row) kept.
+export const ButtonBlock = Node.create({
+  name: "buttonBlock",
+  group: "block",
+  content: "text*",
+  marks: "link",
+  defining: true,
+  addAttributes: () => ({ "data-variant": kept("data-variant", "primary") }),
+  parseHTML: () => [{ tag: 'p[data-block="button"]', priority: 100 }],
+  renderHTML: ({ HTMLAttributes }) => ["p", mergeAttributes(HTMLAttributes, { "data-block": "button" }), 0],
+});
+export const CardBlock = Node.create({
+  name: "cardBlock",
+  group: "block",
+  content: "block+",
+  defining: true,
+  addAttributes: () => ({ "data-href": kept("data-href", ""), "data-link": kept("data-link", "") }),
+  parseHTML: () => [{ tag: 'aside[data-block="card"]', priority: 100 }],
+  renderHTML: ({ HTMLAttributes }) => ["aside", mergeAttributes(HTMLAttributes, { "data-block": "card" }), 0],
+});
+export const DividerBlock = Node.create({
+  name: "dividerBlock",
+  group: "block",
+  atom: true,
+  addAttributes: () => ({ "data-block": kept("data-block", "divider") }),
+  parseHTML: () => [{ tag: 'hr[data-block="divider"]' }, { tag: 'hr[data-block="space"]' }],
+  renderHTML: ({ HTMLAttributes }) => ["hr", HTMLAttributes],
+});
+/** A table of plain text: its caption and whether its first row is a header, kept. */
+export const AiTable = Table.extend({
+  addAttributes() {
+    return { ...this.parent?.(), "data-block": kept("data-block", "table"), "data-caption": kept("data-caption", ""), "data-header": kept("data-header") };
+  },
+}).configure({ resizable: false });
+
 /** The Visual Editor's image block: one image of the site's library, shown here and kept whole (its asset, alt text
  * and caption are changed in the Visual Editor; here it may be moved or deleted). */
 export const ImageBlock = Node.create({
@@ -117,7 +159,7 @@ export function extensionsFor(kind: SourceKind, nodes: string[], placeholder: st
     links,
     Placeholder.configure({ placeholder }),
   ];
-  if (kind === "ai") return [...common, Faq, Callout, Cta, Section, ImageBlock];
+  if (kind === "ai") return [...common, Faq, Callout, Cta, Section, ImageBlock, ButtonBlock, CardBlock, DividerBlock, AiTable, TableRow, TableHeader, TableCell];
   return [
     ...common,
     KeepAttributes,

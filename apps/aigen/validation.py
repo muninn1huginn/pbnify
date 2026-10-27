@@ -19,11 +19,49 @@ HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
 PAGE_TYPES = ("home", "category", "article", "about", "contact", "legal", "custom")
 BLOCK_TYPES = ("heading", "paragraph", "list", "faq", "callout", "cta", "quote")
-# An image of the site's library in the page's flow (the Visual Editor's): never in Claude's answer schema, since an
-# image is chosen from the library, not written; its rights and alt text are checked with the page's other images
-# (apps.aigen.media.check_media).
+# Blocks a person builds in the Visual Editor, never in Claude's answer schema: an image of the site's library (its
+# rights and alt text checked with the page's other images, apps.aigen.media.check_media), a button, a card, a
+# divider (a line, or space), a table of plain text. Each: its fields and the check of each.
 IMAGE = "image"
-IMAGE_FIELDS = {"asset", "alt", "caption"}
+_INTERNAL = re.compile(r"^/[a-z0-9/._-]*$")  # a page of this site, as a call to action's
+
+
+def _text(limit: int, *, required: bool = False):
+    return lambda v: isinstance(v, str) and len(v) <= limit and (bool(v.strip()) or not required)
+
+
+def _rows(v) -> bool:
+    """A table: 1-50 rows of the same 1-12 cells, each a text."""
+    if not (isinstance(v, list) and 0 < len(v) <= 50 and all(isinstance(r, list) and 0 < len(r) <= 12 for r in v)):
+        return False
+    return len({len(r) for r in v}) == 1 and all(isinstance(c, str) and len(c) <= 500 for r in v for c in r)
+
+
+EDITOR_BLOCKS = {
+    IMAGE: {"asset": lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0, "alt": _text(500),
+            "caption": _text(500)},
+    "button": {"text": _text(120, required=True), "href": lambda v: isinstance(v, str) and bool(_INTERNAL.match(v)),
+               "variant": lambda v: v in ("primary", "secondary")},
+    "card": {"heading": _text(200), "text": _text(1000), "href": lambda v: v == "" or (isinstance(v, str) and bool(
+             _INTERNAL.match(v))), "link_text": _text(80)},
+    "divider": {"line": lambda v: isinstance(v, bool)},
+    "table": {"text": _text(300), "rows": _rows, "header": lambda v: isinstance(v, bool)},
+}  # fmt: skip
+REQUIRED = {IMAGE: ("asset",), "button": ("text", "href"), "table": ("rows",)}
+
+
+def editor_block_problems(b: dict) -> list[str]:
+    """What is wrong with a block the editor builds: an unknown field, a value its check refuses, a missing one."""
+    spec = EDITOR_BLOCKS[b["type"]]
+    extra = set(b) - set(spec) - {"type", "id", "style", "component"}
+    out = [f"a {b['type']} has no {', '.join(sorted(extra))}"] if extra else []
+    out += [f"{b['type']}: {k} is not valid" for k, check in spec.items() if k in b and not check(b[k])]
+    out += [f"{b['type']}: needs its {k}" for k in REQUIRED.get(b["type"], ()) if k not in b]
+    if b["type"] == "card" and not (b.get("heading") or b.get("text") or "").strip():
+        out.append("card: a heading or a text")
+    return out
+
+
 CLAIM_BASIS = ("verified_fact", "general_knowledge", "needs_source")
 MAX_BLOCKS = 80
 MAX_TEXT = 6000
@@ -608,13 +646,8 @@ def check_content(data: dict) -> list[str]:
         if b.get("type") == CONTAINER:
             problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
             continue
-        if b.get("type") == IMAGE:
-            if not isinstance(b.get("asset"), int) or isinstance(b.get("asset"), bool):
-                problems.append(f"Block {i + 1}: an image is one of the site's library (its id)")
-            texts_ok = all(isinstance(b.get(k, ""), str) and len(b.get(k, "")) <= 500 for k in ("alt", "caption"))
-            if set(b) - IMAGE_FIELDS - {"type", "id", "style", "component"} or not texts_ok:
-                problems.append(f"Block {i + 1}: an image has its asset, alt text and caption only")
-            problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
+        if b.get("type") in EDITOR_BLOCKS:
+            problems += [f"Block {i + 1}: {p}" for p in editor_block_problems(b) + _visual_problems(b)]
             continue
         if b.get("type") not in BLOCK_TYPES:
             problems.append(f"Block {i + 1}: unknown type {b.get('type')!r}")

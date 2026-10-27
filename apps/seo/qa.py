@@ -29,8 +29,9 @@ def text_parts(content: dict) -> tuple[str, list[dict], str]:
             body.append(b.get("text") or "")
         elif b.get("type") == "faq":
             faq += [b.get("text") or ""] + [x for qa in b.get("qa") or [] for x in (qa.get("q", ""), qa.get("a", ""))]
-        elif b.get("type") != "cta":
-            body += [b.get("text") or "", *(b.get("items") or [])]
+        elif b.get("type") not in ("cta", "button"):  # a link's label is not the page's text
+            body += [b.get("heading") or "", b.get("text") or "", *(b.get("items") or [])]
+            body += [cell for row in b.get("rows") or [] for cell in row]
     return "\n".join(p for p in body if p), headings, "\n".join(faq)
 
 

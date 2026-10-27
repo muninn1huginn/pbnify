@@ -7,7 +7,7 @@ export type BlockStyle = Partial<Record<Breakpoint, StyleProps>>;
 
 export type Block = {
   id: string;
-  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "image" | "section";
+  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "image" | "button" | "card" | "divider" | "table" | "section";
   /** a section's blocks (one level: never a section) */
   children?: Block[];
   text?: string;
@@ -22,6 +22,16 @@ export type Block = {
   asset?: number;
   alt?: string;
   caption?: string;
+  /** a button's look */
+  variant?: "primary" | "secondary";
+  /** a card's heading and its link's label */
+  heading?: string;
+  link_text?: string;
+  /** a divider: a line (true) or space */
+  line?: boolean;
+  /** a table: rows of the same number of cells; its first row the header when `header` */
+  rows?: string[][];
+  header?: boolean;
   style?: BlockStyle;
   /** an instance of the site's reusable component (its master at that version) */
   component?: { ref: string; version: number; variant?: string };

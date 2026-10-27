@@ -8,6 +8,11 @@ cta) that the site builder renders. Blocks with no plain-HTML form are wrapped f
     cta      <p data-block="cta"><a href="/path/">label</a></p>
     image    <figure data-block="image" data-asset="12" data-alt="…"><img …><figcaption>caption</figcaption></figure>
              (the img only shows it in the editor: the asset, alt and caption are what is kept)
+    button   <p data-block="button" data-variant="primary"><a href="/path/">label</a></p>
+    card     <aside data-block="card" data-href="/path/" data-link="Read more"><h3>heading</h3><p>text</p></aside>
+    divider  <hr data-block="divider"> (a line) or <hr data-block="space"> (space)
+    table    <table data-block="table" data-header="true" data-caption="…"><tr><th>…</th></tr><tr><td>…</td></tr>
+             </table> (its first row of th when it has a header row)
 
 These marks exist between the editor and this module: pages are built from the blocks, never from this HTML.
 
@@ -65,6 +70,23 @@ def to_html(blocks: list[dict]) -> str:
             out.append(f'<figure data-block="image" data-asset="{int(b.get("asset") or 0)}" data-alt="{alt}">'
                        f'<img src="/api/ai-generator/media/{int(b.get("asset") or 0)}/file/" alt="{alt}">'
                        + (f"<figcaption>{caption}</figcaption>" if caption else "") + "</figure>")  # fmt: skip
+        elif t == "button":
+            variant = "secondary" if b.get("variant") == "secondary" else "primary"
+            out.append(f'<p data-block="button" data-variant="{variant}"><a href="{e(b.get("href") or "")}">'
+                       f'{e(b.get("text") or "")}</a></p>')  # fmt: skip
+        elif t == "card":
+            inner = (f"<h3>{e(b['heading'])}</h3>" if b.get("heading") else "") + f"<p>{e(b.get('text') or '')}</p>"
+            out.append(f'<aside data-block="card" data-href="{e(b.get("href") or "")}" '
+                       f'data-link="{e(b.get("link_text") or "")}">{inner}</aside>')  # fmt: skip
+        elif t == "divider":
+            out.append(f'<hr data-block="{"divider" if b.get("line", True) else "space"}">')
+        elif t == "table":
+            header, trs = bool(b.get("header")), ""
+            for i, row in enumerate(b.get("rows") or []):
+                tag = "th" if header and i == 0 else "td"
+                trs += "<tr>" + "".join(f"<{tag}>{e(x)}</{tag}>" for x in row) + "</tr>"
+            head = ' data-header="true"' if b.get("header") else ""
+            out.append(f'<table data-block="table"{head} data-caption="{e(b.get("text") or "")}">{trs}</table>')
         elif t == "section":  # the Visual Editor's container: its blocks inside, the layout stays on the block
             out.append(f'<section data-block="section">{to_html(b.get("children") or [])}</section>')
     return "\n".join(out)
@@ -96,6 +118,25 @@ def _parse(page: str, nodes, *, inside: bool = False) -> list[dict]:
         if node.tag in ("h2", "h3", "h4"):
             if text := node.text():
                 blocks.append({"type": "heading", "level": int(node.tag[1]), "text": text})
+        elif node.tag == "p" and kind == "button":
+            link = node.find("a")
+            if link is not None and link.attrs.get("href") and link.text():
+                variant = "secondary" if node.attrs.get("data-variant") == "secondary" else "primary"
+                blocks.append({"type": "button", "text": link.text(), "href": link.attrs["href"], "variant": variant})
+        elif node.tag == "aside" and kind == "card":
+            heading, para = node.find("h3"), node.find("p")
+            card = {"type": "card", "heading": heading.text() if heading is not None else "",
+                    "text": para.text() if para is not None else "", "href": node.attrs.get("data-href") or "",
+                    "link_text": node.attrs.get("data-link") or ""}  # fmt: skip
+            blocks.append(card)
+        elif node.tag == "hr" and kind in ("divider", "space"):
+            blocks.append({"type": "divider", "line": kind == "divider"})
+        elif node.tag == "table" and kind == "table":
+            rows = [[c.text() for c in tr.children if c.tag in ("th", "td")] for tr in _rows_of(node)]
+            rows = [r for r in rows if r]
+            if rows and len({len(r) for r in rows}) == 1:
+                blocks.append({"type": "table", "text": node.attrs.get("data-caption") or "", "rows": rows,
+                               "header": node.attrs.get("data-header") == "true"})  # fmt: skip
         elif node.tag == "p" and kind == "cta":
             link = node.find("a")
             if link is not None and link.attrs.get("href") and link.text():
@@ -137,6 +178,17 @@ def _parse(page: str, nodes, *, inside: bool = False) -> list[dict]:
     return blocks
 
 
+def _rows_of(table: Node) -> list[Node]:
+    """A table's rows, in or out of its thead / tbody."""
+    out = []
+    for child in table.children:
+        if child.tag == "tr":
+            out.append(child)
+        elif child.tag in ("thead", "tbody"):
+            out += [tr for tr in child.children if tr.tag == "tr"]
+    return out
+
+
 VISUAL = ("id", "style", "component")  # what the Visual Editor keeps on a block, which the editor's HTML does not carry
 
 
@@ -149,7 +201,8 @@ def carry_visual(old: list[dict], new: list[dict]) -> list[dict]:
     def sig(b):
         if b.get("type") == "section":
             return ("section", tuple(sig(c) for c in b.get("children") or []))
-        return (b.get("type"), b.get("text"), tuple(b.get("items") or ()), str(b.get("qa") or ""), b.get("asset"))
+        return (b.get("type"), b.get("text"), tuple(b.get("items") or ()), str(b.get("qa") or ""), b.get("asset"),
+                b.get("heading"), str(b.get("rows") or ""))  # fmt: skip
 
     out = [dict(b) for b in new]
     pairs = SequenceMatcher(None, [sig(b) for b in old], [sig(b) for b in new], autojunk=False).get_opcodes()

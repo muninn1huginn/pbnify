@@ -14,7 +14,7 @@ through untouched: the editor never drops what it does not show.
 
 from django.core.exceptions import ValidationError
 
-from apps.aigen.validation import BLOCK_TYPES, IMAGE, MAX_BLOCKS, MAX_TEXT
+from apps.aigen.validation import BLOCK_TYPES, EDITOR_BLOCKS, IMAGE, MAX_BLOCKS, MAX_TEXT, editor_block_problems
 from apps.builder import blockstyle
 from apps.builder.blockstyle import with_ids
 from apps.builder.sanitize import INLINE, clean
@@ -26,8 +26,8 @@ SCHEMA_VERSION = 1
 # editor saves only those (cms.blocks.from_html). Stored pages have both forms, so both are accepted, values checked
 # by type; new blocks get their type's fields only. Anything else is refused.
 FIELDS = {"text": str, "level": int, "items": list, "qa": list, "href": str, "html": str, "items_html": list,
-          "ordered": bool, "asset": int, "alt": str, "caption": str}  # fmt: skip
-TYPES = (*BLOCK_TYPES, IMAGE)  # an image: one of the site's library, chosen in the editor's Assets
+          "ordered": bool}  # fmt: skip
+TYPES = (*BLOCK_TYPES, *EDITOR_BLOCKS)  # and the editor's own (aigen.validation.EDITOR_BLOCKS: their fields there)
 CONTAINER = blockstyle.CONTAINER  # "section": blocks inside, laid out in columns; one level deep
 
 
@@ -40,10 +40,15 @@ NEW_BLOCK = {  # what "Add" inserts: each type with only its own fields, as the 
     "quote": {"type": "quote", "text": "A quotation."},
     "cta": {"type": "cta", "text": "Learn more", "href": "/"},
     "image": {"type": "image", "asset": 0, "alt": "", "caption": ""},  # its asset: chosen in Assets
+    "button": {"type": "button", "text": "Get in touch", "href": "/", "variant": "primary"},
+    "card": {"type": "card", "heading": "A card", "text": "What it is about.", "href": "", "link_text": ""},
+    "divider": {"type": "divider", "line": True},
+    "table": {"type": "table", "text": "", "header": True, "rows": [["Column", "Column"], ["Text", "Text"]]},
     "section": {"type": "section", "children": [], "style": {"base": {"columns": "2", "gap": "24px"}}},
 }
 LABELS = {"heading": "Heading", "paragraph": "Paragraph", "list": "List", "faq": "FAQ", "callout": "Callout",
-          "quote": "Quote", "cta": "Call to action", "image": "Image", "section": "Section (columns)"}  # fmt: skip
+          "quote": "Quote", "cta": "Call to action", "image": "Image", "button": "Button", "card": "Card",
+          "divider": "Divider / space", "table": "Table", "section": "Section (columns)"}  # fmt: skip
 
 
 def of_content(content: dict, revision: int | None) -> dict:
@@ -95,6 +100,8 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
         return _section(b, where, depth)
     if not isinstance(b, dict) or b.get("type") not in TYPES:
         return {}, [f"{where}: a block of a known type ({', '.join(TYPES)})"]
+    if b["type"] in EDITOR_BLOCKS:  # the editor's own: its fields, checked by the AI Generator's own rules
+        return _editor_block(b, where)
     kind, problems = b["type"], []
     allowed = FIELDS
     out = {"type": kind}
@@ -107,10 +114,6 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
             problems.append(f"{where}: {key} is a {allowed[key].__name__}")
         else:
             out[key] = value
-    if kind == IMAGE and (not isinstance(out.get("asset"), int) or out["asset"] <= 0):
-        problems.append(f"{where}: an image is one of the site's library: choose it in Assets")
-    if kind != IMAGE and set(out) & {"asset", "alt", "caption"}:
-        problems.append(f"{where}: only an image has an asset, alt text and caption")
     if isinstance(out.get("text"), str) and len(out["text"]) > MAX_TEXT:
         problems.append(f"{where}: text longer than {MAX_TEXT}")
     for key in ("html",):
@@ -136,6 +139,21 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
         out["id"] = b["id"]
     if "component" in b:
         out["component"] = b["component"]
+        problems += [f"{where}: {p}" for p in blockstyle.check_instance(b["component"])]
+    if b.get("style"):
+        out["style"] = _style(b["style"])
+        problems += [f"{where}: {p}" for p in blockstyle.check(out["style"])]
+        if not out["style"]:
+            out.pop("style")
+    return out, problems
+
+
+def _editor_block(b: dict, where: str) -> tuple[dict, list[str]]:
+    out = {k: v for k, v in b.items() if k not in ("style",)}
+    problems = [f"{where}: {p}" for p in editor_block_problems(out)]
+    if b["type"] == IMAGE and not problems and out.get("asset", 0) <= 0:
+        problems.append(f"{where}: an image is one of the site's library: choose it in Assets")
+    if "component" in b:
         problems += [f"{where}: {p}" for p in blockstyle.check_instance(b["component"])]
     if b.get("style"):
         out["style"] = _style(b["style"])

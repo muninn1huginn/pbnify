@@ -162,6 +162,28 @@ def render_block(b: dict, look: Look, assets: dict | None = None) -> list[str]:
         asset = (assets or {}).get(b.get("asset")) or (assets or {}).get(str(b.get("asset")))
         if asset:
             out.append(figure(asset, b.get("alt") or "", b.get("caption") or ""))
+    elif t == "button" and b.get("href"):  # the site's own button classes, as its header's (button_css)
+        actions, button = button_classes(look.seed)
+        variant = "secondary" if b.get("variant") == "secondary" else "primary"
+        out.append(f'<p class="{actions}"><a class="{button} {button}-{variant}" href="{e(b["href"])}">'
+                   f"{e(b.get('text') or '')}</a></p>")  # fmt: skip
+    elif t == "card":  # the site's card, as on its home page: a link when it leads somewhere
+        inner = (f"<h3>{e(b['heading'])}</h3>" if b.get("heading") else "") + (
+            f"<p>{e(b['text'])}</p>" if b.get("text") else "")  # fmt: skip
+        if b.get("href"):
+            more = f"<p><span>{e(b['link_text'])}</span></p>" if b.get("link_text") else ""
+            out.append(f'<a class="{c["card"]}" href="{e(b["href"])}">{inner}{more}</a>')
+        else:
+            out.append(f'<div class="{c["card"]}">{inner}</div>')
+    elif t == "divider":
+        out.append("<hr>" if b.get("line", True) else '<div aria-hidden="true"></div>')
+    elif t == "table" and b.get("rows"):
+        rows = b["rows"]
+        head, body = (rows[0], rows[1:]) if b.get("header") else (None, rows)
+        thead = "<thead><tr>" + "".join(f"<th>{e(x)}</th>" for x in head) + "</tr></thead>" if head else ""
+        tbody = "".join("<tr>" + "".join(f"<td>{e(x)}</td>" for x in r) + "</tr>" for r in body)
+        caption = f"<caption>{e(b['text'])}</caption>" if b.get("text") else ""
+        out.append(f"<table>{caption}{thead}<tbody>{tbody}</tbody></table>")
     return out
 
 
@@ -323,8 +345,11 @@ class JinjaBuilder:
         brand_ns = type("Brand", (), brand)
         style = look.brand_style(brand_ns)
         css = env.get_template("style.css").render(brand=brand_ns, look=look, s=style)
-        extra = (button_css(actions, button) if buttons else "") + (data["tokens"].get("custom_css") or "")
         editor = bool(data.get("editor"))  # the Visual Editor's canvas: its own styles come live, not from here
+        # the buttons' look: for the header's, a page's button blocks, and always on the canvas (one may be added)
+        used = buttons or editor or any(b.get("type") == "button" for p in data["pages"]
+                                        for b in blockstyle.walk(p["content"].get("blocks") or []))  # fmt: skip
+        extra = (button_css(actions, button) if used else "") + (data["tokens"].get("custom_css") or "")
         if not editor:
             styled = [b for p in data["pages"] for b in blockstyle.walk(p["content"].get("blocks") or [])
                       if blockstyle.styled(b)]  # fmt: skip

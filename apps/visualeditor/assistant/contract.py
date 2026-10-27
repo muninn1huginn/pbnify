@@ -27,7 +27,7 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from apps.aigen.validation import IMAGE, MAX_BLOCKS, MAX_TEXT
+from apps.aigen.validation import EDITOR_BLOCKS, IMAGE, MAX_BLOCKS, MAX_TEXT
 from apps.builder import blockstyle
 
 from .. import components, document
@@ -51,6 +51,10 @@ FIELDS = {
     "quote": ("text",),
     "cta": ("text", "href"),
     "image": ("alt", "caption"),  # never its asset: images are chosen by a person, from the library
+    "button": ("text", "href", "variant"),
+    "card": ("heading", "text", "href", "link_text"),
+    "divider": ("line",),
+    "table": ("text", "rows", "header"),
     "section": (),
 }
 FORMATTING = {"text": "html", "items": "items_html"}  # plain text set: the inline formatting it had goes
@@ -67,6 +71,12 @@ _FIELDS_SCHEMA = {
         "href": {"type": "string"},
         "alt": {"type": "string"},
         "caption": {"type": "string"},
+        "heading": {"type": "string"},
+        "link_text": {"type": "string"},
+        "variant": {"type": "string", "enum": ["primary", "secondary"]},
+        "line": {"type": "boolean"},
+        "header": {"type": "boolean"},
+        "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
     },
     "additionalProperties": False,
 }  # fmt: skip
@@ -258,8 +268,8 @@ def _fields(kind: str, fields, where: str) -> dict:
         elif key == "qa" and not (isinstance(value, list) and 0 < len(value) <= MAX_ITEMS
                                   and all(_question(x) for x in value)):  # fmt: skip
             raise Refused(f"{where}: questions are 1 to {MAX_ITEMS} {{q, a}}")
-        elif key in ("alt", "caption") and not (isinstance(value, str) and len(value) <= 500):
-            raise Refused(f"{where}: {key} is a text of up to 500 characters")
+        elif kind in EDITOR_BLOCKS and key in EDITOR_BLOCKS[kind] and not EDITOR_BLOCKS[kind][key](value):
+            raise Refused(f"{where}: {key} of a {kind} is not valid")  # the AI Generator's own rule for it
         elif key == "href" and not (isinstance(value, str) and HREF.match(value)):
             raise Refused(f"{where}: a call to action links to a page of this site (/…)")
         out[key] = value

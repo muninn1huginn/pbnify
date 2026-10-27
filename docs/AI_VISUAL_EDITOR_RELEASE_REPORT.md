@@ -61,6 +61,10 @@
 | 49 | Промпт асистента v2 — міграцією, яка не перезаписує версію, опубліковану оператором | вже засіяна v1 на проді інакше не змінилась би |
 | 50 | e2e: клік по координатах блоку canvas чекає, доки блок має розмір (canvas підміняє HTML блоку живим рендером — мить без розміру); точніший текст очікуваного сповіщення варіанта | нестабільні тести, не продукт |
 | 51 | Контрольна точка: pytest — 909 passed, 13 skipped (новий `tests/test_visual_images.py`); e2e — 47/47 (новий `test_an_image_of_the_library_…`: upload → права → Insert → canvas → alt і підпис → Save → Content-редактор показує й при збереженні зберігає) | |
+| 52 | Елементи й стилі (план, розділ 11): реєстр `EDITOR_BLOCKS`; button, card, divider / space, table — у валідації, білдері (класи сайту), QA і SEO, Content-редакторі (HTML і TipTap), документі, Inspector (редактор таблиці), асистенті й компонентах; стилі: рамка, тінь (пресети), прозорість, градієнт (перевірений, складається в Inspector), min_height, шрифт сайту, оформлення й перенесення тексту, justify_content | ТЗ 3.1, 3.3–3.5 |
+| 53 | Промпт асистента v3 (нові типи) — міграцією, що не чіпає версію оператора (впізнає засіяні v1 і v2) | |
+| 54 | Video / embed не зроблено: потрібне рішення щодо CSP AI-сайтів (`frame-src`) | ТЗ 3.1 «лише через дозволені джерела» |
+| 55 | Контрольна точка: pytest — 914 passed, 13 skipped (новий `tests/test_visual_elements.py`); e2e — 48/48 з першого прогону (новий `test_a_button_a_card_and_a_table_…`: кнопка з класами сайту й варіантом, картка з тінню й градієнтом — обчислений CSS на canvas, таблиця з клітинками й рядком, збереження) | |
 | 24 | Баг autosave: зміна, зроблена під час збереження, не зберігалась сама (ефект не перезапускався після завершення збереження). Виправлено: ефект залежить і від стану збереження | інакше «Unsaved · autosave» висіло б без збереження |
 
 ## Стан функцій
@@ -84,15 +88,16 @@
 | Дизайн-токени сайту в редакторі | ПРАЦЮЄ | `test_design_tokens_change_every_page…`, e2e `test_the_sites_design_tokens…` |
 | Повторно використовувані компоненти: master / instance / override / detach, вплив перед глобальною зміною, відкат версії | ПРАЦЮЄ, з variants, типізованими properties і slot секції | `test_a_component_used_on_two_pages_…`, `test_a_change_one_page_would_refuse_…`, e2e `test_a_component_on_two_pages_…` |
 | Серверний autosave (debounce, retry, зупинка при конфлікті) | ПРАЦЮЄ | e2e `test_autosave…` |
+| Елементи button, card, divider, table; стилі рамки, тіні, градієнта, прозорості, висоти, шрифту сайту | ПРАЦЮЄ (video / embed — потрібне рішення щодо CSP) | `tests/test_visual_elements.py`, e2e `test_a_button_a_card_and_a_table_…` |
 | Assets і блок Image: бібліотека з правами й використанням, вставка й заміна, alt і підпис, Content-редактор зберігає | ПРАЦЮЄ (srcset — ні) | `tests/test_visual_images.py`, e2e `test_an_image_of_the_library_…` |
 | Page Manager: нова сторінка, копія, адреса з перенесенням посилань і redirect, меню, архів / відновлення, биті посилання, дерево маршрутів, пошук | ПРАЦЮЄ (нові сторінки — основною мовою; шаблони — тип сторінки й копія) | `tests/test_page_manager.py`, e2e `test_the_page_manager_…` |
 | AI Assistant у редакторі: scope, план, перевірки, diff, Try on canvas / Keep / Discard | ПРАЦЮЄ на fake-провайдері; реальний Claude — NOT TESTED | `tests/test_visual_assistant.py`, e2e `test_the_assistant_…` |
 
 ## Наступні кроки (порядок)
 
-Зроблено: зріз 1–8, секції, дизайн-токени, autosave, компоненти з variants, properties і slot, AI Assistant, Page Manager, Assets і Image (кроки 1–50).
+Зроблено: зріз 1–8, секції, дизайн-токени, autosave, компоненти з variants, properties і slot, AI Assistant, Page Manager, Assets і Image, елементи й розширені стилі (кроки 1–54).
 
 1. Перший запуск асистента на реальному Claude на одній сторінці (якість плану; промпт правиться в AI prompts).
-2. Нові типи елементів (button, card, spacer, table, video/embed) і розширені стилі (рамки, тіні, градієнти, flex, height).
+2. Рішення щодо video / embed (CSP AI-сайтів).
 3. Inline-редагування на canvas; breadcrumb, пошук і collapse у Navigator; пакетні зміни кількох сторінок асистентом.
 4. Interactions (hover / focus, accordion, tabs), SEO по сайту, навантажувальні тести (фази 5–7).

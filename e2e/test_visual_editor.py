@@ -515,3 +515,58 @@ def test_an_image_of_the_library_is_put_on_the_page_and_kept_by_the_content_edit
     assert {k: kept[k] for k in ("id", "asset", "alt", "caption")} == {k: image[k] for k in ("id", "asset", "alt",
                                                                                             "caption")}  # fmt: skip
     assert "Edited in Content." in str(after["blocks"]) and after["revision"] != saved["revision"]
+
+
+def test_a_button_a_card_and_a_table_are_added_and_styled_on_the_canvas(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    docs = {p["path"]: page.request.get(f"{api}/visual-editor/page/?path={p['path']}").json()
+            for p in info["pages"] if p["page_type"] == "article"}  # fmt: skip
+    path = next(p for p, d in docs.items() if not any(b.get("component") for b in d["blocks"]))
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+
+    def add(label):  # after the block selected last
+        page.get_by_role("tab", name="Add").click()
+        page.get_by_role("button", name=label, exact=True).click()
+
+    # a button: the site's own button, its label and look changed
+    add("Button")
+    button = canvas.locator("[data-ve-type='button'] a")
+    expect(button).to_have_text("Get in touch")
+    page.get_by_label("Label").fill("Book a visit")
+    expect(button).to_have_text("Book a visit")
+    page.get_by_text("Secondary", exact=True).click()
+    expect(button).to_have_attribute("class", re.compile(r"-secondary"))
+
+    # a card with a shadow and a gradient
+    add("Card")
+    card = canvas.locator("[data-ve-type='card'] > *").first
+    expect(card).to_contain_text("A card")
+    page.get_by_role("textbox", name="Shadow").click()
+    page.get_by_role("option", name="md", exact=True).click()
+    expect(card).to_have_css("box-shadow", re.compile(r"rgba\(0, 0, 0, 0\.14\)"))
+    page.get_by_role("button", name="Add a gradient").click()
+    expect(card).to_have_css("background-image", re.compile(r"^linear-gradient\(135deg"))
+
+    # a table: a cell, a row
+    add("Table")
+    table = canvas.locator("[data-ve-type='table'] table")
+    expect(table.locator("th")).to_have_count(2)
+    page.get_by_label("Row 2, column 1").fill("Cut")
+    page.get_by_role("button", name="Add a row").click()
+    expect(table.locator("td")).to_have_count(4)
+    expect(table.locator("td").first).to_have_text("Cut")
+
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    saved = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    kinds = {b["type"]: b for b in saved["blocks"]}
+    assert kinds["button"]["text"] == "Book a visit" and kinds["button"]["variant"] == "secondary"
+    assert kinds["card"]["style"]["base"]["box_shadow"] == "md"
+    assert kinds["card"]["style"]["base"]["background_gradient"].startswith("linear-gradient(135deg")
+    assert kinds["table"]["rows"][1][0] == "Cut" and len(kinds["table"]["rows"]) == 3

@@ -9,10 +9,13 @@ looks at it before keeping it. Nothing is published by you.
 
 The page is given as JSON: its title, description and summary, and its blocks in order. Each block has an id, a \
 type and its fields: heading (text, level 2-4), paragraph (text), list (text, items), faq (text, qa: [(q, a)]), \
-callout (text), quote (text), cta (text, href: a page of this site such as /about/), image (alt, caption: you may \
-improve them; which image it is, is chosen by a person and never changed or added by you). A section holds blocks \
-(children) side by side in columns; a section is never inside another. A block may have a style per breakpoint \
-(base = every width, tablet ≤991px, mobile_l ≤767px, mobile_p ≤479px; a narrower one overrides the wider ones).
+callout (text), quote (text), cta (text, href: a page of this site such as /about/), button (text, href: a page of \
+this site, variant: primary or secondary), card (heading, text, href: a page of this site or empty, link_text), \
+divider (line: true for a line, false for space), table (text: its caption, rows: lists of cells of the same \
+length, header: whether the first row is the header), image (alt, caption: you may improve them; which image it \
+is, is chosen by a person and never changed or added by you). A section holds blocks (children) side by side in \
+columns; a section is never inside another. A block may have a style per breakpoint (base = every width, tablet \
+≤991px, mobile_l ≤767px, mobile_p ≤479px; a narrower one overrides the wider ones).
 
 The part of the page asked about is the scope: block (that block's content and style only), section (that section \
 and its blocks), or page (everything). Never change anything outside the scope; if the request needs more, say so \

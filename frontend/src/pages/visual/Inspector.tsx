@@ -1,7 +1,7 @@
 /** The right panel: what the selected block says and how it looks on the breakpoint being edited; the page's own
  * fields when nothing is selected. Every style field shows where its value comes from (set here, or inherited from a
  * wider breakpoint) and clears back to the inherited one. */
-import { ActionIcon, Alert, Badge, Button, ColorInput, Divider, Group, Image, ScrollArea, Select, Stack, Switch, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, ColorInput, Divider, Group, Image, ScrollArea, SegmentedControl, Select, Stack, Switch, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
@@ -31,11 +31,13 @@ function Lock({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 const GROUPS: { title: string; props: string[]; section?: boolean }[] = [
-  { title: "Layout", props: ["columns", "gap", "align_items"], section: true },
+  { title: "Layout", props: ["columns", "gap", "align_items", "justify_content"], section: true },
   { title: "Spacing", props: ["margin_top", "margin_bottom", "padding_top", "padding_bottom", "padding_left", "padding_right"] },
-  { title: "Size", props: ["max_width"] },
-  { title: "Typography", props: ["font_size", "font_weight", "line_height", "letter_spacing", "text_align", "text_transform", "color"] },
-  { title: "Background & border", props: ["background_color", "border_radius"] },
+  { title: "Size", props: ["max_width", "min_height"] },
+  { title: "Typography", props: ["font_family", "font_size", "font_weight", "line_height", "letter_spacing", "text_align", "text_transform", "text_decoration", "text_wrap", "color"] },
+  { title: "Background", props: ["background_color", "background_gradient"] },
+  { title: "Border", props: ["border_width", "border_style", "border_color", "border_radius"] },
+  { title: "Effects", props: ["box_shadow", "opacity"] },
   { title: "Visibility", props: ["hidden"] },
 ];
 const CHOICES: Record<string, string[]> = {
@@ -44,8 +46,47 @@ const CHOICES: Record<string, string[]> = {
   text_align: ["left", "center", "right", "justify"],
   text_transform: ["none", "uppercase", "lowercase", "capitalize"],
   font_weight: ["300", "400", "500", "600", "700", "800", "900"],
+  justify_content: ["start", "center", "end", "space-between"],
+  border_style: ["none", "solid", "dashed", "dotted"],
+  box_shadow: ["none", "sm", "md", "lg"],
+  font_family: ["heading", "body"],
+  text_decoration: ["none", "underline", "line-through"],
+  text_wrap: ["wrap", "balance", "pretty", "nowrap"],
 };
-const COLORS = ["color", "background_color"];
+const COLORS = ["color", "background_color", "border_color"];
+const GRADIENT = /^linear-gradient\((\d+)deg, ?([^,]+), ?([^)]+)\)$/;
+
+/** A gradient of two colours at an angle, written as the one value the server takes (nothing else reaches it). */
+function GradientField({ value, onChange }: { value: string | undefined; onChange: (v: string | undefined) => void }) {
+  const m = value ? GRADIENT.exec(value) : null;
+  const [angle, from, to] = m ? [m[1], m[2], m[3]] : ["135", "#ffffff", "var(--accent)"];
+  const set = (a: string, f: string, t: string) => onChange(f && t ? `linear-gradient(${a}deg, ${f}, ${t})` : undefined);
+  const colour = (v: string, put: (x: string) => void, label: string) => (
+    <Group gap={2} wrap="nowrap" style={{ flex: 1 }}>
+      <ColorInput size="xs" aria-label={label} format="hex" value={v.startsWith("#") ? v : ""} onChange={(x) => x && put(x)} style={{ flex: 1 }} />
+      <Select size="xs" w={110} aria-label={`${label} token`} data={TOKENS} placeholder="token" value={v.startsWith("var(") ? v : null} onChange={(x) => x && put(x)} />
+    </Group>
+  );
+  return (
+    <Stack gap={4}>
+      <Group gap={4} wrap="nowrap">
+        <TextInput size="xs" w={70} aria-label="Gradient angle" rightSection={<Text size="xs">°</Text>} value={angle} onChange={(e) => /^\d{0,3}$/.test(e.currentTarget.value) && set(e.currentTarget.value || "0", from, to)} />
+        {value && (
+          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => onChange(undefined)}>
+            None
+          </Button>
+        )}
+        {!value && (
+          <Button size="compact-xs" variant="light" onClick={() => set(angle, from, to)}>
+            Add a gradient
+          </Button>
+        )}
+      </Group>
+      {value && colour(from, (x) => set(angle, x, to), "Gradient from")}
+      {value && colour(to, (x) => set(angle, from, x), "Gradient to")}
+    </Stack>
+  );
+}
 // the site's colour tokens every site defines (its brand colours): a change of the token changes these too
 const TOKENS = ["var(--primary)", "var(--accent)"];
 
@@ -108,6 +149,12 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
                   <Select size="xs" aria-label={labels[name]} data={CHOICES[name]} value={(current as string) ?? null} placeholder={inherited || "—"} clearable onChange={(v) => set(name, v ?? undefined)} />
                 </Field>
               );
+            if (name === "background_gradient")
+              return (
+                <Field key={name} {...common}>
+                  <GradientField value={current as string | undefined} onChange={(v) => set(name, v)} />
+                </Field>
+              );
             if (COLORS.includes(name))
               return (
                 <Field key={name} {...common}>
@@ -129,6 +176,48 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
   );
 }
 
+/** A table of plain text: its cells, rows and columns added or taken out, a header row, a caption. */
+function TableFields({ block, set, locked }: { block: Block; set: (f: Partial<Block>) => void; locked: (p: string) => boolean }) {
+  const rows = block.rows?.length ? block.rows : [[""]];
+  const width = rows[0].length;
+  const put = (next: string[][]) => set({ rows: next });
+  return (
+    <Stack gap="xs">
+      <Lock on={locked("text")}>
+        <TextInput size="xs" label="Caption (optional)" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+      </Lock>
+      <Lock on={locked("header")}>
+        <Switch size="sm" label="The first row is the header" checked={!!block.header} onChange={(e) => set({ header: e.currentTarget.checked })} />
+      </Lock>
+      <Lock on={locked("rows")}>
+        <Stack gap={2}>
+          {rows.map((row, i) => (
+            <Group key={i} gap={2} wrap="nowrap">
+              {row.map((cell, j) => (
+                <TextInput key={j} size="xs" style={{ flex: 1, minWidth: 0 }} aria-label={`Row ${i + 1}, column ${j + 1}`} fw={block.header && i === 0 ? 700 : undefined} value={cell} onChange={(e) => put(rows.map((r, a) => (a === i ? r.map((c, b) => (b === j ? e.currentTarget.value : c)) : r)))} />
+              ))}
+              <ActionIcon size="xs" variant="subtle" color="red" disabled={rows.length === 1} onClick={() => put(rows.filter((_, a) => a !== i))} aria-label={`Remove row ${i + 1}`}>
+                <IconTrash size={12} />
+              </ActionIcon>
+            </Group>
+          ))}
+          <Group gap={4}>
+            <Button size="compact-xs" variant="light" disabled={rows.length >= 50} onClick={() => put([...rows, Array(width).fill("")])}>
+              Add a row
+            </Button>
+            <Button size="compact-xs" variant="light" disabled={width >= 12} onClick={() => put(rows.map((r) => [...r, ""]))}>
+              Add a column
+            </Button>
+            <Button size="compact-xs" variant="subtle" color="red" disabled={width === 1} onClick={() => put(rows.map((r) => r.slice(0, -1)))}>
+              Remove the last column
+            </Button>
+          </Group>
+        </Stack>
+      </Lock>
+    </Stack>
+  );
+}
+
 function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; onBlock: Props["onBlock"]; locked: (p: string) => boolean; onPickImage?: () => void }) {
   if (block.type === "section")
     return (
@@ -139,6 +228,50 @@ function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; 
       </Text>
     );
   const set = (fields: Partial<Block>) => onBlock({ ...block, ...fields }, `content:${block.id}`);
+  const link = (
+    <Lock on={locked("href")}>
+      <TextInput size="xs" label={block.type === "card" ? "Link (optional, a page of this site)" : "Link (a page of this site)"} placeholder="/about/" value={block.href ?? ""} onChange={(e) => set({ href: e.currentTarget.value })} />
+    </Lock>
+  );
+  if (block.type === "button")
+    return (
+      <Stack gap="xs">
+        <Lock on={locked("text")}>
+          <TextInput size="xs" label="Label" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+        </Lock>
+        {link}
+        <Lock on={locked("variant")}>
+          <SegmentedControl size="xs" data={[{ value: "primary", label: "Primary" }, { value: "secondary", label: "Secondary" }]} value={block.variant ?? "primary"} onChange={(v) => set({ variant: v as Block["variant"] })} />
+        </Lock>
+      </Stack>
+    );
+  if (block.type === "card")
+    return (
+      <Stack gap="xs">
+        <Lock on={locked("heading")}>
+          <TextInput size="xs" label="Heading" value={block.heading ?? ""} onChange={(e) => set({ heading: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("text")}>
+          <Textarea size="xs" label="Text" autosize minRows={2} value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+        </Lock>
+        {link}
+        {!!block.href && (
+          <Lock on={locked("link_text")}>
+            <TextInput size="xs" label="Link label (optional)" placeholder="Read more" value={block.link_text ?? ""} onChange={(e) => set({ link_text: e.currentTarget.value })} />
+          </Lock>
+        )}
+      </Stack>
+    );
+  if (block.type === "divider")
+    return (
+      <Lock on={locked("line")}>
+        <SegmentedControl size="xs" data={[{ value: "line", label: "A line" }, { value: "space", label: "Space" }]} value={block.line === false ? "space" : "line"} onChange={(v) => set({ line: v === "line" })} />
+        <Text size="xs" c="dimmed" mt={4}>
+          Its height: Size · Min height, per screen size.
+        </Text>
+      </Lock>
+    );
+  if (block.type === "table") return <TableFields block={block} set={set} locked={locked} />;
   if (block.type === "image")
     return (
       <Stack gap="xs">

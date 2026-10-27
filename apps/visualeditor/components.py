@@ -46,6 +46,10 @@ PROPERTIES = {
     "quote": {"text": "text", "style": "style"},
     "cta": {"text": "text", "href": "link", "style": "style"},
     "image": {"asset": "image", "alt": "text", "caption": "text", "style": "style"},
+    "button": {"text": "text", "href": "link", "variant": "choice", "style": "style"},
+    "card": {"heading": "text", "text": "text", "href": "link", "link_text": "text", "style": "style"},
+    "divider": {"line": "choice", "style": "style"},
+    "table": {"text": "text", "rows": "table", "header": "choice", "style": "style"},
     "section": {"style": "style", "children": "slot"},
 }
 _PART_OF = {"html": "text", "items_html": "items", "ordered": "items"}  # a field that goes with a property

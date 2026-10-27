@@ -40,8 +40,9 @@ class Issue:
 def text_of(content: dict) -> str:
     parts = [content.get("title", ""), content.get("summary", "")]
     for b in flat(content.get("blocks") or []):
-        parts += [b.get("text", ""), *(b.get("items") or [])]
+        parts += [b.get("heading", ""), b.get("text", ""), *(b.get("items") or [])]  # a card's heading too
         parts += [x for qa in b.get("qa") or [] for x in (qa.get("q", ""), qa.get("a", ""))]
+        parts += [cell for row in b.get("rows") or [] for cell in row]  # a table's cells
     return "\n".join(p for p in parts if p)
 
 
@@ -106,8 +107,8 @@ def check_page(page, content: dict, ctx: dict) -> list[Issue]:
     if levels and levels[0] != 2 or any(b - a > 1 for a, b in zip(levels, levels[1:], strict=False)):
         issues.append(Issue("warning", "headings", "Headings skip a level"))
     for b in flat(content.get("blocks") or []):
-        if b.get("type") == "cta" and b.get("href") and b["href"] not in ctx.get("paths", set()):
-            issues.append(Issue("blocker", "broken_link", f"Call to action links to a missing page {b['href']}"))
+        if b.get("type") in ("cta", "button", "card") and b.get("href") and b["href"] not in ctx.get("paths", set()):
+            issues.append(Issue("blocker", "broken_link", f"A {b['type']} links to a missing page {b['href']}"))
 
     if ctx.get("site") is not None:
         from .media import check_media

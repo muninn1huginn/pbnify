@@ -38,6 +38,8 @@ _PX_EM = r"(?:0|-?\d{1,3}(?:\.\d{1,2})?(?:px|rem|em))"
 # a colour, or one of the site's colour tokens every site defines (site_templates/*/style.css: the background's
 # variable is named differently from site to site, so it is not offered)
 _COLOR = r"(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|var\(--(?:primary|accent)\))"
+# two colours at an angle (0-360deg): nothing but that reaches background-image (no url(), no other function)
+_GRADIENT = rf"linear-gradient\((?:[12]?\d?\d|3[0-5]\d|360)deg, ?{_COLOR}, ?{_COLOR}\)"
 
 
 def _re(pattern: str):
@@ -67,13 +69,30 @@ PROPERTIES = {
     "color": ("color", _re(_COLOR), "Text colour"),
     "background_color": ("background-color", _re(_COLOR), "Background"),
     "border_radius": ("border-radius", _re(_PX_EM), "Radius"),
+    "border_width": ("border-width", _re(r"(?:0|(?:1?\d|20)px)"), "Border width"),
+    "border_style": ("border-style", _one_of("none", "solid", "dashed", "dotted"), "Border style"),
+    "border_color": ("border-color", _re(_COLOR), "Border colour"),
+    "box_shadow": ("box-shadow", _one_of("none", "sm", "md", "lg"), "Shadow"),
+    "background_gradient": ("background-image", _re(_GRADIENT), "Gradient"),
+    "opacity": ("opacity", _re(r"(?:0(?:\.\d{1,2})?|1(?:\.0{1,2})?)"), "Opacity"),
+    "min_height": ("min-height", _re(_LENGTH), "Min height"),
+    "font_family": ("font-family", _one_of("heading", "body"), "Font"),
+    "text_decoration": ("text-decoration", _one_of("none", "underline", "line-through"), "Decoration"),
+    "text_wrap": ("text-wrap", _one_of("wrap", "balance", "pretty", "nowrap"), "Wrapping"),
     "hidden": ("display", lambda v: isinstance(v, bool), "Hidden"),
     # a section's layout (a container: its children side by side)
     "columns": ("grid-template-columns", _one_of("1", "2", "3", "4"), "Columns"),
     "gap": ("gap", _re(_LENGTH), "Gap"),
     "align_items": ("align-items", _one_of("start", "center", "end", "stretch"), "Align items"),
+    "justify_content": ("justify-content", _one_of("start", "center", "end", "space-between"), "Justify"),
 }
-LAYOUT = ("columns", "gap", "align_items")  # a section's only
+# a choice that is a name, written as the CSS it stands for: shadows of a fixed few depths, the site's own fonts
+PRESETS = {
+    "box_shadow": {"none": "none", "sm": "0 1px 3px rgba(0,0,0,.12)", "md": "0 4px 14px rgba(0,0,0,.14)",
+                   "lg": "0 14px 36px rgba(0,0,0,.18)"},
+    "font_family": {"heading": "var(--font-heading)", "body": "var(--font-body)"},
+}  # fmt: skip
+LAYOUT = ("columns", "gap", "align_items", "justify_content")  # a section's only
 CONTAINER = "section"  # the block type whose children are blocks (one level: a section holds no section)
 MAX_STYLED_BLOCKS_CSS = 200_000
 ID = re.compile(r"\Ab[0-9a-z]{6,12}\Z")
@@ -146,7 +165,7 @@ def _declarations(props: dict, *, editor: bool = False) -> str:
         if name == "columns":  # n equal columns; one is a plain stack
             out.append(f"display:grid;grid-template-columns:repeat({value},minmax(0,1fr))")
             continue
-        out.append(f"{prop}:{value}")
+        out.append(f"{prop}:{PRESETS[name][value] if name in PRESETS else value}")
     return ";".join(out)
 
 
