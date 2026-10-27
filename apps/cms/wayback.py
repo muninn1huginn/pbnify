@@ -20,7 +20,7 @@ from apps.core.models import AuditLog
 from apps.core.tasks import enqueue_job
 from apps.projects.access import is_admin
 
-from . import restored
+from . import images, restored
 from .document import document, seo_notes
 from .html import canonical
 from .models import ContentPage, ContentRevision
@@ -125,6 +125,7 @@ class RestoredSource:
             notes.append("The text has scripts, forms or embeds the editor does not show: they stay where they are.")
         if current and current.region.get("hash") != region["hash"]:
             notes.append("The restored page changed after this edit was made (a new restore): check the text.")
+        notes += [f"{p}: it cannot be published until it is fixed." for p in images.problems(self.site, doc["body"])]
         from .placements import on_page
 
         return {
@@ -168,6 +169,7 @@ class RestoredSource:
         original, region = restored.read(source)
         region.pop("whole_body", None)
         doc = document(data, PAGE)
+        images.foreign(self.site, doc["body"])
         with transaction.atomic():
             page, _ = ContentPage.objects.get_or_create(site=self.site, path=path)
             page = ContentPage.objects.select_for_update().get(pk=page.pk)
@@ -227,9 +229,12 @@ class RestoredSource:
         if paths:
             drafts = drafts.filter(path__in=paths)
         with transaction.atomic():
-            pages = [p for p in drafts.select_for_update() if p.has_draft]
+            pages = [p for p in drafts.select_for_update().select_related("current_revision") if p.has_draft]
             if not pages:
                 raise ValidationError("Nothing to publish: no page has a draft")
+            if blocked := [f"{p.path}: {m}" for p in pages if p.current_revision
+                           for m in images.problems(site, p.current_revision.document["body"])]:  # fmt: skip
+                raise ValidationError(blocked[:10])
             now = timezone.now()
             for p in pages:
                 p.published_revision_id, p.published_at = p.current_revision_id, now
@@ -251,7 +256,8 @@ class RestoredSource:
     def build_problems(self, path: str, document: dict) -> list[str]:
         """The document applied to the page as a build applies a revision: what would keep it out of the page."""
         text = self._file(path).read_text(encoding="utf-8", errors="replace")
-        return restored.apply(text, document, restored.read(text)[1]).problems
+        applied = restored.apply(text, document, restored.read(text)[1])
+        return applied.problems + images.problems(self.site, document["body"])
 
     def preview_document(self, path: str, document: dict, *, edit: int) -> str | None:
         """The drafts' preview with this page as the proposal: applied when the page is served (the archive and

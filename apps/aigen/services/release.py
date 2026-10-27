@@ -94,12 +94,12 @@ def media_files(pages: list[dict], *, editor: bool = False, srcset: bool = False
     image of the pages (their media and their image blocks). `editor`: the Visual Editor's canvas, which shows the
     library's file (the console's origin, as the canvas) instead of the site's copy. `srcset`: with its narrower
     copies (media.variants) for smaller screens, as the site's own files beside it."""
-    from ..media import page_images, variants
+    from ..media import page_images, site_path, variants
 
     ids = {m.get("asset") for p in pages for m in page_images(p["content"]) if isinstance(m.get("asset"), int)}
     out = {}
     for a in MediaAsset.objects.filter(pk__in=ids):
-        own = f"/media/{a.sha256[:16]}.{a.path.rsplit('.', 1)[-1]}"  # the site's copy of it
+        own = "/" + site_path(a)  # the site's copy of it
         credit = a.attribution if a.license in (*a.NEEDS_ATTRIBUTION, a.License.STOCK) else ""
         out[a.pk] = {
             "path": a.path,

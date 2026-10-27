@@ -10,7 +10,7 @@ from pathlib import Path
 
 from apps.builder.files import OutsideSite, inside, read, refresh_manifest, write
 
-from . import restored
+from . import images, restored
 from .models import ContentPage
 
 
@@ -26,11 +26,11 @@ def apply_page(text: str, revision) -> restored.Result:
 
 
 def apply_published(site, root: Path) -> Applied:
-    """Every published edit of the site, into its build (called by apps.deploy.services.build), then the site's own
-    CSS (apps.cms.sitecss), linked from every page."""
+    """Every published edit of the site, into its build (called by apps.deploy.services.build), with the library
+    images it shows (apps.cms.images), then the site's own CSS (apps.cms.sitecss), linked from every page."""
     from . import sitecss
 
-    out = Applied()
+    out, shown = Applied(), []
     pages = (ContentPage.objects.filter(site=site, published_revision__isnull=False)
              .select_related("published_revision").order_by("path"))  # fmt: skip
     for page in pages:
@@ -44,11 +44,17 @@ def apply_published(site, root: Path) -> Applied:
             continue
         text = read(root, rel)
         result = apply_page(text, page.published_revision)
+        result.text, used, problems = images.localized(site, rel, result.text)
+        result.problems += problems
         out.notes += [f"content edit of {page.path}: {n}" for n in result.notes]
         out.problems += [f"content edit of {page.path}: {p}" for p in result.problems]
         if not result.problems and result.text != text:
             write(root, rel, result.text)
             out.changed.append(rel)
+            shown += used
+    written, problems = images.copy(root, shown)
+    out.changed += written
+    out.problems += problems
     refresh_manifest(root, out.changed)
     css = sitecss.apply(site, root)
     out.changed = sorted(set(out.changed) | set(css.changed))

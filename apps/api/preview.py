@@ -99,9 +99,15 @@ def preview_url(site_id: int, source: str) -> str:
     return f"/preview/{token}/"
 
 
-def _serve(request, root: Path, path: str, rewrite_root: bool = False, transform=None, csp: str = SANDBOX_CSP):
-    """`transform(rel, text)`: a page as something else shows it (the Content editor's drafts), or None."""
-    target = _resolve(root, path)
+def _serve(request, root: Path, path: str, rewrite_root: bool = False, transform=None, csp: str = SANDBOX_CSP,
+           extra=None):  # fmt: skip
+    """`transform(rel, text)`: a page as something else shows it (the Content editor's drafts), or None. `extra(rel)`:
+    a file the site does not have that the transformed pages show (a library image), or None."""
+    try:
+        target = _resolve(root, path)
+    except Http404:
+        if extra is None or (target := extra(path)) is None or not target.is_file():
+            raise
     is_dir = target.name == "index.html" and not path.endswith(("/", "index.html"))
     if rewrite_root and path and is_dir:
         return HttpResponseRedirect(request.path + "/")  # a directory: its relative links start from the slash
@@ -186,7 +192,7 @@ def content_edit_preview_url(site_id: int, edit: int) -> str:
 
 
 def _content_transform(site_id: int, edit: int | None = None):
-    from apps.cms import restored, sitecss
+    from apps.cms import images, restored, sitecss
     from apps.cms.overlay import apply_page, draft_of
     from apps.cms.placements import with_placements
 
@@ -207,10 +213,18 @@ def _content_transform(site_id: int, edit: int | None = None):
         elif (revision := draft_of(site, rel)) is not None:
             result = apply_page(text, revision)
             text = text if result.problems else result.text
+        text = images.localized(site, rel, text)[0]  # the library's images at the site's copies, as a build
         text = sitecss.inline(site, text)  # the draft CSS, after the page's own styles
         return with_placements(site, rel, text)  # the order of a deploy's build: content, then placements
 
     return transform
+
+
+def _content_images(site_id: int):
+    from apps.cms.images import file_for
+
+    site = Site.objects.get(pk=site_id)
+    return lambda rel: file_for(site, rel)
 
 
 def _content_root(site_id: int) -> Path:
@@ -278,10 +292,9 @@ def preview(request, token: str, path: str = ""):
         raise Http404 from exc
     if data["k"] == "wayback":
         return _serve(request, _wayback_root(data["s"]), path)
-    if data["k"] == "content":
-        return _serve(request, _content_root(data["s"]), path, transform=_content_transform(data["s"]))
-    if data["k"] == "content_edit":
-        return _serve(request, _content_root(data["s"]), path, transform=_content_transform(data["s"], data["e"]))
+    if data["k"] in ("content", "content_edit"):
+        return _serve(request, _content_root(data["s"]), path, transform=_content_transform(data["s"], data.get("e")),
+                      extra=_content_images(data["s"]))  # fmt: skip
     if data["k"] == "content_ai":
         return _serve(request, _content_ai_root(data["s"], data.get("b", "")), path, rewrite_root=True)
     if data["k"] == "canvas":

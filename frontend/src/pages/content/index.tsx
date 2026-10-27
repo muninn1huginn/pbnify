@@ -346,6 +346,7 @@ function PageEditor({ site, path, source, canPublish, siteUrl, onDirty }: {
         <Grid.Col span={{ base: 12, lg: 8 }} order={{ base: 2, lg: 1 }}>
           <RichEditor
             key={editorKey}
+            site={site}
             kind={source.kind}
             nodes={source.nodes}
             htmlMode={source.html_mode}

@@ -226,6 +226,55 @@ def test_a_redeploy_and_a_new_restore_keep_the_edit(restored, operator, admin, s
     assert "text area of the page is not where it was" in Job.objects.get(pk=job.pk).error
 
 
+def test_a_library_image_in_a_restored_page_is_the_sites_own_copy(restored, operator, admin, settings, client):
+    from apps.aigen import media
+
+    launch(restored)
+    asset = media.ingest(restored, media._png(8, 8, (1, 2, 3)), "new.png", admin, source_kind="upload", license="own")
+    domain = Domain.objects.create(name="else.test", registrar=restored.domain.registrar, source=Domain.Source.OWNED)
+    other = Site.objects.create(domain=domain, kind=Site.Kind.WAYBACK)
+    theirs = media.ingest(other, media._png(4, 4, (9, 9, 9)), "x.png", admin, source_kind="upload", license="own")
+    c = api(operator)
+    url = page_url(restored, "/about/")
+    doc = c.get(url).json()["document"]
+    img = '<img src="/api/ai-generator/media/{}/file/" alt="Our team" width="120">'
+
+    # only the site's own library
+    foreign = {**doc, "body": doc["body"] + img.format(theirs.pk)}
+    assert "not in this site's library" in str(c.put(url, {"document": foreign, "base": None}, format="json").json())
+    page = c.put(url, {"document": {**doc, "body": doc["body"] + img.format(asset.pk)}, "base": None},
+                 format="json").json()  # fmt: skip
+    assert any("rights not confirmed" in n for n in page["notes"])
+    assert "page /about/" in media.uses(asset)
+
+    # the preview shows the site's copy, by an address relative to the page, and serves it
+    preview = c.post(f"/api/sites/{restored.pk}/content/preview/").json()["url"]
+    copy = media.site_path(asset)
+    html = client.get(preview + "about/").content.decode()
+    assert f'src="../{copy}" alt="Our team" width="120"' in html and "/api/ai-generator" not in html
+    assert client.get(preview + copy).getvalue() == open(asset.path, "rb").read()
+    assert client.get(preview + "media/0123456789abcdef.png").status_code == 404
+
+    # published only once its rights are shown; then the site carries the file and nothing of the console
+    publish = f"/api/sites/{restored.pk}/content/publish/"
+    refused = api(admin).post(publish, {"paths": ["/about/"]}, format="json")
+    assert refused.status_code == 400 and "rights not confirmed" in str(refused.json())
+    media.review(asset, admin, approve=True)
+    assert api(admin).post(publish, {"paths": ["/about/"]}, format="json").status_code == 200
+    live = node_file(settings, restored, "about/index.html")
+    assert f'<img src="../{copy}" alt="Our team" width="120">' in live and not FOOTPRINTS.search(live)
+    assert (settings.LOCAL_DEPLOY_ROOT / restored.server.name / "sites" / "glow.test" / "current" / copy).read_bytes() \
+        == open(asset.path, "rb").read()  # fmt: skip
+    with pytest.raises(Exception, match="Still shown"):
+        media.delete(asset, admin)
+
+    # rights withdrawn later: the next build fails rather than show it
+    media.review(asset, admin, approve=False)
+    job = create_job("redeploy_site", restored)
+    assert run_job(job.pk).status == Job.Status.FAILED
+    assert "rights not confirmed" in Job.objects.get(pk=job.pk).error
+
+
 def test_revert_brings_the_restored_page_back(restored, operator, admin, settings):
     launch(restored)
     before = node_file(settings, restored, "about/index.html")

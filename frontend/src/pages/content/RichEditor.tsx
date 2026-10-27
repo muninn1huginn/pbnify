@@ -14,6 +14,7 @@ import { useEditor } from "@tiptap/react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { extensionsFor, type SourceKind } from "./extensions";
+import SiteImages from "./SiteImages";
 
 const BLOCK_END = /(<\/(?:p|h[1-6]|ul|ol|li|table|thead|tbody|tr|blockquote|figure|figcaption|section|aside|article|div|pre|dl|dd|dt)>)(?!\s*\n)/gi;
 
@@ -64,21 +65,37 @@ function InsertControl({ label, icon: Icon, html }: { label: string; icon: typeo
   );
 }
 
-function ImageControl() {
+/** An image from the site's library (SiteImages), or by its address on the site; with an image selected, in its place
+ * (its other attributes, size and class, stay). */
+function ImageControl({ site }: { site: number }) {
   const { editor } = useRichTextEditorContext();
+  const [open, setOpen] = useState(false);
+  const replacing = !!editor?.isActive("image");
+  const put = (src: string, alt: string) => {
+    if (replacing) editor?.chain().focus().updateAttributes("image", { src, alt }).run();
+    else editor?.chain().focus().setImage({ src, alt }).run();
+    setOpen(false);
+  };
   return (
-    <RichTextEditor.Control
-      aria-label="Insert an image"
-      title="Insert an image (an address on the site, e.g. /images/photo.jpg)"
-      onClick={() => {
-        const src = window.prompt("Image address (a path on the site or https://…)");
-        if (!src) return;
-        const alt = window.prompt("Alternative text (what the image shows)") ?? "";
-        editor?.chain().focus().setImage({ src, alt }).run();
-      }}
-    >
-      <IconPhoto stroke={1.5} size={16} />
-    </RichTextEditor.Control>
+    <>
+      <RichTextEditor.Control aria-label={replacing ? "Replace the image" : "Insert an image"} title={replacing ? "Replace the selected image" : "Insert an image"} onClick={() => setOpen(true)}>
+        <IconPhoto stroke={1.5} size={16} />
+      </RichTextEditor.Control>
+      <SiteImages
+        site={site}
+        opened={open}
+        replacing={replacing}
+        currentAlt={replacing ? String(editor?.getAttributes("image").alt ?? "") : ""}
+        onClose={() => setOpen(false)}
+        onPick={put}
+        onAddress={() => {
+          const src = window.prompt("Image address (a path on the site or https://…)", replacing ? String(editor?.getAttributes("image").src ?? "") : "");
+          if (!src) return;
+          const alt = window.prompt("Alternative text (what the image shows)", replacing ? String(editor?.getAttributes("image").alt ?? "") : "") ?? "";
+          put(src, alt);
+        }}
+      />
+    </>
   );
 }
 
@@ -104,6 +121,7 @@ function TableControls() {
 }
 
 export default function RichEditor({
+  site,
   kind,
   nodes,
   htmlMode,
@@ -111,6 +129,7 @@ export default function RichEditor({
   onChange,
   onSave,
 }: {
+  site: number;
   kind: SourceKind;
   nodes: string[];
   htmlMode: boolean;
@@ -224,7 +243,7 @@ export default function RichEditor({
             <RichTextEditor.ControlsGroup>
               <RichTextEditor.Link />
               <RichTextEditor.Unlink />
-              {has("image") && <ImageControl />}
+              {has("image") && <ImageControl site={site} />}
             </RichTextEditor.ControlsGroup>
             {has("table") && <TableControls />}
             {kind === "ai" && (

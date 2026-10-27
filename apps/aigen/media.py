@@ -118,6 +118,11 @@ def media_root() -> Path:
     return Path(settings.AIGEN_MEDIA_ROOT)
 
 
+def site_path(asset: MediaAsset) -> str:
+    """The image's file in a site that shows it ("media/<hash>.<ext>"; its copies beside it, see variants)."""
+    return f"media/{asset.sha256[:16]}.{asset.path.rsplit('.', 1)[-1]}"
+
+
 def variants(asset: MediaAsset) -> list[dict]:
     """The asset's narrower copies, [{width, height, path}] widest last: WebP, each made once from the original and
     kept beside it under the original's hash and its width (so a release rebuilt copies the same bytes). None for a
@@ -213,8 +218,11 @@ def review(asset: MediaAsset, user, *, approve: bool, notes: str = "") -> MediaA
 
 def uses(asset: MediaAsset) -> list[str]:
     """Where the image is still shown: the site's pages as they are now (archived ones too: they may come back) and
-    every release not superseded (a built preview, the approved one, the live one: a redeploy copies its files)."""
+    every release not superseded (a built preview, the approved one, the live one: a redeploy copies its files);
+    a restored or migrated site's: the drafts and the published edits of its pages (apps.cms.images)."""
+    from apps.cms import images
     from apps.cms.ai import AiSource
+    from apps.cms.models import ContentPage
 
     from .models import GeneratedPage, PageRevision, SiteRelease
 
@@ -228,6 +236,11 @@ def uses(asset: MediaAsset) -> list[str]:
         src = AiSource(asset.site)
         paths = src._paths(src._all())
         out += [f"page {paths.get(p.pk) or p.path}" for p in showing]
+    edited = ContentPage.objects.filter(site=asset.site).select_related("current_revision", "published_revision")
+    for page in edited:
+        revisions = {r for r in (page.current_revision, page.published_revision) if r is not None}
+        if any(asset.pk in images.ids(r.document.get("body") or "") for r in revisions):
+            out.append(f"page {page.path}")
     releases = SiteRelease.objects.filter(run__site=asset.site).exclude(status=SiteRelease.Status.SUPERSEDED)
     for release in releases:
         ids = [p.get("revision") for p in release.manifest.get("pages") or []]
