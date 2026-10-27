@@ -15,7 +15,18 @@ type Props = {
   schema: EditorInfo["schema"];
   onBlock: (b: Block, group: string) => void;
   onPage: (fields: Partial<VisualDoc>, group: string) => void;
+  /** properties the block's component keeps its own ("all": a block of a component's section without a slot) */
+  locked?: Set<string> | "all";
 };
+
+/** A part of the Inspector the component keeps its own: shown, not changed. */
+function Lock({ on, children }: { on: boolean; children: ReactNode }) {
+  return (
+    <fieldset disabled={on} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, opacity: on ? 0.55 : 1 }} title={on ? "The component's own: change its master, or detach" : undefined}>
+      {children}
+    </fieldset>
+  );
+}
 
 const GROUPS: { title: string; props: string[]; section?: boolean }[] = [
   { title: "Layout", props: ["columns", "gap", "align_items"], section: true },
@@ -116,7 +127,7 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
   );
 }
 
-function ContentFields({ block, onBlock }: { block: Block; onBlock: Props["onBlock"] }) {
+function ContentFields({ block, onBlock, locked }: { block: Block; onBlock: Props["onBlock"]; locked: (p: string) => boolean }) {
   if (block.type === "section")
     return (
       <Text size="xs" c="dimmed">
@@ -137,8 +148,10 @@ function ContentFields({ block, onBlock }: { block: Block; onBlock: Props["onBlo
     return (
       <Stack gap="xs">
         {note}
-        <Textarea size="xs" label="Items (one a line)" autosize minRows={3} value={(block.items ?? []).join("\n")} onChange={(e) => set({ items: e.currentTarget.value.split("\n"), items_html: undefined })} />
-        <Switch size="sm" label="Numbered" checked={!!block.ordered} onChange={(e) => set({ ordered: e.currentTarget.checked })} />
+        <Lock on={locked("items")}>
+          <Textarea size="xs" label="Items (one a line)" autosize minRows={3} value={(block.items ?? []).join("\n")} onChange={(e) => set({ items: e.currentTarget.value.split("\n"), items_html: undefined })} />
+          <Switch size="sm" mt="xs" label="Numbered" checked={!!block.ordered} onChange={(e) => set({ ordered: e.currentTarget.checked })} />
+        </Lock>
       </Stack>
     );
   if (block.type === "faq") {
@@ -146,24 +159,28 @@ function ContentFields({ block, onBlock }: { block: Block; onBlock: Props["onBlo
     return (
       <Stack gap="xs">
         {note}
-        <TextInput size="xs" label="Heading (optional)" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
-        {qa.map((x, i) => (
-          <Stack key={i} gap={4} p={6} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 4 }}>
-            <Group justify="space-between">
-              <Text size="xs" c="dimmed">
-                Question {i + 1}
-              </Text>
-              <ActionIcon size="xs" variant="subtle" color="red" onClick={() => set({ qa: qa.filter((_, k) => k !== i) })} aria-label="Remove the question">
-                <IconTrash size={12} />
-              </ActionIcon>
-            </Group>
-            <TextInput size="xs" value={x.q} onChange={(e) => set({ qa: qa.map((y, k) => (k === i ? { ...y, q: e.currentTarget.value } : y)) })} />
-            <Textarea size="xs" autosize minRows={2} value={x.a} onChange={(e) => set({ qa: qa.map((y, k) => (k === i ? { q: y.q, a: e.currentTarget.value } : y)) })} />
-          </Stack>
-        ))}
-        <Button size="compact-xs" variant="light" leftSection={<IconPlus size={12} />} onClick={() => set({ qa: [...qa, { q: "Question?", a: "Answer." }] })}>
-          Add a question
-        </Button>
+        <Lock on={locked("text")}>
+          <TextInput size="xs" label="Heading (optional)" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("qa")}>
+          {qa.map((x, i) => (
+            <Stack key={i} gap={4} p={6} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 4 }}>
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed">
+                  Question {i + 1}
+                </Text>
+                <ActionIcon size="xs" variant="subtle" color="red" onClick={() => set({ qa: qa.filter((_, k) => k !== i) })} aria-label="Remove the question">
+                  <IconTrash size={12} />
+                </ActionIcon>
+              </Group>
+              <TextInput size="xs" value={x.q} onChange={(e) => set({ qa: qa.map((y, k) => (k === i ? { ...y, q: e.currentTarget.value } : y)) })} />
+              <Textarea size="xs" autosize minRows={2} value={x.a} onChange={(e) => set({ qa: qa.map((y, k) => (k === i ? { q: y.q, a: e.currentTarget.value } : y)) })} />
+            </Stack>
+          ))}
+          <Button size="compact-xs" variant="light" leftSection={<IconPlus size={12} />} onClick={() => set({ qa: [...qa, { q: "Question?", a: "Answer." }] })}>
+            Add a question
+          </Button>
+        </Lock>
       </Stack>
     );
   }
@@ -171,15 +188,24 @@ function ContentFields({ block, onBlock }: { block: Block; onBlock: Props["onBlo
     <Stack gap="xs">
       {note}
       {block.type === "heading" && (
-        <Select size="xs" label="Level" data={["2", "3", "4"]} value={String(block.level || 2)} allowDeselect={false} onChange={(v) => set({ level: Number(v) })} />
+        <Lock on={locked("level")}>
+          <Select size="xs" label="Level" data={["2", "3", "4"]} value={String(block.level || 2)} allowDeselect={false} onChange={(v) => set({ level: Number(v) })} />
+        </Lock>
       )}
-      <Textarea size="xs" label="Text" autosize minRows={block.type === "paragraph" ? 4 : 1} value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value, html: undefined })} />
-      {block.type === "cta" && <TextInput size="xs" label="Link (a page of this site)" placeholder="/about/" value={block.href ?? ""} onChange={(e) => set({ href: e.currentTarget.value })} />}
+      <Lock on={locked("text")}>
+        <Textarea size="xs" label="Text" autosize minRows={block.type === "paragraph" ? 4 : 1} value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value, html: undefined })} />
+      </Lock>
+      {block.type === "cta" && (
+        <Lock on={locked("href")}>
+          <TextInput size="xs" label="Link (a page of this site)" placeholder="/about/" value={block.href ?? ""} onChange={(e) => set({ href: e.currentTarget.value })} />
+        </Lock>
+      )}
     </Stack>
   );
 }
 
-export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage }: Props) {
+export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage, locked }: Props) {
+  const isLocked = (p: string) => locked === "all" || !!locked?.has(p);
   if (!block)
     return (
       <ScrollArea h="100%" p="sm">
@@ -211,11 +237,13 @@ export default function Inspector({ doc, block, breakpoint, schema, onBlock, onP
             {block.id}
           </Text>
         </Group>
-        <ContentFields block={block} onBlock={onBlock} />
+        <ContentFields block={block} onBlock={onBlock} locked={isLocked} />
         <Text fw={600} size="sm" mt="xs">
           Style · {schema.breakpoints.find((b) => b.key === breakpoint)?.label}
         </Text>
-        <StyleFields block={block} breakpoint={breakpoint} schema={schema} onBlock={onBlock} />
+        <Lock on={isLocked("style")}>
+          <StyleFields block={block} breakpoint={breakpoint} schema={schema} onBlock={onBlock} />
+        </Lock>
       </Stack>
     </ScrollArea>
   );

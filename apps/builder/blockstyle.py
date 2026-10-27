@@ -80,12 +80,20 @@ ID = re.compile(r"\Ab[0-9a-z]{6,12}\Z")
 COMPONENT = re.compile(r"\Ac[0-9a-z]{8}\Z")  # a reusable component's key (apps.visualeditor.models.Component)
 
 
+VARIANT = re.compile(r"\A[a-z0-9][a-z0-9-]{0,23}\Z")
+
+
 def check_instance(marker) -> list[str]:
-    """An instance's mark: {ref, version} of the component it is a copy of."""
-    ok = (isinstance(marker, dict) and set(marker) == {"ref", "version"} and isinstance(marker["ref"], str)
-          and bool(COMPONENT.match(marker["ref"])) and isinstance(marker["version"], int)
-          and not isinstance(marker["version"], bool) and marker["version"] >= 1)  # fmt: skip
-    return [] if ok else ["component: {ref: c followed by 8 letters or digits, version: 1 or more}"]
+    """An instance's mark: {ref, version} of the component it is a copy of, and its variant (none: the default)."""
+    ok = (isinstance(marker, dict) and set(marker) in ({"ref", "version"}, {"ref", "version", "variant"})
+          and isinstance(marker["ref"], str) and bool(COMPONENT.match(marker["ref"]))
+          and isinstance(marker["version"], int) and not isinstance(marker["version"], bool)
+          and marker["version"] >= 1
+          and ("variant" not in marker or (isinstance(marker["variant"], str)
+                                           and bool(VARIANT.match(marker["variant"]))
+                                           and marker["variant"] != "default")))  # fmt: skip
+    return [] if ok else ["component: {ref: c followed by 8 letters or digits, version: 1 or more, variant: "
+                          "up to 24 lowercase letters, digits and hyphens}"]  # fmt: skip
 
 
 def check(style, *, layout: bool = False) -> list[str]:

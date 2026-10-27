@@ -156,6 +156,7 @@ urlpatterns = [
     path("sites/<int:site_id>/visual-editor/components/<str:ref>/push/", visualeditor.component_push),
     path("sites/<int:site_id>/visual-editor/components/<str:ref>/sync/", visualeditor.component_sync),
     path("sites/<int:site_id>/visual-editor/components/<str:ref>/revert/", visualeditor.component_revert),
+    path("sites/<int:site_id>/visual-editor/components/<str:ref>/variants/", visualeditor.component_variant),
     path("monitoring/alerts/<int:pk>/resolve/", monitoring.resolve_alert),
     path("notifications/", notifications.notifications),
     path("notifications/meta/", notifications.meta),

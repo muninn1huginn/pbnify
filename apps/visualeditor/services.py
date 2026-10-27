@@ -62,7 +62,7 @@ def save(site: Site, path: str, doc: dict, user, *, base: int | None) -> dict:
     if base != page.current_revision_id:
         raise ValidationError("The page changed since you opened it (another editor or tab): reload it")
     content = document.content_of(page.current_revision.content, doc)
-    components.check_refs(src.run, content["blocks"])
+    components.check_refs(src.run, content["blocks"], page.current_revision.content.get("blocks"))
     if content != page.current_revision.content:
         aigen.edit_page(page, content, user, base_revision=base)
     return open_page(site, path)
@@ -236,9 +236,21 @@ def component_sync(site: Site, ref: str, user) -> dict:
     return {"pages": components.sync(_component(source(site), ref), user)}
 
 
-def component_edit(site: Site, ref: str, user, *, name=None, description=None) -> dict:
-    comp = components.describe_as(_component(source(site), ref), user, name=name, description=description)
-    return {"ref": comp.key, "name": comp.name, "description": comp.description}
+def component_edit(site: Site, ref: str, user, *, name=None, description=None, properties=...) -> dict:
+    comp = components.describe_as(_component(source(site), ref), user, name=name, description=description,
+                                  properties=properties)  # fmt: skip
+    return {"ref": comp.key, "name": comp.name, "description": comp.description, "properties": comp.properties}
+
+
+def component_variant(site: Site, ref: str, path: str, block_id: str, name: str, user, *, base) -> dict:
+    src = source(site)
+    page = src._find(path)
+    found = (b for b in components.instances(page.current_revision.content.get("blocks") or [])
+             if b.get("id") == block_id)  # fmt: skip
+    if next((b["component"]["ref"] for b in found), None) != ref:
+        raise ValidationError("This block is not an instance of that component")
+    comp, _ = components.add_variant(page, block_id, name, user, base=base)
+    return {"version": comp.version, "page": open_page(site, path)}
 
 
 def component_delete(site: Site, ref: str, user) -> None:

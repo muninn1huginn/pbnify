@@ -275,3 +275,52 @@ def test_a_component_on_two_pages_its_master_updated_with_the_override_kept_then
     assert instance_on(a)["text"] == para["text"] and instance_on(a)["component"]["version"] == 3
     assert instance_on(b)["text"] == "Only on page B"
     expect(canvas.get_by_text(para["text"][:40])).to_be_visible(timeout=30_000)
+
+
+def test_a_variant_of_a_component_and_its_locked_properties(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    b = [p["path"] for p in info["pages"] if p["page_type"] == "article"][1]  # the last test's page B
+    page.goto(f"/sites/{site['id']}/visual?path={b}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+    nav = page.get_by_role("tabpanel")
+    instance = nav.locator("[data-testid^='nav-']").filter(has_text="◆ Lead paragraph")
+    expect(instance).to_have_count(1)
+
+    # its own spacing, saved, then saved as the variant "spaced"
+    instance.locator("button").first.click()
+    page.get_by_role("textbox", name="Margin top").fill("40px")
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    page.once("dialog", lambda d: d.accept("spaced"))
+    page.get_by_role("button", name="Save as a variant…").click()
+    expect(page.get_by_text("A new variant")).to_be_visible(timeout=20_000)
+    nav.locator("[data-testid^='nav-']").filter(has_text="◆ Lead paragraph").locator("button").first.click()
+    expect(page.get_by_role("textbox", name="Variant")).to_have_value("spaced")
+
+    # the component keeps its style its own: locked in the Inspector, the text still the instance's
+    page.get_by_role("tab", name="Components").click()
+    page.get_by_role("button", name="Lead paragraph actions").click()
+    page.get_by_role("menuitem", name="Properties…").click()
+    page.get_by_role("checkbox", name="Style (every breakpoint)").uncheck()
+    page.get_by_role("dialog").get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible(timeout=20_000)
+    page.get_by_role("tab", name="Navigator").click()
+    nav.locator("[data-testid^='nav-']").filter(has_text="◆ Lead paragraph").locator("button").first.click()
+    expect(page.get_by_role("textbox", name="Margin top")).to_be_disabled()
+    expect(page.get_by_label("Text", exact=True)).to_be_enabled()
+
+    # the variant inserted from Components: its own master, spacing and all
+    page.get_by_role("tab", name="Components").click()
+    page.get_by_role("button", name="Insert").first.click()
+    page.get_by_role("menuitem", name="spaced").click()
+    expect(nav.locator("[data-testid^='nav-']").filter(has_text="◆ Lead paragraph")).to_have_count(2)
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    blocks = page.request.get(f"{api}/visual-editor/page/?path={b}").json()["blocks"]
+    spaced = [x for x in blocks if (x.get("component") or {}).get("variant") == "spaced"]
+    assert len(spaced) == 2 and all(x["style"]["base"]["margin_top"] == "40px" for x in spaced)

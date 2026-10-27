@@ -28,7 +28,7 @@ import { notifications } from "@mantine/notifications";
 import { contentApi } from "../content/api";
 import { type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
 import Canvas from "./Canvas";
-import { ComponentsTab, InstanceBox, materialize } from "./Components";
+import { ComponentsTab, InstanceBox, lockedOf, materialize, useComponents } from "./Components";
 import DesignPanel from "./DesignPanel";
 import Inspector from "./Inspector";
 import * as tree from "./tree";
@@ -64,6 +64,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const page = useQuery({ queryKey: ["visual", site, "page", path], queryFn: () => visualApi.open(site, path), refetchOnWindowFocus: false });
   // the canvas is the site as saved: a new revision or a new design is a new build
   const [designRev, setDesignRev] = useState(0);
+  const components = useComponents(site); // what each instance's component locks
   const canvas = useQuery({ queryKey: ["visual", site, "canvas", page.data?.revision, designRev], queryFn: () => visualApi.canvas(site), enabled: !!page.data, refetchOnWindowFocus: false });
   const [saved, setSaved] = useState<PageDoc | null>(null);
   const [doc, setDoc] = useState<VisualDoc | null>(null);
@@ -260,6 +261,16 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     const at = tree.locate(blocks, id);
     return at?.parent ? tree.find(blocks, at.parent) : null;
   };
+  /** What the block's component keeps its own: its locked properties; a block of a component's section, all of it
+   * unless the section's blocks are its slot. */
+  const lockedFor = (b: Block | null): Set<string> | "all" | undefined => {
+    if (!b) return undefined;
+    const comp = (x: Block) => components.data?.components.find((c) => c.ref === x.component?.ref);
+    if (b.component) return lockedOf(comp(b));
+    const parent = parentOf(b.id);
+    if (parent?.component) return lockedOf(comp(parent)).has("children") ? "all" : undefined;
+    return undefined;
+  };
   const label = (b: Block) => info.schema.blocks.find((x) => x.type === b.type)?.label ?? b.type;
   const row = (b: Block, i: number, siblings: Block[], parent: string | null) => {
     const prev = i > 0 ? siblings[i - 1] : null;
@@ -286,7 +297,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
           <UnstyledButton onClick={() => setSelected(b.id)} style={{ flex: 1, minWidth: 0 }}>
             <Text size="xs" c="dimmed">
               {label(b)}
-              {b.component ? ` · ◆ ${saved.instances?.[b.id]?.name ?? "component"}` : ""}
+              {b.component ? ` · ◆ ${components.data?.components.find((c) => c.ref === b.component!.ref)?.name ?? saved.instances?.[b.id]?.name ?? "component"}` : ""}
               {b.style ? " · styled" : ""}
             </Text>
             <Text size="sm" truncate>
@@ -497,7 +508,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                 <ComponentsTab
                   site={site}
                   dirty={dirty}
-                  onInsert={(c) => insertBlock(materialize(c, tree.allIds(blocks)))}
+                  onInsert={(c, variant) => insertBlock(materialize(c, tree.allIds(blocks), undefined, variant))}
                   onOpenPage={(p) => p !== path && (!dirty || window.confirm("Open another page? Unsaved changes of this one stay in this browser to recover.")) && onPath(p)}
                 />
               )}
@@ -553,6 +564,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               schema={info.schema}
               onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
               onPage={(fields, group) => change({ ...doc, ...fields }, group)}
+              locked={lockedFor(block)}
             />
           </Box>
         </Box>

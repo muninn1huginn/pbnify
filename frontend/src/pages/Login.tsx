@@ -41,6 +41,8 @@ export default function LoginPage() {
 
   const login = useMutation({
     mutationFn: () => post<Me>("/auth/login/", { username, password, ...(needCode ? { code } : {}) }),
+    // 401 is "now the code": the field for it appears, nothing to notify (a wrong code is a 400 and is shown)
+    meta: { handles: [401] },
     onError: (err) => {
       if (err instanceof ApiError && (err.body as { otp_required?: boolean })?.otp_required) {
         setNeedCode(true);

@@ -19,6 +19,9 @@ class Component(models.Model):
     name = models.CharField(max_length=80)
     description = models.CharField(max_length=300, blank=True)
     version = models.PositiveIntegerField(default=1, help_text="The master's current version")
+    properties = models.JSONField(
+        null=True, blank=True, help_text="What an instance may have of its own (components.PROPERTIES); null: all"
+    )
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -38,7 +41,8 @@ class ComponentVersion(models.Model):
 
     component = models.ForeignKey(Component, related_name="versions", on_delete=models.CASCADE)
     version = models.PositiveIntegerField()
-    block = models.JSONField(help_text="The master block, without ids")
+    block = models.JSONField(help_text="The master block (the default variant), without ids")
+    variants = models.JSONField(default=dict, blank=True, help_text="{name: master block} of the other variants")
     author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(default=timezone.now)
 

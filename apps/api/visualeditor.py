@@ -12,7 +12,9 @@
     GET  sites/<id>/visual-editor/components/       the site's reusable components, each with its master and uses
     POST sites/<id>/visual-editor/components/?path= {block, name, description, base} → the saved block as a new
                                                     component
-    PATCH/DELETE sites/<id>/visual-editor/components/<ref>/   {name, description} / an unused one
+    PATCH/DELETE sites/<id>/visual-editor/components/<ref>/   {name, description, properties} / an unused one
+    POST sites/<id>/visual-editor/components/<ref>/variants/?path=  {block, name, base} → the instance as a new
+                                                    variant (the next version), and that instance of it
     POST sites/<id>/visual-editor/components/<ref>/push/?path=  {block, base, dry_run} → the instance as the next
                                                     version, on every page; dry_run: what it would do, nothing saved
     POST sites/<id>/visual-editor/components/<ref>/revert/      {version, dry_run} → an earlier version back
@@ -114,8 +116,16 @@ def component(request, site_id: int, ref: str):
     site = _site(request, site_id)
     if request.method == "DELETE":
         return _call(lambda: (services.component_delete(site, ref, request.user), Response(status=204))[1])
-    return _call(lambda: Response(services.component_edit(site, ref, request.user, name=request.data.get("name"),
-                                                          description=request.data.get("description"))))  # fmt: skip
+    fields = {k: request.data[k] for k in ("name", "description", "properties") if k in request.data}
+    return _call(lambda: Response(services.component_edit(site, ref, request.user, **fields)))
+
+
+@api_view(["POST"])
+def component_variant(request, site_id: int, ref: str):
+    site, path = _site(request, site_id), _path(request)
+    return _call(lambda: Response(services.component_variant(site, ref, path, str(request.data.get("block") or ""),
+                                                             request.data.get("name"), request.user,
+                                                             base=_base(request))))  # fmt: skip
 
 
 @api_view(["POST"])

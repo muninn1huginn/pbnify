@@ -490,8 +490,8 @@ def test_a_change_one_page_would_refuse_changes_no_page(ai_run, admin, monkeypat
     calls = []
     real = comps._plan
 
-    def refusing(comp, master, version):  # the second page's checks refuse what the update makes of it
-        plan = real(comp, master, version)
+    def refusing(comp, new, version, **kw):  # the second page's checks refuse what the update makes of it
+        plan = real(comp, new, version, **kw)
         calls.append(len(plan))
         page, content, report = plan[-1]
         content["blocks"][-1]["href"] = "https://elsewhere.example/"
@@ -508,3 +508,130 @@ def test_a_change_one_page_would_refuse_changes_no_page(ai_run, admin, monkeypat
     assert r.status_code == 400 and calls == [2]
     assert {p: c.get(url(site, f"page/?path={p}")).json()["revision"] for p in pages} == before
     assert c.get(url(site, "components/")).json()["components"][0]["version"] == 1, "no new version either"
+
+
+def test_variants_of_a_component_each_its_own_master(ai_run, admin):
+    site = ai_run.site
+    c = api(admin)
+    a, b = [p["path"] for p in c.get(url(site)).json()["pages"]][:2]
+
+    def open_(path):
+        return c.get(url(site, f"page/?path={path}")).json()
+
+    def save(path, doc, blocks):
+        return c.put(url(site, f"page/?path={path}"), {"document": {**doc, "blocks": blocks}, "base": doc["revision"]},
+                     format="json")  # fmt: skip
+
+    def inst(path):
+        return next(x for x in open_(path)["blocks"] if x.get("component"))
+
+    doc = open_(a)
+    doc = save(a, doc, [*doc["blocks"], {"id": "bnote0001", "type": "callout", "text": "Note"}]).json()
+    ref = c.post(url(site, f"components/?path={a}"), {"block": "bnote0001", "name": "Note", "base": doc["revision"]},
+                 format="json").json()["ref"]  # fmt: skip
+    master = c.get(url(site, "components/")).json()["components"][0]["block"]
+    other = open_(b)
+    dark = {**master, "id": "bdark0001", "component": {"ref": ref, "version": 1},
+            "style": {"base": {"background_color": "#111111", "color": "#ffffff"}}}  # fmt: skip
+    other = save(b, other, [*other["blocks"], dark]).json()
+
+    # B's instance as a new variant: B's instance is of it now; A's, of the default, is not touched
+    a_rev = open_(a)["revision"]
+    variants = url(site, f"components/{ref}/variants/?path={b}")
+    for bad in ("Dark!", "default", ""):
+        assert c.post(variants, {"block": "bdark0001", "name": bad, "base": other["revision"]},
+                      format="json").status_code == 400, bad  # fmt: skip
+    r = c.post(variants, {"block": "bdark0001", "name": "dark", "base": other["revision"]}, format="json")
+    assert r.status_code == 200, r.json()
+    assert r.json()["version"] == 2
+    page_b = r.json()["page"]
+    assert page_b["instances"]["bdark0001"]["variant"] == "dark" and page_b["instances"]["bdark0001"]["overrides"] == []
+    assert open_(a)["revision"] == a_rev and inst(a)["component"] == {"ref": ref, "version": 1}
+    assert not open_(a)["instances"]["bnote0001"]["stale"], "its variant did not change: nothing to update"
+    listed = c.get(url(site, "components/")).json()["components"][0]
+    assert set(listed["variants"]) == {"default", "dark"}
+    named_default = [{**x, "component": {**x["component"], "variant": "default"}} if x.get("component") else x
+                     for x in page_b["blocks"]]  # fmt: skip
+    assert save(b, page_b, named_default).status_code == 400, "the default is no variant's name"
+
+    # the default's master updated from A: B (dark) unchanged, and the other way round
+    doc = open_(a)
+    doc = save(a, doc, [{**x, "text": "Note, v3"} if x["id"] == "bnote0001" else x for x in doc["blocks"]]).json()
+    r = c.post(url(site, f"components/{ref}/push/?path={a}"), {"block": "bnote0001", "base": doc["revision"]},
+               format="json")  # fmt: skip
+    assert r.status_code == 200 and r.json()["pages"] == 1, r.json()
+    assert inst(b)["text"] == "Note" and open_(b)["revision"] == page_b["revision"]
+    page_b = open_(b)
+    page_b = save(b, page_b, [{**x, "text": "Dark note"} if x["id"] == "bdark0001" else x
+                              for x in page_b["blocks"]]).json()  # fmt: skip
+    a_rev = open_(a)["revision"]
+    r = c.post(url(site, f"components/{ref}/push/?path={b}"), {"block": "bdark0001", "base": page_b["revision"]},
+               format="json")  # fmt: skip
+    assert r.status_code == 200 and r.json()["pages"] == 1
+    assert open_(a)["revision"] == a_rev and inst(a)["text"] == "Note, v3"
+    assert c.get(url(site, "components/")).json()["components"][0]["variants"]["dark"]["text"] == "Dark note"
+
+
+def test_properties_say_what_an_instance_may_change_and_a_slot_is_a_sections_blocks(ai_run, admin):
+    site = ai_run.site
+    c = api(admin)
+    a, b = [p["path"] for p in c.get(url(site)).json()["pages"]][:2]
+
+    def open_(path):
+        return c.get(url(site, f"page/?path={path}")).json()
+
+    def save(path, doc, blocks):
+        return c.put(url(site, f"page/?path={path}"), {"document": {**doc, "blocks": blocks}, "base": doc["revision"]},
+                     format="json")  # fmt: skip
+
+    def edit(blocks, block_id, **fields):
+        return [{**x, **fields} if x["id"] == block_id else x for x in blocks]
+
+    doc = open_(a)
+    doc = save(a, doc, [*doc["blocks"], {"id": "bnote0001", "type": "callout", "text": "Note"}]).json()
+    ref = c.post(url(site, f"components/?path={a}"), {"block": "bnote0001", "name": "Note", "base": doc["revision"]},
+                 format="json").json()["ref"]  # fmt: skip
+    other = open_(b)
+    styled = {"id": "binst0001", "type": "callout", "text": "Note", "component": {"ref": ref, "version": 1},
+              "style": {"base": {"margin_top": "40px"}}}  # fmt: skip
+    other = save(b, other, [*other["blocks"], styled]).json()  # a style of its own while everything is open
+
+    comp = url(site, f"components/{ref}/")
+    assert c.patch(comp, {"properties": ["href"]}, format="json").status_code == 400, "a callout has no link"
+    assert c.patch(comp, {"properties": ["text"]}, format="json").json()["properties"] == ["text"]
+    props = c.get(url(site, "components/")).json()["components"][0]["properties"]
+    assert props == [{"name": "text", "kind": "text", "open": True}, {"name": "style", "kind": "style", "open": False}]
+    other = open_(b)
+    assert other["instances"]["binst0001"]["locked"] == ["style"]
+
+    # its own text: open; a new style of its own: refused; the style it had: left to the next master
+    r = save(b, other, edit(other["blocks"], "binst0001", style={"base": {"margin_top": "8px"}}))
+    assert r.status_code == 400 and "style is the component's own" in str(r.json())
+    r = save(b, other, edit(other["blocks"], "binst0001", text="Its own words"))
+    assert r.status_code == 200, r.json()
+    doc = open_(a)
+    doc = save(a, doc, edit(doc["blocks"], "bnote0001", text="Master words")).json()
+    dry = c.post(url(site, f"components/{ref}/push/?path={a}"),
+                 {"block": "bnote0001", "base": doc["revision"], "dry_run": True}, format="json").json()  # fmt: skip
+    on_b = next(p for p in dry["pages"] if p["path"] == b)["instances"][0]
+    assert on_b["kept"] == ["text"] and [x["key"] for x in on_b["changes"]] == ["style.base"]
+    c.post(url(site, f"components/{ref}/push/?path={a}"), {"block": "bnote0001", "base": doc["revision"]},
+           format="json")  # fmt: skip
+    mine = next(x for x in open_(b)["blocks"] if x["id"] == "binst0001")
+    assert mine["text"] == "Its own words" and "style" not in mine, "a locked property is the master's again"
+
+    # a section's slot: its blocks are the instance's own only while "children" is open
+    doc = open_(a)
+    sec = {"id": "bsec00001", "type": "section", "style": {"base": {"columns": "2"}},
+           "children": [{"id": "bkid00001", "type": "paragraph", "text": "One"}]}  # fmt: skip
+    doc = save(a, doc, [*doc["blocks"], sec]).json()
+    sref = c.post(url(site, f"components/?path={a}"), {"block": "bsec00001", "name": "Pair", "base": doc["revision"]},
+                  format="json").json()["ref"]  # fmt: skip
+    assert c.patch(url(site, f"components/{sref}/"), {"properties": ["style"]}, format="json").status_code == 200
+    doc = open_(a)
+    two = [{"id": "bkid00001", "type": "paragraph", "text": "One"}, {"id": "bkid00002", "type": "paragraph",
+                                                                      "text": "Two"}]  # fmt: skip
+    assert save(a, doc, edit(doc["blocks"], "bsec00001", children=two)).status_code == 400
+    assert c.patch(url(site, f"components/{sref}/"), {"properties": ["style", "children"]},
+                   format="json").status_code == 200  # fmt: skip
+    assert save(a, doc, edit(doc["blocks"], "bsec00001", children=two)).status_code == 200

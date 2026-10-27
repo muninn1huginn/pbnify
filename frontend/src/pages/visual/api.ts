@@ -20,7 +20,7 @@ export type Block = {
   html?: string;
   style?: BlockStyle;
   /** an instance of the site's reusable component (its master at that version) */
-  component?: { ref: string; version: number };
+  component?: { ref: string; version: number; variant?: string };
 };
 
 export type VisualDoc = {
@@ -32,7 +32,18 @@ export type VisualDoc = {
 };
 
 /** What the page as saved says about each of its instances: overrides are what differs from its master's version. */
-export type InstanceInfo = { ref: string; name: string; version: number; current: number | null; overrides: string[] };
+export type InstanceInfo = {
+  ref: string;
+  name: string;
+  version: number;
+  current: number | null;
+  variant: string;
+  /** its variant's master changed since its version */
+  stale: boolean;
+  overrides: string[];
+  /** the properties the component keeps its own */
+  locked: string[];
+};
 
 export type PageDoc = VisualDoc & { path: string; revision: number; status: string; instances: Record<string, InstanceInfo> };
 
@@ -41,8 +52,12 @@ export type Component = {
   name: string;
   description: string;
   version: number;
-  /** the master, without ids */
+  /** the master (the default variant), without ids */
   block: Omit<Block, "id">;
+  /** every variant's master, "default" too */
+  variants: Record<string, Omit<Block, "id">>;
+  /** what an instance may have of its own: text, style, a section's blocks (its slot)… */
+  properties: { name: string; kind: string; open: boolean }[];
   history: { version: number; created_at: string }[];
   pages: string[];
   uses: number;
@@ -56,7 +71,7 @@ export type Impact = {
   version: number;
   instances: number;
   blocked: boolean;
-  pages: { path: string; problems: string[]; instances: { block: string; kept: string[]; changes: { key: string; before: unknown; after: unknown }[] }[] }[];
+  pages: { path: string; problems: string[]; instances: { block: string; variant: string; kept: string[]; changes: { key: string; before: unknown; after: unknown }[] }[] }[];
 };
 
 export type EditorInfo = {
@@ -94,7 +109,9 @@ export const visualApi = {
   components: (site: number) => api<{ components: Component[] }>(`${base(site)}/components/`),
   makeComponent: (site: number, path: string, block: string, name: string, description: string, revision: number) =>
     post<{ ref: string; page: PageDoc }>(`${base(site)}/components/${q(path)}`, { block, name, description, base: revision }),
-  editComponent: (site: number, ref: string, fields: { name?: string; description?: string }) => patch<{ ref: string }>(`${base(site)}/components/${ref}/`, fields),
+  addVariant: (site: number, ref: string, path: string, block: string, name: string, revision: number) =>
+    post<{ version: number; page: PageDoc }>(`${base(site)}/components/${ref}/variants/${q(path)}`, { block, name, base: revision }),
+  editComponent: (site: number, ref: string, fields: { name?: string; description?: string; properties?: string[] | null }) => patch<{ ref: string }>(`${base(site)}/components/${ref}/`, fields),
   deleteComponent: (site: number, ref: string) => api<void>(`${base(site)}/components/${ref}/`, { method: "DELETE" }),
   pushImpact: (site: number, ref: string, path: string, block: string, revision: number) => post<Impact>(`${base(site)}/components/${ref}/push/${q(path)}`, { block, base: revision, dry_run: true }),
   push: (site: number, ref: string, path: string, block: string, revision: number) => post<{ version: number; pages: number; page: PageDoc }>(`${base(site)}/components/${ref}/push/${q(path)}`, { block, base: revision }),

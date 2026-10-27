@@ -1,8 +1,9 @@
 /** Reusable components (apps/visualeditor/components.py): a master kept once for the site, instances on its pages.
  * An instance is a block like any other; what it changed against its master is its overrides, kept when the master
  * changes. A change of the master is for every page that has it, so it is shown first (the pages, each instance's
- * kept overrides and what changes) and applied on purpose; an earlier version comes back the same way. */
-import { Alert, Badge, Button, Group, Menu, Modal, ScrollArea, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core";
+ * kept overrides and what changes) and applied on purpose; an earlier version comes back the same way. Variants: a
+ * master per variant; properties: what an instance may have of its own (a section's blocks are its slot). */
+import { Alert, Badge, Button, Checkbox, Group, Menu, Modal, ScrollArea, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconComponents, IconDots, IconPlus } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,18 +23,24 @@ const notifyError = (e: unknown) =>
   });
 const SAVE_FIRST = "Save the page first: this works on the page as saved";
 
-/** The master as an instance on this page: new ids (or `keep`'s, a section's blocks by place), marked. */
-export function materialize(c: Component, taken: Set<string>, keep?: Block): Block {
+const DEFAULT = "default";
+const KINDS: Record<string, string> = { text: "Text", choice: "Level", list: "Items", faq: "Questions", link: "Link", style: "Style (every breakpoint)", slot: "Its blocks (a slot)" };
+
+/** The properties the component keeps its own (locked in the Inspector), for an instance of it. */
+export const lockedOf = (c: Component | undefined) => new Set((c?.properties ?? []).filter((p) => !p.open).map((p) => p.name));
+
+/** A variant's master as an instance on this page: new ids (or `keep`'s, a section's blocks by place), marked. */
+export function materialize(c: Component, taken: Set<string>, keep?: Block, variant: string = DEFAULT): Block {
   const fresh = () => {
     const id = newId(taken);
     taken.add(id);
     return id;
   };
-  const master = structuredClone(c.block) as Block;
+  const master = structuredClone(c.variants[variant] ?? c.block) as Block;
   const out: Block = {
     ...master,
     id: keep?.id ?? fresh(),
-    component: { ref: c.ref, version: c.version },
+    component: variant === DEFAULT ? { ref: c.ref, version: c.version } : { ref: c.ref, version: c.version, variant },
   };
   if (master.children)
     out.children = master.children.map((x, j) => ({
@@ -195,6 +202,11 @@ export function InstanceBox({
     onSuccess: (r) => (setImpact(null), refresh(), onSaved(r.page), notifyOk(`Component updated to version ${r.version} on ${r.pages} page(s)`)),
     onError: notifyError,
   });
+  const variant = useMutation({
+    mutationFn: (name: string) => visualApi.addVariant(site, block.component!.ref, path, block.id, name, revision),
+    onSuccess: (r) => (refresh(), onSaved(r.page), notifyOk("A new variant: this instance is of it now; the others did not change")),
+    onError: notifyError,
+  });
   const sync = useMutation({
     mutationFn: () => visualApi.sync(site, block.component!.ref),
     onSuccess: (r) => (refresh(), qc.invalidateQueries({ queryKey: ["visual", site, "page", path] }), notifyOk(`Brought to the current version on ${r.pages} page(s)`)),
@@ -204,7 +216,8 @@ export function InstanceBox({
   if (inInstance)
     return (
       <Text size="xs" c="dimmed" p="xs">
-        This block is part of a component&apos;s section: select the section to work with the component.
+        This block is part of a component&apos;s section: select the section to work with the component. It is the instance&apos;s own only while the component leaves the section&apos;s blocks open
+        (its slot).
       </Text>
     );
   if (!block.component)
@@ -234,7 +247,9 @@ export function InstanceBox({
     );
 
   const comp = list.data?.components.find((c) => c.ref === block.component!.ref);
-  const stale = !!comp && comp.version !== block.component.version;
+  const stale = !!info?.stale;
+  const mine = block.component.variant ?? DEFAULT;
+  const variants = comp ? Object.keys(comp.variants) : [];
   return (
     <Stack
       gap={6}
@@ -254,13 +269,33 @@ export function InstanceBox({
           <Badge size="xs" variant="light">
             v{block.component.version}
           </Badge>
-          {stale && (
+          {stale && comp && (
             <Badge size="xs" color="orange" variant="light">
-              v{comp!.version} exists
+              v{comp.version} changes it
             </Badge>
           )}
         </Group>
       </Group>
+      {comp && variants.length > 1 && (
+        <Select
+          size="xs"
+          label="Variant"
+          data={variants}
+          value={mine}
+          allowDeselect={false}
+          onChange={(v) =>
+            v &&
+            v !== mine &&
+            (!info?.overrides.length || window.confirm("Another variant starts from its own master: this instance's overrides go. Switch?")) &&
+            onBlock(materialize(comp, new Set(taken), block, v), `component:variant:${block.id}`)
+          }
+        />
+      )}
+      {!!info?.locked.length && (
+        <Text size="xs" c="dimmed">
+          The component&apos;s own (locked here): {info.locked.join(", ")}
+        </Text>
+      )}
       {!comp && list.data && (
         <Text size="xs" c="red">
           Its component is gone: detach this block to keep it as it is.
@@ -278,16 +313,32 @@ export function InstanceBox({
           </Tooltip>
         )}
         {stale && (
-          <Tooltip label={dirty ? SAVE_FIRST : `Every older instance to version ${comp!.version}, overrides kept`}>
-            <Button size="compact-xs" color="orange" disabled={dirty} loading={sync.isPending} onClick={() => sync.mutate()}>
-              Update to v{comp!.version}
+          <Tooltip label={dirty ? SAVE_FIRST : `Every older instance to version ${comp?.version}, overrides kept`}>
+            <Button size="compact-xs" color="orange" disabled={dirty || !comp} loading={sync.isPending} onClick={() => sync.mutate()}>
+              Update to v{comp?.version}
             </Button>
           </Tooltip>
         )}
         {comp && !stale && (
-          <Button size="compact-xs" variant="default" onClick={() => onBlock(materialize(comp, new Set(taken), block), `component:reset:${block.id}`)}>
+          <Button size="compact-xs" variant="default" onClick={() => onBlock(materialize(comp, new Set(taken), block, mine), `component:reset:${block.id}`)}>
             Reset overrides
           </Button>
+        )}
+        {comp && !stale && (
+          <Tooltip label={dirty ? SAVE_FIRST : "This instance as a new variant of the component (no other instance changes)"}>
+            <Button
+              size="compact-xs"
+              variant="default"
+              disabled={dirty}
+              loading={variant.isPending}
+              onClick={() => {
+                const name = window.prompt("The variant's name (lowercase letters, digits, hyphens)", "");
+                if (name) variant.mutate(name);
+              }}
+            >
+              Save as a variant…
+            </Button>
+          </Tooltip>
         )}
         <Tooltip label="An ordinary block from now on: the component no longer changes it">
           <Button
@@ -306,9 +357,10 @@ export function InstanceBox({
 }
 
 /** The left panel's Components tab: the site's components, inserted here; their pages, versions, name. */
-export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: number; dirty: boolean; onInsert: (c: Component) => void; onOpenPage: (path: string) => void }) {
+export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: number; dirty: boolean; onInsert: (c: Component, variant: string) => void; onOpenPage: (path: string) => void }) {
   const qc = useQueryClient();
   const list = useComponents(site);
+  const [props, setProps] = useState<{ c: Component; open: string[] } | null>(null);
   const [impact, setImpact] = useState<{
     ref: string;
     version: number;
@@ -329,8 +381,8 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
     onError: notifyError,
   });
   const edit = useMutation({
-    mutationFn: ({ ref, fields }: { ref: string; fields: { name?: string; description?: string } }) => visualApi.editComponent(site, ref, fields),
-    onSuccess: done("Saved"),
+    mutationFn: ({ ref, fields }: { ref: string; fields: { name?: string; description?: string; properties?: string[] | null } }) => visualApi.editComponent(site, ref, fields),
+    onSuccess: () => (setProps(null), done("Saved")()),
     onError: notifyError,
   });
   const remove = useMutation({
@@ -364,9 +416,26 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
                 {c.name}
               </Text>
               <Group gap={2} wrap="nowrap">
-                <Button size="compact-xs" variant="light" leftSection={<IconPlus size={12} />} onClick={() => onInsert(c)}>
-                  Insert
-                </Button>
+                {Object.keys(c.variants).length > 1 ? (
+                  <Menu withinPortal position="right-start">
+                    <Menu.Target>
+                      <Button size="compact-xs" variant="light" leftSection={<IconPlus size={12} />}>
+                        Insert
+                      </Button>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      {Object.keys(c.variants).map((v) => (
+                        <Menu.Item key={v} onClick={() => onInsert(c, v)}>
+                          {v}
+                        </Menu.Item>
+                      ))}
+                    </Menu.Dropdown>
+                  </Menu>
+                ) : (
+                  <Button size="compact-xs" variant="light" leftSection={<IconPlus size={12} />} onClick={() => onInsert(c, DEFAULT)}>
+                    Insert
+                  </Button>
+                )}
                 <Menu withinPortal position="right-start">
                   <Menu.Target>
                     <Button size="compact-xs" variant="subtle" color="gray" aria-label={`${c.name} actions`}>
@@ -390,6 +459,7 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
                     >
                       Description
                     </Menu.Item>
+                    <Menu.Item onClick={() => setProps({ c, open: c.properties.filter((p) => p.open).map((p) => p.name) })}>Properties…</Menu.Item>
                     {c.history.slice(1).map((h) => (
                       <Menu.Item key={h.version} disabled={dirty} onClick={() => preview.mutate({ ref: c.ref, version: h.version })}>
                         Back to v{h.version} ({ago(h.created_at)})…
@@ -409,6 +479,7 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
             )}
             <Text size="xs" c="dimmed">
               v{c.version} · {c.block.type} · {c.uses} instance(s)
+              {Object.keys(c.variants).length > 1 ? ` · variants: ${Object.keys(c.variants).join(", ")}` : ""}
             </Text>
             {c.pages.map((p) => (
               <Text key={p} size="xs" c="blue" style={{ cursor: "pointer" }} truncate onClick={() => onOpenPage(p)}>
@@ -418,6 +489,29 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
           </Stack>
         ))}
       </Stack>
+      <Modal opened={!!props} onClose={() => setProps(null)} title={`Properties of «${props?.c.name}»`} zIndex={400}>
+        {props && (
+          <Stack gap="xs">
+            <Text size="xs" c="dimmed">
+              What an instance may have of its own. The rest is the master&apos;s: locked in the Inspector, and an override there goes back to the master with its next version.
+            </Text>
+            {props.c.properties.map((p) => (
+              <Checkbox
+                key={p.name}
+                label={KINDS[p.kind] ?? p.name}
+                checked={props.open.includes(p.name)}
+                onChange={(e) => {
+                  const on = e.currentTarget.checked;
+                  setProps((x) => x && { ...x, open: on ? [...x.open, p.name] : x.open.filter((n) => n !== p.name) });
+                }}
+              />
+            ))}
+            <Button size="xs" loading={edit.isPending} onClick={() => edit.mutate({ ref: props.c.ref, fields: { properties: props.open } })}>
+              Save
+            </Button>
+          </Stack>
+        )}
+      </Modal>
       <ImpactModal impact={impact?.impact ?? null} title="Bring an earlier version back on every page" applying={revert.isPending} onApply={() => revert.mutate()} onClose={() => setImpact(null)} />
     </ScrollArea>
   );
