@@ -124,7 +124,7 @@ def _parse(page: str, nodes, *, inside: bool = False) -> list[dict]:
     return blocks
 
 
-VISUAL = ("id", "style")  # what the Visual Editor keeps on a block, which the editor's HTML does not carry
+VISUAL = ("id", "style", "component")  # what the Visual Editor keeps on a block, which the editor's HTML does not carry
 
 
 def carry_visual(old: list[dict], new: list[dict]) -> list[dict]:

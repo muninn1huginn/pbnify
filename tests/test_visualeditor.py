@@ -320,7 +320,8 @@ def test_design_tokens_change_every_page_as_the_designs_next_revision(ai_run, ad
     for bad in ({"accent_color": "red"}, {"radius": "99"}, {"custom_css": "body{}"},
                 {"primary_color": "#f0f0f0", "background_color": "#ffffff"}):  # fmt: skip
         assert put(bad, d["revision"]).status_code == 400, bad
-    r = put({"accent_color": "#0a7f5a", "radius": "14"}, d["revision"])
+    r = put({"accent_color": "#0a7f5a", "radius": "14", "primary_color": "#1a1a1a", "background_color": "#ffffff"},
+            d["revision"])  # fmt: skip
     assert r.status_code == 200, r.json()
     after = r.json()
     assert after["revision"] == d["revision"] + 1 and after["set"]["radius"] == 14, "a select's '14' is the token's 14"
@@ -341,3 +342,169 @@ def test_design_tokens_change_every_page_as_the_designs_next_revision(ai_run, ad
     back = c.post(url(site, "design/restore/"), {"revision": after["revision"], "base": after["revision"] + 1},
                   format="json")  # fmt: skip
     assert back.status_code == 200 and back.json()["set"]["accent_color"] == "#0a7f5a"
+
+
+# --- reusable components ----------------------------------------------------------------------------------------
+def test_an_instance_overrides_what_it_changed_and_keeps_it_through_a_new_master():
+    from apps.visualeditor import components as comps
+
+    master = {"type": "callout", "text": "Free shipping", "style": {"base": {"margin_top": "8px"}}}
+    style = {"base": {"margin_top": "8px"}, "mobile_p": {"hidden": True}}
+    inst = {**master, "id": "binst0001", "component": {"ref": "cabcdefgh", "version": 1},
+            "text": "Free shipping in Kyiv", "style": style}  # fmt: skip
+    assert comps.overrides(inst, master) == ["text", "style.mobile_p"]
+    new = {"type": "callout", "text": "Free shipping over 500", "style": {"base": {"margin_top": "24px"}}}
+    out = comps.apply(new, inst, comps.overrides(inst, master), {"binst0001"})
+    assert out["text"] == "Free shipping in Kyiv" and out["style"] == {"base": {"margin_top": "24px"},
+                                                                       "mobile_p": {"hidden": True}}  # fmt: skip
+    assert out["id"] == "binst0001" and comps.strip(out) == {**new, "text": "Free shipping in Kyiv",
+                                                             "style": out["style"]}  # fmt: skip
+
+    # a section: its blocks by place keep their ids; one the master added gets a new one; changed ones: a whole
+    sec = {"type": "section", "children": [{"type": "paragraph", "text": "A"}]}
+    mine = {**sec, "id": "bsec00001", "component": {"ref": "cabcdefgh", "version": 1},
+            "children": [{"type": "paragraph", "text": "A", "id": "bkid00001"}]}  # fmt: skip
+    assert comps.overrides(mine, sec) == []
+    two = {"type": "section", "children": [{"type": "paragraph", "text": "A2"}, {"type": "paragraph", "text": "B"}]}
+    taken = {"bsec00001", "bkid00001"}
+    out = comps.apply(two, mine, [], taken)
+    assert [c["text"] for c in out["children"]] == ["A2", "B"] and out["children"][0]["id"] == "bkid00001"
+    assert out["children"][1]["id"] in taken and blockstyle.ID.match(out["children"][1]["id"])
+    mine["children"][0]["text"] = "Mine"
+    assert comps.overrides(mine, sec) == ["children"]
+    assert comps.apply(two, mine, ["children"], taken)["children"] == mine["children"]
+
+
+def test_a_component_used_on_two_pages_updated_once_overrides_kept_and_undone(ai_run, admin):
+    from apps.core.models import AuditLog
+
+    site = ai_run.site
+    c = api(admin)
+    paths = [p["path"] for p in c.get(url(site)).json()["pages"] if p["page_type"] == "article"]
+    if len(paths) < 2:
+        paths = [p["path"] for p in c.get(url(site)).json()["pages"]][:2]
+    a, b = paths[:2]
+
+    def open_(path):
+        return c.get(url(site, f"page/?path={path}")).json()
+
+    def save(path, doc, blocks):
+        r = c.put(url(site, f"page/?path={path}"), {"document": {**doc, "blocks": blocks}, "base": doc["revision"]},
+                  format="json")  # fmt: skip
+        return r
+
+    # page A: a callout, saved, then a component of it
+    doc = open_(a)
+    note = {"id": "bnote0001", "type": "callout", "text": "Free shipping", "style": {"base": {"margin_top": "8px"}}}
+    doc = save(a, doc, [*doc["blocks"], note]).json()
+    r = c.post(url(site, f"components/?path={a}"), {"block": "bnote0001", "name": "Shipping note",
+                                                    "base": doc["revision"]}, format="json")  # fmt: skip
+    assert r.status_code == 200, r.json()
+    ref = r.json()["ref"]
+    doc = r.json()["page"]
+    assert next(x for x in doc["blocks"] if x["id"] == "bnote0001")["component"] == {"ref": ref, "version": 1}
+    assert doc["instances"]["bnote0001"]["name"] == "Shipping note"
+    assert (
+        c.post(
+            url(site, f"components/?path={a}"),
+            {"block": "bnote0001", "name": "Again", "base": doc["revision"]},
+            format="json",
+        ).status_code
+        == 400
+    )
+
+    # page B: an instance of it, with its own text (an override)
+    listed = c.get(url(site, "components/")).json()["components"]
+    assert [x["name"] for x in listed] == ["Shipping note"] and listed[0]["uses"] == 1
+    other = open_(b)
+    inst = {**listed[0]["block"], "id": "binst0001", "component": {"ref": ref, "version": 1},
+            "text": "Free shipping in Kyiv"}  # fmt: skip
+    r = save(b, other, [*other["blocks"], inst])
+    assert r.status_code == 200, r.json()
+    other = r.json()
+    assert other["instances"]["binst0001"]["overrides"] == ["text"]
+    for bad in ({"ref": "cnosuch00", "version": 1}, {"ref": ref, "version": 9}, {"ref": "x", "version": 1}):
+        assert save(b, other, [*other["blocks"][:-1], {**inst, "component": bad}]).status_code == 400, bad
+
+    # page A changes its instance; what the update would do is shown first, nothing saved
+    doc_blocks = [{**x, "text": "Free shipping over 500", "style": {"base": {"margin_top": "24px"}}}
+                  if x["id"] == "bnote0001" else x for x in doc["blocks"]]  # fmt: skip
+    doc = save(a, doc, doc_blocks).json()
+    assert doc["instances"]["bnote0001"]["overrides"] == ["text", "style.base"]
+    push = url(site, f"components/{ref}/push/?path={a}")
+    dry = c.post(push, {"block": "bnote0001", "base": doc["revision"], "dry_run": True}, format="json").json()
+    assert dry["version"] == 2 and dry["instances"] == 2 and not dry["blocked"]
+    on_b = next(p for p in dry["pages"] if p["path"] == b)["instances"][0]
+    assert on_b["kept"] == ["text"] and [x["key"] for x in on_b["changes"]] == ["style.base"]
+    on_a = next(p for p in dry["pages"] if p["path"] == a)["instances"][0]
+    assert on_a["kept"] == [] and on_a["changes"] == [], "the instance the master is made from: the master itself"
+    assert open_(b)["revision"] == other["revision"], "a dry run saves nothing"
+
+    r = c.post(push, {"block": "bnote0001", "base": doc["revision"]}, format="json")
+    assert r.status_code == 200, r.json()
+    assert r.json()["version"] == 2 and r.json()["pages"] == 2
+    after_b = open_(b)
+    mine = next(x for x in after_b["blocks"] if x["id"] == "binst0001")
+    assert mine["text"] == "Free shipping in Kyiv", "the override is kept"
+    assert mine["style"] == {"base": {"margin_top": "24px"}} and mine["component"]["version"] == 2
+    assert after_b["revision"] != other["revision"]
+    assert AuditLog.objects.filter(details__action="visual_component_updated").count() == 1
+
+    # the global change undone: version 1 back as version 3, everywhere, overrides still kept
+    rev = url(site, f"components/{ref}/revert/")
+    assert c.post(rev, {"version": 1, "dry_run": True}, format="json").json()["instances"] == 2
+    r = c.post(rev, {"version": 1}, format="json")
+    assert r.status_code == 200 and r.json()["version"] == 3
+    mine = next(x for x in open_(b)["blocks"] if x["id"] == "binst0001")
+    assert mine["text"] == "Free shipping in Kyiv" and mine["style"] == {"base": {"margin_top": "8px"}}
+    assert next(x for x in open_(a)["blocks"] if x["id"] == "bnote0001")["text"] == "Free shipping"
+
+    # deleted only when unused: detached (the mark removed) on both pages first
+    assert c.delete(url(site, f"components/{ref}/")).status_code == 400
+    for path in (a, b):
+        d = open_(path)
+        assert save(path, d, [{k: v for k, v in x.items() if k != "component"} for x in d["blocks"]]).status_code == 200
+    assert c.patch(url(site, f"components/{ref}/"), {"description": "A line"}, format="json").status_code == 200
+    assert c.delete(url(site, f"components/{ref}/")).status_code == 204
+    assert c.get(url(site, "components/")).json()["components"] == []
+
+
+def test_a_change_one_page_would_refuse_changes_no_page(ai_run, admin, monkeypatch):
+    from apps.visualeditor import components as comps
+
+    site = ai_run.site
+    c = api(admin)
+    pages = [p["path"] for p in c.get(url(site)).json()["pages"]][:2]
+    refs = {}
+    for i, path in enumerate(pages):
+        doc = c.get(url(site, f"page/?path={path}")).json()
+        block = {"id": f"bcta0000{i}", "type": "cta", "text": "Go", "href": "/"}
+        if refs:
+            block["component"] = {"ref": refs["ref"], "version": 1}
+        doc = c.put(url(site, f"page/?path={path}"), {"document": {**doc, "blocks": [*doc["blocks"], block]},
+                                                      "base": doc["revision"]}, format="json").json()  # fmt: skip
+        if not refs:
+            made = {"block": block["id"], "name": "Go", "base": doc["revision"]}
+            refs = c.post(url(site, f"components/?path={path}"), made, format="json").json()
+    before = {p: c.get(url(site, f"page/?path={p}")).json()["revision"] for p in pages}
+    calls = []
+    real = comps._plan
+
+    def refusing(comp, master, version):  # the second page's checks refuse what the update makes of it
+        plan = real(comp, master, version)
+        calls.append(len(plan))
+        page, content, report = plan[-1]
+        content["blocks"][-1]["href"] = "https://elsewhere.example/"
+        return plan
+
+    monkeypatch.setattr(comps, "_plan", refusing)
+    first = c.get(url(site, f"page/?path={pages[0]}")).json()
+    blocks = [{**x, "text": "Go now"} if x["id"] == "bcta00000" else x for x in first["blocks"]]
+    first = c.put(url(site, f"page/?path={pages[0]}"), {"document": {**first, "blocks": blocks},
+                                                        "base": first["revision"]}, format="json").json()  # fmt: skip
+    before[pages[0]] = first["revision"]
+    r = c.post(url(site, f"components/{refs['ref']}/push/?path={pages[0]}"),
+               {"block": "bcta00000", "base": first["revision"]}, format="json")  # fmt: skip
+    assert r.status_code == 400 and calls == [2]
+    assert {p: c.get(url(site, f"page/?path={p}")).json()["revision"] for p in pages} == before
+    assert c.get(url(site, "components/")).json()["components"][0]["version"] == 1, "no new version either"

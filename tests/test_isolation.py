@@ -122,6 +122,11 @@ RULES: dict[str, dict[str, str]] = {
     "api/sites/<int:site_id>/visual-editor/canvas/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/design/": {"get": THEIRS, "put": THEIRS},
     "api/sites/<int:site_id>/visual-editor/design/restore/": {"post": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/components/": {"get": THEIRS, "post": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/components/<str:ref>/": {"patch": THEIRS, "delete": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/components/<str:ref>/push/": {"post": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/components/<str:ref>/sync/": {"post": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/components/<str:ref>/revert/": {"post": THEIRS},
     "api/sites/<int:site_id>/ai-editor/runs/": {"post": THEIRS},
     "api/sites/<int:site_id>/ai-editor/runs/<int:run_id>/": {"get": THEIRS},
     **{

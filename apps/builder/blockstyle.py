@@ -77,6 +77,15 @@ LAYOUT = ("columns", "gap", "align_items")  # a section's only
 CONTAINER = "section"  # the block type whose children are blocks (one level: a section holds no section)
 MAX_STYLED_BLOCKS_CSS = 200_000
 ID = re.compile(r"\Ab[0-9a-z]{6,12}\Z")
+COMPONENT = re.compile(r"\Ac[0-9a-z]{8}\Z")  # a reusable component's key (apps.visualeditor.models.Component)
+
+
+def check_instance(marker) -> list[str]:
+    """An instance's mark: {ref, version} of the component it is a copy of."""
+    ok = (isinstance(marker, dict) and set(marker) == {"ref", "version"} and isinstance(marker["ref"], str)
+          and bool(COMPONENT.match(marker["ref"])) and isinstance(marker["version"], int)
+          and not isinstance(marker["version"], bool) and marker["version"] >= 1)  # fmt: skip
+    return [] if ok else ["component: {ref: c followed by 8 letters or digits, version: 1 or more}"]
 
 
 def check(style, *, layout: bool = False) -> list[str]:

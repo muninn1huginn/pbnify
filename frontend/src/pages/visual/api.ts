@@ -1,5 +1,5 @@
 /** The Visual Editor's API (apps/api/visualeditor.py). History, restore and publishing: the Content editor's API. */
-import { api, post, put } from "../../api";
+import { api, patch, post, put } from "../../api";
 
 export type Breakpoint = "base" | "tablet" | "mobile_l" | "mobile_p";
 export type StyleProps = Record<string, string | boolean>;
@@ -19,6 +19,8 @@ export type Block = {
   href?: string;
   html?: string;
   style?: BlockStyle;
+  /** an instance of the site's reusable component (its master at that version) */
+  component?: { ref: string; version: number };
 };
 
 export type VisualDoc = {
@@ -29,7 +31,33 @@ export type VisualDoc = {
   blocks: Block[];
 };
 
-export type PageDoc = VisualDoc & { path: string; revision: number; status: string };
+/** What the page as saved says about each of its instances: overrides are what differs from its master's version. */
+export type InstanceInfo = { ref: string; name: string; version: number; current: number | null; overrides: string[] };
+
+export type PageDoc = VisualDoc & { path: string; revision: number; status: string; instances: Record<string, InstanceInfo> };
+
+export type Component = {
+  ref: string;
+  name: string;
+  description: string;
+  version: number;
+  /** the master, without ids */
+  block: Omit<Block, "id">;
+  history: { version: number; created_at: string }[];
+  pages: string[];
+  uses: number;
+  updated_at: string;
+};
+
+/** What a new version of a master would do, before anything is saved. */
+export type Impact = {
+  ref: string;
+  name: string;
+  version: number;
+  instances: number;
+  blocked: boolean;
+  pages: { path: string; problems: string[]; instances: { block: string; kept: string[]; changes: { key: string; before: unknown; after: unknown }[] }[] }[];
+};
 
 export type EditorInfo = {
   support: { level: "native" | "limited" | "unsupported"; reason: string; content: boolean };
@@ -63,6 +91,16 @@ export const visualApi = {
   save: (site: number, path: string, document: VisualDoc, revision: number) => put<PageDoc>(`${base(site)}/page/${q(path)}`, { document, base: revision }),
   render: (site: number, blocks: Block[]) => post<{ blocks: Record<string, string>; css: string }>(`${base(site)}/render/`, { blocks }),
   canvas: (site: number) => post<{ url: string | null }>(`${base(site)}/canvas/`),
+  components: (site: number) => api<{ components: Component[] }>(`${base(site)}/components/`),
+  makeComponent: (site: number, path: string, block: string, name: string, description: string, revision: number) =>
+    post<{ ref: string; page: PageDoc }>(`${base(site)}/components/${q(path)}`, { block, name, description, base: revision }),
+  editComponent: (site: number, ref: string, fields: { name?: string; description?: string }) => patch<{ ref: string }>(`${base(site)}/components/${ref}/`, fields),
+  deleteComponent: (site: number, ref: string) => api<void>(`${base(site)}/components/${ref}/`, { method: "DELETE" }),
+  pushImpact: (site: number, ref: string, path: string, block: string, revision: number) => post<Impact>(`${base(site)}/components/${ref}/push/${q(path)}`, { block, base: revision, dry_run: true }),
+  push: (site: number, ref: string, path: string, block: string, revision: number) => post<{ version: number; pages: number; page: PageDoc }>(`${base(site)}/components/${ref}/push/${q(path)}`, { block, base: revision }),
+  revertImpact: (site: number, ref: string, version: number) => post<Impact>(`${base(site)}/components/${ref}/revert/`, { version, dry_run: true }),
+  revert: (site: number, ref: string, version: number) => post<{ version: number; pages: number }>(`${base(site)}/components/${ref}/revert/`, { version }),
+  sync: (site: number, ref: string) => post<{ pages: number }>(`${base(site)}/components/${ref}/sync/`),
   design: (site: number) => api<Design>(`${base(site)}/design/`),
   setDesign: (site: number, changes: Record<string, string | number | null>, revision: number) => put<Design>(`${base(site)}/design/`, { changes, base: revision }),
   restoreDesign: (site: number, revision: number, current: number) => post<Design>(`${base(site)}/design/restore/`, { revision, base: current }),

@@ -15,7 +15,7 @@ from apps.cms.ai import AiSource
 from apps.cms.sources import NoContent
 from apps.sites.models import Site
 
-from . import document
+from . import components, document
 
 
 def support(site: Site) -> dict:
@@ -50,8 +50,9 @@ def open_page(site: Site, path: str) -> dict:
     src = source(site)
     page = src._find(path)
     rev = page.current_revision
-    return {**document.of_content(rev.content, rev.pk), "path": path, "revision": rev.pk,
-            "status": src.open(path)["status"]}  # fmt: skip
+    doc = document.of_content(rev.content, rev.pk)
+    return {**doc, "path": path, "revision": rev.pk, "status": src.open(path)["status"],
+            "instances": components.describe(src.run, doc["blocks"])}  # fmt: skip
 
 
 def save(site: Site, path: str, doc: dict, user, *, base: int | None) -> dict:
@@ -61,6 +62,7 @@ def save(site: Site, path: str, doc: dict, user, *, base: int | None) -> dict:
     if base != page.current_revision_id:
         raise ValidationError("The page changed since you opened it (another editor or tab): reload it")
     content = document.content_of(page.current_revision.content, doc)
+    components.check_refs(src.run, content["blocks"])
     if content != page.current_revision.content:
         aigen.edit_page(page, content, user, base_revision=base)
     return open_page(site, path)
@@ -162,8 +164,11 @@ def set_design(site: Site, changes: dict, user, *, base: int) -> dict:
             else:
                 tokens[name] = value
         problems = validate_tokens({k: v for k, v in tokens.items() if k in TOKENS})
-        shown = design(site)["shown"] | {k: v for k, v in tokens.items() if k in TOKENS}
-        if not problems and contrast(shown["primary_color"], shown["background_color"]) < MIN_CONTRAST:
+        was = design(site)["shown"]
+        shown = was | {k: v for k, v in tokens.items() if k in TOKENS}
+        before = contrast(was["primary_color"], was["background_color"])
+        after = contrast(shown["primary_color"], shown["background_color"])
+        if not problems and after < MIN_CONTRAST and after < before:  # a Look below it already: not made worse
             problems.append(f"Headings on the background: contrast below {MIN_CONTRAST}:1 (WCAG AA)")
         if problems:
             raise ValidationError(problems)
@@ -186,3 +191,55 @@ def restore_design(site: Site, revision: int, user, *, base: int) -> dict:
 
     changes = {k: old.tokens.get(k) for k in set(TOKENS) & (set(current) | set(old.tokens))}
     return set_design(site, changes, user, base=base)
+
+
+# --- reusable components (apps.visualeditor.components) -------------------------------------------------------
+def _component(src: AiSource, ref: str):
+    comp = src.run.components.filter(key=ref).first()
+    if comp is None:
+        raise ValidationError("No such component on this site")
+    return comp
+
+
+def component_list(site: Site) -> dict:
+    return {"components": components.listing(source(site).run)}
+
+
+def component_create(site: Site, path: str, block_id: str, name: str, user, *, base, description="") -> dict:
+    src = source(site)
+    comp = components.create(src._find(path), block_id, name, user, base=base, description=description)
+    return {"ref": comp.key, "page": open_page(site, path)}
+
+
+def component_push(site: Site, ref: str, path: str, block_id: str, user, *, base, dry_run: bool) -> dict:
+    src = source(site)
+    page = src._find(path)
+    found = (b for b in components.instances(page.current_revision.content.get("blocks") or [])
+             if b.get("id") == block_id)  # fmt: skip
+    if next((b["component"]["ref"] for b in found), None) != ref:
+        raise ValidationError("This block is not an instance of that component")
+    if dry_run:
+        return components.push(page, block_id, user, base=base, dry_run=True)
+    comp, changed = components.push(page, block_id, user, base=base)
+    return {"version": comp.version, "pages": changed, "page": open_page(site, path)}
+
+
+def component_revert(site: Site, ref: str, version: int, user, *, dry_run: bool) -> dict:
+    comp = _component(source(site), ref)
+    if dry_run:
+        return components.revert(comp, version, user, dry_run=True)
+    comp, changed = components.revert(comp, version, user)
+    return {"version": comp.version, "pages": changed}
+
+
+def component_sync(site: Site, ref: str, user) -> dict:
+    return {"pages": components.sync(_component(source(site), ref), user)}
+
+
+def component_edit(site: Site, ref: str, user, *, name=None, description=None) -> dict:
+    comp = components.describe_as(_component(source(site), ref), user, name=name, description=description)
+    return {"ref": comp.key, "name": comp.name, "description": comp.description}
+
+
+def component_delete(site: Site, ref: str, user) -> None:
+    components.delete(_component(source(site), ref), user)

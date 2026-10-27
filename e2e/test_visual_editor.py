@@ -55,18 +55,18 @@ def test_a_page_is_edited_on_the_canvas_saved_reloaded_previewed_and_restored(pa
     items = nav.locator("[data-testid^='nav-']")
     at = next(i for i in range(items.count()) if "Learn more" in items.nth(i).inner_text())
 
-    def menu_item(name):  # the menu just opened: a menu closing still fades out for a moment
+    def menu_item(row, name):  # a menu closing still fades out for a moment: opened once none is left
+        expect(page.get_by_role("menu")).to_have_count(0)
+        row.get_by_role("button", name="Block actions").click()
         item = page.get_by_role("menuitem", name=name)
         expect(item).to_have_count(1)
         return item
 
     for _ in range(at):  # up to the top, one step at a time
-        cta.get_by_role("button", name="Block actions").click()
-        menu_item("Move up").click()
+        menu_item(cta, "Move up").click()
     expect(items.first).to_contain_text("Learn more")
     nav.get_by_text("Page", exact=True).click()  # nothing selected: the page's own fields
-    nav.locator("[data-testid^='nav-']").last.get_by_role("button", name="Block actions").click()
-    menu_item("Delete").click()
+    menu_item(nav.locator("[data-testid^='nav-']").last, "Delete").click()
     expect(blocks).to_have_count(len(before["blocks"]))
 
     page.get_by_role("button", name="Save draft").click()
@@ -201,3 +201,77 @@ def test_autosave_saves_a_while_after_the_last_change(page):
     after = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
     assert after["revision"] != before["revision"]
     assert any((b.get("text") or "").endswith(" — autosaved") for b in after["blocks"])
+
+
+def test_a_component_on_two_pages_its_master_updated_with_the_override_kept_then_undone(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    a, b = [p["path"] for p in info["pages"] if p["page_type"] == "article"][:2]
+    canvas = page.frame_locator("iframe[title='Canvas']")
+
+    def open_(path):
+        page.goto(f"/sites/{site['id']}/visual?path={path}")
+        expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+        page.get_by_role("switch", name="Autosave").uncheck()
+        return page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+
+    def select(block_id):
+        page.get_by_role("tab", name="Navigator").click()
+        page.get_by_test_id(f"nav-{block_id}").locator("button").first.click()
+
+    def save():
+        page.get_by_role("button", name="Save draft").click()
+        expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+
+    # page A: a paragraph made a component
+    doc = open_(a)
+    para = next(x for x in doc["blocks"] if x["type"] == "paragraph")
+    select(para["id"])
+    page.get_by_role("button", name="Make a component…").click()
+    page.get_by_label("Name").fill("Lead paragraph")
+    page.get_by_role("button", name="Create from this block").click()
+    expect(page.get_by_text("A component now")).to_be_visible(timeout=20_000)
+    expect(page.get_by_test_id("instance-box")).to_contain_text("Lead paragraph")
+
+    # page B: inserted from Components, its text its own (an override)
+    open_(b)
+    page.get_by_role("tab", name="Components").click()
+    page.get_by_role("button", name="Insert").first.click()
+    box = page.get_by_label("Text", exact=True)
+    box.fill("Only on page B")
+    expect(canvas.get_by_text("Only on page B")).to_be_visible()
+    save()
+    expect(page.get_by_test_id("instance-box")).to_contain_text("Overrides (as saved): text")
+
+    # page A: its instance changed and the master updated from it, shown first
+    open_(a)
+    select(para["id"])
+    page.get_by_label("Text", exact=True).fill("The master, version two")
+    save()
+    page.get_by_role("button", name="Update component…").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_test_id("impact-page")).to_have_count(2)
+    on_b = dialog.get_by_test_id("impact-page").filter(has_text=b)
+    expect(on_b.get_by_text("kept: text")).to_be_visible()  # B's own text stays; A's is the new master
+    expect(dialog.get_by_test_id("impact-page").filter(has_text=a).get_by_text("kept: text")).to_have_count(0)
+    dialog.get_by_role("button", name=re.compile(r"Apply to 2 page")).click()
+    expect(page.get_by_text("Component updated to version 2 on 2 page(s)")).to_be_visible(timeout=30_000)
+
+    def instance_on(path):
+        blocks = page.request.get(f"{api}/visual-editor/page/?path={path}").json()["blocks"]
+        return next(x for x in blocks if x.get("component"))
+
+    assert instance_on(a)["text"] == "The master, version two"
+    assert instance_on(b)["text"] == "Only on page B" and instance_on(b)["component"]["version"] == 2
+
+    # the global change undone: version 1 back (as 3) on both pages, B's own text still its own
+    page.get_by_role("tab", name="Components").click()
+    page.get_by_role("button", name="Lead paragraph actions").click()
+    page.get_by_role("menuitem", name=re.compile(r"Back to v1")).click()
+    page.get_by_role("dialog").get_by_role("button", name=re.compile(r"Apply to 2 page")).click()
+    expect(page.get_by_text(re.compile(r"Version 1 back as version 3"))).to_be_visible(timeout=30_000)
+    assert instance_on(a)["text"] == para["text"] and instance_on(a)["component"]["version"] == 3
+    assert instance_on(b)["text"] == "Only on page B"
+    expect(canvas.get_by_text(para["text"][:40])).to_be_visible(timeout=30_000)

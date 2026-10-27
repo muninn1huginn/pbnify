@@ -28,6 +28,7 @@ import { notifications } from "@mantine/notifications";
 import { contentApi } from "../content/api";
 import { type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
 import Canvas from "./Canvas";
+import { ComponentsTab, InstanceBox, materialize } from "./Components";
 import DesignPanel from "./DesignPanel";
 import Inspector from "./Inspector";
 import * as tree from "./tree";
@@ -238,19 +239,26 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     setBlocks(next);
     if (copy) setSelected(copy.id);
   };
-  /** A new block: into the selected section, after the selected block (in its section), or at the end. */
-  const add = (type: Block["type"]) => {
-    const proto = info.schema.blocks.find((b) => b.type === type)!.new;
-    const b = { ...structuredClone(proto), id: newId(tree.allIds(blocks)) } as Block;
+  /** A new block: into the selected section, after the selected block (in its section), or at the end; never into a
+   * component's section (that is the component's). */
+  const insertBlock = (b: Block) => {
     const at = selected ? tree.locate(blocks, selected) : null;
     let next: Block[];
-    if (at && block && tree.isSection(block) && !tree.isSection(b)) next = tree.insert(blocks, block.id, (block.children ?? []).length, b);
-    else if (at && at.parent !== null && !tree.isSection(b)) next = tree.insert(blocks, at.parent, at.index + 1, b);
+    if (at && block && tree.isSection(block) && !tree.isSection(b) && !block.component) next = tree.insert(blocks, block.id, (block.children ?? []).length, b);
+    else if (at && at.parent !== null && !tree.isSection(b) && !tree.find(blocks, at.parent)?.component) next = tree.insert(blocks, at.parent, at.index + 1, b);
     else if (at) next = tree.insert(blocks, null, (at.parent !== null ? tree.locate(blocks, at.parent)!.index : at.index) + 1, b);
     else next = tree.insert(blocks, null, blocks.length, b);
     setBlocks(next);
     setSelected(b.id);
     setTab("navigator");
+  };
+  const add = (type: Block["type"]) => {
+    const proto = info.schema.blocks.find((b) => b.type === type)!.new;
+    insertBlock({ ...structuredClone(proto), id: newId(tree.allIds(blocks)) } as Block);
+  };
+  const parentOf = (id: string) => {
+    const at = tree.locate(blocks, id);
+    return at?.parent ? tree.find(blocks, at.parent) : null;
   };
   const label = (b: Block) => info.schema.blocks.find((x) => x.type === b.type)?.label ?? b.type;
   const row = (b: Block, i: number, siblings: Block[], parent: string | null) => {
@@ -278,6 +286,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
           <UnstyledButton onClick={() => setSelected(b.id)} style={{ flex: 1, minWidth: 0 }}>
             <Text size="xs" c="dimmed">
               {label(b)}
+              {b.component ? ` · ◆ ${saved.instances?.[b.id]?.name ?? "component"}` : ""}
               {b.style ? " · styled" : ""}
             </Text>
             <Text size="sm" truncate>
@@ -456,6 +465,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <Tabs.Tab value="pages">Pages</Tabs.Tab>
               <Tabs.Tab value="navigator">Navigator</Tabs.Tab>
               <Tabs.Tab value="add">Add</Tabs.Tab>
+              <Tabs.Tab value="components">Components</Tabs.Tab>
               <Tabs.Tab value="design">Design</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="pages" style={{ flex: 1, minHeight: 0 }}>
@@ -481,6 +491,16 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                 </UnstyledButton>
                 {blocks.map((b, i) => row(b, i, blocks, null))}
               </ScrollArea>
+            </Tabs.Panel>
+            <Tabs.Panel value="components" style={{ flex: 1, minHeight: 0 }}>
+              {tab === "components" && (
+                <ComponentsTab
+                  site={site}
+                  dirty={dirty}
+                  onInsert={(c) => insertBlock(materialize(c, tree.allIds(blocks)))}
+                  onOpenPage={(p) => p !== path && (!dirty || window.confirm("Open another page? Unsaved changes of this one stay in this browser to recover.")) && onPath(p)}
+                />
+              )}
             </Tabs.Panel>
             <Tabs.Panel value="design" style={{ flex: 1, minHeight: 0 }}>
               {tab === "design" && <DesignPanel site={site} onChanged={() => setDesignRev((n) => n + 1)} />}
@@ -510,15 +530,31 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
           )}
         </Box>
         {/* inspector */}
-        <Box style={{ borderLeft: "1px solid var(--mantine-color-default-border)", minHeight: 0 }}>
-          <Inspector
-            doc={doc}
-            block={block}
-            breakpoint={bp}
-            schema={info.schema}
-            onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
-            onPage={(fields, group) => change({ ...doc, ...fields }, group)}
-          />
+        <Box style={{ borderLeft: "1px solid var(--mantine-color-default-border)", minHeight: 0, display: "flex", flexDirection: "column" }}>
+          {block && (
+            <InstanceBox
+              site={site}
+              path={path}
+              block={block}
+              info={saved.instances?.[block.id]}
+              inInstance={!!parentOf(block.id)?.component}
+              taken={tree.allIds(blocks)}
+              dirty={dirty}
+              revision={saved.revision}
+              onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
+              onSaved={(p) => void qc.setQueryData(["visual", site, "page", path], p)}
+            />
+          )}
+          <Box style={{ flex: 1, minHeight: 0 }}>
+            <Inspector
+              doc={doc}
+              block={block}
+              breakpoint={bp}
+              schema={info.schema}
+              onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
+              onPage={(fields, group) => change({ ...doc, ...fields }, group)}
+            />
+          </Box>
         </Box>
       </div>
       <Drawer opened={historyOpen} onClose={() => setHistoryOpen(false)} position="right" size="md" title={`History of ${path}`} zIndex={400}>

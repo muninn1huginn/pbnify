@@ -5,6 +5,7 @@ builder renders. The editor adds two keys a block may carry, both kept in the re
 
     id      a stable id ("b" + 6–12 letters/digits): what the canvas selects and a style is attached to
     style   the block's own CSS per breakpoint (apps.builder.blockstyle): base, tablet, mobile_l, mobile_p
+    component  {ref, version}: the block is an instance of the site's reusable component (apps.visualeditor.models)
 
 A block that has no id yet gets one derived from the revision it was read from, so the same page opens with the same
 ids until it is saved, and keeps them afterwards. Everything else of the content (slug, claims, media, …) passes
@@ -58,8 +59,8 @@ def _section(b: dict, where: str, depth: int) -> tuple[dict, list[str]]:
     problems = []
     if depth:
         return {}, [f"{where}: a section inside a section (one level of sections)"]
-    if set(b) - {"type", "id", "style", "children"}:
-        problems.append(f"{where}: a section has only its children, id and style")
+    if set(b) - {"type", "id", "style", "children", "component"}:
+        problems.append(f"{where}: a section has only its children, id, style and component")
     children = b.get("children")
     if not isinstance(children, list):
         return {}, [f"{where}: a section's children are a list of blocks"]
@@ -68,8 +69,13 @@ def _section(b: dict, where: str, depth: int) -> tuple[dict, list[str]]:
         child, found = _block(c, j, depth=1, where=f"{where}, child {j + 1}")
         out["children"].append(child)
         problems += found
+        if "component" in b and "component" in child:
+            problems.append(f"{where}, child {j + 1}: a component's section holds no other component")
     if "id" in b:
         out["id"] = b["id"]
+    if "component" in b:
+        out["component"] = b["component"]
+        problems += [f"{where}: {p}" for p in blockstyle.check_instance(b["component"])]
     if b.get("style"):
         out["style"] = _style(b["style"])
         problems += [f"{where}: {p}" for p in blockstyle.check(out["style"], layout=True)]
@@ -92,7 +98,7 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
     allowed = FIELDS
     out = {"type": kind}
     for key, value in b.items():
-        if key in ("type", "id", "style"):
+        if key in ("type", "id", "style", "component"):
             continue
         if key not in allowed:
             problems.append(f"{where}: {kind} has no {key}")
@@ -123,6 +129,9 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
             problems.append(f"{where}: FAQ items are {{q, a}}")
     if "id" in b:
         out["id"] = b["id"]
+    if "component" in b:
+        out["component"] = b["component"]
+        problems += [f"{where}: {p}" for p in blockstyle.check_instance(b["component"])]
     if b.get("style"):
         out["style"] = _style(b["style"])
         problems += [f"{where}: {p}" for p in blockstyle.check(out["style"])]
