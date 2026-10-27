@@ -151,7 +151,8 @@ function Editor({ p, onSaved }: { p: PlacementDetail; onSaved: () => void }) {
   const change = p.current!.change;
   const sections = p.current!.analysis.sections ?? [];
   const [text, setText] = useState(change.text ?? "");
-  const [section, setSection] = useState(change.section?.id ?? "end");
+  // a place: "section-2" (after the section) or "section-2:1" (after its first paragraph)
+  const [section, setSection] = useState(change.section ? change.section.id + (change.section.after ? `:${change.section.after}` : "") : "end");
   const [title, setTitle] = useState(change.title ?? "");
   const [meta, setMeta] = useState(change.meta_description ?? "");
   const [navLabel, setNavLabel] = useState(change.nav_label ?? "");
@@ -163,7 +164,7 @@ function Editor({ p, onSaved }: { p: PlacementDetail; onSaved: () => void }) {
     mutationFn: () => {
       const fields =
         change.kind === "insert"
-          ? { text, section: { id: section, heading: sections.find((s) => s.id === section)?.heading ?? "" } }
+          ? { text, section: { id: section.split(":")[0], after: section.includes(":") ? Number(section.split(":")[1]) : undefined } }
           : { title, meta_description: meta, nav_label: navLabel, nav, blocks: textToBlocks(body) };
       return post(`/link-placement/placements/${p.id}/edit/`, { ...fields, note });
     },
@@ -186,8 +187,22 @@ function Editor({ p, onSaved }: { p: PlacementDetail; onSaved: () => void }) {
       {change.kind === "insert" ? (
         <>
           <Select
-            label="After the section"
-            data={[...sections.map((s) => ({ value: s.id, label: `${s.heading || "Start of the text"} (${s.words} words)` })), { value: "end", label: "End of the main text" }]}
+            label="Where"
+            searchable
+            data={[
+              ...sections.map((s) => {
+                const name = s.heading || "Start of the text";
+                const twice = sections.filter((x) => (x.heading || "Start of the text") === name).length > 1;
+                return {
+                  group: twice ? `${name} (${s.id})` : name,
+                  items: [
+                    ...(s.points ?? []).map((p) => ({ value: `${s.id}:${p.after}`, label: `After «${p.excerpt.slice(0, 70)}${p.excerpt.length > 70 ? "…" : ""}»` })),
+                    { value: s.id, label: `At the end of «${name}» (${s.words} words)` },
+                  ],
+                };
+              }),
+              { group: "End", items: [{ value: "end", label: "End of the main text" }] },
+            ]}
             value={section}
             onChange={(v) => setSection(v ?? "end")}
             allowDeselect={false}

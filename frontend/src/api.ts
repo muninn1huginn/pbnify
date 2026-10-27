@@ -1455,7 +1455,8 @@ export interface LpChange {
   label: string;
   // insert
   file?: string;
-  section?: { id: string; heading: string };
+  /** where the passage goes: after the section, or after its `after`-th paragraph */
+  section?: { id: string; heading: string; after?: number };
   text?: string;
   // new page
   path?: string;
@@ -1483,7 +1484,7 @@ export interface LpRevision {
   author: string | null;
   model: string;
   prompt_version: number | null;
-  analysis: { reason?: string; relevance?: number; section_id?: string; sections?: { id: string; heading: string; words: number }[] };
+  analysis: { reason?: string; relevance?: number; section_id?: string; sections?: { id: string; heading: string; words: number; points?: { after: number; excerpt: string }[] }[] };
   checks: LpCheck[];
   note: string;
   created_at: string;

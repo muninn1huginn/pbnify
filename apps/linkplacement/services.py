@@ -22,7 +22,7 @@ from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
 from apps.projects.access import is_admin, sites_for
 
-from . import donors
+from . import donors, markup
 from .models import Acceptor, AnchorPlan, Placement, PlacementRevision
 from .pages import PATH as PAGE_PATH
 from .pages import Pages, duplicates, page_check
@@ -211,11 +211,12 @@ def edit(placement: Placement, user, fields: dict, note: str = "") -> Job:
         raise ValidationError("Nothing to edit yet: prepare the placement first")
     fields = dict(fields)
     if placement.placement_type != T.NEW_PAGE:
-        sections = {s["id"]: s["heading"] for s in _sections(placement)}
-        fields["section_ids"] = list(sections)
-        if isinstance(fields.get("section"), dict):  # the heading is the page's, not what the client sent
+        sections = _sections(placement)
+        fields["section_ids"] = [s["id"] for s in sections]
+        if isinstance(fields.get("section"), dict):  # the place is the page's (its heading too), not the client's
             wanted = str(fields["section"].get("id", "end"))
-            fields["section"] = {"id": wanted, "heading": sections.get(wanted, "")}
+            after = fields["section"].get("after")
+            fields["section"] = markup.place_of(sections, f"{wanted}:{after}" if isinstance(after, int) else wanted)
     try:
         change = edited_change(placement, placement.current_revision.change, fields)
     except ValueError as exc:

@@ -1,7 +1,8 @@
 """What a built page is made of, and the edits a placement makes to it.
 
 Every function takes and returns page text: the analysis tells Claude (and the operator) where the main text is
-and how it divides into sections; the edits add a disclosed block after a section, build a new page from one of
+and how it divides into sections and their paragraphs; the edits add a disclosed block after a section or after a
+paragraph of one (a place: "section-2", "section-2:1"), build a new page from one of
 the site's own pages, add a menu link, add a sitemap entry. All of them splice (dom.Edits), so the rest of the
 page stays byte for byte, and every string that came from Claude or an operator is escaped here.
 """
@@ -15,6 +16,8 @@ from apps.builder.dom import Edits, Node, attr, class_attr, parse
 from apps.builder.regions import BLOCK_TAGS, head_value, main_content, prose, skipped
 
 EXCERPT = 600
+POINT_EXCERPT = 120
+MAX_POINTS = 20  # places inside one section offered: a long text without headings is one section
 
 
 def norm(text: str) -> str:
@@ -38,7 +41,10 @@ class Section:
             "level": int(self.heading.tag[1]) if self.heading else 0,
             "words": len(text.split()),
             "excerpt": text[:EXCERPT],
-        }
+            # inside it: after its n-th block (after the last one is the section itself)
+            "points": [{"after": n, "excerpt": b.text()[:POINT_EXCERPT]}
+                       for n, b in enumerate(self.blocks[:-1], 1) if b.text().strip()][:MAX_POINTS],
+        }  # fmt: skip
 
 
 def _inside_block(node: Node, main: Node) -> bool:
@@ -166,10 +172,28 @@ def placement_blocks(root: Node, change: dict) -> list[Node]:
     return out
 
 
+def place_ids(sections: list[dict]) -> list[str]:
+    """Every place of an analysis's sections a passage may follow: each section, and each paragraph inside one."""
+    return [s["id"] for s in sections] + [f"{s['id']}:{p['after']}" for s in sections for p in s.get("points") or []]
+
+
+def place_of(sections: list[dict], wanted: str) -> dict:
+    """A place by its id as a change keeps it: {id, heading} of the section, and {after: n} inside it; the end of the
+    text for an id of no place."""
+    sid, _, n = str(wanted or "").partition(":")
+    section = next((s for s in sections if s["id"] == sid), None)
+    if section is None:
+        return {"id": "end", "heading": ""}
+    out = {"id": sid, "heading": section.get("heading", "")}
+    if n.isdigit() and any(p["after"] == int(n) for p in section.get("points") or []):
+        out["after"] = int(n)
+    return out
+
+
 def place(main: Node, section: dict) -> tuple[int, str, Node | None]:
-    """(offset, how it was found, the paragraph it follows) where the block goes: after the section's last block.
-    The section is found by its heading first (a rebuild may renumber sections), then by id; else the end of the
-    main text. The paragraph is the one whose form the block takes."""
+    """(offset, how it was found, the paragraph it follows) where the block goes: after the section's last block,
+    or after its `after`-th one. The section is found by its heading first (a rebuild may renumber sections), then by
+    id; else the end of the main text. The paragraph is the one whose form the block takes."""
     found = sections(main)
     wanted = norm(section.get("heading") or "")
     match = next((s for s in found if wanted and s.heading is not None and norm(s.heading.text()) == wanted), None)
@@ -180,8 +204,10 @@ def place(main: Node, section: dict) -> tuple[int, str, Node | None]:
     if match is None or section.get("id") == "end":
         at, how, blocks = main.inner_end, "end", [b for s in found for b in s.blocks]
     else:
-        last = match.blocks[-1] if match.blocks else match.heading
-        at, blocks = last.end, match.blocks
+        after = section.get("after")
+        blocks = match.blocks[:after] if isinstance(after, int) and 0 < after < len(match.blocks) else match.blocks
+        last = blocks[-1] if blocks else match.heading
+        at = last.end
     paragraphs = [b for b in blocks if b.tag == "p"] or [p for p in main.find_all("p") if p.end <= at]
     return at, how, (paragraphs[-1] if paragraphs else None)
 

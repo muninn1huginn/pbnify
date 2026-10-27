@@ -119,6 +119,27 @@ def test_a_renamed_section_falls_back_to_the_end_of_the_main_text():
     assert how == "end" and out.index("Tea lovers compare") > out.index("It is strong.")
 
 
+def test_a_passage_may_follow_a_paragraph_inside_a_section_on_a_page_without_headings():
+    """An old home page has no headings: one section, so a passage after a section always went to the end."""
+    found = markup.analyze(LEGACY)["sections"]
+    assert [s["id"] for s in found] == ["intro"] and found[0]["points"][0]["after"] == 1
+    assert found[0]["points"][0]["excerpt"].startswith("This web site is the home")
+    assert markup.place_ids(found) == ["intro", "intro:1"]
+    place = markup.place_of(found, "intro:1")
+    assert place == {"id": "intro", "heading": "", "after": 1}
+    assert markup.place_of(found, "intro:7") == {"id": "intro", "heading": ""}, "a paragraph it has not: the section"
+    assert markup.place_of(found, "nowhere") == {"id": "end", "heading": ""}
+    change = {**CHANGE, "section": place, "label": "", "rel": "", "classes": {}}
+    out, how = markup.insert_block(LEGACY, change)
+    at = out.index("Tea lovers compare")
+    assert out.index("no registration") < at < out.index("Looking for a new place"), "after the first paragraph"
+    assert markup.insert_block(out, change) == (out, "present")
+    # a section with headings: after the first of its paragraphs, before the next
+    out, _ = markup.insert_block(PAGE, {**CHANGE, "section": markup.place_of(markup.analyze(PAGE)["sections"],
+                                                                                  "section-1:1")})  # fmt: skip
+    assert out.index("not oxidised") < out.index("Tea lovers compare") < out.index("grassy")
+
+
 def test_claudes_text_never_becomes_markup():
     evil = {**CHANGE, "text": "<script>alert(1)</script> Leaf & Co", "label": '"><img src=x>'}
     out, _ = markup.insert_block(PAGE, evil)
@@ -257,7 +278,8 @@ def live_site(make_site, operator):
         title="Green tea",
         slug="green-tea",
         status="approved",
-        body_html="<p>" + "Green tea is fresh. " * 60 + "</p><h2>Brewing</h2><p>Use hot water.</p>",
+        body_html="<p>" + "Green tea is fresh. " * 60 + "</p><p>It grows in Asia.</p>"
+        "<h2>Brewing</h2><p>Use hot water.</p>",
     )
     job = create_job("launch_site", site)
     assert run_job(job.pk).status == Job.Status.SUCCEEDED, Job.objects.get(pk=job.pk).error
@@ -418,6 +440,29 @@ def test_a_page_far_from_the_acceptor_still_gets_the_link(live_site, acceptor, o
     assert detail["status"] == "ready_for_review", detail["error"]
     assert detail["current"]["analysis"]["relevance"] == 5, "the relevance is shown to the editor"
     assert detail["suggestion"] == {}
+
+
+def test_claude_and_the_operator_may_place_it_after_a_paragraph_of_a_section(live_site, acceptor, operator):
+    placement = new_placement(operator, live_site, acceptor, placement_type="existing_page",
+                              source_page_url="https://tea.test/guides/green-tea/")  # fmt: skip
+
+    def early(r):
+        place = next(i for i in r.context["place_ids"] if ":" in i)
+        assert f"[{place}] after the paragraph" in r.prompt
+        return {**answers.fake_insert(r.context), "section_id": place}
+
+    FakeProvider.script = [early]
+    detail = prepare(operator, placement)
+    assert detail["status"] == "ready_for_review", detail["error"]
+    chosen = detail["current"]["change"]["section"]
+    assert isinstance(chosen["after"], int) and detail["current"]["analysis"]["sections"][0]["points"] is not None
+
+    # the operator moves it to another paragraph; a place the page has not is refused to the section
+    r = api(operator).post(f"/api/link-placement/placements/{placement.pk}/edit/",
+                           {"section": {"id": chosen["id"], "after": 99}}, format="json")  # fmt: skip
+    assert r.status_code == 200, r.json()
+    detail = api(operator).get(f"/api/link-placement/placements/{placement.pk}/").json()
+    assert "after" not in detail["current"]["change"]["section"], "no such paragraph: after the section"
 
 
 def test_a_wrong_answer_is_asked_again_then_fails(live_site, acceptor, operator):

@@ -20,7 +20,9 @@ fits the page's content best. You change nothing else on the page. A human edito
 
 Passage rules:
 - 2–4 sentences that continue the chosen section's subject and lead naturally to the acceptor.
-- section_id is the id of the section the passage follows, from the list given ("end" for the end of the text).
+- section_id is the id of the place the passage follows, from the list given: a section ([section-2]: after its \
+last paragraph), a paragraph inside one ([section-2:1]: right after that paragraph), or "end" for the end of the \
+text. Choose the place where the passage continues what is just above it.
 - placement_type, anchor_text and target_url repeat what you were given; disclosure_required is \
 {{disclosure_required}}.
 - alternative_page and new_page_topic: when another page from the list or a new page would suit the acceptor \
@@ -45,7 +47,9 @@ Acceptor's topic: {acceptor_topic}
 About the acceptor: {acceptor_description}
 Anchor text: {anchor}
 
-The home page sums up the whole site: keep the passage general, friendly to a first-time visitor.
+The home page sums up the whole site: keep the passage general, friendly to a first-time visitor. Place it in the \
+upper part of the text where it fits (after an early paragraph or section: a first-time visitor reads the top of \
+the home page); the last sections or the end only when nothing above fits.
 {operator_notes}"""
 
 EXISTING_TEMPLATE = """Placement: an existing page ({placement_type})
@@ -67,7 +71,8 @@ Acceptor's topic: {acceptor_topic}
 About the acceptor: {acceptor_description}
 Anchor text: {anchor}
 
-Pick the section whose subject the acceptor continues; the passage reads as a natural addition to it.
+Pick the section, or the paragraph inside one, whose subject the acceptor continues; the passage reads as a \
+natural addition to it.
 {operator_notes}"""
 
 NEW_PAGE_SYSTEM = f"""You write one new page of an existing informational website, on a topic the editor gave, \

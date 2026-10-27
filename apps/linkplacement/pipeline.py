@@ -211,7 +211,7 @@ def generate_content(ctx, placement):
     data = answer["data"]
     change = writing.change_from(placement, found, data, answer["ctx"], cfg)
     analysis = {k: data.get(k) for k in ("reason", "relevance", "section_id")}
-    analysis["sections"] = [{"id": s["id"], "heading": s["heading"], "words": s["words"]}
+    analysis["sections"] = [{"id": s["id"], "heading": s["heading"], "words": s["words"], "points": s.get("points", [])}
                             for s in (found.get("analysis") or {}).get("sections") or []]  # fmt: skip
     return {"change": change, "analysis": analysis, "model": answer["model"],
             "prompt_version": answer["prompt_version"]}  # fmt: skip

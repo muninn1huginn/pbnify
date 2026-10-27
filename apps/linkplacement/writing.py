@@ -16,7 +16,7 @@ from apps.aigen.models import PromptPreset, PromptVersion, UsageRecord
 from apps.aigen.providers import Request
 from apps.aigen.runtime import call, claude_month_spend, claude_quota
 
-from . import answers
+from . import answers, markup
 from .donors import site_name, site_topic
 from .models import LinkPlacementSettings, Placement
 from .prompts import EDITORIAL_RULES, PAID_RULES, PURPOSE
@@ -68,10 +68,15 @@ def model_for(cfg: LinkPlacementSettings) -> str:
 
 
 def _sections_text(sections: list[dict]) -> str:
+    """Each section, then the places inside it: after one of its paragraphs (given by its start)."""
     if not sections:
         return '(no sections: the passage goes at the end of the text, section_id "end")'
-    return "\n".join(f"[{s['id']}] {s['heading'] or '(before the first heading)'} ({s['words']} words): "
-                     f"{s['excerpt'][:400]}" for s in sections)  # fmt: skip
+    lines = []
+    for s in sections:
+        lines.append(f"[{s['id']}] {s['heading'] or '(before the first heading)'} ({s['words']} words): "
+                     f"{s['excerpt'][:400]}")  # fmt: skip
+        lines += [f"    [{s['id']}:{p['after']}] after the paragraph «{p['excerpt']}»" for p in s.get("points") or []]
+    return "\n".join(lines)
 
 
 def values(placement: Placement, found: dict, cfg: LinkPlacementSettings, notes: str = "") -> tuple[dict, dict]:
@@ -109,6 +114,7 @@ def values(placement: Placement, found: dict, cfg: LinkPlacementSettings, notes:
         "anchor": placement.anchor_text,
         "url": acceptor.target_url,
         "section_ids": [s["id"] for s in analysis.get("sections") or []],
+        "place_ids": markup.place_ids(analysis.get("sections") or []),
         "site_topic": vals["site_topic"],
         "acceptor_topic": acceptor.topic,
         "topic": placement.new_page_topic,
@@ -198,13 +204,12 @@ def change_from(placement: Placement, found: dict, data: dict, ctx: dict, cfg: L
             "template_file": found["template_file"],
             "classes": {"label": found.get("label_class", "")},
         }
-    sections = {s["id"]: s for s in (found.get("analysis") or {}).get("sections") or []}
-    chosen = sections.get(data["section_id"], {"id": "end", "heading": ""})
+    chosen = markup.place_of((found.get("analysis") or {}).get("sections") or [], data["section_id"])
     return {
         "kind": "insert",
         **common,
         "file": found["file"],
-        "section": {"id": chosen["id"], "heading": chosen.get("heading", "")},
+        "section": chosen,
         "text": data["suggested_text"].strip(),
         "classes": {"p": (found.get("classes") or {}).get(chosen["id"], ""), "label": found.get("label_class", "")},
     }
@@ -228,6 +233,8 @@ def edited_change(placement: Placement, base_change: dict, fields: dict) -> dict
         if fields.get("section"):
             change["section"] = {"id": str(fields["section"].get("id", "end")),
                                  "heading": str(fields["section"].get("heading", ""))}  # fmt: skip
+            if isinstance(fields["section"].get("after"), int):
+                change["section"]["after"] = fields["section"]["after"]
         data = {"placement_type": placement.placement_type, "anchor_text": placement.anchor_text,
                 "target_url": change["url"], "disclosure_required": placement.paid, "fits": True,
                 "suggested_text": change["text"], "section_id": change["section"]["id"]}  # fmt: skip

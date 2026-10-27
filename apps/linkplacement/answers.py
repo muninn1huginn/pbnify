@@ -21,7 +21,8 @@ INSERT_SCHEMA = {
     "type": "object",
     "properties": {
         "placement_type": {"enum": TYPES},
-        "section_id": {"type": "string", "description": "The section the passage follows, or \"end\""},
+        "section_id": {"type": "string",
+                       "description": "The place the passage follows: a section, a paragraph in one, or \"end\""},
         "suggested_text": {"type": "string", "description": "2–4 sentences, plain text, with the anchor once"},
         "anchor_text": {"type": "string"},
         "target_url": {"type": "string"},
@@ -108,8 +109,9 @@ def check_insert(data: dict, ctx: dict) -> list[str]:
     elif len(SENTENCE.findall(text + " ")) > 5:
         problems.append("suggested_text: 2–4 sentences")
     problems += _plain(text, "suggested_text", ctx["anchor"])
-    if data.get("section_id") not in [*ctx["section_ids"], "end"]:
-        problems.append(f"section_id must be one of {', '.join([*ctx['section_ids'], 'end'])}")
+    places = ctx.get("place_ids") or ctx["section_ids"]
+    if data.get("section_id") not in [*places, "end"]:
+        problems.append(f"section_id must be one of {', '.join([*places, 'end'])}")
     return problems
 
 
