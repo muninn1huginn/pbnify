@@ -32,6 +32,11 @@
     POST sites/<id>/visual-editor/assistant/<run>/keep/      the proposal kept in the editor's draft
     POST sites/<id>/visual-editor/assistant/<run>/discard/ | cancel/
     POST sites/<id>/visual-editor/assistant/<run>/regenerate/  {document, base, key, prompt?, scope?} → a new run
+    POST sites/<id>/visual-editor/assistant/batches/estimate/  {paths} → what asking about these pages may cost
+    POST sites/<id>/visual-editor/assistant/batches/           {prompt, paths, key} → a batch: a run per page (202)
+    GET  sites/<id>/visual-editor/assistant/batches/<batch>/   the batch and each page's run
+    POST sites/<id>/visual-editor/assistant/batches/<batch>/apply/    {runs?} → each proposal saved, or why not
+    POST sites/<id>/visual-editor/assistant/batches/<batch>/discard/
 
 Who may see a site may edit its content, as in Content.
 """
@@ -250,3 +255,51 @@ def page_action(request, site_id: int, action: str):
 def assets(request, site_id: int):
     site = _site(request, site_id)
     return _call(lambda: Response(services.assets(site)))
+
+
+# --- a request for several pages (apps.visualeditor.assistant.batch) ---------------------------------------------
+def _batch(request, site_id: int, batch_id: int):
+    from apps.aieditor.models import EditBatch
+
+    return get_object_or_404(EditBatch, pk=batch_id, site=_site(request, site_id))
+
+
+@api_view(["POST"])
+def batch_estimate(request, site_id: int):
+    from apps.visualeditor.assistant import batch
+
+    site = _site(request, site_id)
+    return _call(lambda: Response(batch.estimate(site, request.data.get("paths"))))
+
+
+@api_view(["POST"])
+def batches(request, site_id: int):
+    from apps.visualeditor.assistant import batch
+
+    site = _site(request, site_id)
+    return _call(lambda: Response(batch.as_json(batch.start(site, request.data.get("paths"),
+                                                            str(request.data.get("prompt") or ""), request.user,
+                                                            key=_key(request)), _assistant_json),
+                                  status=status.HTTP_202_ACCEPTED))  # fmt: skip
+
+
+@api_view(["GET"])
+def batch_detail(request, site_id: int, batch_id: int):
+    from apps.visualeditor.assistant import batch
+
+    return Response(batch.as_json(_batch(request, site_id, batch_id), _assistant_json))
+
+
+@api_view(["POST"])
+def batch_action(request, site_id: int, batch_id: int, action: str):
+    from apps.visualeditor.assistant import batch
+
+    b = _batch(request, site_id, batch_id)
+    if action == "apply":
+        ids = request.data.get("runs")
+        ids = [i for i in ids if isinstance(i, int)] if isinstance(ids, list) else None
+        return _call(lambda: Response({"results": batch.apply(b, request.user, ids),
+                                       "batch": batch.as_json(b, _assistant_json)}))  # fmt: skip
+    if action == "discard":
+        return _call(lambda: (batch.discard(b, request.user), Response(batch.as_json(b, _assistant_json)))[1])
+    raise Http404("No such action")

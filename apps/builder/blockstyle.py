@@ -1,4 +1,4 @@
-"""A block's own style on an AI site (the Visual Editor, docs/AI_VISUAL_EDITOR_IMPLEMENTATION_PLAN.md): a few CSS
+"""A block's own style on an AI site (the Visual Editor): a few CSS
 properties per breakpoint, each value checked against its own pattern, written as rules of the site's stylesheet.
 
     block = {..., "id": "b3f9a1c2", "style": {"base": {"margin_top": "32px"}, "mobile_p": {"text_align": "center"}}}

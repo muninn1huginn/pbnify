@@ -1,4 +1,4 @@
-"""AI Site Editor (docs/AI_SITE_EDITOR_IMPLEMENTATION_PLAN.md): one request to change one page, the plan Claude made
+"""AI Site Editor: one request to change one page, the plan Claude made
 for it and the proposal it gives, until it is applied (saved as the page's next revision through its content
 source, apps.cms.sources), discarded, or found stale.
 
@@ -14,6 +14,29 @@ from django.conf import settings
 from django.db import models
 
 from apps.core.models import TimeStamped
+
+
+class EditBatch(TimeStamped):
+    """One request for several pages, named one by one (a run each, planned and checked on its own); nothing of it
+    is applied until the operator applies a page's proposal or all of them. The runs are the batch's results."""
+
+    site = models.ForeignKey("sites.Site", related_name="ai_edit_batches", on_delete=models.CASCADE)
+    prompt = models.TextField()
+    paths = models.JSONField(help_text="The pages asked about, as the operator chose them")
+    key = models.CharField(max_length=64, blank=True, help_text="The client's idempotency key: a repeat is this batch")
+    engine = models.CharField(max_length=8, default="visual")
+    estimate_usd = models.DecimalField(max_digits=10, decimal_places=4, default=0)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.SET_NULL)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["site", "created_by", "key"], condition=~models.Q(key=""),
+                                    name="aieditor_batch_key"),
+        ]  # fmt: skip
+
+    def __str__(self):
+        return f"AI batch #{self.pk} ({len(self.paths)} pages)"
 
 
 class EditRun(TimeStamped):
@@ -38,6 +61,8 @@ class EditRun(TimeStamped):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
     engine = models.CharField(max_length=8, default="content", help_text="Who plans it: content | visual")
     scope = models.JSONField(default=dict, blank=True, help_text="visual: {level: block|section|page, target}")
+    # a run of a request for several pages: applied as the page's next revision, not in an editor's draft
+    batch = models.ForeignKey(EditBatch, null=True, blank=True, related_name="runs", on_delete=models.CASCADE)
     source_kind = models.CharField(max_length=16)
     # what the plan was made on: the page's revision then (None: the page as made) and its document's hash
     base_revision = models.PositiveBigIntegerField(null=True, blank=True)

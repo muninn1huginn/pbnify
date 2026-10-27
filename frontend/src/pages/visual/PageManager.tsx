@@ -4,12 +4,13 @@
  * is archived); a live page's old address gets a draft redirect. Every change is in the site with the next release.
  * Those changes are the server's, on pages as saved: they wait while this page has unsaved changes. */
 import { ActionIcon, Alert, Badge, Button, Checkbox, Group, Menu, Modal, ScrollArea, Select, Stack, Text, TextInput, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconDots, IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconDots, IconPlus, IconSearch, IconSparkles } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { Loading } from "../../components/common";
+import BatchAssistant from "./BatchAssistant";
 import { type ManagedPage, visualApi } from "./api";
 
 const TYPES: Record<string, string> = {
@@ -46,6 +47,8 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
   const [q, setQ] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState("");
+  const [ticked, setTicked] = useState<string[]>([]); // pages for the assistant, in the order ticked
+  const [batchOpen, setBatchOpen] = useState(false);
   const [form, setForm] = useState({ title: "", page_type: "custom", category_id: "", slug: "", in_menu: false, redirect_to: "" });
   const close = () => (setDialog(null), setError(""));
   /** The lists again; the page being edited too when the server may have changed it (its links rewritten). */
@@ -97,6 +100,17 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
       data-testid={`page-${p.path}`}
       style={{ borderRadius: 4, background: p.path === current ? "var(--mantine-color-default-hover)" : undefined }}
     >
+      {!p.archived && (
+        <Checkbox
+          size="xs"
+          aria-label={`Ask about ${p.path}`}
+          checked={ticked.includes(p.path)}
+          onChange={(e) => {
+            const on = e.currentTarget.checked;
+            setTicked((t) => (on ? [...t, p.path] : t.filter((x) => x !== p.path)));
+          }}
+        />
+      )}
       <UnstyledButton style={{ flex: 1, minWidth: 0 }} disabled={p.archived} onClick={() => p.path !== current && onOpen(p.path)}>
         <Text size="sm" truncate c={p.archived ? "dimmed" : undefined}>
           {p.title}
@@ -184,6 +198,13 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
             </Button>
           </Tooltip>
         </Group>
+        {!!ticked.length && (
+          <Tooltip label={dirty ? SAVE_FIRST : "One request, a proposal per page: nothing changes until you apply one"}>
+            <Button size="xs" variant="light" leftSection={<IconSparkles size={14} />} disabled={dirty} onClick={() => setBatchOpen(true)}>
+              Ask the assistant about {ticked.length} page(s)…
+            </Button>
+          </Tooltip>
+        )}
         <Stack gap={0}>{shown.map(({ page: p, depth }) => row(p, depth))}</Stack>
         {!!archived.length && (
           <Stack gap={0} mt="sm">
@@ -195,6 +216,16 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
         )}
       </Stack>
 
+      <BatchAssistant
+        site={site}
+        paths={ticked}
+        opened={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        onApplied={() => {
+          qc.invalidateQueries({ queryKey: ["visual", site, "pages"] });
+          qc.invalidateQueries({ queryKey: ["visual", site, "page", current] }); // the page open may be one of them
+        }}
+      />
       <Modal opened={dialog?.kind === "new"} onClose={close} title="New page" zIndex={400}>
         <Stack gap="xs">
           <TextInput label="Title" data-autofocus value={form.title} onChange={(e) => setForm({ ...form, title: e.currentTarget.value })} />

@@ -570,3 +570,39 @@ def test_a_button_a_card_and_a_table_are_added_and_styled_on_the_canvas(page):
     assert kinds["card"]["style"]["base"]["box_shadow"] == "md"
     assert kinds["card"]["style"]["base"]["background_gradient"].startswith("linear-gradient(135deg")
     assert kinds["table"]["rows"][1][0] == "Cut" and len(kinds["table"]["rows"]) == 3
+
+
+def test_the_assistant_on_two_pages_estimated_proposed_and_applied(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    docs = {p["path"]: page.request.get(f"{api}/visual-editor/page/?path={p['path']}").json()
+            for p in info["pages"] if p["page_type"] == "article"}  # fmt: skip
+    def fresh(d):  # the fake plan rewrites the first heading or paragraph: one not rewritten yet changes
+        first = next((b for b in d["blocks"] if b["type"] in ("paragraph", "heading")), None)
+        return first is not None and not (first.get("text") or "").startswith("Rewritten by AI") and not any(
+            b.get("component") for b in d["blocks"])  # fmt: skip
+
+    paths = [p for p, d in docs.items() if fresh(d)][:2]
+    assert len(paths) == 2
+    page.goto(f"/sites/{site['id']}/visual?path=/")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("tab", name="Pages").click()
+    for p in paths:
+        page.get_by_role("checkbox", name=f"Ask about {p}").check()
+    page.get_by_role("button", name="Ask the assistant about 2 page(s)…").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_test_id("batch-estimate")).to_contain_text("About $")
+    dialog.get_by_label("Ask").fill("Make the opening clearer")
+    dialog.get_by_role("button", name="Ask about 2 page(s)").click()
+    for p in paths:
+        expect(dialog.get_by_test_id(f"batch-{p}")).to_contain_text("Proposed", timeout=30_000)
+    dialog.get_by_role("button", name="Apply 2 page(s)").click()
+    for p in paths:
+        expect(dialog.get_by_test_id(f"batch-{p}")).to_contain_text("applied", timeout=20_000)
+    for p in paths:
+        saved = page.request.get(f"{api}/visual-editor/page/?path={p}").json()
+        assert saved["revision"] != docs[p]["revision"], p
+        assert any((b.get("text") or "").startswith("Rewritten by AI") for b in saved["blocks"]), p

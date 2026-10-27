@@ -1,4 +1,4 @@
-"""The Visual Editor's work on a site (docs/AI_VISUAL_EDITOR_IMPLEMENTATION_PLAN.md): which sites it can edit and
+"""The Visual Editor's work on a site: which sites it can edit and
 how, a page's document, saving it as the page's next revision, rendering blocks for the live canvas.
 
 Saving goes through the AI Generator's own edit (aigen.edit_page): an operator revision, checked by QA, under the

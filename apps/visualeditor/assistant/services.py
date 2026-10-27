@@ -65,6 +65,8 @@ def _own(run: EditRun) -> None:
 def keep(run: EditRun, user) -> EditRun:
     """The proposal kept in the editor's draft (where the editor put it): the run is done; the draft is saved as any."""
     _own(run)
+    if run.batch_id:
+        raise ValidationError("This proposal is of a request for several pages: it is applied with it")
     with transaction.atomic():
         run = EditRun.objects.select_for_update().get(pk=run.pk)
         if run.status != EditRun.Status.PROPOSED:

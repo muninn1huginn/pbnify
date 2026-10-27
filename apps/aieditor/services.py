@@ -28,7 +28,7 @@ JOB = "site_edit"
 QUEUE = "generation"  # Claude's worker
 MAX_PROMPT = 2000
 
-# What the editor can change on each kind of site (docs/AI_SITE_EDITOR_IMPLEMENTATION_PLAN.md, section 2): said
+# What the editor can change on each kind of site: said
 # plainly, so nothing is offered that the site's format cannot take.
 MODES = {
     "content": "Texts, headings, lists, FAQ, calls to action of the page",
@@ -85,8 +85,8 @@ def repeated(site, user, key: str) -> EditRun | None:
 
 
 def create_run(site, path: str, prompt: str, user, *, key: str, base: dict, base_revision, source_kind: str,
-               engine: str = "content", scope: dict | None = None,
-               regenerated_from: EditRun | None = None) -> EditRun:  # fmt: skip
+               engine: str = "content", scope: dict | None = None, regenerated_from: EditRun | None = None,
+               batch=None) -> EditRun:  # fmt: skip
     """A run of either engine, planned on Claude's worker: under the budget, once per key, audited."""
     try:
         check_budget()
@@ -97,7 +97,8 @@ def create_run(site, path: str, prompt: str, user, *, key: str, base: dict, base
             run = EditRun.objects.create(site=site, path=path, prompt=prompt, key=key, created_by=user,
                                          source_kind=source_kind, base_revision=base_revision,
                                          base_hash=document_hash(base), base=base, engine=engine,
-                                         scope=scope or {}, regenerated_from=regenerated_from)  # fmt: skip
+                                         scope=scope or {}, regenerated_from=regenerated_from,
+                                         batch=batch)  # fmt: skip
     except IntegrityError:  # the same key at the same moment: the other request's run
         return EditRun.objects.get(site=site, created_by=user, key=key)
     AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="ai_edit_requested", path=path, run=run.pk,

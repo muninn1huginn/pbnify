@@ -1,4 +1,4 @@
-/** The Visual Editor's workspace (docs/AI_VISUAL_EDITOR_IMPLEMENTATION_PLAN.md): an AI site's page on a canvas, its
+/** The Visual Editor's workspace: an AI site's page on a canvas, its
  * blocks in the Navigator, the selected one in the Inspector, per breakpoint. Edits are local until Save draft, which
  * makes the page's next revision (the AI Generator's own edit, under its lock); undo and redo work on every change,
  * an unsaved page is kept in this browser to recover. History, preview and publishing are the Content editor's. */

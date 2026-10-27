@@ -1,4 +1,4 @@
-"""Reusable components of an AI site (docs/AI_VISUAL_EDITOR_IMPLEMENTATION_PLAN.md, section 7).
+"""Reusable components of an AI site.
 
 A component is a block (or a section with its blocks) kept once for the site: its master. A page holds instances:
 ordinary blocks, as the builder, QA and the Content editor know them, marked {"component": {"ref", "version"}}.

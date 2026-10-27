@@ -169,6 +169,21 @@ export type AssistantRun = {
   regenerated_from: number | null;
 };
 
+/** A request for several pages: each page's run, and what applying them did. */
+export type Batch = {
+  id: number;
+  prompt: string;
+  paths: string[];
+  estimate_usd: string;
+  usd: string;
+  counts: Record<string, number>;
+  done: boolean;
+  created_at: string;
+  runs: (AssistantRun & { path: string })[];
+};
+export type BatchEstimate = { pages: { path: string; usd: string; too_large: boolean }[]; usd: string; usd_max: string; budget_left: string | null };
+export type BatchResult = { run: number; path: string; result: "applied" | "stale" | "refused" | "skipped"; message?: string; revision?: number };
+
 const base = (site: number) => `/sites/${site}/visual-editor`;
 const q = (path: string) => `?path=${encodeURIComponent(path)}`;
 
@@ -196,6 +211,11 @@ export const visualApi = {
     post<{ path: string }>(`${base(site)}/pages/`, body),
   pageAction: (site: number, path: string, action: "duplicate" | "slug" | "menu" | "archive" | "restore", body: Record<string, unknown> = {}) =>
     post<{ path: string; moved?: Record<string, string>; pages_rewritten?: number; redirects?: number[] }>(`${base(site)}/pages/${action}/${q(path)}`, body),
+  batchEstimate: (site: number, paths: string[]) => post<BatchEstimate>(`${base(site)}/assistant/batches/estimate/`, { paths }),
+  startBatch: (site: number, paths: string[], prompt: string, key: string) => post<Batch>(`${base(site)}/assistant/batches/`, { paths, prompt, key }),
+  batch: (site: number, id: number) => api<Batch>(`${base(site)}/assistant/batches/${id}/`),
+  applyBatch: (site: number, id: number, runs: number[] | null) => post<{ results: BatchResult[]; batch: Batch }>(`${base(site)}/assistant/batches/${id}/apply/`, runs ? { runs } : {}),
+  discardBatch: (site: number, id: number) => post<Batch>(`${base(site)}/assistant/batches/${id}/discard/`),
   assistantRuns: (site: number, path: string) => api<{ runs: AssistantRun[] }>(`${base(site)}/assistant/${q(path)}`),
   ask: (site: number, path: string, body: { prompt: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>
     post<AssistantRun>(`${base(site)}/assistant/${q(path)}`, body),

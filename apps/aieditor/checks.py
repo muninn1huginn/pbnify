@@ -1,4 +1,4 @@
-"""Quality gates of a proposal, before anyone may apply it (docs/AI_SITE_EDITOR_IMPLEMENTATION_PLAN.md, section 4).
+"""Quality gates of a proposal, before anyone may apply it.
 
     blocker   the page would be refused or broken: Apply is not offered
     warning   the reviewer should look: facts or contacts gone or new, links gone, headings changed

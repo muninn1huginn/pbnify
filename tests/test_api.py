@@ -131,20 +131,16 @@ def test_wayback_flow_and_preview_security(api, fakes, archive):
     assert anon.get(url.replace(token, token[:-2] + "xx")).status_code == 404  # forged signature
 
 
-def test_preview_token_expires(api, make_site, settings):
+def test_preview_token_expires(api, make_site, settings, monkeypatch):
     from django.core import signing
 
     from apps.api import preview
 
     token = signing.dumps({"s": 1, "k": "wayback"}, salt=preview.SALT, compress=True)
-    import time
-
-    real = time.time
-    try:
-        time.time = lambda: real() + preview.TOKEN_MAX_AGE + 5
-        assert APIClient().get(f"/preview/{token}/").status_code == 404
-    finally:
-        time.time = real
+    # older than the age a token may have (never the clock patched: a class that keeps time.time, as DRF's
+    # throttling does when it is imported meanwhile, would keep the patched one for every test after)
+    monkeypatch.setattr(preview, "TOKEN_MAX_AGE", -1)
+    assert APIClient().get(f"/preview/{token}/").status_code == 404
 
 
 def test_jobs_list_and_detail(api, make_site):

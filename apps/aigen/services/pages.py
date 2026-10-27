@@ -1,5 +1,5 @@
 """The pages of an AI site changed as pages, not as content: added, copied, given another address, put in or out of
-the main menu, archived and restored (the Page Manager, docs/AI_VISUAL_EDITOR_IMPLEMENTATION_PLAN.md, section 9).
+the main menu, archived and restored (the Page Manager).
 
 What a page says stays its revisions' (edit_page); what it is lives here, on its GeneratedPage rows (one per locale)
 and, for the main menu, in the blueprint's navigation (a new version of it, the operator's). Every change voids the
