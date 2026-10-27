@@ -186,7 +186,7 @@ def content_edit_preview_url(site_id: int, edit: int) -> str:
 
 
 def _content_transform(site_id: int, edit: int | None = None):
-    from apps.cms import restored
+    from apps.cms import restored, sitecss
     from apps.cms.overlay import apply_page, draft_of
     from apps.cms.placements import with_placements
 
@@ -207,6 +207,7 @@ def _content_transform(site_id: int, edit: int | None = None):
         elif (revision := draft_of(site, rel)) is not None:
             result = apply_page(text, revision)
             text = text if result.problems else result.text
+        text = sitecss.inline(site, text)  # the draft CSS, after the page's own styles
         return with_placements(site, rel, text)  # the order of a deploy's build: content, then placements
 
     return transform

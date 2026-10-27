@@ -46,6 +46,19 @@ export type PageState = {
 
 export type HistoryRow = Revision & { document: Doc; published: boolean; current: boolean };
 
+/** A restored or migrated site's own CSS (apps/cms/sitecss.py): after every page's own styles. */
+export type SiteCss = {
+  css: string;
+  revision: number | null;
+  published_revision: number | null;
+  status: "none" | "draft" | "published";
+  published_at: string | null;
+  revisions: (Revision & { css: string })[];
+  /** the properties it may set */
+  properties: string[];
+  job?: number | null;
+};
+
 const base = (site: number) => `/sites/${site}/content`;
 const q = (path: string) => `?path=${encodeURIComponent(path)}`;
 
@@ -66,6 +79,10 @@ export const contentApi = {
   revert: (site: number, path: string) => post<PageState>(`${base(site)}/revert/`, { path }),
   publish: (site: number, paths: string[]) => post<{ published: string[]; job: number | null; release?: number }>(`${base(site)}/publish/`, { paths }),
   preview: (site: number) => post<{ url: string | null }>(`${base(site)}/preview/`),
+  css: (site: number) => api<SiteCss>(`${base(site)}/css/`),
+  saveCss: (site: number, css: string, baseRevision: number | null) => put<SiteCss>(`${base(site)}/css/`, { css, base: baseRevision }),
+  restoreCss: (site: number, revision: number) => post<SiteCss>(`${base(site)}/css/restore/`, { revision }),
+  publishCss: (site: number) => post<SiteCss>(`${base(site)}/css/publish/`),
 };
 
 // --- AI Site Editor (apps/api/aieditor.py): a change asked in words, proposed, applied as the page's next revision ---

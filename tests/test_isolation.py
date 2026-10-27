@@ -113,8 +113,9 @@ RULES: dict[str, dict[str, str]] = {
     "api/sites/<int:site_id>/content/revisions/": {"get": THEIRS},
     **{
         f"api/sites/<int:site_id>/content/{a}/": {"post": THEIRS}
-        for a in ("restore", "discard", "revert", "publish", "preview")
+        for a in ("restore", "discard", "revert", "publish", "preview", "css/restore", "css/publish")
     },
+    "api/sites/<int:site_id>/content/css/": {"get": THEIRS, "put": THEIRS},
     "api/sites/<int:site_id>/ai-editor/": {"get": THEIRS},
     "api/sites/<int:site_id>/visual-editor/": {"get": THEIRS},
     "api/sites/<int:site_id>/visual-editor/page/": {"get": THEIRS, "put": THEIRS},

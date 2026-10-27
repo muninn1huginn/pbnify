@@ -9,6 +9,10 @@
     POST sites/<id>/content/revert/             {path}: back to the page as restored (a draft)
     POST sites/<id>/content/publish/            {paths: [] = every draft} → {published, job}
     POST sites/<id>/content/preview/            → {url} of the site with the drafts in it
+    GET  sites/<id>/content/css/                a restored or migrated site's own CSS: its draft, status, history
+    PUT  sites/<id>/content/css/                save {css, base, note} → the CSS (refused whole with its problems)
+    POST sites/<id>/content/css/restore/        {revision} → a new draft from an old one
+    POST sites/<id>/content/css/publish/        the draft becomes the site's (a site on line is rebuilt)
 
 A page is named by its URL path, the same for both kinds. Who may see a site may edit its content; publishing
 asks for more (the source says what).
@@ -18,6 +22,7 @@ from django.core.exceptions import ValidationError
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from apps.cms import sitecss
 from apps.cms.sources import NoContent, source_for
 
 from .aigen import _bad, _guarded, _site
@@ -113,3 +118,38 @@ def publish(request, site_id: int):
 @api_view(["POST"])
 def preview(request, site_id: int):
     return _call(request, site_id, lambda s: {"url": s.preview_url()})
+
+
+def _restored(source):
+    """The site's CSS is a restored or migrated site's: an AI site's look is its design (the Visual Editor's)."""
+    if source.capabilities.kind != "wayback":
+        raise ValidationError("An AI site's look is changed in its design, not here")
+    return source
+
+
+@api_view(["GET", "PUT"])
+def css(request, site_id: int):
+    if request.method == "GET":
+        return _call(request, site_id, lambda s: sitecss.state(_restored(s).site))
+    base = request.data.get("base")
+    return _call(request, site_id, lambda s: sitecss.save(_restored(s).site, request.data.get("css") or "",
+                                                          request.user, base=base if isinstance(base, int) else None,
+                                                          note=str(request.data.get("note") or "")))  # fmt: skip
+
+
+@api_view(["POST"])
+def css_restore(request, site_id: int):
+    revision = request.data.get("revision")
+
+    def run(source):
+        if not isinstance(revision, int):
+            raise ValidationError("revision is the id of a revision")
+        return sitecss.restore(_restored(source).site, revision, request.user)
+
+    return _call(request, site_id, run)
+
+
+@api_view(["POST"])
+def css_publish(request, site_id: int):
+    return _call(request, site_id, lambda s: sitecss.publish(_restored(s).site, request.user,
+                                                             can_publish=s.can_publish(request.user)))  # fmt: skip

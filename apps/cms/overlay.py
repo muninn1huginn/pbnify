@@ -26,7 +26,10 @@ def apply_page(text: str, revision) -> restored.Result:
 
 
 def apply_published(site, root: Path) -> Applied:
-    """Every published edit of the site, into its build (called by apps.deploy.services.build)."""
+    """Every published edit of the site, into its build (called by apps.deploy.services.build), then the site's own
+    CSS (apps.cms.sitecss), linked from every page."""
+    from . import sitecss
+
     out = Applied()
     pages = (ContentPage.objects.filter(site=site, published_revision__isnull=False)
              .select_related("published_revision").order_by("path"))  # fmt: skip
@@ -47,6 +50,9 @@ def apply_published(site, root: Path) -> Applied:
             write(root, rel, result.text)
             out.changed.append(rel)
     refresh_manifest(root, out.changed)
+    css = sitecss.apply(site, root)
+    out.changed = sorted(set(out.changed) | set(css.changed))
+    out.problems += css.problems
     return out
 
 

@@ -76,3 +76,51 @@ class ContentRevision(models.Model):
             raise Immutable("A content revision never changes: create a new one")
         self.content_hash = document_hash(self.document)
         super().save(*args, **kwargs)
+
+
+class SiteStylesheet(TimeStamped):
+    """A restored or migrated site's own CSS (apps.cms.sitecss): one stylesheet, edited in Content, added to every
+    page of the site after the page's own styles. current: the draft (or the published one); published: what the
+    site carries. Neither: the site as restored."""
+
+    site = models.OneToOneField("sites.Site", related_name="stylesheet", on_delete=models.CASCADE)
+    current_revision = models.ForeignKey(
+        "StylesheetRevision", null=True, blank=True, related_name="+", on_delete=models.SET_NULL
+    )
+    published_revision = models.ForeignKey(
+        "StylesheetRevision", null=True, blank=True, related_name="+", on_delete=models.SET_NULL
+    )
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.site} CSS"
+
+    @property
+    def has_draft(self) -> bool:
+        return self.current_revision_id != self.published_revision_id
+
+
+class StylesheetRevision(models.Model):
+    """One saved state of a site's CSS, checked and written as sitecss.check writes it. Immutable."""
+
+    sheet = models.ForeignKey(SiteStylesheet, related_name="revisions", on_delete=models.CASCADE)
+    number = models.PositiveIntegerField()
+    css = models.TextField(blank=True)
+    content_hash = models.CharField(max_length=64, editable=False)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                               on_delete=models.SET_NULL)  # fmt: skip
+    note = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["sheet", "-number"]
+        constraints = [models.UniqueConstraint(fields=["sheet", "number"], name="uniq_stylesheet_revision")]
+
+    def __str__(self):
+        return f"{self.sheet} r{self.number}"
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise Immutable("A stylesheet revision never changes: create a new one")
+        self.content_hash = hashlib.sha256(self.css.encode()).hexdigest()
+        super().save(*args, **kwargs)

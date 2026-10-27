@@ -28,6 +28,7 @@ import {
 } from "@mantine/core";
 import {
   IconArrowBackUp,
+  IconBrush,
   IconDeviceFloppy,
   IconDots,
   IconExternalLink,
@@ -52,6 +53,7 @@ import AiEditor from "./AiEditor";
 import History from "./History";
 import RichEditor from "./RichEditor";
 import SeoFields from "./SeoFields";
+import SiteCss from "./SiteCss";
 
 const STATUS: Record<PageStatus, { label: string; color: string }> = {
   original: { label: "as restored", color: "gray" },
@@ -365,6 +367,7 @@ export default function ContentPage() {
   const site = useQuery({ queryKey: ["site", id], queryFn: () => api<SiteDetail>(`/sites/${id}/`) });
   const listing = useQuery({ queryKey: ["content", id, "list", "", "", 1], queryFn: () => contentApi.list(id, {}), retry: false });
   const [dirty, setDirty] = useState(false);
+  const [cssOpen, setCssOpen] = useState(false);
   const path = params.get("path") ?? listing.data?.pages[0]?.path ?? "";
   const publishAll = useMutation({
     mutationFn: () => contentApi.publish(id, []),
@@ -417,12 +420,20 @@ export default function ContentPage() {
             {source.kind === "wayback" ? "Restored pages: edits are drafts until published, the archive itself never changes." : "AI Generator pages: an edit is the page's next revision, published as an approved release."}
           </Text>
         </div>
-        {can_publish && (
-          <Button variant="light" color="teal" leftSection={<IconRocket size={16} />} loading={publishAll.isPending} onClick={() => window.confirm(`Publish every draft of ${name}? ${source.approval}`) && publishAll.mutate()}>
-            Publish all drafts
-          </Button>
-        )}
+        <Group gap="xs">
+          {source.kind === "wayback" && (
+            <Button variant="default" leftSection={<IconBrush size={16} />} onClick={() => setCssOpen(true)}>
+              Site CSS
+            </Button>
+          )}
+          {can_publish && (
+            <Button variant="light" color="teal" leftSection={<IconRocket size={16} />} loading={publishAll.isPending} onClick={() => window.confirm(`Publish every draft of ${name}? ${source.approval}`) && publishAll.mutate()}>
+              Publish all drafts
+            </Button>
+          )}
+        </Group>
       </Group>
+      {source.kind === "wayback" && <SiteCss site={id} opened={cssOpen} onClose={() => setCssOpen(false)} canPublish={can_publish} />}
       <Grid gutter="md">
         <Grid.Col span={{ base: 12, md: 4, xl: 3 }}>
           <PageList site={id} kind={source.kind} path={path} onOpen={open} />

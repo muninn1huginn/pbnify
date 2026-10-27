@@ -26,3 +26,21 @@ def test_a_page_is_changed_by_asking_reviewed_and_applied(page):
     page.get_by_role("button", name="Apply changes").click()
     expect(page.get_by_text(re.compile(r"AI edit #\d+ saved as a draft"))).to_be_visible(timeout=20_000)
     expect(page.get_by_text("Applied by")).to_be_visible()
+
+
+def test_a_restored_site_gets_its_own_css(page):
+    sites = page.request.get("/api/sites/?q=old.test").json()["results"]
+    site = next(s for s in sites if s["domain_name"] == "old.test")
+    page.goto(f"/sites/{site['id']}/content")
+    page.get_by_role("button", name="Site CSS").click()
+    drawer = page.get_by_role("dialog")
+    css = drawer.get_by_role("textbox", name="CSS")
+    css.fill("body { background: url(https://elsewhere.example/a.png) }")
+    drawer.get_by_role("button", name="Save draft").click()
+    expect(drawer.get_by_text("Not saved")).to_be_visible()
+    expect(drawer.get_by_text("url() is not allowed", exact=False)).to_be_visible()
+    css.fill("body { font-family: Georgia, serif; line-height: 1.6 }")
+    drawer.get_by_role("button", name="Save draft").click()
+    expect(drawer.get_by_text("draft", exact=True)).to_be_visible()
+    saved = page.request.get(f"/api/sites/{site['id']}/content/css/").json()
+    assert saved["css"] == "body{font-family:Georgia, serif;line-height:1.6}\n" and saved["status"] == "draft"

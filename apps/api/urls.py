@@ -135,6 +135,9 @@ urlpatterns = [
     path("sites/<int:site_id>/content/revert/", content.revert),
     path("sites/<int:site_id>/content/publish/", content.publish),
     path("sites/<int:site_id>/content/preview/", content.preview),
+    path("sites/<int:site_id>/content/css/", content.css),
+    path("sites/<int:site_id>/content/css/restore/", content.css_restore),
+    path("sites/<int:site_id>/content/css/publish/", content.css_publish),
     # AI Site Editor (apps.aieditor): a page changed as asked, proposed, applied as a Content revision
     path("sites/<int:site_id>/ai-editor/", aieditor.editor),
     path("sites/<int:site_id>/ai-editor/runs/", aieditor.start),
