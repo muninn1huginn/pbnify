@@ -84,6 +84,21 @@ export function moveTo(blocks: Block[], id: string, target: string, into = false
   return insert(without, at.parent, at.index, block);
 }
 
+/** A block put before or after `target` (in target's list), or into the section `target`; where it already is: the
+ * same tree. */
+export function place(blocks: Block[], id: string, target: string, where: "before" | "after" | "into"): Block[] {
+  if (where === "into") return moveTo(blocks, id, target, true);
+  const block = find(blocks, id);
+  const from = locate(blocks, id);
+  if (!block || !from || id === target) return blocks;
+  const without = remove(blocks, id);
+  const at = locate(without, target);
+  if (!at || (at.parent !== null && isSection(block))) return blocks;
+  const index = at.index + (where === "after" ? 1 : 0);
+  if (at.parent === from.parent && index === from.index) return blocks;
+  return insert(without, at.parent, index, block);
+}
+
 /** A block out of its section, right after it. */
 export function moveOut(blocks: Block[], id: string): Block[] {
   const at = locate(blocks, id);

@@ -114,6 +114,54 @@ def test_a_page_is_edited_on_the_canvas_saved_reloaded_previewed_and_restored(pa
     expect(canvas.get_by_text("Edited on the canvas")).to_have_count(0)
 
 
+def test_a_block_is_dragged_on_the_canvas_and_the_page_panned(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    path = next(p["path"] for p in info["pages"] if p["page_type"] == "article")
+    first, second = page.request.get(f"{api}/visual-editor/page/?path={path}").json()["blocks"][:2]
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    top = canvas.locator("[data-ve]").first
+    expect(top).to_have_attribute("data-ve", first["id"], timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+
+    # the second block dragged onto the top of the first: before it
+    a = box_of(page, canvas.locator(f"[data-ve='{second['id']}']"))
+    b = box_of(page, canvas.locator(f"[data-ve='{first['id']}']"))
+    page.mouse.move(a["x"] + 20, a["y"] + a["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(b["x"] + 20, b["y"] + 4, steps=8)
+    expect(page.get_by_test_id("canvas-drop")).to_have_attribute("data-where", "before")
+    page.mouse.up()
+    expect(page.get_by_test_id("canvas-drop")).to_have_count(0)
+    expect(top).to_have_attribute("data-ve", second["id"])
+    expect(page.get_by_text(re.compile(r"^Unsaved"))).to_be_visible()
+    expect(page.get_by_text("Style · Desktop")).to_be_visible()  # the moved block is selected, not the one under it
+    page.get_by_role("button", name="Undo").click()
+    expect(top).to_have_attribute("data-ve", first["id"])
+
+    # Space and a drag pan the page: the canvas sideways (it is wider than its place here), the page in it down
+    layer = page.get_by_test_id("canvas-layer")
+    panned = "e => e.parentElement.parentElement.scrollLeft + e.nextElementSibling.contentWindow.scrollY"
+    at = layer.evaluate(panned)
+    box = layer.bounding_box()
+    page.mouse.move(box["x"] + 400, box["y"] + 300)
+    page.keyboard.down(" ")
+    page.mouse.down()
+    page.mouse.move(box["x"] + 200, box["y"] + 100, steps=5)
+    page.mouse.up()
+    page.keyboard.up(" ")
+    for _ in range(50):
+        if layer.evaluate(panned) > at:
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError("the canvas was not panned")
+    expect(top).to_have_attribute("data-ve", first["id"])  # a pan moves nothing
+
+
 def test_a_section_lays_blocks_out_in_columns_per_breakpoint(page):
     found = page.request.get("/api/sites/?q=kava.test").json()["results"]
     site = next(s for s in found if s["domain_name"] == "kava.test")

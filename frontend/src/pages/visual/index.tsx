@@ -725,7 +725,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                 <Loader size="sm" />
               </Center>
             ) : (
-              <Canvas src={canvas.data?.url ? `${canvas.data.url}${path.replace(/^\//, "")}` : null} width={width} zoom={Number(zoom)} order={order} rendered={rendered} css={css} selected={selected} onSelect={setSelected} state={styleState} onMenu={(id, x, y) => setCanvasMenu({ id, x, y })} textOf={textOf} onText={setText} />
+              <Canvas src={canvas.data?.url ? `${canvas.data.url}${path.replace(/^\//, "")}` : null} width={width} zoom={Number(zoom)} order={order} rendered={rendered} css={css} selected={selected} onSelect={setSelected} state={styleState} onMenu={(id, x, y) => setCanvasMenu({ id, x, y })} textOf={textOf} onText={setText} onMove={(id, target, where) => (setBlocks(tree.place(blocks, id, target, where)), setSelected(id))} />
             )}
           </Box>
           {canvasMenu && tree.find(blocks, canvasMenu.id) && (
