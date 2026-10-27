@@ -9,6 +9,11 @@ its preview, apply it as the page's next revision or not. Publishing stays the C
     POST sites/<id>/ai-editor/runs/<run>/cancel/
     POST sites/<id>/ai-editor/runs/<run>/regenerate/  {key, prompt?} → a new run on the page as it is now
     POST sites/<id>/ai-editor/runs/<run>/preview/  → {url} of the site with the proposal in the page
+    POST sites/<id>/ai-editor/batches/estimate/    {paths} → what asking about these pages may cost
+    POST sites/<id>/ai-editor/batches/             {prompt, paths, key} → a batch: a run per page (202)
+    GET  sites/<id>/ai-editor/batches/<batch>/     the batch and each page's run
+    POST sites/<id>/ai-editor/batches/<batch>/apply/    {runs?} → each proposal saved as its page's draft, or why not
+    POST sites/<id>/ai-editor/batches/<batch>/discard/
 
 Who may see a site may edit its content (as in Content); a run is someone else's to look at, never to apply, unless
 they may see the site too.
@@ -139,3 +144,65 @@ def regenerate(request, site_id: int, run_id: int):
 def preview(request, site_id: int, run_id: int):
     r = _run(request, site_id, run_id)
     return _guarded(lambda: Response({"url": services.preview_url(r)}))
+
+
+# --- a request for several pages (apps.aieditor.batch, engine "content") -----------------------------------------
+def _batch(request, site_id: int, batch_id: int):
+    from apps.aieditor.models import EditBatch
+
+    return get_object_or_404(EditBatch, pk=batch_id, site=_site(request, site_id), engine="content")
+
+
+def _content(fn):
+    """A site with no content to edit: 409 with the reason; other refusals: 400/403."""
+
+    def run():
+        try:
+            return fn()
+        except NoContent as exc:
+            return _bad(exc, 409)
+
+    return _guarded(run)
+
+
+@api_view(["POST"])
+def batch_estimate(request, site_id: int):
+    from apps.aieditor import batch
+
+    site = _site(request, site_id)
+    return _content(lambda: Response(batch.estimate(site, request.data.get("paths"), "content")))
+
+
+@api_view(["POST"])
+def batches(request, site_id: int):
+    from apps.aieditor import batch
+
+    site = _site(request, site_id)
+    return _content(lambda: Response(batch.as_json(batch.start(site, request.data.get("paths"),
+                                                               str(request.data.get("prompt") or ""), request.user,
+                                                               engine="content", key=_key(request)), run_json),
+                                     status=status.HTTP_202_ACCEPTED))  # fmt: skip
+
+
+@api_view(["GET"])
+def batch_detail(request, site_id: int, batch_id: int):
+    from apps.aieditor import batch
+
+    return Response(batch.as_json(_batch(request, site_id, batch_id), run_json))
+
+
+@api_view(["POST"])
+def batch_action(request, site_id: int, batch_id: int, action: str):
+    from django.http import Http404
+
+    from apps.aieditor import batch
+
+    b = _batch(request, site_id, batch_id)
+    if action == "apply":
+        ids = request.data.get("runs")
+        ids = [i for i in ids if isinstance(i, int)] if isinstance(ids, list) else None
+        return _content(lambda: Response({"results": batch.apply(b, request.user, ids),
+                                          "batch": batch.as_json(b, run_json)}))  # fmt: skip
+    if action == "discard":
+        return _content(lambda: (batch.discard(b, request.user), Response(batch.as_json(b, run_json)))[1])
+    raise Http404("No such action")

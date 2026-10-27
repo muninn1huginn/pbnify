@@ -85,7 +85,7 @@ def test_a_page_that_fails_does_not_stop_the_others_and_open_proposals_are_disca
 
 
 def test_a_batch_is_held_to_the_budget_and_to_the_pages_named(ai_run, admin, monkeypatch):
-    from apps.visualeditor.assistant import batch as batches
+    from apps.aieditor import batch as batches
 
     site = ai_run.site
     c = api(admin)

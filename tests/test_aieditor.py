@@ -289,3 +289,40 @@ def test_what_the_build_would_refuse_blocks_the_proposal_and_a_failed_preview_sa
     monkeypatch.setattr(RestoredSource, "preview_document", broken)
     r = c.post(runs_url(restored, ok["id"], "preview"))
     assert r.status_code == 400 and "could not be built: disk full" in r.json()["detail"]
+
+
+# --- a request for several pages of a restored site (apps.aieditor.batch, engine "content") ----------------------
+def batch_url(site, what=""):
+    return f"/api/sites/{site.pk}/ai-editor/batches/{what}"
+
+
+def test_a_restored_sites_pages_are_asked_about_at_once_and_applied_as_drafts(restored, operator):
+    from apps.aieditor.models import EditBatch
+
+    c = api(operator)
+    paths = ["/", "/about/"]
+    est = c.post(batch_url(restored, "estimate/"), {"paths": paths}, format="json").json()
+    assert [r["path"] for r in est["pages"]] == paths and float(est["usd"]) > 0
+    for bad in ([], ["/nosuch/"], [f"/p{i}/" for i in range(31)]):
+        assert c.post(batch_url(restored, "estimate/"), {"paths": bad}, format="json").status_code == 400, bad
+
+    r = c.post(batch_url(restored), {"paths": paths, "prompt": "Change the title", "key": "b1"}, format="json")
+    assert r.status_code == 202, r.json()
+    batch = c.get(batch_url(restored, f"{r.json()['id']}/")).json()
+    assert batch["engine"] == "content" and batch["done"] and batch["counts"] == {"proposed": 2}, batch
+    assert c.post(batch_url(restored), {"paths": paths, "prompt": "Change the title", "key": "b1"},
+                  format="json").json()["id"] == batch["id"], "the same key: the same batch"  # fmt: skip
+    assert c.get(cms.page_url(restored, "/about/")).json()["document"]["title"] != "Edited title", "nothing yet"
+
+    # one page saved by someone meanwhile: its proposal is stale, the other applied as the page's draft
+    about = c.get(cms.page_url(restored, "/about/")).json()
+    c.put(cms.page_url(restored, "/about/"), {"document": {**about["document"], "title": "Saved meanwhile"},
+                                               "base": (about["revision"] or {}).get("id")}, format="json")  # fmt: skip
+    out = c.post(batch_url(restored, f"{batch['id']}/apply/"), {}, format="json").json()
+    result = {x["path"]: x["result"] for x in out["results"]}
+    assert result == {"/": "applied", "/about/": "stale"}, out
+    assert c.get(cms.page_url(restored, "/")).json()["document"]["title"] == "Edited title"
+    assert c.get(cms.page_url(restored, "/about/")).json()["document"]["title"] == "Saved meanwhile"
+    assert EditBatch.objects.get(pk=batch["id"]).engine == "content"
+    vis = f"/api/sites/{restored.pk}/visual-editor/assistant/batches/{batch['id']}/"
+    assert c.get(vis).status_code == 404, "the Visual Editor's batches are its own"

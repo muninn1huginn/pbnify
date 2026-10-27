@@ -1,18 +1,18 @@
-/** The assistant on several pages at once (apps/visualeditor/assistant/batch.py): the pages the operator ticked,
- * what asking may cost first, then each page's proposal (its changes and checks) as Claude makes it; the chosen ones
+/** The assistant on several pages at once (apps/aieditor/batch.py): the Visual Editor's, or the Content editor's AI
+ * Editor on any site's pages (a restored site's too). The pages the operator ticked, what asking may cost first, then each page's proposal (its changes and checks) as Claude makes it; the chosen ones
  * applied, each as its page's next revision, and what came of each. Nothing is published here. */
 import { Alert, Badge, Button, Checkbox, Group, Modal, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { type BatchResult, visualApi } from "./api";
+import { type BatchEditor, type BatchResult, visualApi } from "./api";
 
 const STATUS_COLOR: Record<string, string> = { proposed: "teal", applied: "blue", failed: "red", clarify: "orange", stale: "orange", discarded: "gray", cancelled: "gray" };
 const RESULT_COLOR: Record<BatchResult["result"], string> = { applied: "blue", stale: "orange", refused: "red", skipped: "gray" };
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
-export default function BatchAssistant({ site, paths, opened, onClose, onApplied }: { site: number; paths: string[]; opened: boolean; onClose: () => void; onApplied: () => void }) {
+export default function BatchAssistant({ site, paths, opened, onClose, onApplied, editor = "visual" }: { site: number; paths: string[]; opened: boolean; onClose: () => void; onApplied: () => void; editor?: BatchEditor }) {
   const qc = useQueryClient();
   const [prompt, setPrompt] = useState("");
   const [batchId, setBatchId] = useState<number | null>(null);
@@ -20,24 +20,24 @@ export default function BatchAssistant({ site, paths, opened, onClose, onApplied
   const [results, setResults] = useState<Record<number, BatchResult>>({});
   const [error, setError] = useState("");
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const estimate = useQuery({ queryKey: ["visual", site, "batch-estimate", paths], queryFn: () => visualApi.batchEstimate(site, paths), enabled: opened && batchId === null && paths.length > 0 });
+  const estimate = useQuery({ queryKey: [editor, site, "batch-estimate", paths], queryFn: () => visualApi.batchEstimate(site, paths, editor), enabled: opened && batchId === null && paths.length > 0 });
   const batch = useQuery({
-    queryKey: ["visual", site, "batch", batchId],
-    queryFn: () => visualApi.batch(site, batchId!),
+    queryKey: [editor, site, "batch", batchId],
+    queryFn: () => visualApi.batch(site, batchId!, editor),
     enabled: batchId !== null,
     refetchInterval: (q) => (q.state.data && !q.state.data.done ? 2000 : false),
   });
   const start = useMutation({
-    mutationFn: () => visualApi.startBatch(site, paths, prompt, newKey()),
-    onSuccess: (b) => (setBatchId(b.id), setError(""), qc.setQueryData(["visual", site, "batch", b.id], b)),
+    mutationFn: () => visualApi.startBatch(site, paths, prompt, newKey(), editor),
+    onSuccess: (b) => (setBatchId(b.id), setError(""), qc.setQueryData([editor, site, "batch", b.id], b)),
     onError: fail,
   });
   const apply = useMutation({
-    mutationFn: () => visualApi.applyBatch(site, batchId!, chosen),
-    onSuccess: (r) => (setResults(Object.fromEntries(r.results.map((x) => [x.run, x]))), qc.setQueryData(["visual", site, "batch", batchId], r.batch), onApplied()),
+    mutationFn: () => visualApi.applyBatch(site, batchId!, chosen, editor),
+    onSuccess: (r) => (setResults(Object.fromEntries(r.results.map((x) => [x.run, x]))), qc.setQueryData([editor, site, "batch", batchId], r.batch), onApplied()),
     onError: fail,
   });
-  const discard = useMutation({ mutationFn: () => visualApi.discardBatch(site, batchId!), onSuccess: (b) => qc.setQueryData(["visual", site, "batch", batchId], b), onError: fail });
+  const discard = useMutation({ mutationFn: () => visualApi.discardBatch(site, batchId!, editor), onSuccess: (b) => qc.setQueryData([editor, site, "batch", batchId], b), onError: fail });
   const close = () => {
     setBatchId(null);
     setResults({});

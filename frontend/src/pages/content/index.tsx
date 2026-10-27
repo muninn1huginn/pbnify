@@ -13,6 +13,7 @@ import {
   Breadcrumbs,
   Button,
   Card,
+  Checkbox,
   Drawer,
   Grid,
   Group,
@@ -54,6 +55,9 @@ import History from "./History";
 import RichEditor from "./RichEditor";
 import SeoFields from "./SeoFields";
 import SiteCss from "./SiteCss";
+import BatchAssistant from "../visual/BatchAssistant";
+
+const BATCH_PAGES = 30; // a request on several pages: at most (apps/aieditor/batch.py MAX_PAGES)
 
 const STATUS: Record<PageStatus, { label: string; color: string }> = {
   original: { label: "as restored", color: "gray" },
@@ -71,7 +75,10 @@ function StatusMark({ status }: { status: PageStatus }) {
   );
 }
 
-function PageList({ site, kind, path, onOpen }: { site: number; kind: Capabilities["kind"] | undefined; path: string; onOpen: (p: string) => void }) {
+function PageList({ site, kind, path, onOpen, dirty }: { site: number; kind: Capabilities["kind"] | undefined; path: string; onOpen: (p: string) => void; dirty: boolean }) {
+  const qc = useQueryClient();
+  const [ticked, setTicked] = useState<string[]>([]); // pages to ask the AI Editor about at once
+  const [batchOpen, setBatchOpen] = useState(false);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
@@ -88,27 +95,44 @@ function PageList({ site, kind, path, onOpen }: { site: number; kind: Capabiliti
           onChange={(v) => (setStatus(v), setPage(1))}
           data={[{ value: "", label: "All" }, ...statuses.map((s) => ({ value: s, label: STATUS[s as PageStatus].label }))]}
         />
+        {!!ticked.length && (
+          <Tooltip label={dirty ? "Save or discard the page's changes first" : "One request, a proposal per page: nothing changes until you apply one"}>
+            <Button size="xs" variant="light" leftSection={<IconSparkles size={14} />} disabled={dirty || ticked.length > BATCH_PAGES} onClick={() => setBatchOpen(true)}>
+              {ticked.length > BATCH_PAGES ? `At most ${BATCH_PAGES} pages at once` : `Ask AI about ${ticked.length} page(s)…`}
+            </Button>
+          </Tooltip>
+        )}
         <Stack gap={2}>
           {data?.pages.map((p) => (
-            <UnstyledButton
-              key={p.path}
-              onClick={() => onOpen(p.path)}
-              p={6}
-              style={{ borderRadius: 4, background: p.path === path ? "var(--mantine-primary-color-light)" : undefined }}
-            >
-              <Group justify="space-between" wrap="nowrap" gap={6}>
-                <div style={{ minWidth: 0 }}>
-                  <Text size="sm" fw={500} truncate>
-                    {p.title || "Untitled"}
-                  </Text>
-                  <Text size="xs" c="dimmed" truncate>
-                    {p.path}
-                    {p.locale ? ` · ${p.locale}` : ""}
-                  </Text>
-                </div>
-                {p.status !== "original" && <StatusMark status={p.status} />}
-              </Group>
-            </UnstyledButton>
+            <Group key={p.path} gap={4} wrap="nowrap">
+              <Checkbox
+                size="xs"
+                aria-label={`Ask about ${p.path}`}
+                checked={ticked.includes(p.path)}
+                onChange={(e) => {
+                  const on = e.currentTarget.checked;
+                  setTicked((t) => (on ? [...t, p.path] : t.filter((x) => x !== p.path)));
+                }}
+              />
+              <UnstyledButton
+                onClick={() => onOpen(p.path)}
+                p={6}
+                style={{ flex: 1, minWidth: 0, borderRadius: 4, background: p.path === path ? "var(--mantine-primary-color-light)" : undefined }}
+              >
+                <Group justify="space-between" wrap="nowrap" gap={6}>
+                  <div style={{ minWidth: 0 }}>
+                    <Text size="sm" fw={500} truncate>
+                      {p.title || "Untitled"}
+                    </Text>
+                    <Text size="xs" c="dimmed" truncate>
+                      {p.path}
+                      {p.locale ? ` · ${p.locale}` : ""}
+                    </Text>
+                  </div>
+                  {p.status !== "original" && <StatusMark status={p.status} />}
+                </Group>
+              </UnstyledButton>
+            </Group>
           ))}
           {data && data.pages.length === 0 && (
             <Text size="sm" c="dimmed" ta="center" py="md">
@@ -118,6 +142,14 @@ function PageList({ site, kind, path, onOpen }: { site: number; kind: Capabiliti
         </Stack>
         {data && data.total > data.page_size && <Pager count={data.total} page={page} onChange={setPage} size={data.page_size} />}
       </Stack>
+      <BatchAssistant
+        site={site}
+        paths={ticked}
+        editor="content"
+        opened={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        onApplied={() => qc.invalidateQueries({ queryKey: ["content", site] })}
+      />
     </Card>
   );
 }
@@ -436,7 +468,7 @@ export default function ContentPage() {
       {source.kind === "wayback" && <SiteCss site={id} opened={cssOpen} onClose={() => setCssOpen(false)} canPublish={can_publish} />}
       <Grid gutter="md">
         <Grid.Col span={{ base: 12, md: 4, xl: 3 }}>
-          <PageList site={id} kind={source.kind} path={path} onOpen={open} />
+          <PageList site={id} kind={source.kind} path={path} onOpen={open} dirty={dirty} />
         </Grid.Col>
         <Grid.Col span={{ base: 12, md: 8, xl: 9 }}>
           {path ? (

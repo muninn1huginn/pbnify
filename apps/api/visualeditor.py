@@ -315,42 +315,43 @@ def assets(request, site_id: int):
     return _call(lambda: Response(services.assets(site)))
 
 
-# --- a request for several pages (apps.visualeditor.assistant.batch) ---------------------------------------------
+# --- a request for several pages (apps.aieditor.batch, engine "visual") ------------------------------------------
 def _batch(request, site_id: int, batch_id: int):
     from apps.aieditor.models import EditBatch
 
-    return get_object_or_404(EditBatch, pk=batch_id, site=_site(request, site_id))
+    return get_object_or_404(EditBatch, pk=batch_id, site=_site(request, site_id), engine=assistant.ENGINE)
 
 
 @api_view(["POST"])
 def batch_estimate(request, site_id: int):
-    from apps.visualeditor.assistant import batch
+    from apps.aieditor import batch
 
     site = _site(request, site_id)
-    return _call(lambda: Response(batch.estimate(site, request.data.get("paths"))))
+    return _call(lambda: Response(batch.estimate(site, request.data.get("paths"), assistant.ENGINE)))
 
 
 @api_view(["POST"])
 def batches(request, site_id: int):
-    from apps.visualeditor.assistant import batch
+    from apps.aieditor import batch
 
     site = _site(request, site_id)
     return _call(lambda: Response(batch.as_json(batch.start(site, request.data.get("paths"),
                                                             str(request.data.get("prompt") or ""), request.user,
-                                                            key=_key(request)), _assistant_json),
+                                                            engine=assistant.ENGINE, key=_key(request)),
+                                                _assistant_json),
                                   status=status.HTTP_202_ACCEPTED))  # fmt: skip
 
 
 @api_view(["GET"])
 def batch_detail(request, site_id: int, batch_id: int):
-    from apps.visualeditor.assistant import batch
+    from apps.aieditor import batch
 
     return Response(batch.as_json(_batch(request, site_id, batch_id), _assistant_json))
 
 
 @api_view(["POST"])
 def batch_action(request, site_id: int, batch_id: int, action: str):
-    from apps.visualeditor.assistant import batch
+    from apps.aieditor import batch
 
     b = _batch(request, site_id, batch_id)
     if action == "apply":

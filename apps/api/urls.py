@@ -150,6 +150,10 @@ urlpatterns = [
     path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/cancel/", aieditor.cancel),
     path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/regenerate/", aieditor.regenerate),
     path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/preview/", aieditor.preview),
+    path("sites/<int:site_id>/ai-editor/batches/", aieditor.batches),
+    path("sites/<int:site_id>/ai-editor/batches/estimate/", aieditor.batch_estimate),
+    path("sites/<int:site_id>/ai-editor/batches/<int:batch_id>/", aieditor.batch_detail),
+    path("sites/<int:site_id>/ai-editor/batches/<int:batch_id>/<str:action>/", aieditor.batch_action),
     # Visual Editor (apps.visualeditor): AI pages as typed blocks on a canvas; history and publishing in Content
     path("sites/<int:site_id>/visual-editor/", visualeditor.editor),
     path("sites/<int:site_id>/visual-editor/page/", visualeditor.page),

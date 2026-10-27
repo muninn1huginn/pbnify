@@ -51,3 +51,25 @@ def test_a_restored_site_gets_its_own_css(page):
     expect(drawer.get_by_test_id("css-diff")).to_contain_text("+body{line-height:1.6", timeout=30_000)
     drawer.get_by_role("button", name="Put it in the draft").click()
     expect(css).to_have_value(re.compile(r"max-width:46rem"))
+
+
+def test_a_restored_sites_pages_are_asked_about_at_once(page):
+    sites = page.request.get("/api/sites/?q=old.test").json()["results"]
+    site = next(s for s in sites if s["domain_name"] == "old.test")
+    page.goto(f"/sites/{site['id']}/content?path=/")
+    paths = ["/", "/about/"]
+    for p in paths:
+        page.get_by_role("checkbox", name=f"Ask about {p}", exact=True).check()
+    page.get_by_role("button", name="Ask AI about 2 page(s)…").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_test_id("batch-estimate")).to_contain_text("About $")
+    dialog.get_by_label("Ask").fill("Change the title")
+    dialog.get_by_role("button", name="Ask about 2 page(s)").click()
+    for p in paths:
+        expect(dialog.get_by_test_id(f"batch-{p}")).to_contain_text("Proposed", timeout=30_000)
+    dialog.get_by_role("button", name="Apply 2 page(s)").click()
+    for p in paths:
+        expect(dialog.get_by_test_id(f"batch-{p}")).to_contain_text("applied", timeout=20_000)
+    for p in paths:
+        shown = page.request.get(f"/api/sites/{site['id']}/content/page/?path={p}").json()
+        assert shown["document"]["title"] == "Edited title" and shown["status"] == "draft", (p, shown["status"])

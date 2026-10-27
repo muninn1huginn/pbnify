@@ -203,6 +203,9 @@ export type AssistantRun = {
   regenerated_from: number | null;
 };
 
+export type BatchEditor = "visual" | "content";
+const batches = (site: number, editor: BatchEditor) => (editor === "visual" ? `/sites/${site}/visual-editor/assistant/batches` : `/sites/${site}/ai-editor/batches`);
+
 /** A request for several pages: each page's run, and what applying them did. */
 export type Batch = {
   id: number;
@@ -248,11 +251,13 @@ export const visualApi = {
     post<{ path: string }>(`${base(site)}/pages/`, body),
   pageAction: (site: number, path: string, action: "duplicate" | "slug" | "menu" | "archive" | "restore", body: Record<string, unknown> = {}) =>
     post<{ path: string; moved?: Record<string, string>; pages_rewritten?: number; redirects?: number[] }>(`${base(site)}/pages/${action}/${q(path)}`, body),
-  batchEstimate: (site: number, paths: string[]) => post<BatchEstimate>(`${base(site)}/assistant/batches/estimate/`, { paths }),
-  startBatch: (site: number, paths: string[], prompt: string, key: string) => post<Batch>(`${base(site)}/assistant/batches/`, { paths, prompt, key }),
-  batch: (site: number, id: number) => api<Batch>(`${base(site)}/assistant/batches/${id}/`),
-  applyBatch: (site: number, id: number, runs: number[] | null) => post<{ results: BatchResult[]; batch: Batch }>(`${base(site)}/assistant/batches/${id}/apply/`, runs ? { runs } : {}),
-  discardBatch: (site: number, id: number) => post<Batch>(`${base(site)}/assistant/batches/${id}/discard/`),
+  // a request for several pages (apps/aieditor/batch.py): the Visual Editor's (an AI site's blocks) or the Content
+  // editor's (any page's HTML: a restored site's too)
+  batchEstimate: (site: number, paths: string[], editor: BatchEditor = "visual") => post<BatchEstimate>(`${batches(site, editor)}/estimate/`, { paths }),
+  startBatch: (site: number, paths: string[], prompt: string, key: string, editor: BatchEditor = "visual") => post<Batch>(`${batches(site, editor)}/`, { paths, prompt, key }),
+  batch: (site: number, id: number, editor: BatchEditor = "visual") => api<Batch>(`${batches(site, editor)}/${id}/`),
+  applyBatch: (site: number, id: number, runs: number[] | null, editor: BatchEditor = "visual") => post<{ results: BatchResult[]; batch: Batch }>(`${batches(site, editor)}/${id}/apply/`, runs ? { runs } : {}),
+  discardBatch: (site: number, id: number, editor: BatchEditor = "visual") => post<Batch>(`${batches(site, editor)}/${id}/discard/`),
   assistantRuns: (site: number, path: string) => api<{ runs: AssistantRun[] }>(`${base(site)}/assistant/${q(path)}`),
   ask: (site: number, path: string, body: { prompt: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>
     post<AssistantRun>(`${base(site)}/assistant/${q(path)}`, body),

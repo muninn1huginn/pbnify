@@ -26,3 +26,4 @@ class VisualEditorConfig(AppConfig):
         register_planner(ENGINE, plan)  # the AI Editor's runs of the "visual" engine
         register_fake(DESIGN_PURPOSE, design_fake)
         register_planner(DESIGN, design_plan)  # …and of the "design" engine: the site's design tokens
+        from .assistant import batch  # noqa: F401  (its part in a request for several pages: engine "visual")
