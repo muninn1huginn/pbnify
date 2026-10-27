@@ -2,12 +2,13 @@
 
 Every image is sniffed by its bytes (JPEG, PNG, WebP, GIF only: SVG and anything that is markup is refused),
 its metadata is removed at the container level (EXIF/XMP/comments/text chunks: GPS, camera, author fields),
-and it is stored under a content hash. There is no resizing: the platform has no image library, so the original
-pixels are kept and the size limit is the guard. Rights are reviewed per asset (models.MediaAsset); a release
-cannot contain an asset whose rights are not shown.
+and it is stored under a content hash. The original's pixels are kept; a site shows it with narrower WebP copies
+for smaller screens (variants: made once from the original, beside it, and copied with it into a release). Rights
+are reviewed per asset (models.MediaAsset); a release cannot contain an asset whose rights are not shown.
 """
 
 import hashlib
+import io
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,8 @@ from apps.core.models import AuditLog
 from .models import MediaAsset
 
 MAX_BYTES = 5 * 1024 * 1024
+VARIANT_WIDTHS = (480, 960, 1440, 1920)  # a site's srcset: the ones narrower than the original
+VARIANT_QUALITY = 80
 MAX_SIDE = 8000
 EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 
@@ -113,6 +116,32 @@ def strip_metadata(data: bytes, mime: str) -> bytes:
 
 def media_root() -> Path:
     return Path(settings.AIGEN_MEDIA_ROOT)
+
+
+def variants(asset: MediaAsset) -> list[dict]:
+    """The asset's narrower copies, [{width, height, path}] widest last: WebP, each made once from the original and
+    kept beside it under the original's hash and its width (so a release rebuilt copies the same bytes). None for a
+    GIF (it may be animated) or an image no wider than the narrowest."""
+    if asset.mime == "image/gif":
+        return []
+    out = []
+    for width in (w for w in VARIANT_WIDTHS if w < asset.width):
+        height = max(1, round(asset.height * width / asset.width))
+        target = Path(asset.path).with_name(f"{asset.sha256}-{width}w.webp")
+        if not target.exists():
+            target.write_bytes(_resized(Path(asset.path).read_bytes(), width, height))
+        out.append({"width": width, "height": height, "path": str(target)})
+    return out
+
+
+def _resized(data: bytes, width: int, height: int) -> bytes:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as im:
+        im = im.convert("RGBA" if "A" in im.mode or "transparency" in im.info else "RGB")
+        buf = io.BytesIO()
+        im.resize((width, height), Image.Resampling.LANCZOS).save(buf, "WEBP", quality=VARIANT_QUALITY, method=6)
+        return buf.getvalue()
 
 
 def ingest(site, data: bytes, filename: str, user, **fields) -> MediaAsset:
@@ -220,6 +249,8 @@ def delete(asset: MediaAsset, user) -> None:
     asset.delete()
     if not MediaAsset.objects.filter(path=path).exists():
         Path(path).unlink(missing_ok=True)
+        for copy in Path(path).parent.glob(f"{digest}-*w.webp"):
+            copy.unlink(missing_ok=True)
 
 
 def page_images(content: dict) -> list[dict]:

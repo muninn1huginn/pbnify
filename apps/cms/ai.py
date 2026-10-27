@@ -239,7 +239,7 @@ class AiSource:
         manifest = aigen.release_manifest(self.run, drafts=editor)  # the canvas: every page, as it is being written
         if not manifest["pages"]:
             return None
-        manifest.update(schema=True, css_hash=True)
+        manifest.update(schema=True, css_hash=True, srcset=True)
         from apps.linkplacement.overlay import apply_live
 
         from .placements import live

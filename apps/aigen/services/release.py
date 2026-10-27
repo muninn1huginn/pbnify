@@ -89,11 +89,12 @@ def release_manifest(run: GenerationRun, *, drafts: bool = False) -> dict:
     }
 
 
-def media_files(pages: list[dict], *, editor: bool = False) -> dict[int, dict]:
+def media_files(pages: list[dict], *, editor: bool = False, srcset: bool = False) -> dict[int, dict]:
     """Asset id → what the builder needs to copy and show it (attribution when the licence asks for it), for every
     image of the pages (their media and their image blocks). `editor`: the Visual Editor's canvas, which shows the
-    library's file (the console's origin, as the canvas) instead of the site's copy."""
-    from ..media import page_images
+    library's file (the console's origin, as the canvas) instead of the site's copy. `srcset`: with its narrower
+    copies (media.variants) for smaller screens, as the site's own files beside it."""
+    from ..media import page_images, variants
 
     ids = {m.get("asset") for p in pages for m in page_images(p["content"]) if isinstance(m.get("asset"), int)}
     out = {}
@@ -107,6 +108,9 @@ def media_files(pages: list[dict], *, editor: bool = False) -> dict[int, dict]:
             "height": a.height,
             "attribution": credit,
         }
+        if srcset and not editor:
+            stem = own.rsplit(".", 1)[0]
+            out[a.pk]["variants"] = [{**v, "src": f"{stem}-{v['width']}w.webp"} for v in variants(a)]
     return out
 
 
@@ -148,7 +152,7 @@ def build_input(run: GenerationRun, manifest: dict, built_on: str) -> dict:
         "x_default": s["x_default"],
         "navigation": manifest["navigation"],
         "pages": pages,
-        "media": media_files(pages),
+        "media": media_files(pages, srcset=manifest.get("srcset", False)),
         "schema": manifest.get("schema", False),
         "css_hash": manifest.get("css_hash", False),
         "robots_comment": manifest.get("robots_comment", False),
@@ -172,6 +176,7 @@ def build_preview(run: GenerationRun, user) -> SiteRelease:
     manifest["schema"] = True  # JSON-LD from the pages' own data; releases built before it stay byte-identical
     manifest["css_hash"] = True  # the stylesheet's URL changes with its content: no cache keeps an old design
     manifest["robots_comment"] = True  # robots.txt opens with a comment of the site's own, not one form for all
+    manifest["srcset"] = True  # images with narrower copies for smaller screens
     with transaction.atomic():
         number = (run.releases.aggregate(n=Max("number"))["n"] or 0) + 1
         out = Path(settings.AIGEN_PREVIEW_ROOT) / f"run{run.pk}" / f"r{number}"

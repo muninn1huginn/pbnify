@@ -175,7 +175,7 @@ def render_block(b: dict, look: Look, assets: dict | None = None, *, editor: boo
     elif t == IMAGE:
         asset = (assets or {}).get(b.get("asset")) or (assets or {}).get(str(b.get("asset")))
         if asset:
-            out.append(figure(asset, b.get("alt") or "", b.get("caption") or ""))
+            out.append(figure(asset, b.get("alt") or "", b.get("caption") or "", column=look.max_width))
     elif t == "button" and b.get("href"):  # the site's own button classes, as its header's (button_css)
         actions, button = button_classes(look.seed)
         variant = "secondary" if b.get("variant") == "secondary" else "primary"
@@ -232,22 +232,29 @@ def tabs_html(b: dict, seed: str) -> str:
     return f'<div class="{cls}">' + "".join(heads) + "".join(panels) + "</div>"
 
 
-def figure(asset: dict, alt: str, caption: str, *, eager: bool = False) -> str:
-    """An image as the site shows one: alt and caption escaped, the credit when its licence asks for it."""
+def figure(asset: dict, alt: str, caption: str, *, eager: bool = False, column: int = 0) -> str:
+    """An image as the site shows one: alt and caption escaped, the credit when its licence asks for it. With its
+    narrower copies (release.media_files) a srcset, the browser choosing by the width the page's column (`column`,
+    px) gives it at most; the original is the widest."""
     e = html.escape
     caption = " ".join(x for x in (caption, asset["attribution"]) if x)
-    return (f'<figure><img src="{e(asset["src"])}" alt="{e(alt)}" width="{asset["width"]}" '
+    srcset = ""
+    if asset.get("variants") and column:
+        widths = [f"{v['src']} {v['width']}w" for v in asset["variants"]] + [f"{asset['src']} {asset['width']}w"]
+        srcset = f' srcset="{e(", ".join(widths))}" sizes="(max-width: {column}px) 100vw, {column}px"'
+    return (f'<figure><img src="{e(asset["src"])}"{srcset} alt="{e(alt)}" width="{asset["width"]}" '
             f'height="{asset["height"]}" loading="{"eager" if eager else "lazy"}">'
             + (f"<figcaption>{e(caption)}</figcaption>" if caption else "") + "</figure>")  # fmt: skip
 
 
-def render_media(content: dict, assets: dict, placement: str) -> str:
+def render_media(content: dict, assets: dict, placement: str, column: int = 0) -> str:
     """Figures for the page's images in this placement (hero: before its text; inline: after it)."""
     out = []
     for m in content.get("media") or []:
         asset = assets.get(m.get("asset")) or assets.get(str(m.get("asset")))
         if asset and m.get("placement") == placement:
-            out.append(figure(asset, m.get("alt") or "", m.get("caption") or "", eager=placement == "hero"))
+            out.append(figure(asset, m.get("alt") or "", m.get("caption") or "", eager=placement == "hero",
+                              column=column))  # fmt: skip
     return "\n".join(out)
 
 
@@ -531,9 +538,9 @@ class JinjaBuilder:
                 "json_ld": json_ld(p, view, base_url, brand["brand_name"], home, cat_page, paths)
                 if data.get("schema")
                 else "",
-                "body_html": render_media(content, data.get("media") or {}, "hero")
+                "body_html": render_media(content, data.get("media") or {}, "hero", look.max_width)
                 + render_blocks(content.get("blocks") or [], look, editor=editor, assets=data.get("media") or {})
-                + render_media(content, data.get("media") or {}, "inline"),
+                + render_media(content, data.get("media") or {}, "inline", look.max_width),
             }
             if p["page_type"] == "home":
                 ctx["categories"] = [item(q) for q in here if q["page_type"] == "category"]
@@ -573,12 +580,13 @@ class JinjaBuilder:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         hashes = {rel: hashlib.sha256(text.encode()).hexdigest() for rel, text in files.items()}
-        for asset in (data.get("media") or {}).values():  # only the images the pages use
-            blob = Path(asset["path"]).read_bytes()
-            target = out / asset["src"].lstrip("/")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(blob)
-            hashes[asset["src"].lstrip("/")] = hashlib.sha256(blob).hexdigest()
+        for asset in (data.get("media") or {}).values():  # only the images the pages use, with their copies
+            for f in (asset, *asset.get("variants", ())):
+                blob = Path(f["path"]).read_bytes()
+                target = out / f["src"].lstrip("/")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(blob)
+                hashes[f["src"].lstrip("/")] = hashlib.sha256(blob).hexdigest()
         hashes = dict(sorted(hashes.items()))
         (out / MANIFEST).write_text(json.dumps(hashes, indent=1))
         required = ("index.html", "robots.txt", look.sitemap_path, "404.html")

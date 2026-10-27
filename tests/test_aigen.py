@@ -1200,6 +1200,43 @@ def test_an_image_needs_alt_and_rights_to_be_published(spec_for, admin):
     assert job.status == Job.Status.FAILED and "expired" in job.error
 
 
+def test_a_released_image_has_narrower_webp_copies_in_a_srcset(spec_for, admin):
+    from pathlib import Path
+
+    from apps.aigen import media
+
+    run = run_for(spec_for(), admin)
+    asset = media.ingest(run.site, media._png(1000, 600, (200, 120, 40)), "wide.png", admin, source_kind="upload",
+                         license="own")  # fmt: skip
+    media.review(asset, admin, approve=True)
+    page = _with_image(run, admin, asset)
+    release = build(run, admin)
+    copies = sorted(k for k in release.build_files if k.endswith("w.webp"))
+    assert [c.rsplit("-", 1)[1] for c in copies] == ["480w.webp", "960w.webp"]  # 1440 and 1920: wider than it
+    html = open(f"{release.build_path}/{page.slug}/index.html").read()
+    original = next(k for k in release.build_files if k.startswith("media/") and k.endswith(".png"))
+    assert f'srcset="/{copies[0]} 480w, /{copies[1]} 960w, /{original} 1000w"' in html and 'sizes="(max-width: ' in html
+    assert media.sniff(Path(release.build_path, copies[0]).read_bytes()) == ("image/webp", 480, 288)
+    made = Path(asset.path).with_name(f"{asset.sha256}-480w.webp")
+    assert made.read_bytes() == Path(release.build_path, copies[0]).read_bytes()  # made once, kept beside it
+
+    # a small image, a GIF and the editor's canvas have none
+    assert media.variants(media.ingest(run.site, _jpeg(), "a.jpg", admin, source_kind="upload", license="own")) == []
+    from apps.aigen.services.release import media_files
+
+    canvas = media_files([{"content": page.current_revision.content}], editor=True, srcset=True)
+    assert "variants" not in canvas[asset.pk]
+
+    # the image out of the library takes its copies with it
+    for r in run.releases.all():
+        r.status = r.Status.SUPERSEDED
+        r.save()
+    services.edit_page(page, {**page.current_revision.content, "media": []}, admin,
+                       base_revision=page.current_revision_id)  # fmt: skip
+    media.delete(asset, admin)
+    assert not made.exists() and not Path(asset.path).exists()
+
+
 def timezone_now():
     from django.utils import timezone
 
