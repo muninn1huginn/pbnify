@@ -17,8 +17,11 @@ admin, ai_run = cms.admin, cms.ai_run
 api = cms.api
 
 
-def _with_ids(block, n=itertools.count()):
-    block = {**block, "id": f"bpre{next(n):05d}"}
+_N = itertools.count()
+
+
+def _with_ids(block):
+    block = {**block, "id": f"bpre{next(_N):05d}"}
     if "children" in block:
         block["children"] = [_with_ids(c) for c in block["children"]]
     return block
