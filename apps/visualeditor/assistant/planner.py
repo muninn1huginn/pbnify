@@ -57,7 +57,12 @@ def shown(run: EditRun, comps: dict) -> dict:
 def scope_text(scope: dict) -> str:
     if scope["level"] == "page":
         return "page: the whole page"
-    return f"{scope['level']} {scope['target']}: that {scope['level']} only"
+    text = f"{scope['level']} {scope['target']}: that {scope['level']} only"
+    if scope.get("variant"):  # one of three versions side by side: its own direction
+        from .services import VARIANTS
+
+        text += f". This is version {scope['variant']} of {len(VARIANTS)}: {VARIANTS[scope['variant'] - 1]}"
+    return text
 
 
 def as_text(doc: dict, look) -> dict:

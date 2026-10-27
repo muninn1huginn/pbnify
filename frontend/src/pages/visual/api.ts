@@ -243,6 +243,9 @@ export const visualApi = {
   assistantRuns: (site: number, path: string) => api<{ runs: AssistantRun[] }>(`${base(site)}/assistant/${q(path)}`),
   ask: (site: number, path: string, body: { prompt: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>
     post<AssistantRun>(`${base(site)}/assistant/${q(path)}`, body),
+  /** three versions of one request on a block or a section, each in its own direction */
+  askVariants: (site: number, path: string, body: { prompt: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>
+    post<{ runs: AssistantRun[] }>(`${base(site)}/assistant/variants/${q(path)}`, body),
   assistantRun: (site: number, id: number) => api<AssistantRun>(`${base(site)}/assistant/${id}/`),
   assistantAction: (site: number, id: number, action: "keep" | "discard" | "cancel") => post<AssistantRun>(`${base(site)}/assistant/${id}/${action}/`),
   regenerate: (site: number, id: number, body: { prompt?: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>

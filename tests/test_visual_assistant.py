@@ -262,3 +262,28 @@ def test_only_those_who_see_the_site(ai_run, operator):
     c = api(operator)
     site = ai_run.site
     assert c.get(url(site, "assistant/?path=/")).status_code == 404
+
+
+def test_three_versions_side_by_side_each_its_direction_one_kept(ai_run, admin):
+    site = ai_run.site
+    c = api(admin)
+    path, page = opened(c, site)
+    para = next(b for b in page["blocks"] if b["type"] == "paragraph")
+    body = {"prompt": "Give it some style", "scope": {"level": "block", "target": para["id"]},
+            "document": doc_of(page), "base": page["revision"], "key": "three"}  # fmt: skip
+    variants = url(site, f"assistant/variants/?path={path}")
+    r = c.post(variants, body, format="json")
+    assert r.status_code == 202, r.json()
+    made = r.json()["runs"]
+    assert [x["scope"]["variant"] for x in made] == [1, 2, 3] and {x["scope"]["group"] for x in made} == {"three"}
+    prompts = [call.system + call.prompt for call in FakeProvider.calls if call.kind == "visual_edit"]
+    assert any("version 2 of 3: Do what is asked more concisely" in p for p in prompts)
+    assert [x["id"] for x in c.post(variants, body, format="json").json()["runs"]] == [x["id"] for x in made]
+    assert c.post(variants, {**body, "scope": {"level": "page"}, "key": "p"}, format="json").status_code == 400
+
+    runs = [c.get(url(site, f"assistant/{x['id']}/")).json() for x in made]
+    assert all(x["status"] == "proposed" for x in runs), runs
+    kept = c.post(url(site, f"assistant/{runs[1]['id']}/keep/"), {}, format="json").json()
+    assert kept["status"] == "applied"
+    after = [c.get(url(site, f"assistant/{x['id']}/")).json()["status"] for x in made]
+    assert after == ["discarded", "applied", "discarded"], "the other versions go"

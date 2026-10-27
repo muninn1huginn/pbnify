@@ -134,6 +134,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/sites/<int:site_id>/visual-editor/pages/": {"get": THEIRS, "post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/pages/<str:action>/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/assistant/": {"get": THEIRS, "post": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/assistant/variants/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/assistant/batches/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/assistant/batches/estimate/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/assistant/batches/<int:batch_id>/": {"get": THEIRS},

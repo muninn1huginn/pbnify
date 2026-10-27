@@ -26,6 +26,8 @@
     POST sites/<id>/visual-editor/pages/            {title, page_type, category_id, slug, in_menu} → {path}
     POST sites/<id>/visual-editor/pages/<action>/?path=  duplicate | slug {slug} (links to it follow) | menu {on} |
                                                     archive {redirect_to: where links and a redirect lead} | restore
+    POST sites/<id>/visual-editor/assistant/variants/?path=  {prompt, scope, document, base, key} → three runs of
+                                                    the request on a block or a section, each in its direction
     GET  sites/<id>/visual-editor/assistant/?path=  the page's assistant runs
     POST sites/<id>/visual-editor/assistant/?path=  {prompt, scope: {level, target}, document, base, key} → a run
                                                     (202) planned on the editor's document; the same key: that run
@@ -215,6 +217,15 @@ def assistant_runs(request, site_id: int):
     return _call(lambda: Response(_assistant_json(assistant.start(
         site, path, request.data.get("document") or {}, _base(request), request.data.get("scope"),
         str(request.data.get("prompt") or ""), request.user, key=_key(request))),
+        status=status.HTTP_202_ACCEPTED))  # fmt: skip
+
+
+@api_view(["POST"])
+def assistant_variants(request, site_id: int):
+    site, path = _site(request, site_id), _path(request)
+    return _call(lambda: Response({"runs": [_assistant_json(r) for r in assistant.variants(
+        site, path, request.data.get("document") or {}, _base(request), request.data.get("scope"),
+        str(request.data.get("prompt") or ""), request.user, key=_key(request))]},
         status=status.HTTP_202_ACCEPTED))  # fmt: skip
 
 

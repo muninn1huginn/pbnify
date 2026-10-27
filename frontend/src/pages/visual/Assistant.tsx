@@ -13,6 +13,7 @@ import { type AssistantRun, type Block, type Scope, type VisualDoc, visualApi } 
 const ACTIVE = ["queued", "planning"];
 const LEVEL_COLOR = { blocker: "red", warning: "yellow", info: "gray" } as const;
 const same = (a: VisualDoc | null, b: VisualDoc | null) => JSON.stringify(a) === JSON.stringify(b);
+const DIRECTIONS = ["Close to how it is", "More concise", "Bolder"];
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
 /** What the operator may ask about: the selected block, the section it is (in), the page. */
@@ -55,6 +56,7 @@ export default function Assistant({
   const [prompt, setPrompt] = useState("");
   const [level, setLevel] = useState<string>(options[0].value);
   const [current, setCurrent] = useState<number | null>(null);
+  const [group, setGroup] = useState<number[] | null>(null); // three versions side by side
   const [error, setError] = useState("");
   const asked = useRef<Record<number, VisualDoc>>({}); // the document each run of this session was asked on
   const scope = (options.find((o) => o.value === level) ?? options[options.length - 1]).scope;
@@ -65,6 +67,12 @@ export default function Assistant({
     queryFn: () => visualApi.assistantRun(site, current!),
     enabled: current !== null,
     refetchInterval: (q) => (q.state.data && ACTIVE.includes(q.state.data.status) ? 1500 : false),
+  });
+  const versions = useQuery({
+    queryKey: ["visual", site, "assistant", "group", group],
+    queryFn: () => Promise.all(group!.map((id) => visualApi.assistantRun(site, id))),
+    enabled: !!group,
+    refetchInterval: (q) => (q.state.data?.some((x) => ACTIVE.includes(x.status)) ? 1500 : false),
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["visual", site, "assistant"] });
   const started = (r: AssistantRun, sent: VisualDoc) => {
@@ -77,6 +85,17 @@ export default function Assistant({
   const ask = useMutation({
     mutationFn: () => visualApi.ask(site, path, { prompt, scope, document: doc, base: revision, key: newKey() }),
     onSuccess: (r) => started(r, doc),
+    onError: fail,
+  });
+  const askThree = useMutation({
+    mutationFn: () => visualApi.askVariants(site, path, { prompt, scope, document: doc, base: revision, key: newKey().slice(0, 40) }),
+    onSuccess: (r) => {
+      for (const x of r.runs) asked.current[x.id] = doc;
+      setCurrent(null);
+      setGroup(r.runs.map((x) => x.id));
+      setError("");
+      refresh();
+    },
     onError: fail,
   });
   const again = useMutation({
@@ -141,9 +160,14 @@ export default function Assistant({
               value={prompt}
               onChange={(e) => setPrompt(e.currentTarget.value)}
             />
-            <Button size="xs" leftSection={<IconSparkles size={14} />} disabled={!prompt.trim()} loading={ask.isPending} onClick={() => ask.mutate()}>
+            <Button size="xs" leftSection={<IconSparkles size={14} />} disabled={!prompt.trim()} loading={ask.isPending} onClick={() => (setGroup(null), ask.mutate())}>
               Ask about {scopeOf(scope)}
             </Button>
+            {scope.level !== "page" && (
+              <Button size="xs" variant="light" disabled={!prompt.trim()} loading={askThree.isPending} onClick={() => askThree.mutate()}>
+                Three versions side by side
+              </Button>
+            )}
           </>
         )}
         {error && (
@@ -152,7 +176,48 @@ export default function Assistant({
           </Alert>
         )}
 
-        {r && !tried && (
+        {group && versions.data && !tried && (
+          <Stack gap={6} data-testid="versions">
+            <Text size="xs" c="dimmed">
+              Three versions of «{versions.data[0]?.prompt}» (each its own request and cost). Try one on the canvas; keeping it puts the others away.
+            </Text>
+            {versions.data.map((v, i) => {
+              const behindV = v.status === "proposed" && !same(asked.current[v.id] ?? null, doc);
+              return (
+                <Stack key={v.id} gap={4} p={6} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 6 }} data-testid={`version-${i + 1}`}>
+                  <Group justify="space-between" gap={4}>
+                    <Text size="xs" fw={600}>
+                      {i + 1}. {DIRECTIONS[i] ?? ""}
+                    </Text>
+                    <Badge size="xs" variant="light" color={v.status === "proposed" ? "teal" : v.status === "failed" ? "red" : "gray"}>
+                      {v.status_label}
+                    </Badge>
+                  </Group>
+                  {v.status === "proposed" ? (
+                    <>
+                      <Text size="xs">{v.summary}</Text>
+                      <Text size="xs" c="dimmed">
+                        {v.changes.length} change(s){v.blockers.length ? ` · ${v.blockers.length} problem(s)` : ""}
+                      </Text>
+                      <Group gap={4}>
+                        <Button size="compact-xs" disabled={!!v.blockers.length || behindV} onClick={() => onTry(v)}>
+                          Try on canvas
+                        </Button>
+                        <Button size="compact-xs" variant="subtle" onClick={() => (setGroup(null), setCurrent(v.id))}>
+                          Details
+                        </Button>
+                      </Group>
+                    </>
+                  ) : (
+                    v.error && <Text size="xs">{v.error}</Text>
+                  )}
+                </Stack>
+              );
+            })}
+          </Stack>
+        )}
+
+        {r && !tried && !group && (
           <Stack gap={6} p={8} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 6 }} data-testid="assistant-run">
             <Group justify="space-between" gap={4}>
               <Badge size="sm" variant="light" color={r.status === "proposed" ? "teal" : r.status === "failed" ? "red" : r.status === "clarify" ? "orange" : "gray"}>
