@@ -23,6 +23,8 @@ type Props = {
   /** the state whose style is edited (and shown on the canvas) */
   state: "normal" | "hover";
   onState: (s: "normal" | "hover") => void;
+  /** the site's spacing unit in px (its design token "spacing"): a step s1 … s8 is so many of it */
+  unit?: number;
 };
 
 /** A part of the Inspector the component keeps its own: shown, not changed. */
@@ -97,6 +99,11 @@ function GradientField({ value, onChange }: { value: string | undefined; onChang
     </Stack>
   );
 }
+// the steps of the site's spacing scale (apps/builder/blockstyle.py SPACE_STEPS): a margin, a padding or a gap that
+// refers to one follows the site's design token "spacing"
+const SPACING = ["margin_top", "margin_bottom", "padding_top", "padding_bottom", "padding_left", "padding_right", "gap"];
+const STEPS = [1, 2, 3, 4, 6, 8, 12, 16];
+const steps = (unit: number) => STEPS.map((n, i) => ({ value: `s${i + 1}`, label: `s${i + 1} · ${n * unit}px` }));
 // the site's colour tokens every site defines (its brand colours): a change of the token changes these too
 const TOKENS = ["var(--primary)", "var(--accent)"];
 
@@ -131,7 +138,7 @@ function Field({ label, from, here, onClear, children }: { label: string; from: 
   );
 }
 
-function StyleFields({ block, breakpoint, schema, onBlock, hover }: { block: Block; breakpoint: Breakpoint; schema: EditorInfo["schema"]; onBlock: Props["onBlock"]; hover: boolean }) {
+function StyleFields({ block, breakpoint, schema, onBlock, hover, unit = 8 }: { block: Block; breakpoint: Breakpoint; schema: EditorInfo["schema"]; onBlock: Props["onBlock"]; hover: boolean; unit?: number }) {
   // the hover state: its own values only (it inherits nothing: what it does not set stays as the width shows it)
   const key = hover ? "hover" : breakpoint;
   const eff = hover ? Object.fromEntries(Object.entries(block.style?.hover ?? {}).map(([k, v]) => [k, [v, "hover"] as const])) : effective(block.style, breakpoint);
@@ -177,6 +184,17 @@ function StyleFields({ block, breakpoint, schema, onBlock, hover }: { block: Blo
                   </Group>
                 </Field>
               );
+            if (SPACING.includes(name)) {
+              const step = typeof current === "string" && /^s[1-8]$/.test(current) ? current : null;
+              return (
+                <Field key={name} {...common}>
+                  <Group gap={4} wrap="nowrap">
+                    <TextInput size="xs" aria-label={labels[name]} value={step ? "" : ((current as string) ?? "")} placeholder={step ? "" : inherited || "e.g. 24px"} onChange={(e) => set(name, e.currentTarget.value.trim() || undefined)} style={{ flex: 1 }} />
+                    <Select size="xs" w={110} aria-label={`${labels[name]} step`} data={steps(unit)} placeholder="scale" value={step} clearable onChange={(v) => set(name, v ?? undefined)} />
+                  </Group>
+                </Field>
+              );
+            }
             return (
               <Field key={name} {...common}>
                 <TextInput size="xs" aria-label={labels[name]} value={(current as string) ?? ""} placeholder={inherited || (name === "line_height" ? "1.5" : "e.g. 24px")} onChange={(e) => set(name, e.currentTarget.value.trim() || undefined)} />
@@ -483,7 +501,7 @@ function ContentFields({ block, onBlock, locked, onPickImage, icons }: { block: 
   );
 }
 
-export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage, locked, onPickImage, state, onState }: Props) {
+export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage, locked, onPickImage, state, onState, unit }: Props) {
   const isLocked = (p: string) => locked === "all" || !!locked?.has(p);
   if (!block)
     return (
@@ -529,7 +547,7 @@ export default function Inspector({ doc, block, breakpoint, schema, onBlock, onP
           </Text>
         )}
         <Lock on={isLocked("style")}>
-          <StyleFields block={block} breakpoint={breakpoint} schema={schema} onBlock={onBlock} hover={state === "hover"} />
+          <StyleFields block={block} breakpoint={breakpoint} schema={schema} onBlock={onBlock} hover={state === "hover"} unit={unit} />
         </Lock>
       </Stack>
     </ScrollArea>

@@ -355,7 +355,7 @@ def test_a_variant_of_a_component_and_its_locked_properties(page):
 
     # its own spacing, saved, then saved as the variant "spaced"
     instance.locator("button").first.click()
-    page.get_by_role("textbox", name="Margin top").fill("40px")
+    page.get_by_role("textbox", name="Margin top", exact=True).fill("40px")
     page.get_by_role("button", name="Save draft").click()
     expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
     page.once("dialog", lambda d: d.accept("spaced"))
@@ -373,7 +373,7 @@ def test_a_variant_of_a_component_and_its_locked_properties(page):
     expect(page.get_by_text("The component's settings are saved")).to_be_visible(timeout=20_000)
     page.get_by_role("tab", name="Navigator").click()
     nav.locator("[data-testid^='nav-']").filter(has_text="◆ Lead paragraph").locator("button").first.click()
-    expect(page.get_by_role("textbox", name="Margin top")).to_be_disabled()
+    expect(page.get_by_role("textbox", name="Margin top", exact=True)).to_be_disabled()
     expect(page.get_by_label("Text", exact=True)).to_be_enabled()
 
     # the variant inserted from Components: its own master, spacing and all

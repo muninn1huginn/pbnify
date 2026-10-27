@@ -92,6 +92,10 @@ class Look:
     title_sep: str
     meta_sep: str
     copyright: str  # symbol-first | name-first | range
+    # the Visual Editor's design tokens (apps.builder.blockstyle: SPACE_UNITS, SHADOWS): not from the seed, so a
+    # site's look is what it was; they reach only blocks styled with them
+    spacing: int = 8
+    shadow: str = "medium"
     head_order: list[str] = field(default_factory=lambda: list(HEAD_TAGS))
     robots: dict = field(default_factory=dict)
     sitemap: dict = field(default_factory=dict)

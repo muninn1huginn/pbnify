@@ -90,7 +90,10 @@ def render(site: Site, blocks) -> dict:
     own = set(site.ai_media.values_list("pk", flat=True))  # another site's library is never shown here
     assets = {k: v for k, v in media_files([{"content": {"blocks": checked}}], editor=True).items() if k in own}
     rendered = {b["id"]: render_blocks([b], look, editor=True, assets=assets) for b in checked}  # sections whole
-    return {"blocks": rendered, "css": blockstyle.css(checked, look.seed, editor=True)}
+    return {
+        "blocks": rendered,
+        "css": blockstyle.css(checked, look.seed, editor=True, unit=look.spacing, shadow=look.shadow),
+    }
 
 
 def canvas_url(site: Site) -> str | None:

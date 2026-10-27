@@ -26,7 +26,10 @@ from .prompts import PURPOSE
 
 
 def _style_help() -> str:
-    return "; ".join(f"{name} ({p[2].lower()})" for name, p in blockstyle.PROPERTIES.items())
+    return "; ".join(f"{name} ({p[2].lower()})" for name, p in blockstyle.PROPERTIES.items()) + (
+        ". Margins, paddings and gap take a length or a step of the site's spacing scale, s1 (the smallest) to s8: "
+        "prefer a step, so the page keeps the site's rhythm; box_shadow none, sm, md or lg, as deep as the site's "
+        "shadows are")  # fmt: skip
 
 
 def shown(run: EditRun, comps: dict) -> dict:

@@ -316,6 +316,10 @@ TOKENS = {
     "font_size": ("choice", [15, 16, 17, 18]),
     "line_height": ("choice", [1.5, 1.55, 1.6, 1.65, 1.7, 1.8]),
     "heading_weight": ("choice", [400, 600, 700]),
+    # what a block's style in the Visual Editor refers to (apps.builder.blockstyle): its spacing scale's unit in px
+    # (a step s1 … s8 is so many of it) and its shadows' depth
+    "spacing": ("choice", [4, 6, 8]),
+    "shadow": ("choice", ["soft", "medium", "strong"]),
 }
 MIN_CONTRAST = 4.5  # WCAG AA for body text
 

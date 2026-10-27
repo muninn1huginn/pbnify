@@ -1,5 +1,6 @@
 /** The site's design tokens (the AI Generator's design, apps.aigen.validation.TOKENS): colours, fonts, the
- * container's width, type size, radius and the layout choices of the header, cards and footer. A change is for every
+ * container's width, type size, radius, the spacing scale and shadow depth blocks' styles refer to, and the layout
+ * choices of the header, cards and footer. A change is for every
  * page of the site at once, so it is applied on purpose, as the design's next revision; earlier ones come back. */
 import { Alert, Button, ColorInput, Group, ScrollArea, Select, Stack, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
@@ -26,6 +27,8 @@ const LABELS: Record<string, string> = {
   font_size: "Text size, px",
   line_height: "Line height",
   heading_weight: "Heading weight",
+  spacing: "Spacing scale unit, px (s1 … s8)",
+  shadow: "Shadow depth (sm, md, lg)",
 };
 
 export default function DesignPanel({ site, onChanged }: { site: number; onChanged: () => void }) {

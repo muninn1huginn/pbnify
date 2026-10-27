@@ -387,6 +387,8 @@ def styled_look(seed: str, tokens: dict) -> Look:
             "font_size",
             "line_height",
             "heading_weight",
+            "spacing",
+            "shadow",
         )
         if k in tokens
     }
@@ -441,7 +443,9 @@ class JinjaBuilder:
             styled = [b for p in data["pages"] for b in blockstyle.walk(p["content"].get("blocks") or [])
                       if blockstyle.styled(b)]  # fmt: skip
             if styled:  # only pages styled in the Visual Editor add rules
-                extra += ("\n" if extra else "") + blockstyle.css(styled, look.seed)
+                extra += ("\n" if extra else "") + blockstyle.css(
+                    styled, look.seed, unit=look.spacing, shadow=look.shadow
+                )
         if extra:  # only a site designed this way: every other site's CSS stays byte for byte as approved
             css += "\n" + extra + "\n"
         if data.get("css_hash"):  # a new design is a new URL: Cloudflare and browsers never serve the old one

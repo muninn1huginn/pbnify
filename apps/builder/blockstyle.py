@@ -44,6 +44,9 @@ _PX_EM = r"(?:0|-?\d{1,3}(?:\.\d{1,2})?(?:px|rem|em))"
 # a colour, or one of the site's colour tokens every site defines (site_templates/*/style.css: the background's
 # variable is named differently from site to site, so it is not offered)
 _COLOR = r"(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|var\(--(?:primary|accent)\))"
+# a step of the site's spacing scale (its design token "spacing", SPACE_STEPS), written as the length it is there
+_STEP = r"s[1-8]"
+_SPACING = rf"(?:{_LENGTH}|{_STEP})"
 # two colours at an angle (0-360deg): nothing but that reaches background-image (no url(), no other function)
 _GRADIENT = rf"linear-gradient\((?:[12]?\d?\d|3[0-5]\d|360)deg, ?{_COLOR}, ?{_COLOR}\)"
 
@@ -59,12 +62,12 @@ def _one_of(*values):
 
 # name → (CSS property, its check, a short label for the editor)
 PROPERTIES = {
-    "margin_top": ("margin-top", _re(_LENGTH), "Margin top"),
-    "margin_bottom": ("margin-bottom", _re(_LENGTH), "Margin bottom"),
-    "padding_top": ("padding-top", _re(_LENGTH), "Padding top"),
-    "padding_bottom": ("padding-bottom", _re(_LENGTH), "Padding bottom"),
-    "padding_left": ("padding-left", _re(_LENGTH), "Padding left"),
-    "padding_right": ("padding-right", _re(_LENGTH), "Padding right"),
+    "margin_top": ("margin-top", _re(_SPACING), "Margin top"),
+    "margin_bottom": ("margin-bottom", _re(_SPACING), "Margin bottom"),
+    "padding_top": ("padding-top", _re(_SPACING), "Padding top"),
+    "padding_bottom": ("padding-bottom", _re(_SPACING), "Padding bottom"),
+    "padding_left": ("padding-left", _re(_SPACING), "Padding left"),
+    "padding_right": ("padding-right", _re(_SPACING), "Padding right"),
     "max_width": ("max-width", _re(_LENGTH), "Max width"),
     "text_align": ("text-align", _one_of("left", "center", "right", "justify"), "Align"),
     "font_size": ("font-size", _re(_PX_EM), "Font size"),
@@ -96,19 +99,39 @@ PROPERTIES = {
     "transition": ("transition", _one_of("none", "fast", "slow"), "Transition"),  # the hover state's only
     # a section's layout (a container: its children side by side)
     "columns": ("grid-template-columns", _one_of("1", "2", "3", "4"), "Columns"),
-    "gap": ("gap", _re(_LENGTH), "Gap"),
+    "gap": ("gap", _re(_SPACING), "Gap"),
     "align_items": ("align-items", _one_of("start", "center", "end", "stretch"), "Align items"),
     "justify_content": ("justify-content", _one_of("start", "center", "end", "space-between"), "Justify"),
     # or a row / a column of blocks each as wide as it needs (flex), instead of equal columns
     "direction": ("flex-direction", _one_of("row", "column", "row-reverse", "column-reverse"), "Direction"),
     "wrap": ("flex-wrap", _one_of("wrap", "nowrap"), "Wrap"),
 }
-# a choice that is a name, written as the CSS it stands for: shadows of a fixed few depths, the site's own fonts
+# a choice that is a name, written as the CSS it stands for: the site's own fonts; a shadow's three depths are the
+# site's (SHADOWS, by its design token "shadow")
 PRESETS = {
-    "box_shadow": {"none": "none", "sm": "0 1px 3px rgba(0,0,0,.12)", "md": "0 4px 14px rgba(0,0,0,.14)",
-                   "lg": "0 14px 36px rgba(0,0,0,.18)"},
     "font_family": {"heading": "var(--font-heading)", "body": "var(--font-body)"},
 }  # fmt: skip
+# the site's design tokens a block's style refers to (apps.aigen.validation.TOKENS): its spacing scale, a step's
+# length (s1 … s8) as so many of its unit (4, 6 or 8 px), and how deep its shadows are; "medium" is how they were
+# before the token, and a site without it keeps them
+SPACE_UNITS = (4, 6, 8)
+SPACE_STEPS = (1, 2, 3, 4, 6, 8, 12, 16)
+SHADOWS = {
+    "soft": {"none": "none", "sm": "0 1px 2px rgba(0,0,0,.08)", "md": "0 2px 8px rgba(0,0,0,.1)",
+             "lg": "0 8px 24px rgba(0,0,0,.12)"},
+    "medium": {"none": "none", "sm": "0 1px 3px rgba(0,0,0,.12)", "md": "0 4px 14px rgba(0,0,0,.14)",
+               "lg": "0 14px 36px rgba(0,0,0,.18)"},
+    "strong": {"none": "none", "sm": "0 2px 5px rgba(0,0,0,.18)", "md": "0 8px 22px rgba(0,0,0,.22)",
+               "lg": "0 22px 56px rgba(0,0,0,.28)"},
+}  # fmt: skip
+DEFAULT_SPACE, DEFAULT_SHADOW = 8, "medium"
+
+
+def space(step: str, unit: int = DEFAULT_SPACE) -> str:
+    """A step of the spacing scale as a length: s3 on a 6 px unit is 18px."""
+    return f"{SPACE_STEPS[int(step[1:]) - 1] * unit}px"
+
+
 LAYOUT = ("columns", "gap", "align_items", "justify_content", "direction", "wrap")  # a section's only
 # what the hover state may change: what a pointer or the focus may light up, never the layout (nothing moves)
 HOVER_PROPERTIES = ("color", "background_color", "border_color", "box_shadow", "opacity", "text_decoration",
@@ -184,7 +207,7 @@ def class_of(seed: str, block_id: str) -> str:
     return prefix + hashlib.sha256(f"{seed}:{block_id}".encode()).hexdigest()[:6]
 
 
-def _declarations(props: dict, *, editor: bool = False) -> str:
+def _declarations(props: dict, *, editor: bool = False, unit: int = DEFAULT_SPACE, shadow: str = DEFAULT_SHADOW) -> str:
     out = []
     for name, value in sorted(props.items()):
         if name not in PROPERTIES or not PROPERTIES[name][1](value):
@@ -202,13 +225,20 @@ def _declarations(props: dict, *, editor: bool = False) -> str:
         if name == "direction":  # a row or a column (flex): after columns (sorted), so it is what the section is
             out.append(f"display:flex;flex-direction:{value}")
             continue
+        if name == "box_shadow":
+            value = SHADOWS.get(shadow, SHADOWS[DEFAULT_SHADOW])[value]
+        elif isinstance(value, str) and re.fullmatch(_STEP, value):
+            value = space(value, unit)
         out.append(f"{prop}:{PRESETS[name][value] if name in PRESETS else value}")
     return ";".join(out)
 
 
-def css(blocks: list[dict], seed: str, *, editor: bool = False) -> str:
+def css(blocks: list[dict], seed: str, *, editor: bool = False, unit: int = DEFAULT_SPACE,
+        shadow: str = DEFAULT_SHADOW) -> str:  # fmt: skip
     """The rules of every styled block, base first, then each breakpoint in its media query (narrower last).
-    `editor`: for the Visual Editor's canvas, where a block is a wrapper of its elements (builder editor mode)."""
+    `editor`: for the Visual Editor's canvas, where a block is a wrapper of its elements (builder editor mode).
+    `unit` and `shadow`: the site's spacing unit and shadow depth (its design tokens)."""
+    tokens = {"unit": unit if unit in SPACE_UNITS else DEFAULT_SPACE, "shadow": shadow}
     by_bp: dict[str, list[str]] = {k: [] for k in KEYS}
     hover: list[str] = []
     motion: list[str] = []
@@ -220,10 +250,10 @@ def css(blocks: list[dict], seed: str, *, editor: bool = False) -> str:
             continue
         selector = f'[data-ve="{block_id}"]>*' if editor else f".{class_of(seed, block_id)}"
         for key in KEYS:
-            decl = _declarations(style.get(key) or {}, editor=editor)
+            decl = _declarations(style.get(key) or {}, editor=editor, **tokens)
             if decl:
                 by_bp[key].append(f"{selector}{{{decl}}}")
-        hover += _hover(style.get(HOVER) or {}, block_id, selector, editor=editor)
+        hover += _hover(style.get(HOVER) or {}, block_id, selector, editor=editor, **tokens)
         motion += _motion(style.get(HOVER) or {}, selector) if not editor else []
     out = list(by_bp["base"])
     for key, width, _, _ in BREAKPOINTS[1:]:
@@ -235,10 +265,10 @@ def css(blocks: list[dict], seed: str, *, editor: bool = False) -> str:
     return "\n".join(out)
 
 
-def _hover(props: dict, block_id: str, selector: str, *, editor: bool) -> list[str]:
+def _hover(props: dict, block_id: str, selector: str, *, editor: bool, **tokens) -> list[str]:
     """The hover state's rule: under the pointer, and with the keyboard's focus on the block or a link in it. On the
     canvas (which gets no pointer) it shows when the editor asks for the state (data-ve-state on the block)."""
-    decl = _declarations(props, editor=editor)
+    decl = _declarations(props, editor=editor, **tokens)
     if not decl:
         return []
     if editor:

@@ -100,6 +100,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const page = useQuery({ queryKey: ["visual", site, "page", path], queryFn: () => visualApi.open(site, path), refetchOnWindowFocus: false });
   // the canvas is the site as saved: a new revision or a new design is a new build
   const [designRev, setDesignRev] = useState(0);
+  const design = useQuery({ queryKey: ["visual", site, "design"], queryFn: () => visualApi.design(site) }); // the spacing scale's unit
   const components = useComponents(site); // what each instance's component locks
   const canvas = useQuery({ queryKey: ["visual", site, "canvas", page.data?.revision, designRev], queryFn: () => visualApi.canvas(site), enabled: !!page.data, refetchOnWindowFocus: false });
   const [saved, setSaved] = useState<PageDoc | null>(null);
@@ -790,6 +791,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                   onPickImage={() => setTab("assets")}
                   state={styleState}
                   onState={setStyleState}
+                  unit={Number(design.data?.shown.spacing) || undefined}
                 />
               </Box>
             </>

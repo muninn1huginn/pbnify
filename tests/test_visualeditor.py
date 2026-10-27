@@ -344,6 +344,56 @@ def test_design_tokens_change_every_page_as_the_designs_next_revision(ai_run, ad
     assert back.status_code == 200 and back.json()["set"]["accent_color"] == "#0a7f5a"
 
 
+def test_a_spacing_step_and_a_shadow_follow_the_sites_tokens():
+    styled = {"id": "bsp00001", "style": {"base": {"margin_top": "s3", "padding_left": "s8", "box_shadow": "md"},
+                                          "hover": {"box_shadow": "lg"}}}  # fmt: skip
+    assert blockstyle.check(styled["style"]) == []
+    assert blockstyle.check({"base": {"gap": "s2"}}, layout=True) == []
+    for bad in ("s0", "s9", "s", "s1px", "3s"):
+        assert blockstyle.check({"base": {"margin_top": bad}}), bad
+    assert blockstyle.check({"base": {"max_width": "s3"}}), "a step is spacing's: margins, paddings and gap only"
+
+    # a site without the tokens: a step on the 8 px unit, shadows as they always were
+    css = blockstyle.css([styled], "seed", editor=True)
+    assert "margin-top:24px" in css and "padding-left:128px" in css
+    assert "box-shadow:0 4px 14px rgba(0,0,0,.14)" in css and "box-shadow:0 14px 36px rgba(0,0,0,.18)" in css
+    # its tokens set: the same block follows them
+    css = blockstyle.css([styled], "seed", editor=True, unit=6, shadow="strong")
+    assert "margin-top:18px" in css and "padding-left:96px" in css
+    assert blockstyle.SHADOWS["strong"]["md"] in css and blockstyle.SHADOWS["strong"]["lg"] in css
+    assert "margin-top:24px" in blockstyle.css([styled], "seed", unit=99), "an unknown unit: the default"
+
+
+def test_the_spacing_and_shadow_tokens_reach_the_built_site(ai_run, admin, settings):
+    site = ai_run.site
+    c = api(admin)
+    path = article_path(c, site)
+    doc = c.get(url(site, f"page/?path={path}")).json()
+    first = {**doc["blocks"][0], "style": {"base": {"margin_top": "s4", "box_shadow": "sm"}}}
+    r = c.put(url(site, f"page/?path={path}"), {"document": {**doc, "blocks": [first, *doc["blocks"][1:]]},
+                                                "base": doc["revision"]}, format="json")  # fmt: skip
+    assert r.status_code == 200, r.json()
+    d = c.get(url(site, "design/")).json()
+    assert d["shown"]["spacing"] == 8 and d["shown"]["shadow"] == "medium", "the Look's own: as blocks were before"
+    assert c.put(url(site, "design/"), {"changes": {"spacing": "5"}, "base": d["revision"]},
+                 format="json").status_code == 400  # fmt: skip
+    r = c.put(url(site, "design/"), {"changes": {"spacing": "4", "shadow": "soft"}, "base": d["revision"]},
+              format="json")  # fmt: skip
+    assert r.status_code == 200 and r.json()["set"]["spacing"] == 4, r.json()
+
+    # the canvas follows the design at once
+    canvas = c.post(url(site, "render/"), {"blocks": [first]}, format="json").json()["css"]
+    assert "margin-top:16px" in canvas and blockstyle.SHADOWS["soft"]["sm"] in canvas
+
+    published = c.post(f"/api/sites/{site.pk}/content/publish/", {}, format="json").json()
+    assert Job.objects.get(pk=published["job"]).status == Job.Status.SUCCEEDED
+    site.refresh_from_db()
+    built = cms.node_file(settings, site, path.lstrip("/") + "index.html")
+    css = cms.node_file(settings, site, re.search(r'<link rel="stylesheet" href="/?([^"?]+)', built).group(1))
+    cls = blockstyle.class_of(_seed(site), first["id"])
+    assert f".{cls}{{box-shadow:{blockstyle.SHADOWS['soft']['sm']};margin-top:16px}}" in css
+
+
 # --- reusable components ----------------------------------------------------------------------------------------
 def test_an_instance_overrides_what_it_changed_and_keeps_it_through_a_new_master():
     from apps.visualeditor import components as comps
