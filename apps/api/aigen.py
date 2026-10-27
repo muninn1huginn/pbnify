@@ -775,13 +775,16 @@ def site_media(request, site_id):
     return _guarded(do)
 
 
-@api_view(["GET", "PATCH"])
+@api_view(["GET", "PATCH", "DELETE"])
 def media_detail(request, pk):
+    from apps.aigen import media
     from apps.aigen.models import MediaAsset
 
     asset = _media(request, pk)
     if request.method == "GET":
-        return Response(media_json(asset))
+        return Response({**media_json(asset), "uses": media.uses(asset)})
+    if request.method == "DELETE":
+        return _guarded(lambda: (media.delete(asset, request.user), Response(status=204))[1])
 
     def do():
         fields = _media_fields(request.data)

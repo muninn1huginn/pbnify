@@ -220,6 +220,7 @@ export const visualApi = {
   addVariant: (site: number, ref: string, path: string, block: string, name: string, revision: number) =>
     post<{ version: number; page: PageDoc }>(`${base(site)}/components/${ref}/variants/${q(path)}`, { block, name, base: revision }),
   editComponent: (site: number, ref: string, fields: { name?: string; description?: string; properties?: string[] | null }) => patch<{ ref: string }>(`${base(site)}/components/${ref}/`, fields),
+  removeVariant: (site: number, ref: string, name: string) => api<{ version: number }>(`${base(site)}/components/${ref}/variants/${encodeURIComponent(name)}/`, { method: "DELETE" }),
   deleteComponent: (site: number, ref: string) => api<void>(`${base(site)}/components/${ref}/`, { method: "DELETE" }),
   pushImpact: (site: number, ref: string, path: string, block: string, revision: number) => post<Impact>(`${base(site)}/components/${ref}/push/${q(path)}`, { block, base: revision, dry_run: true }),
   push: (site: number, ref: string, path: string, block: string, revision: number) => post<{ version: number; pages: number; page: PageDoc }>(`${base(site)}/components/${ref}/push/${q(path)}`, { block, base: revision }),
@@ -227,6 +228,8 @@ export const visualApi = {
   revert: (site: number, ref: string, version: number) => post<{ version: number; pages: number }>(`${base(site)}/components/${ref}/revert/`, { version }),
   sync: (site: number, ref: string) => post<{ pages: number }>(`${base(site)}/components/${ref}/sync/`),
   assets: (site: number) => api<{ assets: Asset[] }>(`${base(site)}/assets/`),
+  /** an image out of the library: refused while a page or a release in use shows it */
+  deleteAsset: (id: number) => api<void>(`/ai-generator/media/${id}/`, { method: "DELETE" }),
   pages: (site: number) => api<{ pages: ManagedPage[]; types: string[]; categories: { id: string; title: string }[] }>(`${base(site)}/pages/`),
   createPage: (site: number, body: { title: string; page_type: string; category_id?: string; slug?: string; in_menu: boolean }) =>
     post<{ path: string }>(`${base(site)}/pages/`, body),

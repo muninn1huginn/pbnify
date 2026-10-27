@@ -160,6 +160,10 @@ urlpatterns = [
     path("sites/<int:site_id>/visual-editor/components/<str:ref>/sync/", visualeditor.component_sync),
     path("sites/<int:site_id>/visual-editor/components/<str:ref>/revert/", visualeditor.component_revert),
     path("sites/<int:site_id>/visual-editor/components/<str:ref>/variants/", visualeditor.component_variant),
+    path(
+        "sites/<int:site_id>/visual-editor/components/<str:ref>/variants/<str:name>/",
+        visualeditor.component_variant_remove,
+    ),
     path("sites/<int:site_id>/visual-editor/assets/", visualeditor.assets),
     path("sites/<int:site_id>/visual-editor/pages/", visualeditor.pages),
     path("sites/<int:site_id>/visual-editor/pages/<str:action>/", visualeditor.page_action),

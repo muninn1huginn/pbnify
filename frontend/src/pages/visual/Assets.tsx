@@ -2,11 +2,12 @@
  * pages that show it; one is put on the page as an image block, or in place of the selected one's image. Uploads,
  * stock, generation and the rights review are the AI Generator's library (MediaLibrary), opened from here. */
 import { Badge, Button, Drawer, Group, Image, ScrollArea, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
-import { IconPhotoPlus } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { IconPhotoPlus, IconTrash } from "@tabler/icons-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Loading } from "../../components/common";
+import { notifyError, notifyOk } from "../../components/notify";
 import { MediaLibrary } from "../aigen/Media";
 import { useAiMeta } from "../aigen/shared";
 import { type Asset, type Block, visualApi } from "./api";
@@ -33,6 +34,11 @@ export default function Assets({
   const list = useQuery({ queryKey: ["visual", site, "assets"], queryFn: () => visualApi.assets(site) });
   const meta = useAiMeta();
   const [library, setLibrary] = useState(false);
+  const remove = useMutation({
+    mutationFn: (a: Asset) => visualApi.deleteAsset(a.id),
+    onSuccess: () => (qc.invalidateQueries({ queryKey: ["visual", site, "assets"] }), notifyOk("The image is out of the library")),
+    onError: notifyError,
+  });
   if (!list.data) return <Loading />;
   const replacing = selected?.type === "image";
   return (
@@ -71,9 +77,16 @@ export default function Assets({
                   </Tooltip>
                 )}
               </Group>
-              <Button size="compact-xs" variant="default" disabled={a.status === "rejected"} onClick={() => (replacing ? onReplace(a) : onInsert(a))}>
-                {replacing ? "Use here" : "Insert"}
-              </Button>
+              <Group gap={2} wrap="nowrap">
+                <Button size="compact-xs" variant="default" style={{ flex: 1 }} disabled={a.status === "rejected"} onClick={() => (replacing ? onReplace(a) : onInsert(a))}>
+                  {replacing ? "Use here" : "Insert"}
+                </Button>
+                <Tooltip label={a.used_on.length ? "Shown on pages: take it off them first" : "Delete from the library"}>
+                  <Button size="compact-xs" variant="subtle" color="red" disabled={!!a.used_on.length} loading={remove.isPending && remove.variables?.id === a.id} onClick={() => window.confirm(`Delete ${a.filename} from the library? A release in use that shows it keeps it from going.`) && remove.mutate(a)} aria-label={`Delete ${a.filename}`}>
+                    <IconTrash size={12} />
+                  </Button>
+                </Tooltip>
+              </Group>
             </Stack>
           ))}
         </SimpleGrid>

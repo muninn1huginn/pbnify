@@ -182,6 +182,46 @@ def review(asset: MediaAsset, user, *, approve: bool, notes: str = "") -> MediaA
     return asset
 
 
+def uses(asset: MediaAsset) -> list[str]:
+    """Where the image is still shown: the site's pages as they are now (archived ones too: they may come back) and
+    every release not superseded (a built preview, the approved one, the live one: a redeploy copies its files)."""
+    from apps.cms.ai import AiSource
+
+    from .models import GeneratedPage, PageRevision, SiteRelease
+
+    out, pages = [], list(GeneratedPage.objects.filter(site=asset.site).select_related("current_revision", "run"))
+    showing = [
+        p
+        for p in pages
+        if p.current_revision and any(m.get("asset") == asset.pk for m in page_images(p.current_revision.content))
+    ]
+    if showing:  # a page's address is worked out among all of the site's (an article under its category)
+        src = AiSource(asset.site)
+        paths = src._paths(src._all())
+        out += [f"page {paths.get(p.pk) or p.path}" for p in showing]
+    releases = SiteRelease.objects.filter(run__site=asset.site).exclude(status=SiteRelease.Status.SUPERSEDED)
+    for release in releases:
+        ids = [p.get("revision") for p in release.manifest.get("pages") or []]
+        revisions = PageRevision.objects.filter(pk__in=[i for i in ids if isinstance(i, int)])
+        if any(m.get("asset") == asset.pk for r in revisions for m in page_images(r.content)):
+            out.append(f"release {release.number} ({release.get_status_display().lower()})")
+    return out
+
+
+def delete(asset: MediaAsset, user) -> None:
+    """The image out of the library: only one no page and no release in use shows. Its file goes when no other
+    entry (another site's upload of the same bytes) shares it. An old revision that showed it, restored, says the
+    image is missing (QA), as for any image gone."""
+    if where := uses(asset):
+        raise ValidationError(f"Still shown: {', '.join(where[:10])}. Take it off those pages first")
+    path, digest = asset.path, asset.sha256
+    AuditLog.record(AuditLog.Kind.CONFIG, asset, actor=user, action="aigen_media_deleted", sha256=digest,
+                    filename=asset.filename, license=asset.license)  # fmt: skip
+    asset.delete()
+    if not MediaAsset.objects.filter(path=path).exists():
+        Path(path).unlink(missing_ok=True)
+
+
 def page_images(content: dict) -> list[dict]:
     """Every image a page shows: its media (hero, inline: {asset, placement, alt, caption}) and its image blocks
     in the flow of its text (a section's too), as {asset, alt, caption, placement: "block"}."""

@@ -385,6 +385,11 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
     onSuccess: () => (setProps(null), done("The component's settings are saved")()),
     onError: notifyError,
   });
+  const removeVariant = useMutation({
+    mutationFn: ({ ref, name }: { ref: string; name: string }) => visualApi.removeVariant(site, ref, name),
+    onSuccess: (r, v) => done(`The variant “${v.name}” is out: version ${r.version}`)(),
+    onError: notifyError,
+  });
   const remove = useMutation({
     mutationFn: (ref: string) => visualApi.deleteComponent(site, ref),
     onSuccess: done("Component deleted"),
@@ -465,6 +470,13 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
                         Back to v{h.version} ({ago(h.created_at)})…
                       </Menu.Item>
                     ))}
+                    {Object.keys(c.variants)
+                      .filter((v) => v !== DEFAULT)
+                      .map((v) => (
+                        <Menu.Item key={v} color="red" disabled={dirty} onClick={() => window.confirm(`Remove the variant “${v}” of «${c.name}»? Only one no page shows can go.`) && removeVariant.mutate({ ref: c.ref, name: v })}>
+                          Remove the variant “{v}”…
+                        </Menu.Item>
+                      ))}
                     <Menu.Item color="red" disabled={c.uses > 0} onClick={() => window.confirm(`Delete «${c.name}»?`) && remove.mutate(c.ref)}>
                       {c.uses > 0 ? "Delete (detach its instances first)" : "Delete"}
                     </Menu.Item>

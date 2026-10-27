@@ -29,6 +29,24 @@ from apps.builder.blockstyle import with_ids
 from apps.builder.sanitize import INLINE, clean
 
 SCHEMA_VERSION = 1
+# How a document of an older schema becomes the next one: {version: its migration (doc → doc of version + 1)}. A
+# document an editor kept (this browser's unsaved copy, a tab open over a deploy) is migrated on save, so a change of
+# the schema loses nobody's work. None yet: version 1 is the first.
+MIGRATIONS: dict = {}
+
+
+def upgrade(doc: dict) -> dict:
+    """The document in the current schema: each migration from its version on, in order."""
+    version = doc.get("schema_version") if isinstance(doc, dict) else None
+    if not isinstance(version, int) or isinstance(version, bool) or not 1 <= version <= SCHEMA_VERSION:
+        raise ValidationError(f"A document of schema_version 1 to {SCHEMA_VERSION}")
+    while version < SCHEMA_VERSION:
+        if version not in MIGRATIONS:
+            raise ValidationError(f"No way from schema_version {version} to {version + 1}: reload the page")
+        doc = {**MIGRATIONS[version](doc), "schema_version": version + 1}
+        version += 1
+    return doc
+
 
 # What a block may carry besides id and style. Not a contract that every block has every key: only Claude's answer
 # schema asks for all of them (aigen.validation.PAGE_SCHEMA); the renderer reads each type's own and the Content
@@ -253,8 +271,7 @@ def checked_blocks(blocks) -> list[dict]:
 
 def content_of(current: dict, doc: dict) -> dict:
     """The page's content with the editor's document in it; whatever the editor does not show passes through."""
-    if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
-        raise ValidationError(f"A document of schema_version {SCHEMA_VERSION}")
+    doc = upgrade(doc)
     fields = {k: " ".join(str(doc.get(k) or "").split()) for k in ("title", "description", "summary")}
     if not fields["title"]:
         raise ValidationError("The page has a title")

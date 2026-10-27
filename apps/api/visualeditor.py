@@ -15,6 +15,7 @@
     PATCH/DELETE sites/<id>/visual-editor/components/<ref>/   {name, description, properties} / an unused one
     POST sites/<id>/visual-editor/components/<ref>/variants/?path=  {block, name, base} → the instance as a new
                                                     variant (the next version), and that instance of it
+    DELETE sites/<id>/visual-editor/components/<ref>/variants/<name>/   a variant no page shows (the next version)
     POST sites/<id>/visual-editor/components/<ref>/push/?path=  {block, base, dry_run} → the instance as the next
                                                     version, on every page; dry_run: what it would do, nothing saved
     POST sites/<id>/visual-editor/components/<ref>/revert/      {version, dry_run} → an earlier version back
@@ -150,6 +151,12 @@ def component_variant(request, site_id: int, ref: str):
     return _call(lambda: Response(services.component_variant(site, ref, path, str(request.data.get("block") or ""),
                                                              request.data.get("name"), request.user,
                                                              base=_base(request))))  # fmt: skip
+
+
+@api_view(["DELETE"])
+def component_variant_remove(request, site_id: int, ref: str, name: str):
+    site = _site(request, site_id)
+    return _call(lambda: Response(services.component_variant_remove(site, ref, name, request.user)))
 
 
 @api_view(["POST"])

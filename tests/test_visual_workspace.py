@@ -65,3 +65,19 @@ def test_a_name_is_never_on_the_page(ai_run, admin, settings):
     live = c.post(f"{url}render/", {"blocks": blocks}, format="json").json()["blocks"]
     assert "Zzqx" not in str(live)
     assert c.get(url).json()["schema"]["presets"][0]["key"] == "hero"
+
+
+def test_an_older_documents_schema_is_migrated_on_save(monkeypatch):
+    current = {"title": "T", "description": "", "summary": "", "blocks": [{"id": "bold00001", "type": "paragraph",
+                                                                           "text": "x"}]}  # fmt: skip
+    assert document.content_of({}, {**current, "schema_version": 1})["blocks"][0]["text"] == "x"
+    for bad in (None, 0, 2, "1", True):
+        with pytest.raises(ValidationError):
+            document.upgrade({**current, "schema_version": bad})
+    # a version 2 whose migration fills a field: a version 1 document is saved through it
+    monkeypatch.setattr(document, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(document, "MIGRATIONS", {1: lambda d: {**d, "summary": d["summary"] or "migrated"}})
+    assert document.upgrade({**current, "schema_version": 1}) == {**current, "summary": "migrated", "schema_version": 2}
+    monkeypatch.setattr(document, "MIGRATIONS", {})
+    with pytest.raises(ValidationError, match="reload"):
+        document.upgrade({**current, "schema_version": 1})

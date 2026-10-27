@@ -272,6 +272,10 @@ def component_variant(site: Site, ref: str, path: str, block_id: str, name: str,
     return {"version": comp.version, "page": open_page(site, path)}
 
 
+def component_variant_remove(site: Site, ref: str, name: str, user) -> dict:
+    return {"version": components.remove_variant(_component(source(site), ref), str(name or ""), user)}
+
+
 def component_delete(site: Site, ref: str, user) -> None:
     components.delete(_component(source(site), ref), user)
 

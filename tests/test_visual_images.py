@@ -141,3 +141,28 @@ def test_no_ai_chooses_or_replaces_an_image():
     for bad in ({"op": "set_fields", "target": "bimg00001", "fields": {"asset": 2}},
                 {"op": "insert_block", "block": {"type": "image"}, "after": "end"}):  # fmt: skip
         assert contract.check(plan(bad), doc, ctx).problems, bad
+
+
+def test_an_image_goes_from_the_library_only_when_nothing_shows_it(ai_run, admin, settings, make_site):
+    site = ai_run.site
+    c = api(admin)
+    photo = library(site, admin)
+    twin = library(make_site("twin.test"), admin, name="same.jpg")  # the same bytes: one file for both
+    path, doc = article(c, site)
+    image = {"id": "bimg00007", "type": "image", "asset": photo.pk, "alt": "A comb", "caption": ""}
+    doc = save(c, site, path, doc, [*doc["blocks"], image]).json()
+    detail = f"/api/ai-generator/media/{photo.pk}/"
+    assert c.get(detail).json()["uses"] == [f"page {path}"]
+    r = c.delete(detail)
+    assert r.status_code == 400 and path in r.json()["detail"]
+
+    doc = save(c, site, path, doc, [b for b in doc["blocks"] if b["id"] != "bimg00007"]).json()
+    assert c.get(detail).json()["uses"] == []
+    assert c.delete(detail).status_code == 204
+    assert not media.MediaAsset.objects.filter(pk=photo.pk).exists()
+    assert media.MediaAsset.objects.filter(pk=twin.pk).exists()
+    from pathlib import Path
+
+    assert Path(twin.path).is_file(), "the file another entry shares stays"
+    assert c.delete(f"/api/ai-generator/media/{twin.pk}/").status_code == 204
+    assert not Path(twin.path).exists()

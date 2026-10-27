@@ -513,6 +513,23 @@ def describe_as(comp: Component, user, *, name=None, description=None, propertie
     return comp
 
 
+def remove_variant(comp: Component, name: str, user) -> int:
+    """A variant out of the component (its next version; no instance changes): only one no page uses, and never the
+    default. Returns the version."""
+    with transaction.atomic():
+        comp = Component.objects.select_for_update().get(pk=comp.pk)
+        current = _current(comp)
+        if name == DEFAULT or name not in current:
+            raise ValidationError(f"«{comp.name}» has no variant “{name}” to remove (the default stays)")
+        used = [page.pk for page in _pages(comp.run) for b in instances(page.current_revision.content.get("blocks")
+                or []) if b["component"]["ref"] == comp.key and variant_of(b) == name]  # fmt: skip
+        if used:
+            raise ValidationError(f"{len(used)} instance(s) on pages show the variant “{name}”: switch or detach them")
+        _new_version(comp, {k: v for k, v in current.items() if k != name}, user,
+                     action="visual_component_variant_removed", variant=name)  # fmt: skip
+    return comp.version
+
+
 def delete(comp: Component, user) -> None:
     """Only a component no page uses: an instance is detached in the editor first (it stays as a block)."""
     if comp.key in uses(comp.run):

@@ -571,6 +571,21 @@ def test_variants_of_a_component_each_its_own_master(ai_run, admin):
     assert open_(a)["revision"] == a_rev and inst(a)["text"] == "Note, v3"
     assert c.get(url(site, "components/")).json()["components"][0]["variants"]["dark"]["text"] == "Dark note"
 
+    # a variant out: not while a page shows it, never the default; then the next version without it
+    gone = url(site, f"components/{ref}/variants/dark/")
+    r = c.delete(gone)
+    assert r.status_code == 400 and "switch or detach" in r.json()["detail"]
+    assert c.delete(url(site, f"components/{ref}/variants/default/")).status_code == 400
+    page_b = open_(b)
+    detached = [{k: v for k, v in x.items() if k != "component"} if x["id"] == "bdark0001" else x
+                for x in page_b["blocks"]]  # fmt: skip
+    assert save(b, page_b, detached).status_code == 200
+    r = c.delete(gone)
+    assert r.status_code == 200, r.json()
+    listed = c.get(url(site, "components/")).json()["components"][0]
+    assert set(listed["variants"]) == {"default"} and listed["version"] == r.json()["version"]
+    assert inst(a)["text"] == "Note, v3", "the default's instances unchanged"
+
 
 def test_properties_say_what_an_instance_may_change_and_a_slot_is_a_sections_blocks(ai_run, admin):
     site = ai_run.site
