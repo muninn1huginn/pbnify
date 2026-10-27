@@ -54,7 +54,17 @@ def shown(run: EditRun, comps: dict) -> dict:
 
     doc = run.base
     return {"title": doc.get("title", ""), "description": doc.get("description", ""),
-            "summary": doc.get("summary", ""), "blocks": [block(b) for b in doc["blocks"]]}  # fmt: skip
+            "summary": doc.get("summary", ""), "blocks": [block(b) for b in doc["blocks"]],
+            "site_pages": site_pages(run.site)}  # fmt: skip
+
+
+SITE_PAGES = 200  # a site's pages Claude is shown, for its links: more is a list it cannot use anyway
+
+
+def site_pages(site) -> list[dict]:
+    """The site's pages a link may go to (archived ones are not there): path and title."""
+    rows, _ = services.source(site).pages(limit=SITE_PAGES)
+    return [{"path": r["path"], "title": r["title"]} for r in rows]
 
 
 def scope_text(scope: dict) -> str:

@@ -38,6 +38,7 @@ export default function Assistant({
   onTry,
   onKeep,
   onDiscard,
+  wider,
 }: {
   site: number;
   path: string;
@@ -51,6 +52,9 @@ export default function Assistant({
   onTry: (run: AssistantRun) => void;
   onKeep: () => void;
   onDiscard: () => void;
+  /** wider than a page: the whole site (a request on every page) and the design system (the site's tokens);
+   * a string: why not now */
+  wider?: { site: () => void; design: () => void; siteOff?: string };
 }) {
   const qc = useQueryClient();
   const [prompt, setPrompt] = useState("");
@@ -149,6 +153,16 @@ export default function Assistant({
               <Text size="xs" c="dimmed">
                 Nothing outside it is changed: a request that needs more is answered with a question.
               </Text>
+              {wider && (
+                <Group gap={4}>
+                  <Button size="compact-xs" variant="subtle" disabled={!!wider.siteOff} title={wider.siteOff} onClick={wider.site}>
+                    The whole site…
+                  </Button>
+                  <Button size="compact-xs" variant="subtle" onClick={wider.design}>
+                    The design system…
+                  </Button>
+                </Group>
+              )}
             </Stack>
             <Textarea
               size="xs"

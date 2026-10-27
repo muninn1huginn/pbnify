@@ -40,6 +40,7 @@ import Assets from "./Assets";
 import Assistant, { scopes, type Tried } from "./Assistant";
 import Canvas from "./Canvas";
 import { ComponentsTab, InstanceBox, lockedOf, materialize, useComponents } from "./Components";
+import BatchAssistant from "./BatchAssistant";
 import DesignPanel from "./DesignPanel";
 import Inspector from "./Inspector";
 import PageManager from "./PageManager";
@@ -52,6 +53,7 @@ const notifyError = (e: unknown) =>
   notifications.show({ color: "red", title: "Error", message: e instanceof Error ? e.message : String(e), position: "bottom-right" });
 
 const AUTOSAVE_MS = 8000; // after the last change
+const BATCH_PAGES = 30; // a request on several pages: at most (apps/visualeditor/assistant/batch.py MAX_PAGES)
 const RETRIES = [2000, 5000, 15000]; // a save that failed for another reason than a conflict is tried again
 
 type History = { past: VisualDoc[]; future: VisualDoc[]; group: string; at: number };
@@ -100,6 +102,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const page = useQuery({ queryKey: ["visual", site, "page", path], queryFn: () => visualApi.open(site, path), refetchOnWindowFocus: false });
   // the canvas is the site as saved: a new revision or a new design is a new build
   const [designRev, setDesignRev] = useState(0);
+  const [siteBatch, setSiteBatch] = useState(false); // the assistant on the whole site: a request on every page
   const design = useQuery({ queryKey: ["visual", site, "design"], queryFn: () => visualApi.design(site) }); // the spacing scale's unit
   const components = useComponents(site); // what each instance's component locks
   const canvas = useQuery({ queryKey: ["visual", site, "canvas", page.data?.revision, designRev], queryFn: () => visualApi.canvas(site), enabled: !!page.data, refetchOnWindowFocus: false });
@@ -761,6 +764,18 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                 onTry={tryProposal}
                 onKeep={() => setTried(null)}
                 onDiscard={discardTried}
+                wider={{
+                  site: () => setSiteBatch(true),
+                  design: () => setTab("design"),
+                  siteOff: dirty ? "Save your changes first: the assistant works on the pages as saved" : info.pages.length > BATCH_PAGES ? `More than ${BATCH_PAGES} pages: tick up to ${BATCH_PAGES} in Pages and ask about them` : undefined,
+                }}
+              />
+              <BatchAssistant
+                site={site}
+                paths={info.pages.map((p) => p.path)}
+                opened={siteBatch}
+                onClose={() => setSiteBatch(false)}
+                onApplied={() => (qc.invalidateQueries({ queryKey: ["visual", site, "pages"] }), qc.invalidateQueries({ queryKey: ["visual", site, "page", path] }))}
               />
             </Box>
           ) : (

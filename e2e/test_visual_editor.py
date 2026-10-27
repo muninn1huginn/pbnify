@@ -421,7 +421,11 @@ def test_the_assistant_proposes_within_the_scope_tried_on_canvas_discarded_then_
     page.get_by_role("switch", name="Autosave").uncheck()
     page.get_by_test_id(f"nav-{para['id']}").locator("button").first.click()
     first = canvas.locator(f"[data-ve='{para['id']}'] > *").first
-    before = first.evaluate("e => getComputedStyle(e).marginTop")
+    for _ in range(50):  # the frame's styles may still be loading: no computed margin yet
+        before = first.evaluate("e => getComputedStyle(e).marginTop")
+        if before:
+            break
+        page.wait_for_timeout(100)
 
     # asked about the selected block only; a change outside it is refused and said
     page.get_by_role("tab", name="Assistant").click()
@@ -658,6 +662,17 @@ def test_the_assistant_on_two_pages_estimated_proposed_and_applied(page):
     page.goto(f"/sites/{site['id']}/visual?path=/")
     canvas = page.frame_locator("iframe[title='Canvas']")
     expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    # wider than a page, from the assistant: the whole site (a request on every page), the design system
+    page.get_by_role("tab", name="Assistant").click()
+    page.get_by_role("button", name="The whole site…").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text(f"The assistant on {len(info['pages'])} page(s)")
+    expect(dialog.get_by_test_id("batch-estimate")).to_contain_text("About $")
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    page.get_by_role("button", name="The design system…").click()
+    expect(page.get_by_test_id("design-ai")).to_be_visible()
+
     page.get_by_role("tab", name="Pages").click()
     for p in paths:
         page.get_by_role("checkbox", name=f"Ask about {p}").check()

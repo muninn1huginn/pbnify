@@ -179,6 +179,8 @@ def test_a_request_on_a_block_is_proposed_kept_in_the_draft_and_saved_by_the_edi
     assert {(x["kind"], x["key"]) for x in run["changes"]} == {("style", "base.margin_top"),
                                                                ("style", "mobile_p.margin_top")}  # fmt: skip
     assert not run["blockers"] and float(run["usd"]) >= 0
+    asked = [x for x in FakeProvider.calls if x.kind == "visual_edit"][-1].prompt
+    assert '"site_pages"' in asked and f'"path": "{path}"' in asked, "where a link inside the site may go"
     assert ask(c, site, path, page, "Give it some style", {"level": "block", "target": para["id"]}, doc=unsaved,
                key="k1").json()["id"] == run["id"], "the same key: the same run"  # fmt: skip
     assert c.get(url(site, f"page/?path={path}")).json()["revision"] == page["revision"], "nothing saved"
