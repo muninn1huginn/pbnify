@@ -39,6 +39,8 @@ export type Block = {
   /** tabs: 2-6, one shown at a time */
   tabs?: { label: string; text: string }[];
   style?: BlockStyle;
+  /** its own name in the Navigator (never on the page) */
+  name?: string;
   /** an instance of the site's reusable component (its master at that version) */
   component?: { ref: string; version: number; variant?: string };
 };
@@ -103,6 +105,8 @@ export type EditorInfo = {
     breakpoints: { key: Breakpoint; max_width: number | null; label: string; canvas: number }[];
     /** the properties the hover state takes */
     hover: string[];
+    /** ready sections for Add: a section with its blocks, ids given on insert */
+    presets: { key: string; label: string; block: Omit<Block, "id"> }[];
   };
   pages: { path: string; title: string; status: string; locale?: string; page_type?: string }[];
   can_publish: boolean;

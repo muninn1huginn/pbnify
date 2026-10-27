@@ -10,7 +10,10 @@ Visual Editor для AI-сайтів: canvas, вибір блоку, Navigator-�
 (master / instance / override, variants, properties, slot, вплив перед зміною, відкат), Page Manager (нова сторінка,
 копія, адреса з перенесенням посилань і redirect, меню, архів), Assets і блок Image, елементи button / card /
 divider / table / tabs, стилі (відступи, розмір, типографіка, кольори з токенів, рамка, тінь, градієнт, прозорість),
-стан hover / focus блоку і FAQ, що згортається (`<details>`, «відкрита одна»), — усе без JavaScript,
+стан hover / focus блоку і FAQ, що згортається (`<details>`, «відкрита одна»), — усе без JavaScript;
+редагування тексту на canvas подвійним кліком, контекстне меню блоку (правий клік), breadcrumb, Navigator з пошуком,
+згортанням секцій і назвами блоків, Add з пошуком, категоріями, улюбленими й готовими секціями (hero, features,
+pricing, FAQ, CTA, дві колонки), сторінка на трьох ширинах поруч зі статусом «Preview outdated»,
 AI Assistant (scope блок / секція / сторінка, Try on canvas → Keep / Discard) і асистент на кількох сторінках
 (оцінка, бюджет, Apply вибраних). AI Editor у Content — для всіх сайтів, зокрема відновлених. «CSS сайту» для
 відновлених і мігрованих сайтів (рішення 1.2): Content → Site CSS, allowlist властивостей без `url()`, чернетка в
@@ -36,13 +39,10 @@ preview, публікація в кожну сторінку після її в�
 
 ## 3. Роботи (у порядку пріоритету)
 
-### 3.2 Зручність редактора (ТЗ 2.2, 2.3, 11.1)
-- Inline-редагування тексту на canvas; breadcrumb до батьківських блоків; контекстне меню блоку на canvas;
-  drag-and-drop на canvas (зараз — у Navigator); pan.
-- Navigator: пошук, collapse / expand, перейменування label, перехід до батьківського.
-- Add: пошук, категорії, улюблені; готові секції (hero, header, footer, features, pricing).
-- Side-by-side preview кількох viewport (ТЗ 4.9); статус «Preview outdated»; diff ревізій прямо в редакторі
-  (зараз — у Content).
+### 3.2 Зручність редактора (ТЗ 2.2, 2.3, 11.1) — залишок
+- Drag-and-drop на canvas (зараз — у Navigator) і pan.
+- Diff ревізій прямо в редакторі (зараз — у Content).
+- Готові header / footer: це частини шаблону сайту, не блоки сторінки — лише через дизайн сайту.
 
 ### 3.3 Елементи й стилі, яких ще немає (ТЗ 3.1, 3.3)
 - Елементи: link (окремий), icon, navigation, form (через наявні endpoints бекенду).

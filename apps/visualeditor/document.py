@@ -4,6 +4,7 @@ The authoritative format stays the AI Generator's page content (aigen.PageRevisi
 builder renders. The editor adds two keys a block may carry, both kept in the revision and checked like the rest:
 
     id      a stable id ("b" + 6–12 letters/digits): what the canvas selects and a style is attached to
+    name    the block's own name in the Navigator (optional, up to 60 characters; never on the page)
     style   the block's own CSS per breakpoint (apps.builder.blockstyle): base, tablet, mobile_l, mobile_p
     component  {ref, version}: the block is an instance of the site's reusable component (apps.visualeditor.models)
 
@@ -65,6 +66,40 @@ LABELS = {"heading": "Heading", "paragraph": "Paragraph", "list": "List", "faq":
           "quote": "Quote", "cta": "Call to action", "image": "Image", "button": "Button", "card": "Card",
           "divider": "Divider / space", "table": "Table", "tabs": "Tabs", "section": "Section (columns)"}  # fmt: skip
 
+# Ready sections for Add (each a section with its blocks, its style a starting point): words to replace, links to
+# the home page to point somewhere, never an image (chosen from the library by a person). The page's header and
+# footer are the site's template's, not a page's blocks: not here.
+_CENTER = {"base": {"text_align": "center", "padding_top": "48px", "padding_bottom": "48px"}}
+PRESETS = {
+    "hero": ("Hero", {"type": "section", "name": "Hero", "style": {"base": {
+        "columns": "1", "padding_top": "72px", "padding_bottom": "72px", "text_align": "center",
+        "background_gradient": "linear-gradient(135deg, #ffffff, var(--accent))"}}, "children": [
+        {"type": "heading", "level": 2, "text": "What this site helps with"},
+        {"type": "paragraph", "text": "One or two sentences on why a visitor is in the right place."},
+        {"type": "button", "text": "Get started", "href": "/", "variant": "primary"}]}),
+    "features": ("Features (3 columns)", {"type": "section", "name": "Features", "style": {
+        "base": {"columns": "3", "gap": "24px"}, "tablet": {"columns": "1"}}, "children": [
+        {"type": "card", "heading": f"Feature {n}", "text": "What it is and why it matters.", "href": "",
+         "link_text": ""} for n in (1, 2, 3)]}),
+    "pricing": ("Pricing (3 plans)", {"type": "section", "name": "Pricing", "style": {
+        "base": {"columns": "3", "gap": "24px", "align_items": "stretch"}, "tablet": {"columns": "1"}}, "children": [
+        {"type": "card", "heading": f"{plan} · {price}", "text": "What the plan includes.", "href": "/",
+         "link_text": "Choose"} for plan, price in (("Basic", "$9"), ("Standard", "$19"), ("Premium", "$39"))]}),
+    "faq": ("Questions and answers", {"type": "section", "name": "FAQ", "style": {"base": {"columns": "1"}},
+        "children": [{"type": "faq", "text": "Questions", "collapse": "all",
+                      "qa": [{"q": "A question visitors ask?", "a": "Its short answer."},
+                             {"q": "Another question?", "a": "Its answer."}]}]}),
+    "cta": ("Closing band with a button", {"type": "section", "name": "Call to action", "style": {"base": {
+        **_CENTER["base"], "columns": "1", "background_color": "var(--primary)", "color": "#ffffff",
+        "border_radius": "12px"}}, "children": [
+        {"type": "heading", "level": 2, "text": "Ready to start?"},
+        {"type": "button", "text": "Get in touch", "href": "/", "variant": "secondary"}]}),
+    "text_image": ("Text beside text (2 columns)", {"type": "section", "name": "Two columns", "style": {
+        "base": {"columns": "2", "gap": "32px", "align_items": "center"}, "mobile_l": {"columns": "1"}},
+        "children": [{"type": "heading", "level": 2, "text": "A heading"},
+                     {"type": "paragraph", "text": "A paragraph beside it."}]}),
+}  # fmt: skip
+
 
 def of_content(content: dict, revision: int | None) -> dict:
     return {
@@ -80,8 +115,8 @@ def _section(b: dict, where: str, depth: int) -> tuple[dict, list[str]]:
     problems = []
     if depth:
         return {}, [f"{where}: a section inside a section (one level of sections)"]
-    if set(b) - {"type", "id", "style", "children", "component"}:
-        problems.append(f"{where}: a section has only its children, id, style and component")
+    if set(b) - {"type", "id", "style", "children", "component", "name"}:
+        problems.append(f"{where}: a section has only its children, id, name, style and component")
     children = b.get("children")
     if not isinstance(children, list):
         return {}, [f"{where}: a section's children are a list of blocks"]
@@ -94,6 +129,7 @@ def _section(b: dict, where: str, depth: int) -> tuple[dict, list[str]]:
             problems.append(f"{where}, child {j + 1}: a component's section holds no other component")
     if "id" in b:
         out["id"] = b["id"]
+    problems += _name(b, out, where)
     if "component" in b:
         out["component"] = b["component"]
         problems += [f"{where}: {p}" for p in blockstyle.check_instance(b["component"])]
@@ -103,6 +139,14 @@ def _section(b: dict, where: str, depth: int) -> tuple[dict, list[str]]:
         if not out["style"]:
             out.pop("style")
     return out, problems
+
+
+def _name(b: dict, out: dict, where: str) -> list[str]:
+    """The block's Navigator name onto `out`, checked; an empty one is no name."""
+    if "name" not in b or b["name"] in ("", None):
+        return []
+    out["name"] = b["name"]
+    return [f"{where}: {p}" for p in blockstyle.check_name(b["name"])]
 
 
 def _style(style):
@@ -121,7 +165,7 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
     allowed = FIELDS
     out = {"type": kind}
     for key, value in b.items():
-        if key in ("type", "id", "style", "component"):
+        if key in ("type", "id", "style", "component", "name"):
             continue
         if key not in allowed:
             problems.append(f"{where}: {kind} has no {key}")
@@ -154,6 +198,7 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
         problems.append(f"{where}: collapse is an FAQ's: {' or '.join(COLLAPSE)} (absent: always open)")
     if "id" in b:
         out["id"] = b["id"]
+    problems += _name(b, out, where)
     if "component" in b:
         out["component"] = b["component"]
         problems += [f"{where}: {p}" for p in blockstyle.check_instance(b["component"])]
@@ -166,8 +211,8 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
 
 
 def _editor_block(b: dict, where: str) -> tuple[dict, list[str]]:
-    out = {k: v for k, v in b.items() if k not in ("style",)}
-    problems = [f"{where}: {p}" for p in editor_block_problems(out)]
+    out = {k: v for k, v in b.items() if k not in ("style", "name")}
+    problems = [f"{where}: {p}" for p in editor_block_problems(out)] + _name(b, out, where)
     if b["type"] == IMAGE and not problems and out.get("asset", 0) <= 0:
         problems.append(f"{where}: an image is one of the site's library: choose it in Assets")
     if "component" in b:

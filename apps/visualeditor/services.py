@@ -112,6 +112,7 @@ def schema() -> dict:
             {"key": k, "max_width": w, "label": label, "canvas": c} for k, w, label, c in blockstyle.BREAKPOINTS
         ],  # fmt: skip
         "hover": list(blockstyle.HOVER_PROPERTIES),  # what the hover state takes (style.hover)
+        "presets": [{"key": k, "label": label, "block": b} for k, (label, b) in document.PRESETS.items()],
     }
 
 

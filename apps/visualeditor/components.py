@@ -55,7 +55,7 @@ PROPERTIES = {
 }
 _PART_OF = {"html": "text", "items_html": "items", "ordered": "items"}  # a field that goes with a property
 _ABC = string.ascii_lowercase + string.digits
-_OWN = ("id", "component", "style", "children", "type")  # not a field compared as such
+_OWN = ("id", "component", "style", "children", "type", "name")  # not a field compared as such
 
 
 def _key(taken) -> str:

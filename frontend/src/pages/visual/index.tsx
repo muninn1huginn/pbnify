@@ -2,14 +2,21 @@
  * blocks in the Navigator, the selected one in the Inspector, per breakpoint. Edits are local until Save draft, which
  * makes the page's next revision (the AI Generator's own edit, under its lock); undo and redo work on every change,
  * an unsaved page is kept in this browser to recover. History, preview and publishing are the Content editor's. */
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Center, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Select, Stack, Switch, Tabs, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Badge, Box, Breadcrumbs, Button, Center, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput, Tooltip, UnstyledButton } from "@mantine/core";
 import {
   IconArrowBackUp,
   IconArrowDown,
   IconArrowForwardUp,
   IconArrowLeft,
   IconArrowUp,
+  IconChevronDown,
+  IconChevronRight,
   IconCopy,
+  IconDevices,
+  IconPencil,
+  IconSearch,
+  IconStar,
+  IconStarFilled,
   IconDeviceFloppy,
   IconDots,
   IconEye,
@@ -51,6 +58,29 @@ const GROUP_MS = 800; // typing in one field is one step of undo
 const words = (b: Block) =>
   (b.text || b.heading || b.items?.join(", ") || b.qa?.[0]?.q || b.rows?.[0]?.join(" · ") || b.tabs?.map((t) => t.label).join(" · ") || (b.type === "image" ? b.alt || `image #${b.asset}` : b.type === "divider" ? (b.line === false ? "space" : "line") : "")).slice(0, 60);
 const storeKey = (site: number, path: string) => `pbnify:ve:${site}:${path}`;
+// Add's groups of block types; a type not listed (a new one) is in "More"
+const CATEGORIES: [string, Block["type"][]][] = [
+  ["Text", ["heading", "paragraph", "list", "quote", "callout"]],
+  ["Links and buttons", ["cta", "button", "card"]],
+  ["Media and data", ["image", "table"]],
+  ["Interactive", ["faq", "tabs"]],
+  ["Layout", ["section", "divider"]],
+];
+// the blocks whose words are edited in place on the canvas (their "text": what the Inspector's Text field sets)
+const IN_PLACE: Block["type"][] = ["heading", "paragraph", "callout", "quote", "cta", "button"];
+function readFavourites(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem("pbnify:ve:favourites") ?? "[]");
+  } catch {
+    return [];
+  }
+}
+/** A ready section with new ids for it and its blocks. */
+function withIds(b: Omit<Block, "id">, taken: Set<string>): Block {
+  const id = newId(taken);
+  taken.add(id);
+  return { ...structuredClone(b), id, children: b.children?.map((c) => withIds(c, taken)) } as Block;
+}
 const same = (a: VisualDoc | null, b: VisualDoc | null) => JSON.stringify(a) === JSON.stringify(b);
 const docOf = (p: PageDoc): VisualDoc => ({ schema_version: p.schema_version, title: p.title, description: p.description, summary: p.summary, blocks: p.blocks });
 
@@ -90,6 +120,12 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const [panel, setPanel] = useState<string | null>("inspector");
   // the assistant's proposal on the canvas, not kept yet: autosave and Save wait for Keep or Discard
   const [tried, setTried] = useState<Tried | null>(null);
+  const [navQuery, setNavQuery] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [addQuery, setAddQuery] = useState("");
+  const [favourites, setFavourites] = useState<string[]>(readFavourites);
+  const [canvasMenu, setCanvasMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [viewports, setViewports] = useState<string | null>(null); // the preview's URL, shown at three widths
 
   // the page as saved: what the editor starts from (and an unsaved copy of it to recover, if this browser has one)
   const ownSave = useRef<number | null>(null); // the revision our own save made: it does not reset the editor
@@ -213,6 +249,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     onError: notifyError,
   });
   const preview = useMutation({ mutationFn: () => contentApi.preview(site), onSuccess: (r) => r.url && window.open(`${r.url}${path.replace(/^\//, "")}`, "_blank", "noopener"), onError: notifyError });
+  const sideBySide = useMutation({ mutationFn: () => contentApi.preview(site), onSuccess: (r) => r.url && setViewports(`${r.url}${path.replace(/^\//, "")}`), onError: notifyError });
   const history = useQuery({ queryKey: ["content", site, "history", path], queryFn: () => contentApi.history(site, path), enabled: historyOpen });
   const restore = useMutation({
     mutationFn: (rev: number) => contentApi.restore(site, path, rev),
@@ -310,8 +347,92 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     return undefined;
   };
   const label = (b: Block) => info.schema.blocks.find((x) => x.type === b.type)?.label ?? b.type;
-  const row = (b: Block, i: number, siblings: Block[], parent: string | null) => {
+  const title = (b: Block) => b.name || label(b);
+  const rename = (b: Block) => {
+    const name = window.prompt("The block's name in the Navigator (empty: none). It is never on the page.", b.name ?? "");
+    if (name === null) return;
+    const next = { ...b, name: name.trim().slice(0, 60) || undefined };
+    setBlocks(tree.update(blocks, next), `name:${b.id}`);
+  };
+  /** The block's menu (the Navigator's and the canvas's right click): move, into / out of a section, rename,
+   * duplicate, delete, select its section. */
+  const actions = (b: Block) => {
+    const at = tree.locate(blocks, b.id);
+    const parent = at?.parent ?? null;
+    const siblings = parent ? (tree.find(blocks, parent)?.children ?? []) : blocks;
+    const i = at?.index ?? 0;
     const prev = i > 0 ? siblings[i - 1] : null;
+    return (
+      <>
+        {parent !== null && (
+          <Menu.Item leftSection={<IconArrowUp size={14} />} onClick={() => setSelected(parent)}>
+            Select its section
+          </Menu.Item>
+        )}
+        <Menu.Item leftSection={<IconArrowUp size={14} />} disabled={i === 0} onClick={() => setBlocks(tree.shift(blocks, b.id, -1))}>
+          Move up
+        </Menu.Item>
+        <Menu.Item leftSection={<IconArrowDown size={14} />} disabled={i === siblings.length - 1} onClick={() => setBlocks(tree.shift(blocks, b.id, 1))}>
+          Move down
+        </Menu.Item>
+        {parent === null && !tree.isSection(b) && prev && tree.isSection(prev) && (
+          <Menu.Item leftSection={<IconArrowDown size={14} />} onClick={() => setBlocks(tree.moveTo(blocks, b.id, prev.id, true))}>
+            Into the section above
+          </Menu.Item>
+        )}
+        {parent !== null && (
+          <Menu.Item leftSection={<IconArrowUp size={14} />} onClick={() => setBlocks(tree.moveOut(blocks, b.id))}>
+            Out of the section
+          </Menu.Item>
+        )}
+        <Menu.Item leftSection={<IconPencil size={14} />} onClick={() => rename(b)}>
+          Rename…
+        </Menu.Item>
+        <Menu.Item leftSection={<IconCopy size={14} />} onClick={() => duplicate(b.id)}>
+          Duplicate
+        </Menu.Item>
+        <Menu.Item leftSection={<IconTrash size={14} />} color="red" disabled={parent === null && blocks.length === 1} onClick={() => remove(b.id)}>
+          Delete
+        </Menu.Item>
+      </>
+    );
+  };
+  // the Navigator's search: a block by its name, type or words; a section when it or one of its blocks matches
+  const q = navQuery.trim().toLowerCase();
+  const matches = (b: Block) => !q || `${b.name ?? ""} ${label(b)} ${b.heading ?? ""} ${words(b)}`.toLowerCase().includes(q);
+  const shown = (b: Block): boolean => matches(b) || (b.children ?? []).some(matches);
+  const toggle = (id: string) => setCollapsed((c) => (c.has(id) ? new Set([...c].filter((x) => x !== id)) : new Set([...c, id])));
+  const crumbs = block ? [parentOf(block.id), block].filter((x): x is Block => !!x) : [];
+  const textOf = (id: string) => {
+    const b = tree.find(blocks, id);
+    const locked = b ? lockedFor(b) : undefined;
+    return b && IN_PLACE.includes(b.type) && !(locked === "all" || locked?.has("text")) ? (b.text ?? "") : null;
+  };
+  const setText = (id: string, text: string) => {
+    const b = tree.find(blocks, id);
+    if (b && text !== b.text) setBlocks(tree.update(blocks, { ...b, text, html: undefined }), `content:${id}`);
+  };
+  const toggleFavourite = (type: string) => {
+    const next = favourites.includes(type) ? favourites.filter((x) => x !== type) : [...favourites, type];
+    setFavourites(next);
+    try {
+      localStorage.setItem("pbnify:ve:favourites", JSON.stringify(next));
+    } catch {
+      /* a private window: favourites last this session */
+    }
+  };
+  const addable = info.schema.blocks.filter((b) => !addQuery.trim() || b.label.toLowerCase().includes(addQuery.trim().toLowerCase()));
+  const addButton = (b: (typeof info.schema.blocks)[number]) => (
+    <Group key={b.type} gap={2} wrap="nowrap">
+      <Button variant="default" size="xs" justify="start" style={{ flex: 1 }} leftSection={<IconPlus size={14} />} onClick={() => add(b.type)}>
+        {b.label}
+      </Button>
+      <ActionIcon variant="subtle" color="yellow" onClick={() => toggleFavourite(b.type)} aria-label={favourites.includes(b.type) ? "Unpin" : "Pin"} title={`${favourites.includes(b.type) ? "Unpin" : "Pin"}: ${b.label}`}>
+        {favourites.includes(b.type) ? <IconStarFilled size={14} /> : <IconStar size={14} />}
+      </ActionIcon>
+    </Group>
+  );
+  const row = (b: Block, parent: string | null) => {
     return (
       <div key={b.id}>
         <Group
@@ -332,9 +453,10 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
           style={{ borderRadius: 4, cursor: "grab", background: b.id === selected ? "var(--mantine-color-violet-light)" : undefined }}
           data-testid={`nav-${b.id}`}
         >
-          <UnstyledButton onClick={() => setSelected(b.id)} style={{ flex: 1, minWidth: 0 }}>
+          <UnstyledButton onClick={() => setSelected(b.id)} onDoubleClick={() => rename(b)} style={{ flex: 1, minWidth: 0 }}>
             <Text size="xs" c="dimmed">
-              {label(b)}
+              {b.name ? <b>{b.name}</b> : null}
+              {b.name ? ` · ${label(b)}` : label(b)}
               {b.component ? ` · ◆ ${components.data?.components.find((c) => c.ref === b.component!.ref)?.name ?? saved.instances?.[b.id]?.name ?? "component"}` : ""}
               {b.style ? " · styled" : ""}
             </Text>
@@ -342,39 +464,21 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               {tree.isSection(b) ? `${(b.children ?? []).length} block(s): drop blocks here` : words(b) || "—"}
             </Text>
           </UnstyledButton>
+          {tree.isSection(b) && (
+            <ActionIcon size="xs" variant="subtle" color="gray" onClick={() => toggle(b.id)} aria-label={collapsed.has(b.id) ? "Expand" : "Collapse"}>
+              {collapsed.has(b.id) ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+            </ActionIcon>
+          )}
           <Menu position="right-start" withinPortal returnFocus={false} opened={menuFor === b.id} onChange={(open) => setMenuFor(open ? b.id : null)}>
             <Menu.Target>
               <ActionIcon size="sm" variant="subtle" color="gray" aria-label="Block actions">
                 <IconDots size={14} />
               </ActionIcon>
             </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Item leftSection={<IconArrowUp size={14} />} disabled={i === 0} onClick={() => setBlocks(tree.shift(blocks, b.id, -1))}>
-                Move up
-              </Menu.Item>
-              <Menu.Item leftSection={<IconArrowDown size={14} />} disabled={i === siblings.length - 1} onClick={() => setBlocks(tree.shift(blocks, b.id, 1))}>
-                Move down
-              </Menu.Item>
-              {parent === null && !tree.isSection(b) && prev && tree.isSection(prev) && (
-                <Menu.Item leftSection={<IconArrowDown size={14} />} onClick={() => setBlocks(tree.moveTo(blocks, b.id, prev.id, true))}>
-                  Into the section above
-                </Menu.Item>
-              )}
-              {parent !== null && (
-                <Menu.Item leftSection={<IconArrowUp size={14} />} onClick={() => setBlocks(tree.moveOut(blocks, b.id))}>
-                  Out of the section
-                </Menu.Item>
-              )}
-              <Menu.Item leftSection={<IconCopy size={14} />} onClick={() => duplicate(b.id)}>
-                Duplicate
-              </Menu.Item>
-              <Menu.Item leftSection={<IconTrash size={14} />} color="red" disabled={parent === null && blocks.length === 1} onClick={() => remove(b.id)}>
-                Delete
-              </Menu.Item>
-            </Menu.Dropdown>
+            <Menu.Dropdown>{actions(b)}</Menu.Dropdown>
           </Menu>
         </Group>
-        {(b.children ?? []).map((c, j) => row(c, j, b.children!, b.id))}
+        {!collapsed.has(b.id) && (b.children ?? []).filter(shown).map((c) => row(c, b.id))}
       </div>
     );
   };
@@ -457,6 +561,11 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <IconEye size={18} />
             </ActionIcon>
           </Tooltip>
+          <Tooltip label="The page at three widths side by side, as saved">
+            <ActionIcon variant="light" loading={sideBySide.isPending} onClick={() => sideBySide.mutate()} aria-label="Side by side">
+              <IconDevices size={18} />
+            </ActionIcon>
+          </Tooltip>
           <Tooltip label="Version history">
             <ActionIcon variant="light" onClick={() => setHistoryOpen(true)} aria-label="History">
               <IconHistory size={18} />
@@ -530,7 +639,8 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                     Page
                   </Text>
                 </UnstyledButton>
-                {blocks.map((b, i) => row(b, i, blocks, null))}
+                <TextInput size="xs" my={4} placeholder="Find a block" leftSection={<IconSearch size={12} />} value={navQuery} onChange={(e) => setNavQuery(e.currentTarget.value)} aria-label="Find a block" />
+                {blocks.filter(shown).map((b) => row(b, null))}
               </ScrollArea>
             </Tabs.Panel>
             <Tabs.Panel value="assets" style={{ flex: 1, minHeight: 0 }}>
@@ -550,27 +660,83 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               {tab === "design" && <DesignPanel site={site} onChanged={() => setDesignRev((n) => n + 1)} />}
             </Tabs.Panel>
             <Tabs.Panel value="add" style={{ flex: 1, minHeight: 0 }}>
-              <Stack gap={6} p="xs">
-                <Text size="xs" c="dimmed">
-                  Inserted {block && tree.isSection(block) ? "into the selected section" : selected ? "after the selected block" : "at the end of the page"}. A section holds blocks in columns; a section is never inside another.
-                </Text>
-                {info.schema.blocks.map((b) => (
-                  <Button key={b.type} variant="default" size="xs" justify="start" leftSection={<IconPlus size={14} />} onClick={() => add(b.type)}>
-                    {b.label}
-                  </Button>
-                ))}
-              </Stack>
+              <ScrollArea h="100%">
+                <Stack gap={6} p="xs">
+                  <Text size="xs" c="dimmed">
+                    Inserted {block && tree.isSection(block) ? "into the selected section" : selected ? "after the selected block" : "at the end of the page"}. A section holds blocks in columns; a section is never inside another.
+                  </Text>
+                  <TextInput size="xs" placeholder="Find a block" leftSection={<IconSearch size={12} />} value={addQuery} onChange={(e) => setAddQuery(e.currentTarget.value)} aria-label="Find a block to add" />
+                  {addQuery.trim() ? (
+                    addable.map(addButton)
+                  ) : (
+                    <>
+                      {favourites.length > 0 && (
+                        <>
+                          <Text size="xs" fw={600} mt={4}>
+                            Pinned
+                          </Text>
+                          {info.schema.blocks.filter((b) => favourites.includes(b.type)).map(addButton)}
+                        </>
+                      )}
+                      {[...CATEGORIES, ["More", info.schema.blocks.map((b) => b.type).filter((t) => !CATEGORIES.some(([, ts]) => ts.includes(t)))] as [string, Block["type"][]]]
+                        .filter(([, types]) => types.length)
+                        .map(([name, types]) => (
+                          <Stack key={name} gap={4}>
+                            <Text size="xs" fw={600} mt={4}>
+                              {name}
+                            </Text>
+                            {info.schema.blocks.filter((b) => types.includes(b.type)).map(addButton)}
+                          </Stack>
+                        ))}
+                      <Text size="xs" fw={600} mt={4}>
+                        Ready sections
+                      </Text>
+                      {info.schema.presets.map((p) => (
+                        <Button key={p.key} variant="light" size="xs" justify="start" leftSection={<IconPlus size={14} />} onClick={() => insertBlock(withIds(p.block, tree.allIds(blocks)))}>
+                          {p.label}
+                        </Button>
+                      ))}
+                      <Text size="xs" c="dimmed">
+                        A ready section goes on the page after the selected block&apos;s place (or at the end): its words and links are placeholders to change. The header and footer are the site&apos;s, not a page&apos;s.
+                      </Text>
+                    </>
+                  )}
+                </Stack>
+              </ScrollArea>
             </Tabs.Panel>
           </Tabs>
         </Box>
         {/* canvas */}
-        <Box style={{ minHeight: 0, minWidth: 0 }}>
-          {canvas.isLoading ? (
-            <Center h="100%">
-              <Loader size="sm" />
-            </Center>
-          ) : (
-            <Canvas src={canvas.data?.url ? `${canvas.data.url}${path.replace(/^\//, "")}` : null} width={width} zoom={Number(zoom)} order={order} rendered={rendered} css={css} selected={selected} onSelect={setSelected} state={styleState} />
+        <Box style={{ minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          <Breadcrumbs separator="›" px="sm" py={4} style={{ borderBottom: "1px solid var(--mantine-color-default-border)", flexShrink: 0 }} data-testid="breadcrumb">
+            <Anchor size="xs" href="#" onClick={(e) => (e.preventDefault(), setSelected(null))} c={block ? undefined : "dimmed"}>
+              Page
+            </Anchor>
+            {crumbs.map((b) => (
+              <Anchor key={b.id} size="xs" href="#" onClick={(e) => (e.preventDefault(), setSelected(b.id))} c={b.id === block?.id ? "dimmed" : undefined}>
+                {title(b)}
+              </Anchor>
+            ))}
+          </Breadcrumbs>
+          <Box style={{ flex: 1, minHeight: 0 }}>
+            {canvas.isLoading ? (
+              <Center h="100%">
+                <Loader size="sm" />
+              </Center>
+            ) : (
+              <Canvas src={canvas.data?.url ? `${canvas.data.url}${path.replace(/^\//, "")}` : null} width={width} zoom={Number(zoom)} order={order} rendered={rendered} css={css} selected={selected} onSelect={setSelected} state={styleState} onMenu={(id, x, y) => setCanvasMenu({ id, x, y })} textOf={textOf} onText={setText} />
+            )}
+          </Box>
+          {canvasMenu && tree.find(blocks, canvasMenu.id) && (
+            <Menu opened onChange={(open) => !open && setCanvasMenu(null)} withinPortal position="bottom-start" returnFocus={false}>
+              <Menu.Target>
+                <div style={{ position: "fixed", left: canvasMenu.x, top: canvasMenu.y, width: 1, height: 1 }} />
+              </Menu.Target>
+              <Menu.Dropdown onClick={() => setCanvasMenu(null)} data-testid="canvas-menu">
+                <Menu.Label>{title(tree.find(blocks, canvasMenu.id)!)}</Menu.Label>
+                {actions(tree.find(blocks, canvasMenu.id)!)}
+              </Menu.Dropdown>
+            </Menu>
           )}
         </Box>
         {/* inspector */}
@@ -629,6 +795,41 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
           )}
         </Box>
       </div>
+      <Drawer
+        opened={!!viewports}
+        onClose={() => setViewports(null)}
+        position="bottom"
+        size="92%"
+        zIndex={400}
+        title={
+          <Group gap="xs">
+            <Text fw={600}>{path} at three widths</Text>
+            <Badge color={dirty ? "orange" : "teal"} variant="light">
+              {dirty ? "Preview outdated: it shows the saved draft, not your unsaved changes" : "Up to date with the saved draft"}
+            </Badge>
+          </Group>
+        }
+      >
+        {viewports && (
+          <Group align="flex-start" gap="md" wrap="nowrap" style={{ overflowX: "auto" }}>
+            {info.schema.breakpoints
+              .filter((b) => b.key !== "mobile_l")
+              .map((b) => {
+                const scale = b.canvas > 900 ? 0.5 : b.canvas > 500 ? 0.6 : 0.8;
+                return (
+                  <Stack key={b.key} gap={4} style={{ flexShrink: 0 }}>
+                    <Text size="xs" c="dimmed">
+                      {b.label} · {b.canvas}px
+                    </Text>
+                    <div style={{ width: b.canvas * scale, height: "70vh", overflow: "hidden", border: "1px solid var(--mantine-color-default-border)" }}>
+                      <iframe title={`Preview ${b.label}`} src={viewports} style={{ width: b.canvas, height: `calc(70vh / ${scale})`, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0" }} />
+                    </div>
+                  </Stack>
+                );
+              })}
+          </Group>
+        )}
+      </Drawer>
       <Drawer opened={historyOpen} onClose={() => setHistoryOpen(false)} position="right" size="md" title={`History of ${path}`} zIndex={400}>
         {!history.data ? (
           <Loading />

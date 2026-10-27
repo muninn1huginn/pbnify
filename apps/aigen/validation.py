@@ -65,7 +65,7 @@ COLLAPSE = ("all", "one")
 def editor_block_problems(b: dict) -> list[str]:
     """What is wrong with a block the editor builds: an unknown field, a value its check refuses, a missing one."""
     spec = EDITOR_BLOCKS[b["type"]]
-    extra = set(b) - set(spec) - {"type", "id", "style", "component"}
+    extra = set(b) - set(spec) - {"type", "id", "style", "component", "name"}
     out = [f"a {b['type']} has no {', '.join(sorted(extra))}"] if extra else []
     out += [f"{b['type']}: {k} is not valid" for k, check in spec.items() if k in b and not check(b[k])]
     out += [f"{b['type']}: needs its {k}" for k in REQUIRED.get(b["type"], ()) if k not in b]
@@ -650,7 +650,7 @@ def check_content(data: dict) -> list[str]:
                 problems.append(f"Block {i + 1}: a section's children are blocks")
             elif any(c.get("type") == CONTAINER for c in children):
                 problems.append(f"Block {i + 1}: a section inside a section")
-            if set(b) - {"type", "id", "style", "children", "component"}:
+            if set(b) - {"type", "id", "style", "children", "component", "name"}:
                 problems.append(f"Block {i + 1}: a section has only its children, id, style and component")
             elif "component" in b and any("component" in c for c in children):
                 problems.append(f"Block {i + 1}: a component's section holds no other component")
@@ -693,6 +693,8 @@ def _visual_problems(b: dict) -> list[str]:
         out += blockstyle.check(b["style"], layout=b.get("type") == blockstyle.CONTAINER)
     if "component" in b:
         out += blockstyle.check_instance(b["component"])
+    if "name" in b:
+        out += blockstyle.check_name(b["name"])
     return out
 
 

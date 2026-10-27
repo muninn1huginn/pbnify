@@ -654,3 +654,59 @@ def test_a_hover_state_a_folded_faq_and_tabs_are_set_on_the_canvas(page):
     assert [t["label"] for t in kinds["tabs"]["tabs"]] == ["First", "Second", "Prices"]
     faq = [b for b in saved["blocks"] if b["type"] == "faq" and b.get("collapse") == "one"][0]
     assert faq["style"] == {"hover": {"opacity": "0.6"}}
+
+
+def test_ready_sections_the_navigators_search_and_names_and_editing_on_the_canvas(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    docs = {p["path"]: page.request.get(f"{api}/visual-editor/page/?path={p['path']}").json()
+            for p in info["pages"] if p["page_type"] == "article"}  # fmt: skip
+    path = next(p for p, d in docs.items() if not any(b.get("component") for b in d["blocks"]))
+    before = sum(1 for b in docs[path]["blocks"] if b.get("text") == "Edited in place")
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+
+    # a ready section: a section of three cards, named, its blocks in the Navigator
+    page.get_by_role("tab", name="Add").click()
+    page.get_by_role("button", name="Features (3 columns)").click()
+    features = canvas.locator("[data-ve-type='section']").filter(has_text="Feature 1")
+    expect(features.locator("[data-ve-type='card']")).to_have_count(3)
+    expect(page.get_by_test_id("breadcrumb")).to_contain_text("Features")
+
+    # the Navigator: found by a word, its section folded, renamed
+    page.get_by_role("tab", name="Navigator").click()
+    page.get_by_label("Find a block", exact=True).fill("Feature 2")
+    expect(page.locator("[data-testid^='nav-']")).to_have_count(2)  # the section and its matching card
+    page.get_by_label("Find a block", exact=True).fill("")
+    page.get_by_text("Features", exact=True).first.click()
+    page.on("dialog", lambda d: d.accept("Our strengths"))
+    page.locator("[data-testid^='nav-']").filter(has_text="Features").first.get_by_label("Block actions").click()
+    page.get_by_role("menuitem", name="Rename…").click()
+    expect(page.get_by_text("Our strengths", exact=True).first).to_be_visible()
+
+    # a heading's words changed in place: a double click on the canvas
+    heading = canvas.locator("[data-ve-type='heading']").first
+    heading.scroll_into_view_if_needed()
+    box = heading.bounding_box()
+    page.mouse.dblclick(box["x"] + 10, box["y"] + box["height"] / 2)
+    field = page.get_by_label("Text in place")
+    field.fill("Edited in place")
+    field.press("Enter")
+    expect(canvas.locator("[data-ve-type='heading']").first).to_have_text("Edited in place")
+
+    # a right click: the block's menu
+    page.mouse.click(box["x"] + 10, box["y"] + box["height"] / 2, button="right")
+    expect(page.get_by_test_id("canvas-menu")).to_be_visible()
+    page.get_by_role("menuitem", name="Duplicate").click()
+    expect(canvas.get_by_text("Edited in place")).to_have_count(before + 2)
+
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    saved = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    section = next(b for b in saved["blocks"] if b.get("name") == "Our strengths")
+    assert [c["type"] for c in section["children"]] == ["card", "card", "card"]
+    assert sum(1 for b in saved["blocks"] if b.get("text") == "Edited in place") == before + 2

@@ -200,7 +200,8 @@ def _rows_of(table: Node) -> list[Node]:
     return out
 
 
-VISUAL = ("id", "style", "component")  # what the Visual Editor keeps on a block, which the editor's HTML does not carry
+# what the Visual Editor keeps on a block, which the editor's HTML does not carry
+VISUAL = ("id", "style", "component", "name")
 
 
 def carry_visual(old: list[dict], new: list[dict]) -> list[dict]:

@@ -112,6 +112,12 @@ COMPONENT = re.compile(r"\Ac[0-9a-z]{8}\Z")  # a reusable component's key (apps.
 
 
 VARIANT = re.compile(r"\A[a-z0-9][a-z0-9-]{0,23}\Z")
+NAME_MAX = 60  # a block's own name in the Navigator (the editor's only: never on a page)
+
+
+def check_name(name) -> list[str]:
+    ok = isinstance(name, str) and 0 < len(name.strip()) and len(name) <= NAME_MAX and "\n" not in name
+    return [] if ok else [f"name: a line of up to {NAME_MAX} characters"]
 
 
 def check_instance(marker) -> list[str]:
