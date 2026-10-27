@@ -1,7 +1,8 @@
 /** The Visual Editor's workspace: an AI site's page on a canvas, its
  * blocks in the Navigator, the selected one in the Inspector, per breakpoint. Edits are local until Save draft, which
  * makes the page's next revision (the AI Generator's own edit, under its lock); undo and redo work on every change,
- * an unsaved page is kept in this browser to recover. History, preview and publishing are the Content editor's. */
+ * an unsaved page is kept in this browser to recover. History (with each revision's diff), preview and publishing are
+ * the Content editor's. */
 import { ActionIcon, Alert, Anchor, Badge, Box, Breadcrumbs, Button, Center, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput, Tooltip, UnstyledButton } from "@mantine/core";
 import {
   IconArrowBackUp,
@@ -30,9 +31,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api, type SiteDetail } from "../../api";
-import { ago, Loading } from "../../components/common";
+import { Loading } from "../../components/common";
 import { notifications } from "@mantine/notifications";
 import { contentApi } from "../content/api";
+import RevisionHistory from "../content/History";
 import { type Asset, type AssistantRun, type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
 import Assets from "./Assets";
 import Assistant, { scopes, type Tried } from "./Assistant";
@@ -250,7 +252,6 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   });
   const preview = useMutation({ mutationFn: () => contentApi.preview(site), onSuccess: (r) => r.url && window.open(`${r.url}${path.replace(/^\//, "")}`, "_blank", "noopener"), onError: notifyError });
   const sideBySide = useMutation({ mutationFn: () => contentApi.preview(site), onSuccess: (r) => r.url && setViewports(`${r.url}${path.replace(/^\//, "")}`), onError: notifyError });
-  const history = useQuery({ queryKey: ["content", site, "history", path], queryFn: () => contentApi.history(site, path), enabled: historyOpen });
   const restore = useMutation({
     mutationFn: (rev: number) => contentApi.restore(site, path, rev),
     onSuccess: () => (setHistoryOpen(false), qc.invalidateQueries({ queryKey: ["visual", site, "page", path] }), notifyOk("Restored as a new revision")),
@@ -830,36 +831,17 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
           </Group>
         )}
       </Drawer>
-      <Drawer opened={historyOpen} onClose={() => setHistoryOpen(false)} position="right" size="md" title={`History of ${path}`} zIndex={400}>
-        {!history.data ? (
-          <Loading />
-        ) : (
-          <Stack gap={4}>
-            {history.data.revisions.map((r) => (
-              <Group key={r.id} justify="space-between" wrap="nowrap" p={6} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 4 }}>
-                <div style={{ minWidth: 0 }}>
-                  <Text size="sm">
-                    r{r.number} {r.current && <Badge size="xs">current</Badge>} {r.published && <Badge size="xs" color="teal">published</Badge>}
-                  </Text>
-                  <Text size="xs" c="dimmed" truncate>
-                    {r.author} · {ago(r.created_at)} · {r.note}
-                  </Text>
-                </div>
-                {!r.current && (
-                  <Button size="compact-xs" variant="light" loading={restore.isPending} disabled={dirty} onClick={() => restore.mutate(r.id)}>
-                    Restore
-                  </Button>
-                )}
-              </Group>
-            ))}
-            {dirty && (
-              <Text size="xs" c="dimmed">
-                Save or undo your changes before restoring an earlier version.
-              </Text>
-            )}
-          </Stack>
-        )}
-      </Drawer>
+      <RevisionHistory
+        site={site}
+        path={path}
+        original={null}
+        opened={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        onRestore={(rev) => restore.mutate(rev)}
+        restoring={restore.isPending}
+        blocked={dirty ? "Save or undo your changes before restoring an earlier version." : undefined}
+        zIndex={400}
+      />
     </Box>
   );
 }

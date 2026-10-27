@@ -106,6 +106,9 @@ def test_a_page_is_edited_on_the_canvas_saved_reloaded_previewed_and_restored(pa
     preview.close()
 
     page.get_by_role("button", name="History").click()
+    # the earlier revision against the page as saved, in the editor
+    expect(page.get_by_text("against the page as it is now")).to_be_visible()
+    expect(page.locator(".cm-mergeView").get_by_text("Edited on the canvas").first).to_be_visible()
     page.get_by_role("button", name="Restore").first.click()
     expect(page.get_by_text("Restored as a new revision")).to_be_visible(timeout=20_000)
     expect(canvas.get_by_text("Edited on the canvas")).to_have_count(0)
