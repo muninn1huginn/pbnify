@@ -785,6 +785,83 @@ def test_a_component_in_a_components_section_follows_its_own_master_everywhere(a
     assert r.status_code == 400 and "«Banner» shows this component" in str(r.json())
 
 
+def test_a_page_saved_as_a_template_starts_a_page_and_remakes_another(ai_run, admin):
+    from apps.aigen import media
+
+    site = ai_run.site
+    c = api(admin)
+    a, b = [p["path"] for p in c.get(url(site)).json()["pages"]][:2]
+
+    def open_(path):
+        return c.get(url(site, f"page/?path={path}")).json()
+
+    # page A: a section with an image, and a callout made a component; saved as a template
+    asset = media.ingest(site, media._png(8, 8, (1, 2, 3)), "a.png", admin, source_kind="upload", license="own")
+    doc = open_(a)
+    text = {"id": "btxt00001", "type": "paragraph", "text": "Beside it", "style": {"base": {"color": "#112233"}}}
+    image = {"id": "bimg00001", "type": "image", "asset": asset.pk, "alt": "A", "caption": ""}
+    sec = {"id": "bsec00001", "type": "section", "children": [image, text]}
+    note = {"id": "bnote0001", "type": "callout", "text": "Note"}
+    doc = c.put(url(site, f"page/?path={a}"), {"document": {**doc, "blocks": [sec, note]}, "base": doc["revision"]},
+                format="json").json()  # fmt: skip
+    ref = c.post(url(site, f"components/?path={a}"), {"block": "bnote0001", "name": "Note", "base": doc["revision"]},
+                 format="json").json()["ref"]  # fmt: skip
+    doc = open_(a)
+    stale = c.post(url(site, f"templates/?path={a}"), {"name": "Feature", "base": doc["revision"] - 1}, format="json")
+    assert stale.status_code == 400
+    r = c.post(url(site, f"templates/?path={a}"), {"name": " Feature ", "description": "Image + note",
+                                                   "base": doc["revision"]}, format="json")  # fmt: skip
+    assert r.status_code == 201, r.json()
+    tid = r.json()["id"]
+    assert r.json()["name"] == "Feature" and r.json()["blocks"] == 4 and r.json()["types"] == ["section", "callout"]
+    again = c.post(url(site, f"templates/?path={a}"), {"name": "Feature", "base": doc["revision"]}, format="json")
+    assert again.status_code == 400 and "already" in str(again.json())
+
+    # page B remade with it: first what changes, nothing saved; then its next revision, new ids, its title kept
+    other = open_(b)
+    apply = url(site, f"templates/{tid}/apply/?path={b}")
+    dry = c.post(apply, {"base": other["revision"], "dry_run": True}, format="json").json()
+    assert dry["added"] == 4 and dry["removed"] == len(list(blockstyle.walk(other["blocks"])))
+    assert {x["kind"] for x in dry["changes"]} == {"added", "removed"} and dry["notes"] == []
+    assert open_(b)["revision"] == other["revision"]
+    r = c.post(apply, {"base": other["revision"]}, format="json")
+    assert r.status_code == 200, r.json()
+    made = r.json()["page"]
+    assert made["title"] == other["title"] and [x["type"] for x in made["blocks"]] == ["section", "callout"]
+    ids = {x["id"] for x in blockstyle.walk(made["blocks"])}
+    assert not ids & {"bsec00001", "bimg00001", "btxt00001", "bnote0001"}, "a template's blocks get new ids"
+    assert made["blocks"][0]["children"][1]["style"] == {"base": {"color": "#112233"}}
+    assert made["blocks"][1]["component"] == {"ref": ref, "version": 1}
+    assert made["instances"][made["blocks"][1]["id"]]["name"] == "Note"
+    assert c.post(apply, {"base": other["revision"]}, format="json").status_code == 400, "the page changed since"
+
+    # a new page made of it; what the site no longer has is left out and said
+    detach = open_(a)
+    blocks = [{k: v for k, v in x.items() if k != "component"} for x in detach["blocks"]]
+    c.put(url(site, f"page/?path={a}"), {"document": {**detach, "blocks": blocks}, "base": detach["revision"]},
+          format="json")  # fmt: skip
+    detach = open_(b)
+    blocks = [{k: v for k, v in x.items() if k != "component"} for x in detach["blocks"]]
+    c.put(url(site, f"page/?path={b}"), {"document": {**detach, "blocks": blocks}, "base": detach["revision"]},
+          format="json")  # fmt: skip
+    assert c.delete(url(site, f"components/{ref}/")).status_code == 204
+    r = c.post(url(site, "pages/"), {"title": "Feature two", "page_type": "custom", "template": tid}, format="json")
+    assert r.status_code == 201, r.json()
+    new = open_(r.json()["path"])
+    assert [x["type"] for x in new["blocks"]] == ["section", "callout"] and "component" not in new["blocks"][1]
+    third = open_(a)
+    dry = c.post(url(site, f"templates/{tid}/apply/?path={a}"), {"base": third["revision"], "dry_run": True},
+                 format="json").json()  # fmt: skip
+    assert any("no longer a component" in n for n in dry["notes"])
+
+    listed = c.get(url(site, "templates/")).json()["templates"]
+    assert [t["name"] for t in listed] == ["Feature"] and listed[0]["source"] == a
+    assert c.delete(url(site, f"templates/{tid}/")).status_code == 204
+    assert c.get(url(site, "templates/")).json()["templates"] == []
+    assert c.post(url(site, "pages/"), {"title": "X", "page_type": "custom", "template": tid},
+                  format="json").status_code == 400  # fmt: skip
+
+
 # --- the assistant on the design system -------------------------------------------------------------------------
 def test_the_assistant_proposes_design_tokens_and_the_operator_applies_them(ai_run, admin, fake_claude):
     site = ai_run.site

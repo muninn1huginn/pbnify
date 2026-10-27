@@ -636,7 +636,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
             </Tabs.List>
             <Tabs.Panel value="pages" style={{ flex: 1, minHeight: 0 }}>
               {tab === "pages" && (
-                <PageManager site={site} current={path} dirty={dirty} onOpen={(p) => (!dirty || window.confirm("Open another page? Unsaved changes of this one stay in this browser to recover.")) && onPath(p)} />
+                <PageManager site={site} current={path} revision={page.data?.revision} dirty={dirty} onOpen={(p) => (!dirty || window.confirm("Open another page? Unsaved changes of this one stay in this browser to recover.")) && onPath(p)} />
               )}
             </Tabs.Panel>
             <Tabs.Panel value="navigator" style={{ flex: 1, minHeight: 0 }}>

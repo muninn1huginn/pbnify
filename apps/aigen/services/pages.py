@@ -190,9 +190,10 @@ def _new(run: GenerationRun, *, title: str, page_type: str, category_id: str, sl
 
 
 def create(run: GenerationRun, user, *, title: str, page_type: str, category_id: str = "", slug: str = "",
-           in_menu: bool = False) -> GeneratedPage:  # fmt: skip
+           in_menu: bool = False, blocks: list[dict] | None = None) -> GeneratedPage:  # fmt: skip
     """A new page: a standalone one, an article of one of the site's categories, or a footer page (about, contact,
-    legal). It starts as a heading and a paragraph to write over; it is in the site with the next release."""
+    legal). It starts as a paragraph to write over, or as `blocks` (a template's, checked by the caller); it is in
+    the site with the next release."""
     ensure_editable(run)
     title = " ".join(str(title or "").split())
     if not title:
@@ -203,7 +204,7 @@ def create(run: GenerationRun, user, *, title: str, page_type: str, category_id:
     if page_type == "article" and category_id not in categories:
         raise ValidationError({"category_id": "An article belongs to one of the site's categories"})
     content = {"summary": "", "meta_description": "", "claims": [], "media": [],
-               "blocks": [{"type": "paragraph", "text": "Write this page."}]}  # fmt: skip
+               "blocks": blocks or [{"type": "paragraph", "text": "Write this page."}]}  # fmt: skip
     with transaction.atomic():
         page = _new(run, title=title, page_type=page_type, category_id=category_id if page_type == "article" else "",
                     slug=slug, content=content, user=user, note="created")  # fmt: skip
@@ -214,7 +215,7 @@ def create(run: GenerationRun, user, *, title: str, page_type: str, category_id:
     return page
 
 
-def _fresh_ids(blocks: list[dict]) -> list[dict]:
+def fresh_ids(blocks: list[dict]) -> list[dict]:
     """The blocks (a section's too) with new ids: a block's style class is named from its id, site-wide, so a copy
     never shares one with its original."""
     abc = string.ascii_lowercase + string.digits
@@ -238,7 +239,7 @@ def duplicate(page: GeneratedPage, user) -> GeneratedPage:
     with transaction.atomic():
         copy = _new(run, title=f"{content.get('title') or page.title} (copy)", page_type=page.page_type,
                     category_id=page.category_id, slug=f"{page.slug}-copy",
-                    content={**content, "blocks": _fresh_ids(content.get("blocks") or [])}, user=user,
+                    content={**content, "blocks": fresh_ids(content.get("blocks") or [])}, user=user,
                     note=f"copy of {page.logical_id}")  # fmt: skip
     void_release(run, f"page {copy} created as a copy of {page}", user)
     _audit(run, user, "aigen_page_duplicated", page=copy.pk, source=page.pk)

@@ -184,6 +184,12 @@ export type ManagedPage = {
 
 export type Scope = { level: "block" | "section" | "page"; target?: string };
 
+/** A page's blocks kept for the site (apps/visualeditor/templates.py). */
+export type PageTemplate = { id: number; name: string; description: string; source: string; blocks: number; types: string[]; author: string | null; created_at: string };
+
+/** What a template would make of a page: its blocks for the page's, nothing saved. */
+export type TemplatePreview = { template: PageTemplate; changes: AssistantRun["changes"]; notes: string[]; removed: number; added: number };
+
 /** A run of the assistant (an AI Editor run of the "visual" engine): asked on the editor's document, within a scope. */
 export type AssistantRun = {
   id: number;
@@ -249,8 +255,16 @@ export const visualApi = {
   /** an image out of the library: refused while a page or a release in use shows it */
   deleteAsset: (id: number) => api<void>(`/ai-generator/media/${id}/`, { method: "DELETE" }),
   pages: (site: number) => api<{ pages: ManagedPage[]; types: string[]; categories: { id: string; title: string }[] }>(`${base(site)}/pages/`),
-  createPage: (site: number, body: { title: string; page_type: string; category_id?: string; slug?: string; in_menu: boolean }) =>
+  createPage: (site: number, body: { title: string; page_type: string; category_id?: string; slug?: string; in_menu: boolean; template?: number }) =>
     post<{ path: string }>(`${base(site)}/pages/`, body),
+  templates: (site: number) => api<{ templates: PageTemplate[] }>(`${base(site)}/templates/`),
+  saveTemplate: (site: number, path: string, name: string, description: string, revision: number) =>
+    post<PageTemplate>(`${base(site)}/templates/${q(path)}`, { name, description, base: revision }),
+  deleteTemplate: (site: number, id: number) => api<void>(`${base(site)}/templates/${id}/`, { method: "DELETE" }),
+  previewTemplate: (site: number, path: string, id: number, revision: number) =>
+    post<TemplatePreview>(`${base(site)}/templates/${id}/apply/${q(path)}`, { base: revision, dry_run: true }),
+  applyTemplate: (site: number, path: string, id: number, revision: number) =>
+    post<{ page: PageDoc; notes: string[] }>(`${base(site)}/templates/${id}/apply/${q(path)}`, { base: revision }),
   pageAction: (site: number, path: string, action: "duplicate" | "slug" | "menu" | "archive" | "restore", body: Record<string, unknown> = {}) =>
     post<{ path: string; moved?: Record<string, string>; pages_rewritten?: number; redirects?: number[] }>(`${base(site)}/pages/${action}/${q(path)}`, body),
   // a request for several pages (apps/aieditor/batch.py): the Visual Editor's (an AI site's blocks) or the Content

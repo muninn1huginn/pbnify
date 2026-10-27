@@ -64,13 +64,13 @@ def save(site: Site, path: str, doc: dict, user, *, base: int | None) -> dict:
         raise ValidationError("The page changed since you opened it (another editor or tab): reload it")
     content = document.content_of(page.current_revision.content, doc)
     components.check_refs(src.run, content["blocks"], page.current_revision.content.get("blocks"))
-    _own_images(site, content["blocks"])
+    own_images(site, content["blocks"])
     if content != page.current_revision.content:
         aigen.edit_page(page, content, user, base_revision=base)
     return open_page(site, path)
 
 
-def _own_images(site: Site, blocks: list[dict]) -> None:
+def own_images(site: Site, blocks: list[dict]) -> None:
     """An image block shows one of this site's library: another site's is refused, not saved to fail later."""
     from apps.aigen.validation import IMAGE
 
@@ -332,12 +332,16 @@ def page_list(site: Site) -> dict:
 
 
 def page_create(site: Site, user, data: dict) -> dict:
+    """A new page; with {template}, made of that template's blocks (apps.visualeditor.templates)."""
     from apps.aigen.services import pages as aipages
 
+    from . import templates
+
     src = source(site)
+    blocks = templates.new_page_blocks(site, data["template"]) if data.get("template") else None
     page = aipages.create(src.run, user, title=data.get("title"), page_type=data.get("page_type"),
                           category_id=str(data.get("category_id") or ""), slug=str(data.get("slug") or ""),
-                          in_menu=data.get("in_menu") is True)  # fmt: skip
+                          in_menu=data.get("in_menu") is True, blocks=blocks)  # fmt: skip
     return {"path": src._paths(src._all())[page.pk]}
 
 

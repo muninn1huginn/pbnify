@@ -49,3 +49,22 @@ class ComponentVersion(models.Model):
     class Meta:
         ordering = ["component", "-version"]
         constraints = [models.UniqueConstraint(fields=["component", "version"], name="uniq_component_version")]
+
+
+class PageTemplate(models.Model):
+    """A page's blocks kept to start a new page from or to remake one with (apps.visualeditor.templates)."""
+
+    run = models.ForeignKey(GenerationRun, related_name="page_templates", on_delete=models.CASCADE)
+    name = models.CharField(max_length=80)
+    description = models.CharField(max_length=300, blank=True)
+    blocks = models.JSONField(help_text="The page's blocks without ids; an instance keeps its component's mark")
+    source = models.CharField(max_length=500, blank=True, help_text="The path of the page it was saved from")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["run", "name"]
+        constraints = [models.UniqueConstraint(fields=["run", "name"], name="uniq_page_template_name")]
+
+    def __str__(self):
+        return self.name

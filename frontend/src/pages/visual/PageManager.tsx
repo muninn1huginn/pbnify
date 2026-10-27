@@ -11,6 +11,7 @@ import { useMemo, useState } from "react";
 
 import { Loading } from "../../components/common";
 import BatchAssistant from "./BatchAssistant";
+import Templates, { useTemplates } from "./Templates";
 import { type ManagedPage, visualApi } from "./api";
 
 const TYPES: Record<string, string> = {
@@ -41,15 +42,16 @@ function ordered(pages: ManagedPage[]): { page: ManagedPage; depth: number }[] {
   return out;
 }
 
-export default function PageManager({ site, current, dirty, onOpen }: { site: number; current: string; dirty: boolean; onOpen: (path: string) => void }) {
+export default function PageManager({ site, current, revision, dirty, onOpen }: { site: number; current: string; revision: number | undefined; dirty: boolean; onOpen: (path: string) => void }) {
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ["visual", site, "pages"], queryFn: () => visualApi.pages(site) });
+  const templates = useTemplates(site);
   const [q, setQ] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState("");
   const [ticked, setTicked] = useState<string[]>([]); // pages for the assistant, in the order ticked
   const [batchOpen, setBatchOpen] = useState(false);
-  const [form, setForm] = useState({ title: "", page_type: "custom", category_id: "", slug: "", in_menu: false, redirect_to: "" });
+  const [form, setForm] = useState({ title: "", page_type: "custom", category_id: "", slug: "", in_menu: false, redirect_to: "", template: "" });
   const close = () => (setDialog(null), setError(""));
   /** The lists again; the page being edited too when the server may have changed it (its links rewritten). */
   const done = (message: string, open?: string, pageChanged = false) => {
@@ -61,7 +63,8 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
     if (open) onOpen(open);
   };
   const create = useMutation({
-    mutationFn: () => visualApi.createPage(site, { title: form.title, page_type: form.page_type, category_id: form.category_id, slug: form.slug, in_menu: form.in_menu }),
+    mutationFn: () =>
+      visualApi.createPage(site, { title: form.title, page_type: form.page_type, category_id: form.category_id, slug: form.slug, in_menu: form.in_menu, template: form.template ? Number(form.template) : undefined }),
     onSuccess: (r) => done("A new draft page: write it, then publish the site", r.path),
     onError: (e) => setError(errorOf(e)),
   });
@@ -192,7 +195,7 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
               size="xs"
               leftSection={<IconPlus size={12} />}
               disabled={dirty}
-              onClick={() => (setForm({ title: "", page_type: "custom", category_id: list.data.categories[0]?.id ?? "", slug: "", in_menu: false, redirect_to: "" }), setDialog({ kind: "new" }))}
+              onClick={() => (setForm({ title: "", page_type: "custom", category_id: list.data.categories[0]?.id ?? "", slug: "", in_menu: false, redirect_to: "", template: "" }), setDialog({ kind: "new" }))}
             >
               New
             </Button>
@@ -214,6 +217,7 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
             {archived.map((p) => row(p, 0))}
           </Stack>
         )}
+        <Templates site={site} path={current} revision={revision} dirty={dirty} />
       </Stack>
 
       <BatchAssistant
@@ -254,6 +258,17 @@ export default function PageManager({ site, current, dirty, onOpen }: { site: nu
             value={form.slug}
             onChange={(e) => setForm({ ...form, slug: e.currentTarget.value })}
           />
+          {!!templates.data?.templates.length && (
+            <Select
+              label="Start from"
+              placeholder="A paragraph to write over"
+              data={templates.data.templates.map((t) => ({ value: String(t.id), label: `${t.name} (${t.blocks} block(s))` }))}
+              value={form.template || null}
+              clearable
+              onChange={(v) => setForm({ ...form, template: v ?? "" })}
+              comboboxProps={{ zIndex: 500 }}
+            />
+          )}
           <Checkbox label="In the main menu" checked={form.in_menu} onChange={(e) => setForm({ ...form, in_menu: e.currentTarget.checked })} />
           <Text size="xs" c="dimmed">
             Made in the site&apos;s main language, as a draft to write; it is in the site with the next release. Other languages: the AI Generator translates.

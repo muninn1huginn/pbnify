@@ -26,9 +26,15 @@
     GET  sites/<id>/visual-editor/assets/           the site's image library, each image with the pages that show it
                                                     (uploads and rights: ai-generator/sites/<id>/media/)
     GET  sites/<id>/visual-editor/pages/            the Page Manager: every page, its address, menu, links, archive
-    POST sites/<id>/visual-editor/pages/            {title, page_type, category_id, slug, in_menu} → {path}
+    POST sites/<id>/visual-editor/pages/            {title, page_type, category_id, slug, in_menu, template} →
+                                                    {path}; with a template, the page is made of its blocks
     POST sites/<id>/visual-editor/pages/<action>/?path=  duplicate | slug {slug} (links to it follow) | menu {on} |
                                                     archive {redirect_to: where links and a redirect lead} | restore
+    GET  sites/<id>/visual-editor/templates/        the site's page templates
+    POST sites/<id>/visual-editor/templates/?path=  {name, description, base} → the saved page as a new template
+    DELETE sites/<id>/visual-editor/templates/<template>/
+    POST sites/<id>/visual-editor/templates/<template>/apply/?path=  {base, dry_run} → the template's blocks in
+                                                    place of the page's (its next revision); dry_run: what changes
     POST sites/<id>/visual-editor/assistant/variants/?path=  {prompt, scope, document, base, key} → three runs of
                                                     the request on a block or a section, each in its direction
     GET  sites/<id>/visual-editor/assistant/?path=  the page's assistant runs
@@ -307,6 +313,36 @@ def page_action(request, site_id: int, action: str):
         raise Http404("No such action")
     site, path = _site(request, site_id), _path(request)
     return _call(lambda: Response(services.page_action(site, path, action, request.user, request.data)))
+
+
+@api_view(["GET", "POST"])
+def page_templates(request, site_id: int):
+    from apps.visualeditor import templates
+
+    site = _site(request, site_id)
+    if request.method == "GET":
+        return _call(lambda: Response(templates.listing(site)))
+    return _call(lambda: Response(templates.save(site, _path(request), request.data.get("name"), request.user,
+                                                 base=_base(request),
+                                                 description=request.data.get("description") or ""),
+                                  status=status.HTTP_201_CREATED))  # fmt: skip
+
+
+@api_view(["DELETE"])
+def page_template(request, site_id: int, template_id: int):
+    from apps.visualeditor import templates
+
+    site = _site(request, site_id)
+    return _call(lambda: (templates.delete(site, template_id, request.user), Response(status=204))[1])
+
+
+@api_view(["POST"])
+def page_template_apply(request, site_id: int, template_id: int):
+    from apps.visualeditor import templates
+
+    site, path = _site(request, site_id), _path(request)
+    return _call(lambda: Response(templates.apply(site, path, template_id, request.user, base=_base(request),
+                                                  dry_run=request.data.get("dry_run") is True)))  # fmt: skip
 
 
 @api_view(["GET"])
