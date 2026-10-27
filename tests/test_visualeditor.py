@@ -708,6 +708,83 @@ def test_properties_say_what_an_instance_may_change_and_a_slot_is_a_sections_blo
     assert save(a, doc, edit(doc["blocks"], "bsec00001", children=two)).status_code == 200
 
 
+def test_a_component_in_a_components_section_follows_its_own_master_everywhere(ai_run, admin):
+    site = ai_run.site
+    c = api(admin)
+    a, b = [p["path"] for p in c.get(url(site)).json()["pages"]][:2]
+
+    def open_(path):
+        return c.get(url(site, f"page/?path={path}")).json()
+
+    def save(path, doc, blocks):
+        return c.put(url(site, f"page/?path={path}"), {"document": {**doc, "blocks": blocks}, "base": doc["revision"]},
+                     format="json")  # fmt: skip
+
+    def make(path, block, name):
+        doc = open_(path)
+        r = c.post(url(site, f"components/?path={path}"), {"block": block, "name": name, "base": doc["revision"]},
+                   format="json")  # fmt: skip
+        assert r.status_code == 200, r.json()
+        return r.json()["ref"]
+
+    # a button made a component, then the section that holds it: the master keeps the button's mark
+    doc = open_(a)
+    sec = {"id": "bsec00001", "type": "section", "children": [
+        {"id": "btxt00001", "type": "paragraph", "text": "Ready?"},
+        {"id": "bbtn00001", "type": "button", "text": "Buy", "href": "/"}]}  # fmt: skip
+    assert save(a, doc, [*doc["blocks"], sec]).status_code == 200
+    button = make(a, "bbtn00001", "Buy button")
+    banner = make(a, "bsec00001", "Banner")
+    listed = {x["ref"]: x for x in c.get(url(site, "components/")).json()["components"]}
+    assert listed[banner]["block"]["children"][1]["component"] == {"ref": button, "version": 1}
+    assert open_(a)["instances"]["bsec00001"]["overrides"] == []
+
+    # page B: an instance of the banner, with the button inside it as an instance of its own
+    other = open_(b)
+    kids = [{**x, "id": f"bkid0000{j}"} for j, x in enumerate(listed[banner]["block"]["children"])]
+    inst = {"id": "bsec00002", "type": "section", "component": {"ref": banner, "version": 1}, "children": kids}
+    other = save(b, other, [*other["blocks"], inst]).json()
+    assert {"bsec00002", "bkid00001"} <= set(other["instances"]) and other["instances"]["bsec00002"]["overrides"] == []
+
+    # the button's new master: the banner's next version holds it, and both reach both pages
+    doc = open_(a)
+    doc = save(a, doc, [{**x, "children": [{**k, "text": "Buy now"} if k["id"] == "bbtn00001" else k
+                                           for k in x["children"]]} if x["id"] == "bsec00001" else x
+                        for x in doc["blocks"]]).json()  # fmt: skip
+    push = url(site, f"components/{button}/push/?path={a}")
+    dry = c.post(push, {"block": "bbtn00001", "base": doc["revision"], "dry_run": True}, format="json").json()
+    assert dry["holders"] == ["Banner"] and dry["instances"] == 2
+    assert c.post(push, {"block": "bbtn00001", "base": doc["revision"]}, format="json").status_code == 200
+    listed = {x["ref"]: x for x in c.get(url(site, "components/")).json()["components"]}
+    assert listed[button]["version"] == 2 and listed[banner]["version"] == 2
+    inner = listed[banner]["block"]["children"][1]
+    assert inner["text"] == "Buy now" and inner["component"] == {"ref": button, "version": 2}
+    for path, sid, bid in ((a, "bsec00001", "bbtn00001"), (b, "bsec00002", "bkid00001")):
+        page = open_(path)
+        section = next(x for x in page["blocks"] if x["id"] == sid)
+        assert section["component"]["version"] == 2 and section["children"][1]["text"] == "Buy now"
+        assert page["instances"][sid]["overrides"] == [] and not page["instances"][sid]["stale"]
+        assert page["instances"][bid]["version"] == 2
+
+    # a slot locked keeps the button the master's
+    def inner_as(path, sid, bid, **fields):
+        page = open_(path)
+        return page, [{**x, "children": [({k: v for k, v in {**y, **fields}.items() if v is not None})
+                                         if y["id"] == bid else y for y in x["children"]]} if x["id"] == sid else x
+                      for x in page["blocks"]]  # fmt: skip
+
+    assert c.patch(url(site, f"components/{banner}/"), {"properties": ["style"]}, format="json").status_code == 200
+    r = save(b, *inner_as(b, "bsec00002", "bkid00001", text="Mine"))
+    assert r.status_code == 400 and "children is the component's own" in str(r.json())
+
+    # the inner component stays while a master shows it, even with no page showing it any more
+    assert c.patch(url(site, f"components/{banner}/"), {"properties": None}, format="json").status_code == 200
+    for path, sid, bid in ((a, "bsec00001", "bbtn00001"), (b, "bsec00002", "bkid00001")):
+        assert save(path, *inner_as(path, sid, bid, component=None)).status_code == 200
+    r = c.delete(url(site, f"components/{button}/"))
+    assert r.status_code == 400 and "«Banner» shows this component" in str(r.json())
+
+
 # --- the assistant on the design system -------------------------------------------------------------------------
 def test_the_assistant_proposes_design_tokens_and_the_operator_applies_them(ai_run, admin, fake_claude):
     site = ai_run.site

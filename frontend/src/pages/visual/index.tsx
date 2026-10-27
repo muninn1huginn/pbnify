@@ -299,13 +299,15 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     setBlocks(next);
     if (copy) setSelected(copy.id);
   };
-  /** A new block: into the selected section, after the selected block (in its section), or at the end; never into a
-   * component's section (that is the component's). */
+  /** A new block: into the selected section, after the selected block (in its section), or at the end; into a
+   * component's section only while its blocks are the instance's own (its slot open). An instance of a component may
+   * go there too: a component in a component. */
   const insertBlock = (b: Block) => {
     const at = selected ? tree.locate(blocks, selected) : null;
+    const open = (s: Block | undefined) => !!s && (!s.component || !lockedOf(components.data?.components.find((c) => c.ref === s.component?.ref)).has("children"));
     let next: Block[];
-    if (at && block && tree.isSection(block) && !tree.isSection(b) && !block.component) next = tree.insert(blocks, block.id, (block.children ?? []).length, b);
-    else if (at && at.parent !== null && !tree.isSection(b) && !tree.find(blocks, at.parent)?.component) next = tree.insert(blocks, at.parent, at.index + 1, b);
+    if (at && block && tree.isSection(block) && !tree.isSection(b) && open(block)) next = tree.insert(blocks, block.id, (block.children ?? []).length, b);
+    else if (at && at.parent !== null && !tree.isSection(b) && open(tree.find(blocks, at.parent) ?? undefined)) next = tree.insert(blocks, at.parent, at.index + 1, b);
     else if (at) next = tree.insert(blocks, null, (at.parent !== null ? tree.locate(blocks, at.parent)!.index : at.index) + 1, b);
     else next = tree.insert(blocks, null, blocks.length, b);
     setBlocks(next);
@@ -346,9 +348,9 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const lockedFor = (b: Block | null): Set<string> | "all" | undefined => {
     if (!b) return undefined;
     const comp = (x: Block) => components.data?.components.find((c) => c.ref === x.component?.ref);
-    if (b.component) return lockedOf(comp(b));
     const parent = parentOf(b.id);
-    if (parent?.component) return lockedOf(comp(parent)).has("children") ? "all" : undefined;
+    if (parent?.component && lockedOf(comp(parent)).has("children")) return "all"; // the section's blocks are its master's
+    if (b.component) return lockedOf(comp(b));
     return undefined;
   };
   const label = (b: Block) => info.schema.blocks.find((x) => x.type === b.type)?.label ?? b.type;
@@ -786,7 +788,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                   path={path}
                   block={block}
                   info={saved.instances?.[block.id]}
-                  inInstance={!!parentOf(block.id)?.component}
+                  inInstance={lockedFor(block) === "all"}
                   taken={tree.allIds(blocks)}
                   dirty={dirty}
                   revision={saved.revision}

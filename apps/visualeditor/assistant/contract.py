@@ -248,14 +248,15 @@ class _Doc:
         return "the page" if level == "page" else f"the {level} {target}"
 
     def may_override(self, block: dict, prop: str) -> None:
-        """An instance (or a block of an instance's section) changes only in what its component leaves open."""
-        owner = block if "component" in block else self.parent_of(block["id"])
-        if owner is None or "component" not in owner:
-            return
-        prop = prop if owner is block else "children"  # a block of an instance's section is its slot's
-        opened = self.ctx.properties.get(owner["component"]["ref"], None)
-        if opened is not None and prop not in opened:
-            raise Refused(f"{prop} of {owner['id']} is its component's own: the master is not changed from here")
+        """An instance changes only in what its component leaves open; a block of an instance's section (an instance
+        of its own too: a component in a component) is that section's slot, "children"."""
+        parent = self.parent_of(block["id"])
+        for owner, what in ((block, prop), (parent, "children")):
+            if owner is None or "component" not in owner:
+                continue
+            opened = self.ctx.properties.get(owner["component"]["ref"], None)
+            if opened is not None and what not in opened:
+                raise Refused(f"{what} of {owner['id']} is its component's own: the master is not changed from here")
 
 
 def _question(x) -> bool:

@@ -147,8 +147,6 @@ def _section(b: dict, where: str, depth: int) -> tuple[dict, list[str]]:
         child, found = _block(c, j, depth=1, where=f"{where}, child {j + 1}")
         out["children"].append(child)
         problems += found
-        if "component" in b and "component" in child:
-            problems.append(f"{where}, child {j + 1}: a component's section holds no other component")
     if "id" in b:
         out["id"] = b["id"]
     problems += _name(b, out, where)

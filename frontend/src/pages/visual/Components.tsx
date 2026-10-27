@@ -69,6 +69,11 @@ function ImpactModal({ impact, title, applying, onApply, onClose }: { impact: Im
             {impact.instances} instance(s) on {impact.pages.length} page(s) get version {impact.version} of «{impact.name}». Each page becomes its next revision; what an instance overrides stays its
             own. The site&apos;s release is approved again before it goes live.
           </Text>
+          {!!impact.holders?.length && (
+            <Text size="sm">
+              It is inside {impact.holders.map((h) => `«${h}»`).join(", ")}: {impact.holders.length > 1 ? "they get" : "it gets"} its next version with it, on every page too.
+            </Text>
+          )}
           {impact.blocked && (
             <Alert color="red" variant="light" p={6}>
               <Text size="sm">A page&apos;s checks refuse what this makes of it (below): nothing can be applied.</Text>
@@ -173,7 +178,7 @@ export function InstanceBox({
   path: string;
   block: Block;
   info: InstanceInfo | undefined;
-  /** the block is inside a section that is an instance: it is that component's */
+  /** the block is inside a section that is an instance whose blocks are its master's (the slot locked) */
   inInstance: boolean;
   dirty: boolean;
   revision: number;
@@ -216,8 +221,8 @@ export function InstanceBox({
   if (inInstance)
     return (
       <Text size="xs" c="dimmed" p="xs">
-        This block is part of a component&apos;s section: select the section to work with the component. It is the instance&apos;s own only while the component leaves the section&apos;s blocks open
-        (its slot).
+        This block is part of a component&apos;s section whose blocks are the component&apos;s own: select the section to work with the component. Open its slot (the section&apos;s blocks) in the
+        component&apos;s properties to change them here.
       </Text>
     );
   if (!block.component)

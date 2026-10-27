@@ -100,6 +100,8 @@ export type Impact = {
   version: number;
   instances: number;
   blocked: boolean;
+  /** components whose masters hold this one: each gets its next version too */
+  holders: string[];
   pages: { path: string; problems: string[]; instances: { block: string; variant: string; kept: string[]; changes: { key: string; before: unknown; after: unknown }[] }[] }[];
 };
 

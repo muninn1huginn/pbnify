@@ -14,6 +14,11 @@ Properties: what an instance may have of its own (PROPERTIES, by the master's ty
 its own blocks). A component that lists them keeps everything else the master's: the editor locks those fields, a
 save that adds an override there is refused, and a new master puts them back. None listed: every property is open.
 
+A component in a component: a section's master may hold instances of other components (blocks: a section holds no
+section, so it goes one level deep), each with its mark as the master keeps it. A new version of such an inner
+component is a new version of every component whose master holds it too (the inner instance in it renewed as on a
+page), and both reach the pages. An inner component is not deleted, nor its variant removed, while a master shows it.
+
 A new version of the master is the master everywhere except what each instance overrides; it reaches every page of
 the site whose instance it changes as that page's next revision (aigen.edit_page: its lock, QA and audit), all pages
 or none.
@@ -67,11 +72,12 @@ def _key(taken) -> str:
     return key
 
 
-def strip(block: dict) -> dict:
-    """The block as a master keeps it: no ids, no mark (its section's blocks' neither)."""
-    out = {k: v for k, v in block.items() if k not in ("id", "component")}
+def strip(block: dict, *, inner: bool = False) -> dict:
+    """The block as a master keeps it: no ids and no mark of its own; its section's blocks without ids, an instance
+    among them (`inner`) keeping its mark."""
+    out = {k: v for k, v in block.items() if k != "id" and (inner or k != "component")}
     if "children" in out:
-        out["children"] = [strip(c) for c in out["children"]]
+        out["children"] = [strip(c, inner=True) for c in out["children"]]
     return out
 
 
@@ -80,7 +86,7 @@ def overrides(instance: dict, master: dict) -> list[str]:
     keys = sorted(k for k in set(instance) | set(master) if k not in _OWN and instance.get(k) != master.get(k))
     a, b = instance.get("style") or {}, master.get("style") or {}
     keys += [f"style.{bp}" for bp in blockstyle.STYLE_KEYS if a.get(bp) != b.get(bp)]
-    if [strip(c) for c in instance.get("children") or []] != (master.get("children") or []):
+    if [strip(c, inner=True) for c in instance.get("children") or []] != (master.get("children") or []):
         keys.append("children")
     return keys
 
@@ -133,7 +139,7 @@ def _value(block: dict, key: str):
     if key.startswith("style."):
         return (block.get("style") or {}).get(key.split(".", 1)[1])
     if key == "children":
-        return [strip(c) for c in block.get("children") or []]
+        return [strip(c, inner=True) for c in block.get("children") or []]
     return block.get(key)
 
 
@@ -287,9 +293,9 @@ def create(page: GeneratedPage, block_id: str, name: str, user, *, base: int | N
         raise ValidationError("This block is a component's instance already")
     parent = next((s for s in content["blocks"] if any(c is block for c in s.get("children") or [])), None)
     if parent is not None and "component" in parent:
-        raise ValidationError("A block of a component's section is that component's: make the section one instead")
-    if block.get("type") == blockstyle.CONTAINER and any("component" in c for c in block.get("children") or []):
-        raise ValidationError("A section holding an instance cannot be a component (one level of components)")
+        owner = run.components.filter(key=parent["component"]["ref"]).first()
+        if owner is not None and owner.properties is not None and "children" not in owner.properties:
+            raise ValidationError(f"The blocks of «{owner.name}»'s section are the component's: change its master")
     with transaction.atomic():
         if run.components.count() >= MAX_COMPONENTS:
             raise ValidationError(f"At most {MAX_COMPONENTS} components on a site")
@@ -379,6 +385,7 @@ def impact(comp: Component, new: dict[str, dict], version: int) -> dict:
              for page, content, report in plan]  # fmt: skip
     return {"ref": comp.key, "name": comp.name, "version": version, "pages": pages,
             "instances": sum(len(p["instances"]) for p in pages),
+            "holders": [h.name for h in holders(comp) if _renewed(h, comp, new, version) != _current(h)],
             "blocked": any(p["problems"] for p in pages)}  # fmt: skip
 
 
@@ -409,8 +416,32 @@ def _up_to_date(comp: Component, block: dict) -> None:
         raise ValidationError("This instance is of an older version: update it to the current one first")
 
 
+def _shows(masters: dict[str, dict], key: str, variant: str | None = None) -> bool:
+    """Whether the masters ({variant: master}) hold an instance of the component `key` (of that variant)."""
+    return any(c["component"]["ref"] == key and variant in (None, variant_of(c))
+               for m in masters.values() for c in instances(m.get("children") or []))  # fmt: skip
+
+
+def holders(comp: Component, variant: str | None = None) -> list[Component]:
+    """The other components whose current masters hold an instance of `comp` (of that variant)."""
+    return [c for c in comp.run.components.exclude(pk=comp.pk).prefetch_related("versions")
+            if _shows(_current(c), comp.key, variant)]  # fmt: skip
+
+
+def _renewed(holder: Component, comp: Component, new: dict[str, dict], version: int) -> dict[str, dict]:
+    """The holder's current masters with their instances of `comp` renewed to `new` as `version` (as on a page)."""
+    ctx = {"comp": comp, "masters": _masters(comp), "new": new, "version": version, "force": False, "report": [],
+           "taken": set()}  # fmt: skip
+    out = {}
+    for name, master in _current(holder).items():
+        kids = [{**c, "id": f"m{j}"} for j, c in enumerate(master.get("children") or [])]  # ids for the moment
+        out[name] = strip(_renew({**master, "children": kids}, ctx))
+    return out
+
+
 def _new_version(comp: Component, new: dict[str, dict], user, *, action: str, **audit) -> int:
-    """`new` ({variant: master}) as the component's next version, on every page; under the caller's lock on comp."""
+    """`new` ({variant: master}) as the component's next version, on every page, and of every component holding it
+    (their next versions, on every page too); under the caller's lock on comp. Returns the pages changed."""
     if new == _current(comp):
         raise ValidationError("That is the component as it is: nothing to change")
     comp.version += 1
@@ -418,6 +449,11 @@ def _new_version(comp: Component, new: dict[str, dict], user, *, action: str, **
     ComponentVersion.objects.create(component=comp, version=comp.version, block=new[DEFAULT], author=user,
                                     variants={k: v for k, v in new.items() if k != DEFAULT})  # fmt: skip
     changed = _spread(comp, user)
+    for holder in holders(comp):
+        holder = Component.objects.select_for_update().get(pk=holder.pk)
+        renewed = _renewed(holder, comp, new, comp.version)
+        if renewed != _current(holder):
+            changed += _new_version(holder, renewed, user, action="visual_component_updated", inner=comp.key)
     AuditLog.record(AuditLog.Kind.CONFIG, comp.run, actor=user, action=action, component=comp.key,
                     version=comp.version, pages=changed, **audit)  # fmt: skip
     return changed
@@ -480,6 +516,9 @@ def revert(comp: Component, version: int, user, *, dry_run: bool = False):
     if old is None:
         raise ValidationError("No such version of the component")
     new = {DEFAULT: old.block, **(old.variants or {})}
+    keys = set(comp.run.components.values_list("key", flat=True))
+    if gone := sorted({c["component"]["ref"] for m in new.values() for c in instances(m.get("children") or [])} - keys):
+        raise ValidationError(f"Version {version} shows a component deleted since ({', '.join(gone)})")
     if dry_run:
         return impact(comp, new, comp.version + 1)
     with transaction.atomic():
@@ -525,6 +564,8 @@ def remove_variant(comp: Component, name: str, user) -> int:
                 or []) if b["component"]["ref"] == comp.key and variant_of(b) == name]  # fmt: skip
         if used:
             raise ValidationError(f"{len(used)} instance(s) on pages show the variant “{name}”: switch or detach them")
+        if shown := holders(comp, name):
+            raise ValidationError(f"«{shown[0].name}» shows the variant “{name}”: change its master first")
         _new_version(comp, {k: v for k, v in current.items() if k != name}, user,
                      action="visual_component_variant_removed", variant=name)  # fmt: skip
     return comp.version
@@ -534,6 +575,8 @@ def delete(comp: Component, user) -> None:
     """Only a component no page uses: an instance is detached in the editor first (it stays as a block)."""
     if comp.key in uses(comp.run):
         raise ValidationError("Pages still use this component: detach its instances first")
+    if shown := holders(comp):
+        raise ValidationError(f"«{shown[0].name}» shows this component: change its master first")
     AuditLog.record(AuditLog.Kind.CONFIG, comp.run, actor=user, action="visual_component_deleted",
                     component=comp.key, name=comp.name)  # fmt: skip
     comp.delete()

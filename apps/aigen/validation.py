@@ -683,8 +683,6 @@ def check_content(data: dict) -> list[str]:
                 problems.append(f"Block {i + 1}: a section inside a section")
             if set(b) - {"type", "id", "style", "children", "component", "name"}:
                 problems.append(f"Block {i + 1}: a section has only its children, id, style and component")
-            elif "component" in b and any("component" in c for c in children):
-                problems.append(f"Block {i + 1}: a component's section holds no other component")
     for i, b in enumerate(every):
         if b.get("type") == CONTAINER:
             problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
