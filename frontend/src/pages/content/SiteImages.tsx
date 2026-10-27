@@ -40,6 +40,10 @@ export default function SiteImages({
   const [library, setLibrary] = useState(false);
   const [alt, setAlt] = useState(currentAlt);
   useEffect(() => setAlt(currentAlt), [currentAlt, opened]);
+  // the library as it is now: an image may have been added elsewhere since it was last shown
+  useEffect(() => {
+    if (opened) qc.invalidateQueries({ queryKey: ["ai-media", site] });
+  }, [opened, qc, site]);
   const pick = (a: AiMedia) => onPick(librarySrc(a.id), alt.trim() || Object.values(a.alt)[0] || "");
   return (
     <Modal opened={opened} onClose={onClose} size="lg" title={replacing ? "Replace the image" : "Insert an image"}>

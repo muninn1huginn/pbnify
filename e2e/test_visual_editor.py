@@ -652,6 +652,7 @@ def test_the_assistant_on_two_pages_estimated_proposed_and_applied(page):
     info = page.request.get(f"{api}/visual-editor/").json()
     docs = {p["path"]: page.request.get(f"{api}/visual-editor/page/?path={p['path']}").json()
             for p in info["pages"] if p["page_type"] == "article"}  # fmt: skip
+
     def fresh(d):  # the fake plan rewrites the first heading or paragraph: one not rewritten yet changes
         first = next((b for b in d["blocks"] if b["type"] in ("paragraph", "heading")), None)
         return first is not None and not (first.get("text") or "").startswith("Rewritten by AI") and not any(
@@ -867,3 +868,122 @@ def test_the_assistant_offers_three_versions_and_one_is_kept(page):
     runs = page.request.get(f"{api}/visual-editor/assistant/?path={path}").json()["runs"][:3]
     assert sorted(r["status"] for r in runs) == ["applied", "discarded", "discarded"]
     assert next(r for r in runs if r["status"] == "applied")["scope"]["variant"] == 2
+
+
+def test_a_page_saved_as_a_template_remakes_another_and_starts_a_new_one(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    source, target = [p["path"] for p in info["pages"] if p["page_type"] == "article"][:2]
+    blocks = page.request.get(f"{api}/visual-editor/page/?path={source}").json()["blocks"]
+    page.goto(f"/sites/{site['id']}/visual?path={source}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("tab", name="Pages").click()
+    page.get_by_role("button", name="Save this page as one…").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Name").fill("Article layout")
+    dialog.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("«Article layout» is a template of the site now")).to_be_visible(timeout=20_000)
+
+    # another page: what it would change first, then its next revision
+    page.goto(f"/sites/{site['id']}/visual?path={target}")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("tab", name="Pages").click()
+    template = page.locator("[data-testid^='template-']").filter(has_text="Article layout")
+    template.get_by_role("button", name="Apply…").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_text(re.compile(r"give way to the template's \d+"))).to_be_visible(timeout=20_000)
+    dialog.get_by_role("button", name="Apply to this page").click()
+    expect(page.get_by_text(re.compile(r"^The page is made of the template now"))).to_be_visible(timeout=20_000)
+    after = page.request.get(f"{api}/visual-editor/page/?path={target}").json()["blocks"]
+    assert [b["type"] for b in after] == [b["type"] for b in blocks]
+    assert not {b["id"] for b in after} & {b["id"] for b in blocks}, "a template's blocks get new ids"
+
+    # a new page made of it
+    page.get_by_role("tab", name="Pages").click()
+    page.get_by_role("button", name="New", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Title").fill("From a template")
+    dialog.get_by_role("textbox", name="Start from").click()
+    page.get_by_role("option", name=re.compile(r"^Article layout")).click()
+    dialog.get_by_role("button", name="Create").click()
+    expect(page).to_have_url(re.compile(r"from-a-template"), timeout=20_000)
+    made = page.request.get(f"{api}/visual-editor/page/?path=/from-a-template/").json()["blocks"]
+    assert [b["type"] for b in made] == [b["type"] for b in blocks]
+
+
+def test_a_restored_pages_image_is_put_from_the_sites_library_and_served_as_its_own_copy(page):
+    sites = page.request.get("/api/sites/?q=old.test").json()["results"]
+    site = next(s for s in sites if s["domain_name"] == "old.test")
+    csrf = {"X-CSRFToken": next(c["value"] for c in page.context.cookies() if c["name"] == "csrftoken")}
+    uploaded = page.request.post(f"/api/ai-generator/sites/{site['id']}/media/", headers=csrf, multipart={
+        "file": {"name": "badge.png", "mimeType": "image/png", "buffer": _png()}, "license": "own"})  # fmt: skip
+    assert uploaded.status == 201, uploaded.text()
+    asset = uploaded.json()["id"]
+
+    page.goto(f"/sites/{site['id']}/content?path=/about/")
+    editor = page.locator(".ProseMirror")
+    expect(editor).to_be_visible(timeout=30_000)
+    editor.locator("p").first.click()
+    page.get_by_role("button", name="Insert an image").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Alternative text").fill("Our badge")
+    dialog.get_by_test_id(f"site-image-{asset}").get_by_role("button", name="Insert").click()
+    expect(editor.locator("img[alt='Our badge']")).to_have_attribute("src", f"/api/ai-generator/media/{asset}/file/")
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text(re.compile(r"^Saved"))).to_be_visible(timeout=20_000)
+    saved = page.request.get(f"/api/sites/{site['id']}/content/page/?path=/about/").json()
+    assert any("rights not confirmed" in n for n in saved["notes"]), "published only once its rights are shown"
+
+    # the preview: the site's own copy, relative to the page, served
+    page.get_by_role("button", name="Preview").click()
+    frame = page.frame_locator("iframe[title='Preview']")
+    img = frame.locator("img[alt='Our badge']")
+    expect(img).to_have_attribute("src", re.compile(r"^\.\./media/[0-9a-f]{16}\.png$"), timeout=20_000)
+    expect(img).to_have_js_property("naturalWidth", 16)
+
+    # replaced: another image of the library takes the selected one's place, its alt text offered again
+    second = {"file": {"name": "badge2.png", "mimeType": "image/png", "buffer": _png()}, "license": "own"}
+    library = f"/api/ai-generator/sites/{site['id']}/media/"
+    other = page.request.post(library, headers=csrf, multipart=second).json()["id"]
+    page.keyboard.press("Escape")
+    editor.locator("img[alt='Our badge']").click()
+    page.get_by_role("button", name="Replace the image").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_label("Alternative text")).to_have_value("Our badge")
+    dialog.get_by_test_id(f"site-image-{other}").get_by_role("button", name="Use here").click()
+    expect(editor.locator("img[alt='Our badge']")).to_have_attribute("src", f"/api/ai-generator/media/{other}/file/")
+
+
+def test_a_page_of_the_main_language_is_translated_from_the_page_manager(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    csrf = {"X-CSRFToken": next(c["value"] for c in page.context.cookies() if c["name"] == "csrftoken")}
+    run = page.request.get(f"/api/ai-generator/sites/{site['id']}/spec/").json()["runs"][0]
+    added = page.request.post(f"/api/ai-generator/runs/{run['id']}/add-locale/", headers=csrf, data={"locale": "pl-PL"})
+    assert added.ok, added.text()
+
+    page.goto(f"/sites/{site['id']}/visual?path=/")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("tab", name="Pages").click()
+    page.get_by_role("button", name="New", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Title").fill("Price list")
+    expect(dialog.get_by_role("checkbox", name="pl-PL")).to_be_disabled()  # a page to write: translated later
+    dialog.get_by_role("button", name="Create").click()
+    expect(page).to_have_url(re.compile(r"price-list"), timeout=20_000)
+    page.get_by_role("tab", name="Pages").click()
+    page.get_by_role("button", name="Price list page actions").click()
+    page.get_by_role("menuitem", name=re.compile(r"^Translate into .*pl-PL")).click()  # every language it lacks
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_text(re.compile(r"About \$\d"))).to_be_visible(timeout=20_000)
+    dialog.get_by_role("button", name="Translate").click()
+    expect(page.get_by_text(re.compile(r"^Being translated"))).to_be_visible(timeout=30_000)
+    pages = page.request.get(f"{api}/visual-editor/pages/").json()["pages"]
+    mine = next(p for p in pages if p["path"] == "/price-list/")
+    assert mine["untranslated"] == [] and {p["locale"] for p in pages if p["logical_id"] == mine["logical_id"]} == {
+        "uk-UA", "en-US", "pl-PL"}  # fmt: skip
