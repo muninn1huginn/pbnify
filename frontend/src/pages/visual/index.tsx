@@ -2,7 +2,7 @@
  * blocks in the Navigator, the selected one in the Inspector, per breakpoint. Edits are local until Save draft, which
  * makes the page's next revision (the AI Generator's own edit, under its lock); undo and redo work on every change,
  * an unsaved page is kept in this browser to recover. History, preview and publishing are the Content editor's. */
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Center, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Select, Stack, Tabs, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Badge, Box, Button, Center, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Select, Stack, Switch, Tabs, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import {
   IconArrowBackUp,
   IconArrowDown,
@@ -28,13 +28,18 @@ import { notifications } from "@mantine/notifications";
 import { contentApi } from "../content/api";
 import { type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
 import Canvas from "./Canvas";
+import DesignPanel from "./DesignPanel";
 import Inspector from "./Inspector";
+import * as tree from "./tree";
 import { newId } from "./style";
 
 // Messages at the bottom: the editor's toolbar is at the top
 const notifyOk = (message: string) => notifications.show({ color: "teal", message, position: "bottom-right" });
 const notifyError = (e: unknown) =>
   notifications.show({ color: "red", title: "Error", message: e instanceof Error ? e.message : String(e), position: "bottom-right" });
+
+const AUTOSAVE_MS = 8000; // after the last change
+const RETRIES = [2000, 5000, 15000]; // a save that failed for another reason than a conflict is tried again
 
 type History = { past: VisualDoc[]; future: VisualDoc[]; group: string; at: number };
 const GROUP_MS = 800; // typing in one field is one step of undo
@@ -56,7 +61,9 @@ function readStored(site: number, path: string): { revision: number; doc: Visual
 function Editor({ site, path, info, siteName, onPath }: { site: number; path: string; info: NonNullable<ReturnType<typeof useInfo>["data"]>; siteName: string; onPath: (p: string) => void }) {
   const qc = useQueryClient();
   const page = useQuery({ queryKey: ["visual", site, "page", path], queryFn: () => visualApi.open(site, path), refetchOnWindowFocus: false });
-  const canvas = useQuery({ queryKey: ["visual", site, "canvas", page.data?.revision], queryFn: () => visualApi.canvas(site), enabled: !!page.data, refetchOnWindowFocus: false });
+  // the canvas is the site as saved: a new revision or a new design is a new build
+  const [designRev, setDesignRev] = useState(0);
+  const canvas = useQuery({ queryKey: ["visual", site, "canvas", page.data?.revision, designRev], queryFn: () => visualApi.canvas(site), enabled: !!page.data, refetchOnWindowFocus: false });
   const [saved, setSaved] = useState<PageDoc | null>(null);
   const [doc, setDoc] = useState<VisualDoc | null>(null);
   const [hist, setHist] = useState<History>({ past: [], future: [], group: "", at: 0 });
@@ -75,8 +82,13 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const [menuFor, setMenuFor] = useState<string | null>(null);
 
   // the page as saved: what the editor starts from (and an unsaved copy of it to recover, if this browser has one)
+  const ownSave = useRef<number | null>(null); // the revision our own save made: it does not reset the editor
   useEffect(() => {
     if (!page.data) return;
+    if (ownSave.current === page.data.revision) {
+      setSaved(page.data);
+      return;
+    }
     setSaved(page.data);
     setDoc(docOf(page.data));
     setHist({ past: [], future: [], group: "", at: 0 });
@@ -137,18 +149,45 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     return () => clearTimeout(t);
   }, [doc?.blocks, site]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [autosave, setAutosave] = useState(() => {
+    try {
+      return localStorage.getItem("pbnify:ve:autosave") !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const failures = useRef(0);
+  const current = useRef<VisualDoc | null>(null);
+  current.current = doc;
   const save = useMutation({
-    mutationFn: () => visualApi.save(site, path, doc!, saved!.revision),
-    onSuccess: (p) => {
+    mutationFn: ({ sent }: { sent: VisualDoc; auto: boolean }) => visualApi.save(site, path, sent, saved!.revision),
+    onSuccess: (p, { sent, auto }) => {
+      failures.current = 0;
+      ownSave.current = p.revision;
       qc.setQueryData(["visual", site, "page", path], p);
-      notifyOk(p.revision === saved?.revision ? "Nothing changed" : "Saved as a draft revision: publish it to put it live");
+      // what the server keeps (cleaned, ids) replaces the editor's only if nothing changed while it was saving
+      if (same(current.current, sent)) setDoc(docOf(p));
+      if (!auto) notifyOk(p.revision === saved?.revision ? "Nothing changed" : "Saved as a draft revision: publish it to put it live");
     },
-    onError: (e) => {
+    onError: (e, { auto }) => {
       const text = e instanceof Error ? e.message : String(e);
-      if (/reload|changed since/i.test(text)) setConflict(true);
+      if (/reload|changed since/i.test(text)) {
+        setConflict(true); // never retried: the other save is kept
+      } else if (auto && failures.current < RETRIES.length) {
+        const wait = RETRIES[failures.current++];
+        setTimeout(() => current.current && save.mutate({ sent: current.current, auto: true }), wait);
+        return;
+      }
       notifyError(e);
     },
   });
+  const saveNow = (auto = false) => doc && save.mutate({ sent: doc, auto });
+  // autosave: a while after the last change, not during a conflict, a refused style or a save already on its way
+  useEffect(() => {
+    if (!autosave || !dirty || conflict || renderError || save.isPending || !doc) return;
+    const t = setTimeout(() => save.mutate({ sent: doc, auto: true }), AUTOSAVE_MS);
+    return () => clearTimeout(t);
+  }, [autosave, dirty, conflict, renderError, doc, save.isPending]); // eslint-disable-line react-hooks/exhaustive-deps — a change made while saving is saved after it
   const publish = useMutation({
     mutationFn: () => contentApi.publish(site, [path]),
     onSuccess: (r) => notifyOk(r.job ? `Publishing: job #${r.job}${r.release ? `, release ${r.release}` : ""}` : "Published"),
@@ -169,7 +208,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (dirty && !save.isPending) save.mutate();
+        if (dirty && !save.isPending) saveNow();
       } else if (mod && e.key.toLowerCase() === "z" && !typing) {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -185,40 +224,112 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
 
   const blocks = useMemo(() => doc?.blocks ?? [], [doc]);
   const order = useMemo(() => blocks.map((b) => b.id), [blocks]);
-  const block = blocks.find((b) => b.id === selected) ?? null;
+  const block = tree.find(blocks, selected);
   if (page.isLoading || !doc || !saved) return <Loading />;
   if (page.isError) return <Alert color="red">{page.error instanceof Error ? page.error.message : "This page cannot be opened"}</Alert>;
 
-  const setBlocks = (next: Block[], group = "") => change({ ...doc, blocks: next }, group);
-  const index = (id: string) => blocks.findIndex((b) => b.id === id);
-  const move = (id: string, to: number) => {
-    const from = index(id);
-    if (from < 0 || to < 0 || to >= blocks.length || from === to) return;
-    const next = [...blocks];
-    const [b] = next.splice(from, 1);
-    next.splice(to, 0, b);
-    setBlocks(next);
-  };
+  const setBlocks = (next: Block[], group = "") => next !== blocks && change({ ...doc, blocks: next }, group);
   const remove = (id: string) => {
-    setBlocks(blocks.filter((b) => b.id !== id));
+    setBlocks(tree.remove(blocks, id));
     setSelected(null);
   };
   const duplicate = (id: string) => {
-    const i = index(id);
-    const copy = { ...structuredClone(blocks[i]), id: newId(new Set(order)) };
-    setBlocks([...blocks.slice(0, i + 1), copy, ...blocks.slice(i + 1)]);
-    setSelected(copy.id);
+    const { blocks: next, copy } = tree.duplicate(blocks, id);
+    setBlocks(next);
+    if (copy) setSelected(copy.id);
   };
+  /** A new block: into the selected section, after the selected block (in its section), or at the end. */
   const add = (type: Block["type"]) => {
     const proto = info.schema.blocks.find((b) => b.type === type)!.new;
-    const b = { ...structuredClone(proto), id: newId(new Set(order)) } as Block;
-    const at = selected ? index(selected) + 1 : blocks.length;
-    setBlocks([...blocks.slice(0, at), b, ...blocks.slice(at)]);
+    const b = { ...structuredClone(proto), id: newId(tree.allIds(blocks)) } as Block;
+    const at = selected ? tree.locate(blocks, selected) : null;
+    let next: Block[];
+    if (at && block && tree.isSection(block) && !tree.isSection(b)) next = tree.insert(blocks, block.id, (block.children ?? []).length, b);
+    else if (at && at.parent !== null && !tree.isSection(b)) next = tree.insert(blocks, at.parent, at.index + 1, b);
+    else if (at) next = tree.insert(blocks, null, (at.parent !== null ? tree.locate(blocks, at.parent)!.index : at.index) + 1, b);
+    else next = tree.insert(blocks, null, blocks.length, b);
+    setBlocks(next);
     setSelected(b.id);
     setTab("navigator");
   };
+  const label = (b: Block) => info.schema.blocks.find((x) => x.type === b.type)?.label ?? b.type;
+  const row = (b: Block, i: number, siblings: Block[], parent: string | null) => {
+    const prev = i > 0 ? siblings[i - 1] : null;
+    return (
+      <div key={b.id}>
+        <Group
+          gap={4}
+          wrap="nowrap"
+          pl={parent ? 30 : 14}
+          pr={2}
+          py={4}
+          draggable
+          onDragStart={(e) => (e.stopPropagation(), (dragged.current = b.id))}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.stopPropagation();
+            const d = dragged.current;
+            dragged.current = null;
+            if (d) setBlocks(tree.isSection(b) && d !== b.id && !tree.isSection(tree.find(blocks, d)!) ? tree.moveTo(blocks, d, b.id, true) : tree.moveTo(blocks, d, b.id));
+          }}
+          style={{ borderRadius: 4, cursor: "grab", background: b.id === selected ? "var(--mantine-color-violet-light)" : undefined }}
+          data-testid={`nav-${b.id}`}
+        >
+          <UnstyledButton onClick={() => setSelected(b.id)} style={{ flex: 1, minWidth: 0 }}>
+            <Text size="xs" c="dimmed">
+              {label(b)}
+              {b.style ? " · styled" : ""}
+            </Text>
+            <Text size="sm" truncate>
+              {tree.isSection(b) ? `${(b.children ?? []).length} block(s): drop blocks here` : words(b) || "—"}
+            </Text>
+          </UnstyledButton>
+          <Menu position="right-start" withinPortal returnFocus={false} opened={menuFor === b.id} onChange={(open) => setMenuFor(open ? b.id : null)}>
+            <Menu.Target>
+              <ActionIcon size="sm" variant="subtle" color="gray" aria-label="Block actions">
+                <IconDots size={14} />
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item leftSection={<IconArrowUp size={14} />} disabled={i === 0} onClick={() => setBlocks(tree.shift(blocks, b.id, -1))}>
+                Move up
+              </Menu.Item>
+              <Menu.Item leftSection={<IconArrowDown size={14} />} disabled={i === siblings.length - 1} onClick={() => setBlocks(tree.shift(blocks, b.id, 1))}>
+                Move down
+              </Menu.Item>
+              {parent === null && !tree.isSection(b) && prev && tree.isSection(prev) && (
+                <Menu.Item leftSection={<IconArrowDown size={14} />} onClick={() => setBlocks(tree.moveTo(blocks, b.id, prev.id, true))}>
+                  Into the section above
+                </Menu.Item>
+              )}
+              {parent !== null && (
+                <Menu.Item leftSection={<IconArrowUp size={14} />} onClick={() => setBlocks(tree.moveOut(blocks, b.id))}>
+                  Out of the section
+                </Menu.Item>
+              )}
+              <Menu.Item leftSection={<IconCopy size={14} />} onClick={() => duplicate(b.id)}>
+                Duplicate
+              </Menu.Item>
+              <Menu.Item leftSection={<IconTrash size={14} />} color="red" disabled={parent === null && blocks.length === 1} onClick={() => remove(b.id)}>
+                Delete
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
+        {(b.children ?? []).map((c, j) => row(c, j, b.children!, b.id))}
+      </div>
+    );
+  };
   const width = info.schema.breakpoints.find((b) => b.key === bp)?.canvas ?? 1280;
-  const status = save.isPending ? ["Saving…", "blue"] : save.isError && !dirty ? ["Save failed", "red"] : dirty ? ["Unsaved", "yellow"] : ["Saved", "teal"];
+  const status = save.isPending
+    ? ["Saving…", "blue"]
+    : conflict
+      ? ["Conflict", "orange"]
+      : save.isError && dirty
+        ? ["Save failed", "red"]
+        : dirty
+          ? [autosave ? "Unsaved · autosave" : "Unsaved", "yellow"]
+          : ["Saved", "teal"];
 
   return (
     <Box style={{ position: "fixed", inset: 0, zIndex: 300, background: "var(--mantine-color-body)", display: "flex", flexDirection: "column" }}>
@@ -245,6 +356,22 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
           <Badge color={status[1]} variant="light">
             {status[0]}
           </Badge>
+          <Tooltip label={`Save the draft ${AUTOSAVE_MS / 1000} s after the last change (a new revision each time). Off: Save draft by hand.`}>
+            <Switch
+              size="xs"
+              label="Autosave"
+              checked={autosave}
+              onChange={(e) => {
+                const on = e.currentTarget.checked;
+                setAutosave(on);
+                try {
+                  localStorage.setItem("pbnify:ve:autosave", on ? "on" : "off");
+                } catch {
+                  /* a private window: the choice lasts this session */
+                }
+              }}
+            />
+          </Tooltip>
           <Text size="xs" c="dimmed" visibleFrom="lg">
             r{saved.revision} · {saved.status}
           </Text>
@@ -277,7 +404,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <IconHistory size={18} />
             </ActionIcon>
           </Tooltip>
-          <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} disabled={!dirty || !!renderError} loading={save.isPending} onClick={() => save.mutate()}>
+          <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} disabled={!dirty || !!renderError} loading={save.isPending && !save.variables?.auto} onClick={() => saveNow()}>
             Save draft
           </Button>
           {info.can_publish && (
@@ -329,6 +456,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <Tabs.Tab value="pages">Pages</Tabs.Tab>
               <Tabs.Tab value="navigator">Navigator</Tabs.Tab>
               <Tabs.Tab value="add">Add</Tabs.Tab>
+              <Tabs.Tab value="design">Design</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="pages" style={{ flex: 1, minHeight: 0 }}>
               <ScrollArea h="100%" p={6}>
@@ -351,59 +479,16 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                     Page
                   </Text>
                 </UnstyledButton>
-                {blocks.map((b, i) => (
-                  <Group
-                    key={b.id}
-                    gap={4}
-                    wrap="nowrap"
-                    pl={14}
-                    pr={2}
-                    py={4}
-                    draggable
-                    onDragStart={() => (dragged.current = b.id)}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => dragged.current && move(dragged.current, i)}
-                    style={{ borderRadius: 4, cursor: "grab", background: b.id === selected ? "var(--mantine-color-violet-light)" : undefined }}
-                    data-testid={`nav-${b.id}`}
-                  >
-                    <UnstyledButton onClick={() => setSelected(b.id)} style={{ flex: 1, minWidth: 0 }}>
-                      <Text size="xs" c="dimmed">
-                        {info.schema.blocks.find((x) => x.type === b.type)?.label}
-                        {b.style ? " · styled" : ""}
-                      </Text>
-                      <Text size="sm" truncate>
-                        {words(b) || "—"}
-                      </Text>
-                    </UnstyledButton>
-                    <Menu position="right-start" withinPortal returnFocus={false} opened={menuFor === b.id} onChange={(open) => setMenuFor(open ? b.id : null)}>
-                      <Menu.Target>
-                        <ActionIcon size="sm" variant="subtle" color="gray" aria-label="Block actions">
-                          <IconDots size={14} />
-                        </ActionIcon>
-                      </Menu.Target>
-                      <Menu.Dropdown>
-                        <Menu.Item leftSection={<IconArrowUp size={14} />} disabled={i === 0} onClick={() => move(b.id, i - 1)}>
-                          Move up
-                        </Menu.Item>
-                        <Menu.Item leftSection={<IconArrowDown size={14} />} disabled={i === blocks.length - 1} onClick={() => move(b.id, i + 1)}>
-                          Move down
-                        </Menu.Item>
-                        <Menu.Item leftSection={<IconCopy size={14} />} onClick={() => duplicate(b.id)}>
-                          Duplicate
-                        </Menu.Item>
-                        <Menu.Item leftSection={<IconTrash size={14} />} color="red" disabled={blocks.length === 1} onClick={() => remove(b.id)}>
-                          Delete
-                        </Menu.Item>
-                      </Menu.Dropdown>
-                    </Menu>
-                  </Group>
-                ))}
+                {blocks.map((b, i) => row(b, i, blocks, null))}
               </ScrollArea>
+            </Tabs.Panel>
+            <Tabs.Panel value="design" style={{ flex: 1, minHeight: 0 }}>
+              {tab === "design" && <DesignPanel site={site} onChanged={() => setDesignRev((n) => n + 1)} />}
             </Tabs.Panel>
             <Tabs.Panel value="add" style={{ flex: 1, minHeight: 0 }}>
               <Stack gap={6} p="xs">
                 <Text size="xs" c="dimmed">
-                  Inserted {selected ? "after the selected block" : "at the end of the page"}.
+                  Inserted {block && tree.isSection(block) ? "into the selected section" : selected ? "after the selected block" : "at the end of the page"}. A section holds blocks in columns; a section is never inside another.
                 </Text>
                 {info.schema.blocks.map((b) => (
                   <Button key={b.type} variant="default" size="xs" justify="start" leftSection={<IconPlus size={14} />} onClick={() => add(b.type)}>
@@ -431,7 +516,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
             block={block}
             breakpoint={bp}
             schema={info.schema}
-            onBlock={(b, group) => setBlocks(blocks.map((x) => (x.id === b.id ? b : x)), group)}
+            onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
             onPage={(fields, group) => change({ ...doc, ...fields }, group)}
           />
         </Box>

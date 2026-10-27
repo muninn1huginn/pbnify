@@ -95,3 +95,94 @@ def schema() -> dict:
             {"key": k, "max_width": w, "label": label, "canvas": c} for k, w, label, c in blockstyle.BREAKPOINTS
         ],  # fmt: skip
     }
+
+
+# --- the site's design tokens (the AI Generator's, apps.aigen.validation.TOKENS) ------------------------------
+def _font_key(stack: str) -> str | None:
+    from apps.aigen.validation import FONTS
+
+    return next((k for k, v in FONTS.items() if v == stack), None)
+
+
+def design(site: Site) -> dict:
+    """The site's tokens: the ones set (its design's last revision), what the site shows for each (its Look under
+    them) and what each may be; every page of the site follows them."""
+    from apps.aigen.validation import TOKENS
+
+    src = source(site)
+    adaptation = src.run.look_adaptations.first()
+    manifest = aigen.release_manifest(src.run)
+    tokens = manifest["tokens"]
+    look = styled_look(manifest["look_seed"], tokens)
+    shown = {"primary_color": look.colors[0], "background_color": look.colors[1], "accent_color": look.colors[2],
+             "font_heading": _font_key(look.font_heading), "font_body": _font_key(look.font_body),
+             **{k: getattr(look, k) for k in TOKENS if hasattr(look, k)}}  # fmt: skip
+    return {
+        "revision": adaptation.revision if adaptation else 0,
+        "set": {k: v for k, v in tokens.items() if k in TOKENS},
+        "shown": {k: shown.get(k) for k in TOKENS},
+        "tokens": [{"name": k, "kind": kind, "choices": allowed} for k, (kind, allowed) in TOKENS.items()],
+        "pages": len(manifest["pages"]),
+        "history": [
+            {"revision": a.revision, "author": a.author_kind, "created_at": a.created_at}
+            for a in src.run.look_adaptations.all()[:20]
+        ],  # fmt: skip
+    }
+
+
+def set_design(site: Site, changes: dict, user, *, base: int) -> dict:
+    """The tokens changed for the whole site, as the design's next revision (the operator's; Claude's CSS and the
+    header buttons kept). The site's release must be approved again. `base`: the revision the editor showed."""
+    from django.db import transaction
+
+    from apps.aigen.models import LookAdaptation
+    from apps.aigen.runtime import ensure_editable, void_release
+    from apps.aigen.validation import MIN_CONTRAST, TOKENS, contrast, validate_tokens
+    from apps.core.models import AuditLog
+
+    src = source(site)
+    run = src.run
+    ensure_editable(run)
+    if not isinstance(changes, dict) or not changes:
+        raise ValidationError("Nothing to change")
+    unknown = sorted(set(changes) - set(TOKENS))
+    if unknown:  # Claude's CSS and the header buttons are its design's, never set from here
+        raise ValidationError([f"{name}: not a design token the editor sets" for name in unknown])
+    with transaction.atomic():
+        current = run.look_adaptations.select_for_update().first()
+        if (current.revision if current else 0) != base:
+            raise ValidationError("The site's design changed since you opened it: reload it")
+        tokens = dict(current.tokens if current else (run.snapshot["spec"].get("design_tokens") or {}))
+        for name, value in changes.items():
+            allowed = TOKENS.get(name, (None, None))[1]
+            if isinstance(value, str) and allowed and not isinstance(allowed[0], str):
+                value = next((a for a in allowed if str(a) == value), value)  # "14" from a select → 14
+            if value is None:
+                tokens.pop(name, None)  # back to the Look's own
+            else:
+                tokens[name] = value
+        problems = validate_tokens({k: v for k, v in tokens.items() if k in TOKENS})
+        shown = design(site)["shown"] | {k: v for k, v in tokens.items() if k in TOKENS}
+        if not problems and contrast(shown["primary_color"], shown["background_color"]) < MIN_CONTRAST:
+            problems.append(f"Headings on the background: contrast below {MIN_CONTRAST}:1 (WCAG AA)")
+        if problems:
+            raise ValidationError(problems)
+        revision = (current.revision if current else 0) + 1
+        LookAdaptation.objects.create(run=run, revision=revision, tokens=tokens, author_kind="operator")
+    void_release(run, "design tokens changed in the Visual Editor", user)
+    AuditLog.record(AuditLog.Kind.CONFIG, run, actor=user, action="visual_design_changed", revision=revision,
+                    changes={k: v for k, v in changes.items()})  # fmt: skip
+    return design(site)
+
+
+def restore_design(site: Site, revision: int, user, *, base: int) -> dict:
+    """An earlier revision of the design back, as the next one."""
+    src = source(site)
+    old = src.run.look_adaptations.filter(revision=revision).first()
+    if old is None:
+        raise ValidationError("No such revision of the design")
+    current = design(site)["set"]
+    from apps.aigen.validation import TOKENS
+
+    changes = {k: old.tokens.get(k) for k in set(TOKENS) & (set(current) | set(old.tokens))}
+    return set_design(site, changes, user, base=base)

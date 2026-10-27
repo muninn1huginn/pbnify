@@ -17,7 +17,8 @@ type Props = {
   onPage: (fields: Partial<VisualDoc>, group: string) => void;
 };
 
-const GROUPS: { title: string; props: string[] }[] = [
+const GROUPS: { title: string; props: string[]; section?: boolean }[] = [
+  { title: "Layout", props: ["columns", "gap", "align_items"], section: true },
   { title: "Spacing", props: ["margin_top", "margin_bottom", "padding_top", "padding_bottom", "padding_left", "padding_right"] },
   { title: "Size", props: ["max_width"] },
   { title: "Typography", props: ["font_size", "font_weight", "line_height", "letter_spacing", "text_align", "text_transform", "color"] },
@@ -25,6 +26,8 @@ const GROUPS: { title: string; props: string[] }[] = [
   { title: "Visibility", props: ["hidden"] },
 ];
 const CHOICES: Record<string, string[]> = {
+  columns: ["1", "2", "3", "4"],
+  align_items: ["start", "center", "end", "stretch"],
   text_align: ["left", "center", "right", "justify"],
   text_transform: ["none", "uppercase", "lowercase", "capitalize"],
   font_weight: ["300", "400", "500", "600", "700", "800", "900"],
@@ -71,7 +74,7 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
   const set = (name: string, value: string | boolean | undefined) => onBlock({ ...block, style: withProp(block.style, breakpoint, name, value) }, `style:${name}:${breakpoint}`);
   return (
     <Stack gap="xs">
-      {GROUPS.map((g) => (
+      {GROUPS.filter((g) => !g.section || block.type === "section").map((g) => (
         <Stack key={g.title} gap={6}>
           <Divider label={g.title} labelPosition="left" />
           {g.props.map((name) => {
@@ -89,21 +92,21 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
             if (CHOICES[name])
               return (
                 <Field key={name} {...common}>
-                  <Select size="xs" data={CHOICES[name]} value={(current as string) ?? null} placeholder={inherited || "—"} clearable onChange={(v) => set(name, v ?? undefined)} />
+                  <Select size="xs" aria-label={labels[name]} data={CHOICES[name]} value={(current as string) ?? null} placeholder={inherited || "—"} clearable onChange={(v) => set(name, v ?? undefined)} />
                 </Field>
               );
             if (COLORS.includes(name))
               return (
                 <Field key={name} {...common}>
                   <Group gap={4} wrap="nowrap">
-                    <ColorInput size="xs" format="hex" value={typeof current === "string" && current.startsWith("#") ? current : ""} placeholder={inherited || "—"} onChange={(v) => set(name, v || undefined)} style={{ flex: 1 }} />
-                    <Select size="xs" w={130} data={TOKENS} placeholder="token" value={typeof current === "string" && current.startsWith("var(") ? current : null} clearable onChange={(v) => set(name, v ?? undefined)} />
+                    <ColorInput size="xs" aria-label={labels[name]} format="hex" value={typeof current === "string" && current.startsWith("#") ? current : ""} placeholder={inherited || "—"} onChange={(v) => set(name, v || undefined)} style={{ flex: 1 }} />
+                    <Select size="xs" w={130} aria-label={`${labels[name]} token`} data={TOKENS} placeholder="token" value={typeof current === "string" && current.startsWith("var(") ? current : null} clearable onChange={(v) => set(name, v ?? undefined)} />
                   </Group>
                 </Field>
               );
             return (
               <Field key={name} {...common}>
-                <TextInput size="xs" value={(current as string) ?? ""} placeholder={inherited || (name === "line_height" ? "1.5" : "e.g. 24px")} onChange={(e) => set(name, e.currentTarget.value.trim() || undefined)} />
+                <TextInput size="xs" aria-label={labels[name]} value={(current as string) ?? ""} placeholder={inherited || (name === "line_height" ? "1.5" : "e.g. 24px")} onChange={(e) => set(name, e.currentTarget.value.trim() || undefined)} />
               </Field>
             );
           })}
@@ -114,6 +117,14 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
 }
 
 function ContentFields({ block, onBlock }: { block: Block; onBlock: Props["onBlock"] }) {
+  if (block.type === "section")
+    return (
+      <Text size="xs" c="dimmed">
+        A section lays its blocks out side by side: its columns are set per screen size below (one column on phones is
+        usual). Select a block inside it to change that block; add blocks to it from Add or by dropping them on it in
+        the Navigator.
+      </Text>
+    );
   const set = (fields: Partial<Block>) => onBlock({ ...block, ...fields }, `content:${block.id}`);
   // Plain text replaces the inline formatting (bold, links) the block had: said, not done silently.
   const formatted = !!(block.html || block.items_html?.length || block.qa?.some((x) => x.a_html));

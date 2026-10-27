@@ -43,6 +43,17 @@ export type EditorInfo = {
   can_publish: boolean;
 };
 
+export type Design = {
+  revision: number;
+  /** the tokens this site's design sets */
+  set: Record<string, string | number>;
+  /** what the site shows for each, set or its Look's own */
+  shown: Record<string, string | number | null>;
+  tokens: { name: string; kind: "color" | "choice"; choices: (string | number)[] | null }[];
+  pages: number;
+  history: { revision: number; author: string; created_at: string }[];
+};
+
 const base = (site: number) => `/sites/${site}/visual-editor`;
 const q = (path: string) => `?path=${encodeURIComponent(path)}`;
 
@@ -52,4 +63,7 @@ export const visualApi = {
   save: (site: number, path: string, document: VisualDoc, revision: number) => put<PageDoc>(`${base(site)}/page/${q(path)}`, { document, base: revision }),
   render: (site: number, blocks: Block[]) => post<{ blocks: Record<string, string>; css: string }>(`${base(site)}/render/`, { blocks }),
   canvas: (site: number) => post<{ url: string | null }>(`${base(site)}/canvas/`),
+  design: (site: number) => api<Design>(`${base(site)}/design/`),
+  setDesign: (site: number, changes: Record<string, string | number | null>, revision: number) => put<Design>(`${base(site)}/design/`, { changes, base: revision }),
+  restoreDesign: (site: number, revision: number, current: number) => post<Design>(`${base(site)}/design/restore/`, { revision, base: current }),
 };

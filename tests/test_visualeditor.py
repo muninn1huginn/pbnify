@@ -300,3 +300,44 @@ def test_a_section_is_saved_published_as_a_grid_and_kept_by_the_content_editor(a
     css_name = re.search(r'<link rel="stylesheet" href="/?([^"?]+)', built).group(1)
     css = cms.node_file(settings, site, css_name)
     assert f".{cls}{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}}" in css
+
+
+# --- the site's design tokens ---------------------------------------------------------------------------------
+def test_design_tokens_change_every_page_as_the_designs_next_revision(ai_run, admin, settings):
+    from apps.aigen.models import LookAdaptation, SiteRelease
+
+    site = ai_run.site
+    c = api(admin)
+    d = c.get(url(site, "design/")).json()
+    assert d["pages"] > 1 and {"accent_color", "radius", "max_width", "font_heading"} <= {
+        t["name"] for t in d["tokens"]
+    }
+    assert d["shown"]["accent_color"].startswith("#"), "what the site shows now, set or not"
+
+    def put(changes, base):
+        return c.put(url(site, "design/"), {"changes": changes, "base": base}, format="json")
+
+    for bad in ({"accent_color": "red"}, {"radius": "99"}, {"custom_css": "body{}"},
+                {"primary_color": "#f0f0f0", "background_color": "#ffffff"}):  # fmt: skip
+        assert put(bad, d["revision"]).status_code == 400, bad
+    r = put({"accent_color": "#0a7f5a", "radius": "14"}, d["revision"])
+    assert r.status_code == 200, r.json()
+    after = r.json()
+    assert after["revision"] == d["revision"] + 1 and after["set"]["radius"] == 14, "a select's '14' is the token's 14"
+    assert LookAdaptation.objects.filter(run=ai_run).first().author_kind == "operator"
+    assert put({"accent_color": "#111111"}, d["revision"]).status_code == 400, "a design changed meanwhile"
+
+    published = c.post(f"/api/sites/{site.pk}/content/publish/", {}, format="json").json()
+    assert Job.objects.get(pk=published["job"]).status == Job.Status.SUCCEEDED
+    site.refresh_from_db()
+    home = cms.node_file(settings, site, "index.html")
+    css = cms.node_file(settings, site, re.search(r'<link rel="stylesheet" href="/?([^"?]+)', home).group(1))
+    assert "#0a7f5a" in css and "--radius: 14px" in css
+
+    put({"accent_color": "#123456"}, after["revision"])
+    assert SiteRelease.objects.filter(run=ai_run, status=SiteRelease.Status.APPROVED).count() == 0, (
+        "a design change after an approval: the release is approved again"
+    )
+    back = c.post(url(site, "design/restore/"), {"revision": after["revision"], "base": after["revision"] + 1},
+                  format="json")  # fmt: skip
+    assert back.status_code == 200 and back.json()["set"]["accent_color"] == "#0a7f5a"

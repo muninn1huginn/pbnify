@@ -21,14 +21,15 @@ def test_a_page_is_edited_on_the_canvas_saved_reloaded_previewed_and_restored(pa
     heading = canvas.locator("[data-ve-type='heading']").first
     expect(heading).to_be_visible(timeout=30_000)
     expect(blocks).to_have_count(len(before["blocks"]))
+    page.get_by_role("switch", name="Autosave").uncheck()  # saved by hand here: autosave has its own test
 
     # select on the canvas (where the heading is), change its text and its spacing
     box = heading.bounding_box()
     page.mouse.click(box["x"] + 10, box["y"] + box["height"] / 2)
     expect(page.get_by_text("Style · Desktop")).to_be_visible()
-    page.get_by_label("Text").fill("Edited on the canvas")
+    page.get_by_label("Text", exact=True).fill("Edited on the canvas")
     expect(canvas.get_by_text("Edited on the canvas")).to_be_visible()
-    expect(page.get_by_text("Unsaved", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile(r"^Unsaved"))).to_be_visible()
     page.get_by_placeholder("e.g. 24px").first.fill("48px")  # margin top, desktop
     first = canvas.locator("[data-ve-type='heading'] > *").first
     expect(first).to_have_css("margin-top", "48px")
@@ -97,3 +98,106 @@ def test_a_page_is_edited_on_the_canvas_saved_reloaded_previewed_and_restored(pa
     page.get_by_role("button", name="Restore").first.click()
     expect(page.get_by_text("Restored as a new revision")).to_be_visible(timeout=20_000)
     expect(canvas.get_by_text("Edited on the canvas")).to_have_count(0)
+
+
+def test_a_section_lays_blocks_out_in_columns_per_breakpoint(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    path = [p["path"] for p in info["pages"] if p["page_type"] == "article"][-1]
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+
+    # a section at the end, two paragraphs into it (Add puts blocks into the selected section)
+    page.get_by_role("tab", name="Navigator").click()
+    page.get_by_role("tabpanel").get_by_text("Page", exact=True).click()
+    page.get_by_role("tab", name="Add").click()
+    page.get_by_role("button", name="Section (columns)").click()
+    section = canvas.locator("[data-ve-type='section']")
+    expect(section).to_have_count(1)
+    for _ in range(2):
+        page.get_by_role("tab", name="Navigator").click()
+        page.get_by_role("tabpanel").locator("[data-testid^='nav-']").filter(has_text="drop blocks here").locator(
+            "button"
+        ).first.click()
+        page.get_by_role("tab", name="Add").click()
+        page.get_by_role("button", name="Paragraph").click()
+    expect(section.locator("[data-ve-type='paragraph']")).to_have_count(2)
+    grid = section.locator("section").first
+    expect(grid).to_have_css("display", "grid")  # two columns on desktop, from the new section's default
+    one_column, two_columns = re.compile(r"^\S+$"), re.compile(r"^\S+ \S+$")
+    expect(grid).to_have_css("grid-template-columns", two_columns)
+
+    # one column on phones: set on mobile portrait, desktop keeps two
+    page.get_by_role("tab", name="Navigator").click()
+    page.get_by_role("tabpanel").locator("[data-testid^='nav-']").filter(has_text="drop blocks here").locator(
+        "button"
+    ).first.click()
+    page.get_by_text("Mobile portrait", exact=True).click()
+    page.get_by_role("textbox", name="Columns").click()
+    page.get_by_role("option", name="1", exact=True).click()
+    expect(page.locator("iframe[title='Canvas']")).to_have_attribute("style", re.compile(r"width: 375px"))
+    expect(grid).to_have_css("grid-template-columns", one_column)
+    page.get_by_text("Desktop", exact=True).click()
+    expect(grid).to_have_css("grid-template-columns", two_columns)
+
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    page.reload()
+    expect(canvas.locator("[data-ve-type='section'] [data-ve-type='paragraph']")).to_have_count(2, timeout=30_000)
+    saved = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    sec = next(b for b in saved["blocks"] if b["type"] == "section")
+    assert len(sec["children"]) == 2 and sec["style"]["mobile_p"] == {"columns": "1"}
+    assert sec["style"]["base"]["columns"] == "2"
+
+
+def test_the_sites_design_tokens_change_every_page(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    path = next(p["path"] for p in info["pages"] if p["page_type"] == "article")
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    heading = canvas.locator("[data-ve-type='heading'] h2").first
+    expect(heading).to_be_visible(timeout=30_000)
+    before = heading.evaluate("e => getComputedStyle(e).color")
+
+    page.get_by_role("tab", name="Design").click()
+    expect(page.get_by_text(re.compile(r"every one of its \d+ pages"))).to_be_visible()
+    primary = page.get_by_role("textbox", name="Primary colour (headings, links)")
+    primary.fill("#1a4d8f")
+    primary.press("Enter")
+    page.once("dialog", lambda d: d.accept())
+    page.get_by_role("button", name=re.compile(r"Apply to all \d+ pages")).click()
+    expect(page.get_by_text("Design applied to every page")).to_be_visible(timeout=20_000)
+    expect(heading).to_have_css("color", "rgb(26, 77, 143)", timeout=30_000)  # the canvas is built again
+
+    design = page.request.get(f"{api}/visual-editor/design/").json()
+    assert design["set"]["primary_color"] == "#1a4d8f" and design["history"][0]["author"] == "operator"
+    page.once("dialog", lambda d: d.accept())
+    page.get_by_role("button", name="Restore").first.click()
+    expect(page.get_by_text("The earlier design is back")).to_be_visible(timeout=20_000)
+    expect(heading).to_have_css("color", before, timeout=30_000)
+
+
+def test_autosave_saves_a_while_after_the_last_change(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    path = [p["path"] for p in info["pages"] if p["page_type"] == "article"][0]
+    before = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("tabpanel").locator("[data-testid^='nav-']").first.locator("button").first.click()
+    box = page.get_by_label("Text", exact=True)
+    box.fill(box.input_value() + " — autosaved")
+    expect(page.get_by_text("Unsaved · autosave")).to_be_visible()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=25_000)  # no click: saved by itself
+    after = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    assert after["revision"] != before["revision"]
+    assert any((b.get("text") or "").endswith(" — autosaved") for b in after["blocks"])

@@ -6,6 +6,9 @@
     PUT  sites/<id>/visual-editor/page/?path=/a/    {document, base} → the page saved as its next revision
     POST sites/<id>/visual-editor/render/           {blocks} → {blocks: {id: html}, css}: the canvas's live update
     POST sites/<id>/visual-editor/canvas/           → {url}: the site in editor mode, as saved
+    GET  sites/<id>/visual-editor/design/           the site's design tokens: set, shown, allowed, history
+    PUT  sites/<id>/visual-editor/design/           {changes, base} → the design's next revision (every page)
+    POST sites/<id>/visual-editor/design/restore/   {revision, base} → an earlier design back
 
 Who may see a site may edit its content, as in Content.
 """
@@ -59,6 +62,27 @@ def page(request, site_id: int):
 def render(request, site_id: int):
     site = _site(request, site_id)
     return _call(lambda: Response(services.render(site, request.data.get("blocks"))))
+
+
+@api_view(["GET", "PUT"])
+def design(request, site_id: int):
+    """The site's design tokens; PUT {changes: {token: value | null}, base: revision} for the whole site."""
+    site = _site(request, site_id)
+    if request.method == "GET":
+        return _call(lambda: Response(services.design(site)))
+    base = request.data.get("base")
+    return _call(lambda: Response(services.set_design(site, request.data.get("changes"), request.user,
+                                                      base=base if isinstance(base, int) else -1)))  # fmt: skip
+
+
+@api_view(["POST"])
+def design_restore(request, site_id: int):
+    """{revision, base}: an earlier design back, as the next revision."""
+    site = _site(request, site_id)
+    revision, base = request.data.get("revision"), request.data.get("base")
+    revision = revision if isinstance(revision, int) else -1
+    base = base if isinstance(base, int) else -1
+    return _call(lambda: Response(services.restore_design(site, revision, request.user, base=base)))
 
 
 @api_view(["POST"])

@@ -120,6 +120,8 @@ RULES: dict[str, dict[str, str]] = {
     "api/sites/<int:site_id>/visual-editor/page/": {"get": THEIRS, "put": THEIRS},
     "api/sites/<int:site_id>/visual-editor/render/": {"post": THEIRS},
     "api/sites/<int:site_id>/visual-editor/canvas/": {"post": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/design/": {"get": THEIRS, "put": THEIRS},
+    "api/sites/<int:site_id>/visual-editor/design/restore/": {"post": THEIRS},
     "api/sites/<int:site_id>/ai-editor/runs/": {"post": THEIRS},
     "api/sites/<int:site_id>/ai-editor/runs/<int:run_id>/": {"get": THEIRS},
     **{

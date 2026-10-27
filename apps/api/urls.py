@@ -149,6 +149,8 @@ urlpatterns = [
     path("sites/<int:site_id>/visual-editor/page/", visualeditor.page),
     path("sites/<int:site_id>/visual-editor/render/", visualeditor.render),
     path("sites/<int:site_id>/visual-editor/canvas/", visualeditor.canvas),
+    path("sites/<int:site_id>/visual-editor/design/", visualeditor.design),
+    path("sites/<int:site_id>/visual-editor/design/restore/", visualeditor.design_restore),
     path("monitoring/alerts/<int:pk>/resolve/", monitoring.resolve_alert),
     path("notifications/", notifications.notifications),
     path("notifications/meta/", notifications.meta),
