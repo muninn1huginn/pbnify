@@ -93,8 +93,9 @@ class AiSource:
         return page
 
     def pages(self, *, q: str = "", status: str = "", offset: int = 0, limit: int = 50) -> tuple[list[dict], int]:
-        pages = [p for p in self._all() if p.current_revision is not None]
-        paths, published = self._paths(pages), self._published()
+        every = self._all()
+        pages = [p for p in every if p.current_revision is not None and p.archived_at is None]
+        paths, published = self._paths(every), self._published()
         rows = [{"path": paths[p.pk], "title": p.current_revision.content.get("title") or p.title,
                  "status": self._status(p, published), "updated_at": p.current_revision.created_at,
                  "locale": p.locale, "page_type": p.page_type} for p in pages]  # fmt: skip
@@ -182,9 +183,15 @@ class AiSource:
     def publish(self, paths: list[str], user) -> dict:
         if not self.can_publish(user):
             raise PermissionDenied("Publishing an AI site approves its release: approvers only")
-        pages = [p for p in self._all() if p.current_revision is not None]
-        by_path = self._paths(pages)
-        chosen = [p for p in pages if not paths or by_path[p.pk] in paths]
+        every = self._all()
+        pages = [p for p in every if p.current_revision is not None and p.archived_at is None]
+        by_path = self._paths(every)
+        published = self._published()
+        # the whole site: a new page QA does not pass yet (one the Page Manager made and nobody wrote) waits, said;
+        # asked for by its path, it is refused with its reason
+        left_out = [] if paths else [p for p in pages if (p.logical_id, p.locale) not in published and any(
+            i["severity"] == "blocker" for i in p.qa.get("issues", []))]  # fmt: skip
+        chosen = [p for p in pages if (not paths or by_path[p.pk] in paths) and p not in left_out]
         to_approve = [p for p in chosen if p.approved_revision_id != p.current_revision_id]
         manifest = aigen.release_manifest(self.run)
         in_release = {e["revision"] for e in manifest["pages"]}
@@ -198,7 +205,8 @@ class AiSource:
         release = aigen.build_preview(self.run, user)
         aigen.approve_release(release, user, release.content_hash, notes="published from Content")
         job = aigen.deploy(self.run, user)
-        return {"published": sorted(by_path[p.pk] for p in to_approve), "job": job.pk, "release": release.number}
+        return {"published": sorted(by_path[p.pk] for p in to_approve), "job": job.pk, "release": release.number,
+                "left_out": sorted(by_path[p.pk] for p in left_out)}  # fmt: skip
 
     def preview_url(self) -> str | None:
         """The site as the next release would be, built now (the same builder as a release; not a release)."""
@@ -228,7 +236,7 @@ class AiSource:
                  serve=None) -> str | None:  # fmt: skip
         from apps.api.preview import content_ai_preview_url
 
-        manifest = aigen.release_manifest(self.run)
+        manifest = aigen.release_manifest(self.run, drafts=editor)  # the canvas: every page, as it is being written
         if not manifest["pages"]:
             return None
         manifest.update(schema=True, css_hash=True)

@@ -32,6 +32,7 @@ import Canvas from "./Canvas";
 import { ComponentsTab, InstanceBox, lockedOf, materialize, useComponents } from "./Components";
 import DesignPanel from "./DesignPanel";
 import Inspector from "./Inspector";
+import PageManager from "./PageManager";
 import * as tree from "./tree";
 import { newId } from "./style";
 
@@ -506,18 +507,9 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <Tabs.Tab value="design">Design</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="pages" style={{ flex: 1, minHeight: 0 }}>
-              <ScrollArea h="100%" p={6}>
-                {info.pages.map((p) => (
-                  <UnstyledButton key={p.path} w="100%" p={6} style={{ borderRadius: 4, background: p.path === path ? "var(--mantine-color-default-hover)" : undefined }} onClick={() => p.path !== path && (!dirty || window.confirm("Open another page?")) && onPath(p.path)}>
-                    <Text size="sm" truncate>
-                      {p.title}
-                    </Text>
-                    <Text size="xs" c="dimmed" truncate>
-                      {p.path} · {p.status}
-                    </Text>
-                  </UnstyledButton>
-                ))}
-              </ScrollArea>
+              {tab === "pages" && (
+                <PageManager site={site} current={path} dirty={dirty} onOpen={(p) => (!dirty || window.confirm("Open another page? Unsaved changes of this one stay in this browser to recover.")) && onPath(p)} />
+              )}
             </Tabs.Panel>
             <Tabs.Panel value="navigator" style={{ flex: 1, minHeight: 0 }}>
               <ScrollArea h="100%" p={6}>

@@ -308,7 +308,7 @@ def test_a_variant_of_a_component_and_its_locked_properties(page):
     page.get_by_role("menuitem", name="Properties…").click()
     page.get_by_role("checkbox", name="Style (every breakpoint)").uncheck()
     page.get_by_role("dialog").get_by_role("button", name="Save").click()
-    expect(page.get_by_text("Saved", exact=True).first).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("The component's settings are saved")).to_be_visible(timeout=20_000)
     page.get_by_role("tab", name="Navigator").click()
     nav.locator("[data-testid^='nav-']").filter(has_text="◆ Lead paragraph").locator("button").first.click()
     expect(page.get_by_role("textbox", name="Margin top")).to_be_disabled()
@@ -378,3 +378,56 @@ def test_the_assistant_proposes_within_the_scope_tried_on_canvas_discarded_then_
     assert mine["style"]["base"]["margin_top"] == "32px" and saved["revision"] != docs[path]["revision"]
     others = [b for b in saved["blocks"] if b["id"] != para["id"]]
     assert others == [b for b in docs[path]["blocks"] if b["id"] != para["id"]], "nothing outside the block"
+
+
+def test_the_page_manager_makes_moves_copies_archives_and_restores_a_page(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    page.goto(f"/sites/{site['id']}/visual?path=/")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("tab", name="Pages").click()
+
+    # a new page in the main menu: opened in the editor, a draft to write
+    page.get_by_role("button", name="New", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Title").fill("Our services")
+    dialog.get_by_label("In the main menu").check()
+    dialog.get_by_role("button", name="Create").click()
+    expect(page).to_have_url(re.compile(r"path=%2Four-services%2F|path=/our-services/"), timeout=20_000)
+    expect(canvas.get_by_text("Write this page.")).to_be_visible(timeout=30_000)  # on the canvas, to be written
+    page.get_by_role("tab", name="Pages").click()  # another page opened: the editor starts on its Navigator
+    row = page.get_by_test_id("page-/our-services/")
+    expect(row).to_contain_text("menu")
+
+    # another address: the editor follows it
+    page.get_by_role("button", name="Our services page actions").click()
+    page.get_by_role("menuitem", name="Address…").click()
+    page.get_by_role("dialog").get_by_label("Address").fill("services")
+    page.get_by_role("dialog").get_by_role("button", name="Change the address").click()
+    expect(page.get_by_text("A new address")).to_be_visible(timeout=20_000)
+    expect(page).to_have_url(re.compile(r"services"))
+    page.get_by_role("tab", name="Pages").click()
+    expect(page.get_by_test_id("page-/services/")).to_be_visible()
+
+    # a copy, archived and restored
+    page.get_by_role("button", name="Our services page actions").click()
+    page.get_by_role("menuitem", name="Duplicate").click()
+    expect(page.get_by_text("A copy, as a draft of its own")).to_be_visible(timeout=20_000)
+    page.get_by_role("tab", name="Pages").click()
+    expect(page.get_by_test_id("page-/services-copy/")).to_be_visible(timeout=20_000)
+    page.get_by_role("button", name="Our services (copy) page actions").first.click()
+    page.get_by_role("menuitem", name="Archive…").click()
+    page.get_by_role("dialog").get_by_role("button", name="Archive").click()
+    expect(page.get_by_text(re.compile(r"^Archived"))).to_be_visible(timeout=20_000)
+    expect(page).to_have_url(re.compile(r"path=%2F$|path=/$"))  # the page open was archived: the editor goes home
+    page.get_by_role("tab", name="Pages").click()
+    expect(page.get_by_text("Archived (out of the site")).to_be_visible(timeout=20_000)
+    pages = {p["path"]: p for p in page.request.get(f"{api}/visual-editor/pages/").json()["pages"]}
+    assert pages["/services-copy/"]["archived"] and pages["/services/"]["in_menu"]
+    page.get_by_role("button", name="Our services (copy) page actions").first.click()
+    page.get_by_role("menuitem", name="Restore").click()
+    expect(page.get_by_text("Back, as it was")).to_be_visible(timeout=20_000)
+    pages = {p["path"]: p for p in page.request.get(f"{api}/visual-editor/pages/").json()["pages"]}
+    assert not pages["/services-copy/"]["archived"]

@@ -382,7 +382,7 @@ export function ComponentsTab({ site, dirty, onInsert, onOpenPage }: { site: num
   });
   const edit = useMutation({
     mutationFn: ({ ref, fields }: { ref: string; fields: { name?: string; description?: string; properties?: string[] | null } }) => visualApi.editComponent(site, ref, fields),
-    onSuccess: () => (setProps(null), done("Saved")()),
+    onSuccess: () => (setProps(null), done("The component's settings are saved")()),
     onError: notifyError,
   });
   const remove = useMutation({

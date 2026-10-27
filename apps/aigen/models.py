@@ -339,6 +339,9 @@ class GeneratedPage(TimeStamped):
     qa = models.JSONField(
         default=dict, blank=True, help_text='{"score": n, "issues": [{"severity", "code", "message"}]}'
     )
+    archived_at = models.DateTimeField(
+        null=True, blank=True, help_text="Archived (Page Manager): out of every release until restored"
+    )
 
     class Meta:
         ordering = ["run", "position", "locale"]

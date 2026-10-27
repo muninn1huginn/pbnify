@@ -46,14 +46,19 @@ def page_row(page: GeneratedPage, revision: PageRevision | None = None) -> dict:
     }
 
 
-def release_manifest(run: GenerationRun) -> dict:
+def release_manifest(run: GenerationRun, *, drafts: bool = False) -> dict:
     """What a release would contain now: every page with a current revision and no blockers. A locale without
-    its home page is left out whole, so no published page links to a missing translation."""
+    its home page is left out whole, so no published page links to a missing translation. `drafts`: every page
+    with a current revision, checked or not (the Visual Editor's canvas, where a page is written: never a release)."""
     primary = run.snapshot["spec"]["primary_locale"]
     rows, excluded = [], []
     for page in run.pages.select_related("current_revision").order_by("position", "locale"):
+        if page.archived_at:
+            excluded.append({"page": page.pk, "logical_id": page.logical_id, "locale": page.locale, "why": "archived"})
+            continue
         blockers = [i for i in page.qa.get("issues", []) if i["severity"] == "blocker"]
-        if page.current_revision is None or blockers or page.qa.get("revision") != page.current_revision_id:
+        unchecked = blockers or page.qa.get("revision") != page.current_revision_id
+        if page.current_revision is None or (unchecked and not drafts):
             excluded.append(
                 {
                     "page": page.pk,

@@ -255,3 +255,79 @@ def component_variant(site: Site, ref: str, path: str, block_id: str, name: str,
 
 def component_delete(site: Site, ref: str, user) -> None:
     components.delete(_component(source(site), ref), user)
+
+
+# --- the Page Manager (apps.aigen.services.pages) ---------------------------------------------------------------
+def page_list(site: Site) -> dict:
+    """Every page of the site (archived ones too) as the Page Manager shows it: its address, type, status, whether
+    it is in the main menu or live, which pages link to it and which of its links lead nowhere."""
+    from apps.aigen.services import pages as aipages
+
+    src = source(site)
+    run = src.run
+    every = src._all()
+    where, published, menu, links = src._paths(every), src._published(), aipages.in_menu(run), aipages.link_map(run)
+    by_pk = {p.pk: p for p in every}
+    titles = {p.category_id: (p.current_revision.content.get("title") if p.current_revision else p.title)
+              for p in every if p.page_type == "category" and p.locale == src.primary}  # fmt: skip
+    rows = []
+    for p in every:
+        path = where[p.pk]
+        rows.append({
+            "path": path, "logical_id": p.logical_id, "locale": p.locale, "page_type": p.page_type,
+            "category_id": p.category_id, "category": titles.get(p.category_id, ""), "slug": p.slug,
+            "title": (p.current_revision.content.get("title") if p.current_revision else None) or p.title,
+            "status": "archived" if p.archived_at else src._status(p, published) if p.current_revision else "planned",
+            "archived": bool(p.archived_at), "live": (p.logical_id, p.locale) in published,
+            "in_menu": p.logical_id in menu, "primary": p.locale == src.primary,
+            "linked_from": sorted({where[pk] for pk in links["to"].get(path, []) if pk in by_pk and pk != p.pk}),
+            "broken_links": sorted(set(links["broken"].get(p.pk, []))),
+        })  # fmt: skip
+    return {"pages": rows, "types": list(aipages.NEW_TYPES),
+            "categories": [{"id": k, "title": v} for k, v in titles.items()]}  # fmt: skip
+
+
+def page_create(site: Site, user, data: dict) -> dict:
+    from apps.aigen.services import pages as aipages
+
+    src = source(site)
+    page = aipages.create(src.run, user, title=data.get("title"), page_type=data.get("page_type"),
+                          category_id=str(data.get("category_id") or ""), slug=str(data.get("slug") or ""),
+                          in_menu=data.get("in_menu") is True)  # fmt: skip
+    return {"path": src._paths(src._all())[page.pk]}
+
+
+def page_action(site: Site, path: str, action: str, user, data: dict) -> dict:
+    """duplicate | slug {slug} | menu {on} | archive {redirect_to} | restore -> {path, …}."""
+    from apps.aigen.services import pages as aipages
+
+    src = source(site)
+    page = src._find(path) if action != "restore" else _any_page(src, path)
+    if action == "duplicate":
+        copy = aipages.duplicate(page, user)
+        return {"path": src._paths(src._all())[copy.pk]}
+    if action == "slug":
+        out = aipages.set_slug(page, str(data.get("slug") or ""), user)
+        return {"path": src._paths(src._all())[page.pk], **out}
+    if action == "menu":
+        return {"path": path, "changed": aipages.set_in_menu(page, data.get("on") is True, user)}
+    if action == "archive":
+        redirect_to = str(data.get("redirect_to") or "")
+        if redirect_to and redirect_to not in {r["path"] for r in page_list(site)["pages"] if not r["archived"]}:
+            raise ValidationError({"redirect_to": "A page of this site that is not archived"})
+        live = (page.logical_id, page.locale) in src._published()
+        return {"path": path, **aipages.archive(page, user, live=live, redirect_to=redirect_to)}
+    if action == "restore":
+        aipages.restore(page, user)
+        return {"path": src._paths(src._all())[page.pk]}
+    raise ValidationError(f"No action {action}")
+
+
+def _any_page(src: AiSource, path: str):
+    """A page by its path, archived or not (restore finds it by the path it had)."""
+    every = src._all()
+    paths = src._paths(every)
+    page = next((p for p in every if paths[p.pk] == path), None)
+    if page is None:
+        raise ValidationError(f"{path} is not a page of this site")
+    return page

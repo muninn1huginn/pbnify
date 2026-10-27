@@ -19,6 +19,10 @@
                                                     version, on every page; dry_run: what it would do, nothing saved
     POST sites/<id>/visual-editor/components/<ref>/revert/      {version, dry_run} → an earlier version back
     POST sites/<id>/visual-editor/components/<ref>/sync/        older instances to the current version
+    GET  sites/<id>/visual-editor/pages/            the Page Manager: every page, its address, menu, links, archive
+    POST sites/<id>/visual-editor/pages/            {title, page_type, category_id, slug, in_menu} → {path}
+    POST sites/<id>/visual-editor/pages/<action>/?path=  duplicate | slug {slug} (links to it follow) | menu {on} |
+                                                    archive {redirect_to: where links and a redirect lead} | restore
     GET  sites/<id>/visual-editor/assistant/?path=  the page's assistant runs
     POST sites/<id>/visual-editor/assistant/?path=  {prompt, scope: {level, target}, document, base, key} → a run
                                                     (202) planned on the editor's document; the same key: that run
@@ -217,3 +221,24 @@ def assistant_action(request, site_id: int, run_id: int, action: str):
     if act is None:
         raise Http404("No such action")
     return _call(lambda: Response(_assistant_json(act(run, request.user))))
+
+
+# --- the Page Manager ------------------------------------------------------------------------------------------
+PAGE_ACTIONS = ("duplicate", "slug", "menu", "archive", "restore")
+
+
+@api_view(["GET", "POST"])
+def pages(request, site_id: int):
+    site = _site(request, site_id)
+    if request.method == "GET":
+        return _call(lambda: Response(services.page_list(site)))
+    return _call(lambda: Response(services.page_create(site, request.user, request.data),
+                                  status=status.HTTP_201_CREATED))  # fmt: skip
+
+
+@api_view(["POST"])
+def page_action(request, site_id: int, action: str):
+    if action not in PAGE_ACTIONS:
+        raise Http404("No such action")
+    site, path = _site(request, site_id), _path(request)
+    return _call(lambda: Response(services.page_action(site, path, action, request.user, request.data)))

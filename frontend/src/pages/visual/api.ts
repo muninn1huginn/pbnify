@@ -97,6 +97,27 @@ export type Design = {
   history: { revision: number; author: string; created_at: string }[];
 };
 
+/** A page as the Page Manager shows it (apps/visualeditor/services.page_list). */
+export type ManagedPage = {
+  path: string;
+  logical_id: string;
+  locale: string;
+  page_type: string;
+  category_id: string;
+  category: string;
+  slug: string;
+  title: string;
+  status: string;
+  archived: boolean;
+  /** on the site now (in the deployed release) */
+  live: boolean;
+  in_menu: boolean;
+  /** the site's primary locale (a new page is made in it) */
+  primary: boolean;
+  linked_from: string[];
+  broken_links: string[];
+};
+
 export type Scope = { level: "block" | "section" | "page"; target?: string };
 
 /** A run of the assistant (an AI Editor run of the "visual" engine): asked on the editor's document, within a scope. */
@@ -141,6 +162,11 @@ export const visualApi = {
   revertImpact: (site: number, ref: string, version: number) => post<Impact>(`${base(site)}/components/${ref}/revert/`, { version, dry_run: true }),
   revert: (site: number, ref: string, version: number) => post<{ version: number; pages: number }>(`${base(site)}/components/${ref}/revert/`, { version }),
   sync: (site: number, ref: string) => post<{ pages: number }>(`${base(site)}/components/${ref}/sync/`),
+  pages: (site: number) => api<{ pages: ManagedPage[]; types: string[]; categories: { id: string; title: string }[] }>(`${base(site)}/pages/`),
+  createPage: (site: number, body: { title: string; page_type: string; category_id?: string; slug?: string; in_menu: boolean }) =>
+    post<{ path: string }>(`${base(site)}/pages/`, body),
+  pageAction: (site: number, path: string, action: "duplicate" | "slug" | "menu" | "archive" | "restore", body: Record<string, unknown> = {}) =>
+    post<{ path: string; moved?: Record<string, string>; pages_rewritten?: number; redirects?: number[] }>(`${base(site)}/pages/${action}/${q(path)}`, body),
   assistantRuns: (site: number, path: string) => api<{ runs: AssistantRun[] }>(`${base(site)}/assistant/${q(path)}`),
   ask: (site: number, path: string, body: { prompt: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>
     post<AssistantRun>(`${base(site)}/assistant/${q(path)}`, body),

@@ -37,6 +37,8 @@ def edit_page(page: GeneratedPage, data: dict, user, *, base_revision: int | Non
     """An operator's edit = a new revision. `base_revision` must be the current one (optimistic lock)."""
     run = page.run
     ensure_editable(run)
+    if page.archived_at:
+        raise ValidationError("The page is archived: restore it first")
     if base_revision != page.current_revision_id:
         raise ValidationError("The page changed since you opened it: reload and edit the latest revision")
     problems = check_content(data)
