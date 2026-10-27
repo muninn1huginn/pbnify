@@ -21,6 +21,7 @@ from . import (
     seo,
     traffic,
     views,
+    visualeditor,
 )
 
 router = DefaultRouter(trailing_slash=True)
@@ -143,6 +144,11 @@ urlpatterns = [
     path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/cancel/", aieditor.cancel),
     path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/regenerate/", aieditor.regenerate),
     path("sites/<int:site_id>/ai-editor/runs/<int:run_id>/preview/", aieditor.preview),
+    # Visual Editor (apps.visualeditor): AI pages as typed blocks on a canvas; history and publishing in Content
+    path("sites/<int:site_id>/visual-editor/", visualeditor.editor),
+    path("sites/<int:site_id>/visual-editor/page/", visualeditor.page),
+    path("sites/<int:site_id>/visual-editor/render/", visualeditor.render),
+    path("sites/<int:site_id>/visual-editor/canvas/", visualeditor.canvas),
     path("monitoring/alerts/<int:pk>/resolve/", monitoring.resolve_alert),
     path("notifications/", notifications.notifications),
     path("notifications/meta/", notifications.meta),

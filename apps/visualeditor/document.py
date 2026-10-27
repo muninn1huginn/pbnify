@@ -1,0 +1,164 @@
+"""The Visual Editor's document (schema_version 1) of an AI page, and back.
+
+The authoritative format stays the AI Generator's page content (aigen.PageRevision.content): typed blocks the site
+builder renders. The editor adds two keys a block may carry, both kept in the revision and checked like the rest:
+
+    id      a stable id ("b" + 6–12 letters/digits): what the canvas selects and a style is attached to
+    style   the block's own CSS per breakpoint (apps.builder.blockstyle): base, tablet, mobile_l, mobile_p
+
+A block that has no id yet gets one derived from the revision it was read from, so the same page opens with the same
+ids until it is saved, and keeps them afterwards. Everything else of the content (slug, claims, media, …) passes
+through untouched: the editor never drops what it does not show.
+"""
+
+from django.core.exceptions import ValidationError
+
+from apps.aigen.validation import BLOCK_TYPES, MAX_BLOCKS, MAX_TEXT
+from apps.builder import blockstyle
+from apps.builder.blockstyle import with_ids
+from apps.builder.sanitize import INLINE, clean
+
+SCHEMA_VERSION = 1
+
+# What a block may carry besides id and style. Not a contract that every block has every key: only Claude's answer
+# schema asks for all of them (aigen.validation.PAGE_SCHEMA); the renderer reads each type's own and the Content
+# editor saves only those (cms.blocks.from_html). Stored pages have both forms, so both are accepted, values checked
+# by type; new blocks get their type's fields only. Anything else is refused.
+FIELDS = {"text": str, "level": int, "items": list, "qa": list, "href": str, "html": str, "items_html": list,
+          "ordered": bool}  # fmt: skip
+TYPES = BLOCK_TYPES
+CONTAINER = blockstyle.CONTAINER  # "section": blocks inside, laid out in columns; one level deep
+
+
+NEW_BLOCK = {  # what "Add" inserts: each type with only its own fields, as the Content editor writes blocks
+    "heading": {"type": "heading", "level": 2, "text": "New heading"},
+    "paragraph": {"type": "paragraph", "text": "New paragraph."},
+    "list": {"type": "list", "text": "", "items": ["First item", "Second item"]},
+    "faq": {"type": "faq", "text": "", "qa": [{"q": "Question?", "a": "Answer."}]},
+    "callout": {"type": "callout", "text": "Something to notice."},
+    "quote": {"type": "quote", "text": "A quotation."},
+    "cta": {"type": "cta", "text": "Learn more", "href": "/"},
+    "section": {"type": "section", "children": [], "style": {"base": {"columns": "2", "gap": "24px"}}},
+}
+LABELS = {"heading": "Heading", "paragraph": "Paragraph", "list": "List", "faq": "FAQ", "callout": "Callout",
+          "quote": "Quote", "cta": "Call to action", "section": "Section (columns)"}  # fmt: skip
+
+
+def of_content(content: dict, revision: int | None) -> dict:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "title": content.get("title", ""),
+        "description": content.get("meta_description", ""),
+        "summary": content.get("summary", ""),
+        "blocks": with_ids(content.get("blocks") or [], revision),
+    }
+
+
+def _section(b: dict, where: str, depth: int) -> tuple[dict, list[str]]:
+    problems = []
+    if depth:
+        return {}, [f"{where}: a section inside a section (one level of sections)"]
+    if set(b) - {"type", "id", "style", "children"}:
+        problems.append(f"{where}: a section has only its children, id and style")
+    children = b.get("children")
+    if not isinstance(children, list):
+        return {}, [f"{where}: a section's children are a list of blocks"]
+    out = {"type": CONTAINER, "children": []}
+    for j, c in enumerate(children):
+        child, found = _block(c, j, depth=1, where=f"{where}, child {j + 1}")
+        out["children"].append(child)
+        problems += found
+    if "id" in b:
+        out["id"] = b["id"]
+    if b.get("style"):
+        out["style"] = _style(b["style"])
+        problems += [f"{where}: {p}" for p in blockstyle.check(out["style"], layout=True)]
+        if not out["style"]:
+            out.pop("style")
+    return out, problems
+
+
+def _style(style):
+    return {bp: dict(props) for bp, props in style.items() if props} if isinstance(style, dict) else style
+
+
+def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[str]]:
+    where = where or f"block {i + 1}"
+    if isinstance(b, dict) and b.get("type") == CONTAINER:
+        return _section(b, where, depth)
+    if not isinstance(b, dict) or b.get("type") not in TYPES:
+        return {}, [f"{where}: a block of a known type ({', '.join(TYPES)})"]
+    kind, problems = b["type"], []
+    allowed = FIELDS
+    out = {"type": kind}
+    for key, value in b.items():
+        if key in ("type", "id", "style"):
+            continue
+        if key not in allowed:
+            problems.append(f"{where}: {kind} has no {key}")
+        elif not isinstance(value, allowed[key]) or (allowed[key] is int and isinstance(value, bool)):
+            problems.append(f"{where}: {key} is a {allowed[key].__name__}")
+        else:
+            out[key] = value
+    if isinstance(out.get("text"), str) and len(out["text"]) > MAX_TEXT:
+        problems.append(f"{where}: text longer than {MAX_TEXT}")
+    for key in ("html",):
+        if isinstance(out.get(key), str) and out[key]:
+            out[key] = clean(out[key], INLINE)
+    if kind == "list":
+        items = out.get("items") or []
+        if not all(isinstance(x, str) for x in items):
+            problems.append(f"{where}: list items are text")
+        if "items_html" in out:
+            out["items_html"] = [clean(x, INLINE) if isinstance(x, str) else "" for x in out["items_html"]]
+    if kind == "faq":
+        qa = out.get("qa") or []
+
+        def ok(x):
+            return (
+                isinstance(x, dict) and set(x) <= {"q", "a", "a_html"} and all(isinstance(v, str) for v in x.values())
+            )
+
+        if not all(ok(x) for x in qa):
+            problems.append(f"{where}: FAQ items are {{q, a}}")
+    if "id" in b:
+        out["id"] = b["id"]
+    if b.get("style"):
+        out["style"] = _style(b["style"])
+        problems += [f"{where}: {p}" for p in blockstyle.check(out["style"])]
+        if not out["style"]:
+            out.pop("style")
+    return out, problems
+
+
+def checked_blocks(blocks) -> list[dict]:
+    """The editor's blocks, each read through its type's fields (inline HTML cleaned); ValidationError otherwise."""
+    if not isinstance(blocks, list) or not blocks:
+        raise ValidationError("A page has at least one block")
+    out, problems = [], []
+    for i, b in enumerate(blocks):
+        block, found = _block(b, i)
+        out.append(block)
+        problems += found
+    every = list(blockstyle.walk(out))
+    if len(every) > MAX_BLOCKS:
+        raise ValidationError(f"At most {MAX_BLOCKS} blocks on a page, sections and their blocks counted")
+    ids = [b.get("id") for b in every]
+    if any(not (isinstance(x, str) and blockstyle.ID.match(x)) for x in ids):
+        problems.append("Every block has an id (b followed by 6 to 12 letters or digits)")
+    elif len(set(ids)) != len(ids):
+        problems.append("Two blocks have the same id")
+    if problems:
+        raise ValidationError(problems)
+    return out
+
+
+def content_of(current: dict, doc: dict) -> dict:
+    """The page's content with the editor's document in it; whatever the editor does not show passes through."""
+    if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
+        raise ValidationError(f"A document of schema_version {SCHEMA_VERSION}")
+    fields = {k: " ".join(str(doc.get(k) or "").split()) for k in ("title", "description", "summary")}
+    if not fields["title"]:
+        raise ValidationError("The page has a title")
+    return {**current, "title": fields["title"], "meta_description": fields["description"],
+            "summary": fields["summary"], "blocks": checked_blocks(doc.get("blocks"))}  # fmt: skip

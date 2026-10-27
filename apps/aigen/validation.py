@@ -580,12 +580,27 @@ def check_content(data: dict) -> list[str]:
         problems.append("media: up to 20 items of {asset, placement, alt, caption}")
     if not (data.get("title") or "").strip():
         problems.append("Empty title")
+    from apps.builder.blockstyle import CONTAINER, walk
+
     blocks = data.get("blocks") or []
     if not blocks:
         problems.append("No content blocks")
-    if len(blocks) > MAX_BLOCKS:
+    every = list(walk(blocks))
+    if len(every) > MAX_BLOCKS:
         problems.append(f"More than {MAX_BLOCKS} blocks")
-    for i, b in enumerate(blocks):
+    for i, b in enumerate(blocks):  # a section (the Visual Editor's container) holds blocks, never a section
+        if b.get("type") == CONTAINER:
+            children = b.get("children")
+            if not isinstance(children, list) or not all(isinstance(c, dict) for c in children):
+                problems.append(f"Block {i + 1}: a section's children are blocks")
+            elif any(c.get("type") == CONTAINER for c in children):
+                problems.append(f"Block {i + 1}: a section inside a section")
+            if set(b) - {"type", "id", "style", "children"}:
+                problems.append(f"Block {i + 1}: a section has only its children, id and style")
+    for i, b in enumerate(every):
+        if b.get("type") == CONTAINER:
+            problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
+            continue
         if b.get("type") not in BLOCK_TYPES:
             problems.append(f"Block {i + 1}: unknown type {b.get('type')!r}")
         if len(b.get("text") or "") > MAX_TEXT:
@@ -595,7 +610,25 @@ def check_content(data: dict) -> list[str]:
         if b.get("type") == "cta" and not re.match(r"^/[a-z0-9/._-]*$", b.get("href") or ""):
             problems.append(f"Block {i + 1}: a call to action may only link inside the site")
         problems += [f"Block {i + 1}: {p}" for p in _formatting_problems(b)]
+        problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
+    ids = [b["id"] for b in every if isinstance(b.get("id"), str)]
+    if len(ids) != len(set(ids)):
+        problems.append("Two blocks have the same id")
     return problems
+
+
+def _visual_problems(b: dict) -> list[str]:
+    """What the Visual Editor keeps on a block: its id and its style, checked as the builder will write them."""
+    from apps.builder import blockstyle
+
+    out = []
+    if "id" in b and not (isinstance(b["id"], str) and blockstyle.ID.match(b["id"])):
+        out.append("id: b followed by 6 to 12 lowercase letters or digits")
+    if "style" in b:
+        if "id" not in b:
+            out.append("a styled block needs its id")
+        out += blockstyle.check(b["style"], layout=b.get("type") == blockstyle.CONTAINER)
+    return out
 
 
 def _formatting_problems(b: dict) -> list[str]:

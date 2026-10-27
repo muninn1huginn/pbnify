@@ -27,6 +27,12 @@ from apps.wayback.sanitize import CSS_URL, css_url
 SANDBOX_CSP = (
     "sandbox allow-scripts allow-popups allow-forms; default-src 'self' data: 'unsafe-inline'; img-src * data:"
 )
+# The Visual Editor's canvas (an AI site in editor mode, apps.visualeditor): the console reaches into it, so it is
+# the platform's own origin, and therefore runs nothing: no script of any kind, no handler, no form submits.
+CANVAS_CSP = (
+    "sandbox allow-same-origin; default-src 'self' data: 'unsafe-inline'; script-src 'none'; img-src * data:; "
+    "form-action 'none'"
+)
 ROOT_REL = re.compile(r"""((?:href|src|action)\s*=\s*["'])/(?!/)([^"']*)""", re.I)
 CSS_ROOT_REL = re.compile(r"""(url\(\s*["']?)/(?!/)([^"')]*)""", re.I)
 
@@ -93,7 +99,7 @@ def preview_url(site_id: int, source: str) -> str:
     return f"/preview/{token}/"
 
 
-def _serve(request, root: Path, path: str, rewrite_root: bool = False, transform=None):
+def _serve(request, root: Path, path: str, rewrite_root: bool = False, transform=None, csp: str = SANDBOX_CSP):
     """`transform(rel, text)`: a page as something else shows it (the Content editor's drafts), or None."""
     target = _resolve(root, path)
     is_dir = target.name == "index.html" and not path.endswith(("/", "index.html"))
@@ -116,7 +122,7 @@ def _serve(request, root: Path, path: str, rewrite_root: bool = False, transform
                                 content_type=f"{ctype}; charset=utf-8")  # fmt: skip
     else:
         response = FileResponse(target.open("rb"), content_type=ctype)
-    response["Content-Security-Policy"] = SANDBOX_CSP
+    response["Content-Security-Policy"] = csp
     response["X-Content-Type-Options"] = "nosniff"
     response["X-Robots-Tag"] = "noindex, nofollow"
     response["Cache-Control"] = "no-store"
@@ -164,6 +170,12 @@ def content_preview_url(site_id: int) -> str:
 def content_ai_preview_url(site_id: int, build: str) -> str:
     """An AI site's next release as the Content editor built it (apps.cms.ai.AiSource.preview_url)."""
     token = signing.dumps({"s": site_id, "k": "content_ai", "b": build}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
+def canvas_url(site_id: int, build: str) -> str:
+    """An AI site built in editor mode for the Visual Editor's canvas (apps.cms.ai.AiSource.editor_canvas)."""
+    token = signing.dumps({"s": site_id, "k": "canvas", "b": build}, salt=SALT, compress=True)
     return f"/preview/{token}/"
 
 
@@ -271,6 +283,8 @@ def preview(request, token: str, path: str = ""):
         return _serve(request, _content_root(data["s"]), path, transform=_content_transform(data["s"], data["e"]))
     if data["k"] == "content_ai":
         return _serve(request, _content_ai_root(data["s"], data.get("b", "")), path, rewrite_root=True)
+    if data["k"] == "canvas":
+        return _serve(request, _content_ai_root(data["s"], data.get("b", "")), path, rewrite_root=True, csp=CANVAS_CSP)
     if data["k"] == "migration":
         return _serve(request, _migration_root(data["s"]), path, rewrite_root=True)
     if data["k"] == "build":

@@ -81,6 +81,8 @@ import SiteDetailPage from "./pages/SiteDetail";
 
 // The Content editor carries TipTap and CodeMirror: loaded when it is opened, not with every page.
 const ContentPage = lazy(() => import("./pages/content"));
+// The Visual Editor: a full-screen workspace of its own, loaded when it is opened.
+const VisualEditorPage = lazy(() => import("./pages/visual"));
 // The landing (Retro 90s), for visitors who are not signed in, on / only: loaded on its own, never with the console.
 // false: / sends them straight to the sign-in page, as before the landing.
 const SHOW_LANDING = true;
@@ -265,6 +267,14 @@ function Shell() {
             element={
               <Suspense fallback={<Loading />}>
                 <ContentPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/sites/:id/visual"
+            element={
+              <Suspense fallback={<Loading />}>
+                <VisualEditorPage />
               </Suspense>
             }
           />

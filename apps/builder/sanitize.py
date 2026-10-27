@@ -74,7 +74,7 @@ AI_BODY = Policy(
         "section": "data-block", "aside": "data-block", "strong": "", "em": "", "a": "href", "br": "",
     }),
     rename={"b": "strong", "i": "em", "h1": "h2", "h5": "h4", "h6": "h4"},
-    attr_values={"p.data-block": frozenset({"cta"}), "section.data-block": frozenset({"faq"}),
+    attr_values={"p.data-block": frozenset({"cta"}), "section.data-block": frozenset({"faq", "section"}),
                  "aside.data-block": frozenset({"callout"})},
 )  # fmt: skip
 

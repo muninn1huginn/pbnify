@@ -144,6 +144,11 @@ class AiSource:
         new_blocks = blocks.from_html(doc["body"])
         if not new_blocks:
             raise ValidationError("The page has no content blocks")
+        old_blocks = page.current_revision.content.get("blocks") or []
+        new_blocks = blocks.carry_visual(old_blocks, new_blocks)
+        if blocks.sections(new_blocks) < blocks.sections(old_blocks):
+            raise ValidationError("This page has sections laid out in the Visual Editor, and this edit would take one "
+                                  "apart: remove a section there, or keep it here")  # fmt: skip
         return {**page.current_revision.content, "title": doc["title"], "meta_description": doc["description"],
                 "summary": doc["summary"], "blocks": new_blocks}  # fmt: skip
 
@@ -211,7 +216,16 @@ class AiSource:
         page = self._find(path)
         return self._preview(override=(page, self._content(page, document)))
 
-    def _preview(self, override: tuple[GeneratedPage, dict] | None = None) -> str | None:
+    def editor_canvas(self) -> str | None:
+        """The site as the Visual Editor's canvas shows it: the next release built in editor mode (each block in a
+        wrapper it selects by, no block styles in the stylesheet: the editor sends them live), served as a canvas
+        (the console's own origin, where nothing runs: apps.api.preview.CANVAS_CSP)."""
+        from apps.api.preview import canvas_url
+
+        return self._preview(editor=True, serve=canvas_url)
+
+    def _preview(self, override: tuple[GeneratedPage, dict] | None = None, *, editor: bool = False,
+                 serve=None) -> str | None:  # fmt: skip
         from apps.api.preview import content_ai_preview_url
 
         manifest = aigen.release_manifest(self.run)
@@ -229,19 +243,27 @@ class AiSource:
             if page.current_revision_id not in {e["revision"] for e in manifest["pages"]}:
                 raise ValidationError("This page is not in the next release (a QA blocker): it cannot be previewed")
             replaced = [page.logical_id, page.locale, content]
-        key = hashlib.sha256(json.dumps([manifest["pages"], manifest["tokens"], placed, replaced], sort_keys=True,
-                                        ensure_ascii=False).encode())  # fmt: skip
+        key = hashlib.sha256(json.dumps([manifest["pages"], manifest["tokens"], placed, replaced, editor],
+                                        sort_keys=True, ensure_ascii=False).encode())  # fmt: skip
         out = preview_root(self.site) / key.hexdigest()[:16]
         if not (out / "index.html").is_file():
             data = aigen.build_input(self.run, manifest, date.today().isoformat())
+            data["editor"] = editor
+            if editor:  # the canvas's blocks carry the ids the editor's document gives them
+                from apps.builder.blockstyle import with_ids
+
+                for row in data["pages"]:
+                    row["content"] = {**row["content"], "blocks": with_ids(row["content"].get("blocks") or [],
+                                                                           row["revision"])}  # fmt: skip
             if replaced is not None:
                 for row in data["pages"]:
                     if (row["logical_id"], row["locale"]) == (replaced[0], replaced[1]):
                         row["content"] = replaced[2]
             get_builder(manifest["builder"]).build(data, out)
-            apply_live(self.site, out)
+            if not editor:  # the canvas shows the content as edited: placements are added by every build anyway
+                apply_live(self.site, out)
             _prune(out.parent)
-        return content_ai_preview_url(self.site.pk, out.name)
+        return (serve or content_ai_preview_url)(self.site.pk, out.name)
 
 
 class _Rev:

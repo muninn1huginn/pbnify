@@ -9,6 +9,7 @@ import re
 from collections import Counter
 
 from apps.aigen.validation import slugify
+from apps.builder.blockstyle import flat
 
 from . import tfidf
 from .text import Tokens, phrase_key, words
@@ -22,7 +23,7 @@ def text_parts(content: dict) -> tuple[str, list[dict], str]:
     """(body text, headings [{level, text}] with the title as H1, FAQ text)."""
     body, faq = [content.get("summary") or ""], []
     headings = [{"level": 1, "text": content.get("title") or ""}]
-    for b in content.get("blocks") or []:
+    for b in flat(content.get("blocks") or []):
         if b.get("type") == "heading":
             headings.append({"level": b.get("level") or 2, "text": b.get("text") or ""})
             body.append(b.get("text") or "")
@@ -169,7 +170,7 @@ def check(content: dict, seo, *, locale: str, slug: str, target_words: int) -> d
     if seo.selected_questions:
         asked = {
             norm(qa.get("q", ""))
-            for b in content.get("blocks") or []
+            for b in flat(content.get("blocks") or [])
             if b.get("type") == "faq"
             for qa in b.get("qa") or []
         }

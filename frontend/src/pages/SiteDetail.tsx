@@ -26,7 +26,7 @@ import {
   Title,
   Tooltip,
 } from "@mantine/core";
-import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconEdit, IconExternalLink, IconFolder, IconRefresh, IconSparkles, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronRight, IconCircleDashed, IconEdit, IconExternalLink, IconFolder, IconLayoutBoard, IconRefresh, IconSparkles, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -1699,6 +1699,13 @@ export default function SiteDetailPage() {
               <Button component={Link} to={`/sites/${s.id}/content`} variant="light" leftSection={<IconEdit size={16} />}>
                 Content
               </Button>
+              {s.has_ai && (
+                <Tooltip label="Pages on a canvas: blocks, styles per screen size, drafts and history" withArrow>
+                  <Button component={Link} to={`/sites/${s.id}/visual`} variant="light" color="indigo" leftSection={<IconLayoutBoard size={16} />}>
+                    Visual Editor
+                  </Button>
+                </Tooltip>
+              )}
               <Tooltip label="Change a page by asking in words: Claude proposes, you review and apply" withArrow>
                 <Button component={Link} to={`/sites/${s.id}/content?ai=1`} variant="light" color="violet" leftSection={<IconSparkles size={16} />}>
                   AI Editor

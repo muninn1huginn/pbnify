@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     "apps.traffic",
     "apps.migration",
     "apps.aieditor",
+    "apps.visualeditor",
     "rest_framework",
     "apps.api",
 ]

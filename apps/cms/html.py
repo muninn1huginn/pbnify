@@ -95,6 +95,11 @@ def _spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def spans_of(text: str) -> list[tuple[int, int]]:
+    """Where the top-level blocks of a fragment are: (start, end) each."""
+    return _spans(text)
+
+
 def blocks_of(text: str) -> list[str]:
     """The top-level blocks of a fragment, as written (what merge() keeps or replaces one by one)."""
     return [text[a:b] for a, b in _spans(text)]

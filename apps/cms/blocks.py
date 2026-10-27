@@ -58,6 +58,8 @@ def to_html(blocks: list[dict]) -> str:
             out.append(f"<blockquote><p>{_rich(b)}</p></blockquote>")
         elif t == "cta":
             out.append(f'<p data-block="cta"><a href="{e(b.get("href") or "")}">{e(b.get("text") or "")}</a></p>')
+        elif t == "section":  # the Visual Editor's container: its blocks inside, the layout stays on the block
+            out.append(f'<section data-block="section">{to_html(b.get("children") or [])}</section>')
     return "\n".join(out)
 
 
@@ -77,9 +79,12 @@ def _with_html(block: dict, key: str, value: str) -> dict:
 def from_html(body: str) -> list[dict]:
     """The blocks of the editor's HTML (sanitised to the block vocabulary first; anything else is dropped)."""
     page = clean(body, AI_BODY)
-    root = parse(page)
+    return _parse(page, parse(page).children)
+
+
+def _parse(page: str, nodes, *, inside: bool = False) -> list[dict]:
     blocks: list[dict] = []
-    for node in root.children:
+    for node in nodes:
         kind = node.attrs.get("data-block")
         if node.tag in ("h2", "h3", "h4"):
             if text := node.text():
@@ -104,6 +109,12 @@ def from_html(body: str) -> list[dict]:
                 blocks.append(block)
         elif node.tag == "section" and kind == "faq":
             blocks.append(_faq(page, node))
+        elif node.tag == "section" and kind == "section":
+            children = _parse(page, node.children, inside=True)
+            if inside:  # a section holds no section: its blocks take its place
+                blocks += children
+            else:
+                blocks.append({"type": "section", "children": children})
         elif node.tag == "aside" and kind == "callout" or node.tag == "blockquote":
             p = node.find("p") or node
             text, markup = _inline(page, p)
@@ -111,6 +122,38 @@ def from_html(body: str) -> list[dict]:
                 kind_name = "callout" if node.tag == "aside" else "quote"
                 blocks.append(_with_html({"type": kind_name, "text": text}, "html", markup))
     return blocks
+
+
+VISUAL = ("id", "style")  # what the Visual Editor keeps on a block, which the editor's HTML does not carry
+
+
+def carry_visual(old: list[dict], new: list[dict]) -> list[dict]:
+    """The blocks read back from the editor's HTML with each one's id and style from the block it was: unchanged
+    blocks by their content, edited ones by their place among the changed (a block whose text changed keeps its
+    style). A block that has no counterpart (added) has none; one that was removed takes its style with it."""
+    from difflib import SequenceMatcher
+
+    def sig(b):
+        if b.get("type") == "section":
+            return ("section", tuple(sig(c) for c in b.get("children") or []))
+        return (b.get("type"), b.get("text"), tuple(b.get("items") or ()), str(b.get("qa") or ""))
+
+    out = [dict(b) for b in new]
+    pairs = SequenceMatcher(None, [sig(b) for b in old], [sig(b) for b in new], autojunk=False).get_opcodes()
+    for op, i1, i2, j1, j2 in pairs:
+        if op not in ("equal", "replace"):
+            continue
+        for i, j in zip(range(i1, i2), range(j1, j2), strict=False):
+            if op == "replace" and old[i].get("type") != new[j].get("type"):
+                continue
+            out[j].update({k: old[i][k] for k in VISUAL if k in old[i]})
+            if new[j].get("type") == "section":  # its children: the same, one level down
+                out[j]["children"] = carry_visual(old[i].get("children") or [], new[j].get("children") or [])
+    return out
+
+
+def sections(blocks: list[dict]) -> int:
+    return sum(1 for b in blocks if b.get("type") == "section")
 
 
 def _faq(page: str, node: Node) -> dict:

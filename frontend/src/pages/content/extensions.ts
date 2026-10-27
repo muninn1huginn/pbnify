@@ -70,6 +70,8 @@ function dataBlock(name: string, tag: string, kind: string, content: string, gro
 export const Faq = dataBlock("faq", "section", "faq", "block+");
 export const Callout = dataBlock("callout", "aside", "callout", "paragraph+");
 export const Cta = dataBlock("cta", "p", "cta", "text*");
+// The Visual Editor's container: kept around its blocks here; its layout is edited there.
+export const Section = dataBlock("section", "section", "section", "block+");
 
 const links = Link.configure({
   openOnClick: false,
@@ -95,7 +97,7 @@ export function extensionsFor(kind: SourceKind, nodes: string[], placeholder: st
     links,
     Placeholder.configure({ placeholder }),
   ];
-  if (kind === "ai") return [...common, Faq, Callout, Cta];
+  if (kind === "ai") return [...common, Faq, Callout, Cta, Section];
   return [
     ...common,
     KeepAttributes,

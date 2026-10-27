@@ -1,0 +1,196 @@
+"""A block's own style on an AI site (the Visual Editor, docs/AI_VISUAL_EDITOR_IMPLEMENTATION_PLAN.md): a few CSS
+properties per breakpoint, each value checked against its own pattern, written as rules of the site's stylesheet.
+
+    block = {..., "id": "b3f9a1c2", "style": {"base": {"margin_top": "32px"}, "mobile_p": {"text_align": "center"}}}
+
+The responsive model (desktop first, as the site's own CSS):
+
+    base       every width
+    tablet     ≤ 991px, over base
+    mobile_l   ≤ 767px, over tablet and base
+    mobile_p   ≤ 479px, over all of them
+
+A property set on a breakpoint applies there and on every narrower one until one of them sets it again; setting it on
+a wider breakpoint never touches the narrower ones' own values. effective() says what a breakpoint shows and where it
+comes from. Nothing else reaches the CSS: an unknown property or a value outside its pattern is refused (check), and
+css() writes only checked values.
+
+The rules are the site's (its stylesheet, under its strict CSP): no inline style, no attribute that tells the
+platform apart. A styled block's elements get one class, named from the site's look seed and the block's id.
+"""
+
+import hashlib
+import random
+import re
+import string
+
+BREAKPOINTS = (
+    # key, the media query's max-width (None: every width), label, the editor canvas's width
+    ("base", None, "Desktop", 1280),
+    ("tablet", 991, "Tablet", 768),
+    ("mobile_l", 767, "Mobile landscape", 568),
+    ("mobile_p", 479, "Mobile portrait", 375),
+)
+KEYS = tuple(b[0] for b in BREAKPOINTS)
+
+_LENGTH = r"(?:0|-?\d{1,4}(?:\.\d{1,2})?(?:px|rem|em|%|vw|vh))"
+_PX_EM = r"(?:0|-?\d{1,3}(?:\.\d{1,2})?(?:px|rem|em))"
+# a colour, or one of the site's colour tokens every site defines (site_templates/*/style.css: the background's
+# variable is named differently from site to site, so it is not offered)
+_COLOR = r"(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|var\(--(?:primary|accent)\))"
+
+
+def _re(pattern: str):
+    rx = re.compile(rf"\A{pattern}\Z")
+    return lambda v: isinstance(v, str) and bool(rx.match(v))
+
+
+def _one_of(*values):
+    return lambda v: v in values
+
+
+# name → (CSS property, its check, a short label for the editor)
+PROPERTIES = {
+    "margin_top": ("margin-top", _re(_LENGTH), "Margin top"),
+    "margin_bottom": ("margin-bottom", _re(_LENGTH), "Margin bottom"),
+    "padding_top": ("padding-top", _re(_LENGTH), "Padding top"),
+    "padding_bottom": ("padding-bottom", _re(_LENGTH), "Padding bottom"),
+    "padding_left": ("padding-left", _re(_LENGTH), "Padding left"),
+    "padding_right": ("padding-right", _re(_LENGTH), "Padding right"),
+    "max_width": ("max-width", _re(_LENGTH), "Max width"),
+    "text_align": ("text-align", _one_of("left", "center", "right", "justify"), "Align"),
+    "font_size": ("font-size", _re(_PX_EM), "Font size"),
+    "font_weight": ("font-weight", _one_of(*(str(w) for w in range(300, 901, 100))), "Weight"),
+    "line_height": ("line-height", _re(r"(?:[0-2](?:\.\d{1,2})?|3(?:\.0{1,2})?)"), "Line height"),
+    "letter_spacing": ("letter-spacing", _re(r"(?:0|-?\d(?:\.\d{1,3})?(?:px|em))"), "Letter spacing"),
+    "text_transform": ("text-transform", _one_of("none", "uppercase", "lowercase", "capitalize"), "Case"),
+    "color": ("color", _re(_COLOR), "Text colour"),
+    "background_color": ("background-color", _re(_COLOR), "Background"),
+    "border_radius": ("border-radius", _re(_PX_EM), "Radius"),
+    "hidden": ("display", lambda v: isinstance(v, bool), "Hidden"),
+    # a section's layout (a container: its children side by side)
+    "columns": ("grid-template-columns", _one_of("1", "2", "3", "4"), "Columns"),
+    "gap": ("gap", _re(_LENGTH), "Gap"),
+    "align_items": ("align-items", _one_of("start", "center", "end", "stretch"), "Align items"),
+}
+LAYOUT = ("columns", "gap", "align_items")  # a section's only
+CONTAINER = "section"  # the block type whose children are blocks (one level: a section holds no section)
+MAX_STYLED_BLOCKS_CSS = 200_000
+ID = re.compile(r"\Ab[0-9a-z]{6,12}\Z")
+
+
+def check(style, *, layout: bool = False) -> list[str]:
+    """What is wrong with a block's style (empty: it may be built). `layout`: the block is a section."""
+    if style is None:
+        return []
+    if not isinstance(style, dict) or not set(style) <= set(KEYS):
+        return [f"style: an object of breakpoints ({', '.join(KEYS)})"]
+    out = []
+    for bp, props in style.items():
+        if not isinstance(props, dict):
+            out.append(f"style.{bp}: an object of properties")
+            continue
+        for name, value in props.items():
+            if name not in PROPERTIES:
+                out.append(f"style.{bp}.{name}: not a property the editor sets")
+            elif not PROPERTIES[name][1](value):
+                out.append(f"style.{bp}.{name}: {str(value)[:40]!r} is not a value it takes")
+            elif name in LAYOUT and not layout:
+                out.append(f"style.{bp}.{name}: a section's layout, not this block's")
+    return out
+
+
+def effective(style: dict | None, breakpoint: str) -> dict[str, tuple[object, str]]:
+    """What a breakpoint shows: {property: (value, the breakpoint it comes from)}, the narrowest one winning."""
+    out: dict[str, tuple[object, str]] = {}
+    for key in KEYS[: KEYS.index(breakpoint) + 1]:
+        for name, value in ((style or {}).get(key) or {}).items():
+            out[name] = (value, key)
+    return out
+
+
+def class_of(seed: str, block_id: str) -> str:
+    """The class a styled block's elements carry: letters only, the same for the block on every build."""
+    rnd = random.Random(f"{seed}:blockstyle")
+    prefix = "".join(rnd.choice(string.ascii_lowercase) for _ in range(rnd.randint(2, 3)))
+    return prefix + hashlib.sha256(f"{seed}:{block_id}".encode()).hexdigest()[:6]
+
+
+def _declarations(props: dict, *, editor: bool = False) -> str:
+    out = []
+    for name, value in sorted(props.items()):
+        if name not in PROPERTIES or not PROPERTIES[name][1](value):
+            continue  # never written unchecked, whatever the caller passed
+        prop = PROPERTIES[name][0]
+        if name == "hidden":
+            if value:  # the editor's canvas keeps a hidden block there to select, faded
+                out.append("opacity:.35;outline:1px dashed #999" if editor else "display:none")
+            continue
+        if name == "columns":  # n equal columns; one is a plain stack
+            out.append(f"display:grid;grid-template-columns:repeat({value},minmax(0,1fr))")
+            continue
+        out.append(f"{prop}:{value}")
+    return ";".join(out)
+
+
+def css(blocks: list[dict], seed: str, *, editor: bool = False) -> str:
+    """The rules of every styled block, base first, then each breakpoint in its media query (narrower last).
+    `editor`: for the Visual Editor's canvas, where a block is a wrapper of its elements (builder editor mode)."""
+    by_bp: dict[str, list[str]] = {k: [] for k in KEYS}
+    for b in walk(blocks):
+        style, block_id = b.get("style"), b.get("id")
+        if not style or not isinstance(block_id, str) or not ID.match(block_id):
+            continue
+        if check(style, layout=b.get("type") == CONTAINER):
+            continue
+        selector = f'[data-ve="{block_id}"]>*' if editor else f".{class_of(seed, block_id)}"
+        for key in KEYS:
+            decl = _declarations(style.get(key) or {}, editor=editor)
+            if decl:
+                by_bp[key].append(f"{selector}{{{decl}}}")
+    out = list(by_bp["base"])
+    for key, width, _, _ in BREAKPOINTS[1:]:
+        if by_bp[key]:
+            out.append(f"@media (max-width:{width}px){{{''.join(by_bp[key])}}}")
+    return "\n".join(out)
+
+
+def walk(blocks: list[dict]):
+    """Every block, a section before its children, in the page's order."""
+    for b in blocks or []:
+        yield b
+        if b.get("type") == CONTAINER:
+            yield from b.get("children") or []
+
+
+def flat(blocks: list[dict]) -> list[dict]:
+    """The page's blocks of content, in reading order: a section's children in its place (what QA, search and the
+    structured data read)."""
+    return [b for b in walk(blocks) if b.get("type") != CONTAINER]
+
+
+def styled(block: dict) -> bool:
+    return bool(block.get("style")) and isinstance(block.get("id"), str) and bool(ID.match(block["id"]))
+
+
+def with_ids(blocks: list[dict], revision: int | None, *, _seen: set | None = None, _at: str = "") -> list[dict]:
+    """Every block with an id (a section's children too): its own, or one derived from the revision and its place
+    (stable until saved). Ids are unique over the whole page."""
+    seen = _seen if _seen is not None else {b["id"] for b in walk(blocks) if isinstance(b.get("id"), str)}
+    own: set[str] = set()
+    out = []
+    for i, b in enumerate(blocks):
+        b = dict(b)
+        bid = b.get("id")
+        if not (isinstance(bid, str) and ID.match(bid)) or bid in own:
+            n, bid = 0, "b" + hashlib.sha256(f"{revision}:{_at}{i}".encode()).hexdigest()[:8]
+            while bid in seen:
+                n += 1
+                bid = "b" + hashlib.sha256(f"{revision}:{_at}{i}:{n}".encode()).hexdigest()[:8]
+            b["id"] = bid
+        seen.add(bid)
+        own.add(bid)
+        if b.get("type") == CONTAINER:
+            b["children"] = with_ids(b.get("children") or [], revision, _seen=seen, _at=f"{_at}{i}.")
+        out.append(b)
+    return out

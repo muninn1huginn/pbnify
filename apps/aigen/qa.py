@@ -8,6 +8,8 @@ is internal QA, nothing is published from it.
 import re
 from dataclasses import dataclass
 
+from apps.builder.blockstyle import flat
+
 from .validation import check_content
 
 PHONE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
@@ -37,7 +39,7 @@ class Issue:
 
 def text_of(content: dict) -> str:
     parts = [content.get("title", ""), content.get("summary", "")]
-    for b in content.get("blocks") or []:
+    for b in flat(content.get("blocks") or []):
         parts += [b.get("text", ""), *(b.get("items") or [])]
         parts += [x for qa in b.get("qa") or [] for x in (qa.get("q", ""), qa.get("a", ""))]
     return "\n".join(p for p in parts if p)
@@ -100,10 +102,10 @@ def check_page(page, content: dict, ctx: dict) -> list[Issue]:
         issues.append(Issue("warning", "meta_length", f"Meta description is {len(meta)} characters (50–160)"))
     if len(content.get("title") or "") > 70:
         issues.append(Issue("warning", "title_length", "Title longer than 70 characters"))
-    levels = [b.get("level") for b in content.get("blocks") or [] if b.get("type") == "heading"]
+    levels = [b.get("level") for b in flat(content.get("blocks") or []) if b.get("type") == "heading"]
     if levels and levels[0] != 2 or any(b - a > 1 for a, b in zip(levels, levels[1:], strict=False)):
         issues.append(Issue("warning", "headings", "Headings skip a level"))
-    for b in content.get("blocks") or []:
+    for b in flat(content.get("blocks") or []):
         if b.get("type") == "cta" and b.get("href") and b["href"] not in ctx.get("paths", set()):
             issues.append(Issue("blocker", "broken_link", f"Call to action links to a missing page {b['href']}"))
 

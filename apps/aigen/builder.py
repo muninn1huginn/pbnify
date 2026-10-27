@@ -21,6 +21,7 @@ from pathlib import Path
 from django.conf import settings
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, select_autoescape
 
+from apps.builder import blockstyle
 from apps.builder.look import DEFAULT_COLORS, DEFAULT_FONTS, Look
 from apps.builder.sanitize import INLINE, clean
 from apps.builder.static_builder import MANIFEST, validate_build
@@ -71,36 +72,92 @@ def _inline(markup: str | None, plain: str | None) -> str:
     return clean(markup, INLINE) if markup else html.escape(plain or "")
 
 
-def render_blocks(blocks: list[dict], look: Look) -> str:
-    c, out, e = look.cls, [], html.escape
+def _classed_tag(markup: str, cls: str) -> str:
+    """The element's opening tag with one more class."""
+    tag = markup[: markup.index(">")]
+    if ' class="' in tag:
+        return markup.replace(' class="', f' class="{cls} ', 1)
+    end = len(tag) - 1 if tag.endswith("/") else len(tag)
+    return markup[:end] + f' class="{cls}"' + markup[end:]
+
+
+def _classed(markup: str, cls: str) -> str:
+    """Every top-level element of a piece of HTML with one more class (an FAQ item is a question and its answer);
+    the bytes between them as they were."""
+    from apps.cms.html import spans_of
+
+    out, pos = [], 0
+    for a, b in spans_of(markup):
+        out += [markup[pos:a], _classed_tag(markup[a:b], cls)]
+        pos = b
+    return "".join(out) + markup[pos:]
+
+
+def render_blocks(blocks: list[dict], look: Look, *, editor: bool = False) -> str:
+    """The page's blocks as HTML. A block with its own style (apps.builder.blockstyle) gets its class on each of its
+    elements. `editor`: each block in a wrapper the Visual Editor's canvas selects by (never on a site)."""
+    return "\n".join(_blocks(blocks, look, editor))
+
+
+def _blocks(blocks: list[dict], look: Look, editor: bool) -> list[str]:
+    out: list[str] = []
     for b in blocks:
-        t, text = b.get("type"), _inline(b.get("html"), b.get("text"))
-        if t == "heading":
-            level = b.get("level") if b.get("level") in (3, 4) else 2
-            out.append(f"<h{level}>{text}</h{level}>")
-        elif t == "paragraph" and b.get("html"):
-            out.append(f"<p>{text}</p>")
-        elif t == "paragraph":
-            out += [f"<p>{e(p)}</p>" for p in (b.get("text") or "").split("\n\n") if p.strip()]
-        elif t == "list":
-            if b.get("text"):
-                out.append(f"<p>{e(b['text'])}</p>")
-            items, rich = b.get("items") or [], b.get("items_html") or []
-            tag = "ol" if b.get("ordered") else "ul"
-            lis = "".join(f"<li>{_inline(rich[i] if i < len(rich) else '', item)}</li>" for i, item in enumerate(items))
-            out.append(f"<{tag}>{lis}</{tag}>")
-        elif t == "faq":
-            if b.get("text"):
-                out.append(f"<h2>{e(b['text'])}</h2>")
-            out += [f"<h3>{e(qa.get('q', ''))}</h3><p>{_inline(qa.get('a_html'), qa.get('a', ''))}</p>"
-                    for qa in b.get("qa") or []]  # fmt: skip
-        elif t == "callout":
-            out.append(f'<p class="{c["lead"]}">{text}</p>')
-        elif t == "quote":
-            out.append(f"<blockquote><p>{text}</p></blockquote>")
-        elif t == "cta" and b.get("href"):
-            out.append(f'<p><a href="{e(b["href"])}">{text}</a></p>')
-    return "\n".join(out)
+        if b.get("type") == blockstyle.CONTAINER:
+            parts = [_section(b, look, editor)]
+        else:
+            parts = render_block(b, look)
+        parts = [p for p in parts if p]
+        if blockstyle.styled(b) and not editor:
+            cls = blockstyle.class_of(look.seed, b["id"])
+            parts = [_classed(p, cls) for p in parts]
+        if editor:
+            e = html.escape
+            parts = [f'<div data-ve="{e(str(b.get("id", "")))}" data-ve-type="{e(str(b.get("type", "")))}">'
+                     + "\n".join(parts) + "</div>"]  # fmt: skip
+        out += parts
+    return out
+
+
+def _section(b: dict, look: Look, editor: bool) -> str:
+    """A section: its children, each in a cell of its layout (a child may be several elements: an FAQ). Empty, it is
+    nothing on a site and a place to drop blocks on the canvas."""
+    cells = [f"<div>{chr(10).join(_blocks([c], look, editor))}</div>" if not editor else
+             "\n".join(_blocks([c], look, editor)) for c in b.get("children") or []]  # fmt: skip
+    if not cells:
+        return '<section><p data-ve-empty="">Empty section: add blocks to it</p></section>' if editor else ""
+    return "<section>" + "\n".join(cells) + "</section>"
+
+
+def render_block(b: dict, look: Look) -> list[str]:
+    """One block as its elements (a block may be several: a list's lead, the questions of an FAQ)."""
+    c, out, e = look.cls, [], html.escape
+    t, text = b.get("type"), _inline(b.get("html"), b.get("text"))
+    if t == "heading":
+        level = b.get("level") if b.get("level") in (3, 4) else 2
+        out.append(f"<h{level}>{text}</h{level}>")
+    elif t == "paragraph" and b.get("html"):
+        out.append(f"<p>{text}</p>")
+    elif t == "paragraph":
+        out += [f"<p>{e(p)}</p>" for p in (b.get("text") or "").split("\n\n") if p.strip()]
+    elif t == "list":
+        if b.get("text"):
+            out.append(f"<p>{e(b['text'])}</p>")
+        items, rich = b.get("items") or [], b.get("items_html") or []
+        tag = "ol" if b.get("ordered") else "ul"
+        lis = "".join(f"<li>{_inline(rich[i] if i < len(rich) else '', item)}</li>" for i, item in enumerate(items))
+        out.append(f"<{tag}>{lis}</{tag}>")
+    elif t == "faq":
+        if b.get("text"):
+            out.append(f"<h2>{e(b['text'])}</h2>")
+        out += [f"<h3>{e(qa.get('q', ''))}</h3><p>{_inline(qa.get('a_html'), qa.get('a', ''))}</p>"
+                for qa in b.get("qa") or []]  # fmt: skip
+    elif t == "callout":
+        out.append(f'<p class="{c["lead"]}">{text}</p>')
+    elif t == "quote":
+        out.append(f"<blockquote><p>{text}</p></blockquote>")
+    elif t == "cta" and b.get("href"):
+        out.append(f'<p><a href="{e(b["href"])}">{text}</a></p>')
+    return out
 
 
 def render_media(content: dict, assets: dict, placement: str) -> str:
@@ -163,7 +220,7 @@ def json_ld(p: dict, view: dict, base_url: str, brand_name: str, home, category,
         )
     questions = [
         qa
-        for b in p["content"].get("blocks") or []
+        for b in blockstyle.flat(p["content"].get("blocks") or [])
         if b.get("type") == "faq"
         for qa in b.get("qa") or []
         if qa.get("q")
@@ -260,6 +317,12 @@ class JinjaBuilder:
         style = look.brand_style(brand_ns)
         css = env.get_template("style.css").render(brand=brand_ns, look=look, s=style)
         extra = (button_css(actions, button) if buttons else "") + (data["tokens"].get("custom_css") or "")
+        editor = bool(data.get("editor"))  # the Visual Editor's canvas: its own styles come live, not from here
+        if not editor:
+            styled = [b for p in data["pages"] for b in blockstyle.walk(p["content"].get("blocks") or [])
+                      if blockstyle.styled(b)]  # fmt: skip
+            if styled:  # only pages styled in the Visual Editor add rules
+                extra += ("\n" if extra else "") + blockstyle.css(styled, look.seed)
         if extra:  # only a site designed this way: every other site's CSS stays byte for byte as approved
             css += "\n" + extra + "\n"
         if data.get("css_hash"):  # a new design is a new URL: Cloudflare and browsers never serve the old one
@@ -346,7 +409,7 @@ class JinjaBuilder:
                 if data.get("schema")
                 else "",
                 "body_html": render_media(content, data.get("media") or {}, "hero")
-                + render_blocks(content.get("blocks") or [], look)
+                + render_blocks(content.get("blocks") or [], look, editor=editor)
                 + render_media(content, data.get("media") or {}, "inline"),
             }
             if p["page_type"] == "home":
