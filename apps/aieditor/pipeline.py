@@ -8,7 +8,7 @@ from apps.core.jobs import StepRetry, register_pipeline
 from apps.core.ratelimit import RateLimited
 
 from .models import EditRun
-from .planner import plan
+from .planner import PLANNERS
 
 
 def _fail(run: EditRun, error: str) -> None:
@@ -22,7 +22,7 @@ def plan_step(ctx):
         return {"skipped": run.status}
     EditRun.objects.filter(pk=run.pk).update(status=EditRun.Status.PLANNING)
     try:
-        run = plan(run)
+        run = PLANNERS[run.engine](run)
     except (StepRetry, RateLimited):
         raise
     except ProviderError as exc:

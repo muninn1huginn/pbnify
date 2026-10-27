@@ -46,6 +46,10 @@
 | 34 | Баг (знайдено тестом): перевірка закритих властивостей дивилась лише на нові ключі override — змінене значення наявного override проходило. Тепер порівнюються значення | |
 | 35 | Баг (знайдено e2e): щойно вставлений, ще не збережений екземпляр у Navigator мав назву «component» замість назви компонента | |
 | 36 | Контрольна точка: pytest — 877 passed, 13 skipped; e2e на свіжому стенді — 44/44 (новий `test_a_variant_of_a_component_and_its_locked_properties`) | |
+| 37 | AI Assistant у редакторі (план, розділ 8): `EditRun.engine` / `scope` (міграція `aieditor.0003`), призначення промпта `visual_edit` (`aigen.0020`) і його версія 1 (`visualeditor.0003`), реєстр планувальників; контракт `visual_edit` v1 з `ref` для нових блоків; scope блок / секція / сторінка; компоненти лише через відкриті properties; перевірки збереження + quality gates AI Editor; панель Assistant поруч із canvas: scope, запит, статус, вартість, перевірки, зміни, Try on canvas (один крок undo), Keep / Discard, Ask again, історія запитів | ТЗ 5, acceptance 5 (AI-операція скасовується як одна дія), 10 (невідома операція відхиляється) |
+| 38 | Знайдено при перевірці: промпт із фігурними дужками в описі полів ламав `str.format` у `aigen.prompts.fill` (`Invalid format specifier`). Описи переписано без дужок, а кожен запуск у тестах проходить через `fill` | інакше перший же запит упав би |
+| 39 | Знайдено при перевірці: у diff позначка «moved» ставилась сусідам вставленого блоку й усім після переміщеного. Тепер переміщеним вважається лише блок поза найдовшою спільною послідовністю | рецензент бачить рівно те, що змінилось |
+| 40 | Контрольна точка: pytest — 899 passed, 13 skipped (новий `tests/test_visual_assistant.py`: контракт, scope, ref і ID, відмова всього плану, компоненти, diff, запуски через API, ідемпотентність, застаріла база, розділення engine); e2e — 45/45 (новий `test_the_assistant_…`: запит поза scope відхилено й пояснено, пропозиція → Try → Discard → знову → Keep → Save, поза блоком нічого не змінилось) | |
 | 24 | Баг autosave: зміна, зроблена під час збереження, не зберігалась сама (ефект не перезапускався після завершення збереження). Виправлено: ефект залежить і від стану збереження | інакше «Unsaved · autosave» висіло б без збереження |
 
 ## Стан функцій
@@ -69,12 +73,12 @@
 | Дизайн-токени сайту в редакторі | ПРАЦЮЄ | `test_design_tokens_change_every_page…`, e2e `test_the_sites_design_tokens…` |
 | Повторно використовувані компоненти: master / instance / override / detach, вплив перед глобальною зміною, відкат версії | ПРАЦЮЄ, з variants, типізованими properties і slot секції | `test_a_component_used_on_two_pages_…`, `test_a_change_one_page_would_refuse_…`, e2e `test_a_component_on_two_pages_…` |
 | Серверний autosave (debounce, retry, зупинка при конфлікті) | ПРАЦЮЄ | e2e `test_autosave…` |
-| AI Assistant у редакторі | НЕ РЕАЛІЗОВАНО | далі (є AI Editor у Content) |
+| AI Assistant у редакторі: scope, план, перевірки, diff, Try on canvas / Keep / Discard | ПРАЦЮЄ на fake-провайдері; реальний Claude — NOT TESTED | `tests/test_visual_assistant.py`, e2e `test_the_assistant_…` |
 
 ## Наступні кроки (порядок)
 
-Зроблено: зріз 1–8, секції, дизайн-токени, autosave, компоненти з variants, properties і slot (кроки 1–36).
+Зроблено: зріз 1–8, секції, дизайн-токени, autosave, компоненти з variants, properties і slot, AI Assistant (кроки 1–40).
 
-1. AI Assistant у редакторі: операції над документом через наявний AI Editor (фаза 4).
+1. Перший запуск асистента на реальному Claude на одній сторінці (якість плану; промпт правиться в AI prompts).
 2. Page Manager (створення, перейменування, дублювання, архів сторінок), Assets, inline-редагування на canvas.
 3. Медіа, SEO по сайту, пакетні зміни, hardening (фази 5–7).

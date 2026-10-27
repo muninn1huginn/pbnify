@@ -324,3 +324,57 @@ def test_a_variant_of_a_component_and_its_locked_properties(page):
     blocks = page.request.get(f"{api}/visual-editor/page/?path={b}").json()["blocks"]
     spaced = [x for x in blocks if (x.get("component") or {}).get("variant") == "spaced"]
     assert len(spaced) == 2 and all(x["style"]["base"]["margin_top"] == "40px" for x in spaced)
+
+
+def test_the_assistant_proposes_within_the_scope_tried_on_canvas_discarded_then_kept(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    paths = [p["path"] for p in info["pages"] if p["page_type"] == "article"]
+    docs = {p: page.request.get(f"{api}/visual-editor/page/?path={p}").json() for p in paths}
+    path = next(p for p in paths if not any(b.get("component") for b in docs[p]["blocks"]))
+    para = next(b for b in docs[path]["blocks"] if b["type"] == "paragraph")
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+    page.get_by_test_id(f"nav-{para['id']}").locator("button").first.click()
+    first = canvas.locator(f"[data-ve='{para['id']}'] > *").first
+    before = first.evaluate("e => getComputedStyle(e).marginTop")
+
+    # asked about the selected block only; a change outside it is refused and said
+    page.get_by_role("tab", name="Assistant").click()
+    expect(page.get_by_text(re.compile(r"^Block: "))).to_be_visible()
+    page.get_by_label("Ask").fill("Change something outside")
+    page.get_by_role("button", name=re.compile(r"^Ask about block ")).click()
+    run = page.get_by_test_id("assistant-run")
+    expect(run).to_contain_text("Failed", timeout=30_000)
+    expect(run).to_contain_text("outside the part of the page")
+
+    # a proposal: its changes shown, tried on the canvas as one step, discarded
+    page.get_by_label("Ask").fill("Give it some style")
+    page.get_by_role("button", name=re.compile(r"^Ask about block ")).click()
+    expect(run).to_contain_text("Proposed", timeout=30_000)
+    expect(run).to_contain_text("base.margin_top")
+    run.get_by_role("button", name="Try on canvas").click()
+    expect(page.get_by_test_id("tried")).to_be_visible()
+    expect(first).to_have_css("margin-top", "32px")
+    expect(page.get_by_role("button", name="Save draft")).to_be_disabled()  # kept or discarded first
+    page.get_by_test_id("tried").get_by_role("button", name="Discard").click()
+    expect(first).to_have_css("margin-top", before)
+
+    # asked again, tried and kept: then saved as any change
+    page.get_by_label("Ask").fill("Give it some style")
+    page.get_by_role("button", name=re.compile(r"^Ask about block ")).click()
+    expect(run).to_contain_text("Proposed", timeout=30_000)
+    run.get_by_role("button", name="Try on canvas").click()
+    page.get_by_test_id("tried").get_by_role("button", name="Keep").click()
+    expect(page.get_by_test_id("tried")).to_have_count(0)
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    saved = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    mine = next(b for b in saved["blocks"] if b["id"] == para["id"])
+    assert mine["style"]["base"]["margin_top"] == "32px" and saved["revision"] != docs[path]["revision"]
+    others = [b for b in saved["blocks"] if b["id"] != para["id"]]
+    assert others == [b for b in docs[path]["blocks"] if b["id"] != para["id"]], "nothing outside the block"

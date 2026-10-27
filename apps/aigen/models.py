@@ -50,6 +50,8 @@ class PromptPreset(TimeStamped):
         MIGRATION_REWRITE = "migration_rewrite", "Migration: rewrite a block"
         # AI Site Editor (apps.aieditor)
         SITE_EDIT = "site_edit", "AI Site Editor: change a page"
+        # Visual Editor's assistant (apps.visualeditor.assistant)
+        VISUAL_EDIT = "visual_edit", "Visual Editor: change the page's blocks and styles"
 
     slug = models.SlugField(max_length=64, unique=True)
     purpose = models.CharField(max_length=32, choices=Purpose.choices, unique=True)

@@ -4,6 +4,10 @@ source, apps.cms.sources), discarded, or found stale.
 
 The page's revisions, history and publishing stay the Content editor's: a run only remembers which revision it was
 made on (base) and which one applying it saved (applied_revision).
+
+Two engines plan runs (planner.PLANNERS): "content" (the Content editor's, on the page's HTML blocks) and "visual"
+(the Visual Editor's assistant, apps.visualeditor.assistant, on its document, within a scope). Requests, budget,
+usage, idempotency, the job and the audit are the same for both.
 """
 
 from django.conf import settings
@@ -32,6 +36,8 @@ class EditRun(TimeStamped):
     prompt = models.TextField()
     key = models.CharField(max_length=64, blank=True, help_text="The client's idempotency key: a repeat is this run")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    engine = models.CharField(max_length=8, default="content", help_text="Who plans it: content | visual")
+    scope = models.JSONField(default=dict, blank=True, help_text="visual: {level: block|section|page, target}")
     source_kind = models.CharField(max_length=16)
     # what the plan was made on: the page's revision then (None: the page as made) and its document's hash
     base_revision = models.PositiveBigIntegerField(null=True, blank=True)

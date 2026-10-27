@@ -70,17 +70,24 @@ def estimate(site, path: str) -> dict:
             "usd_max": str((usd * 2).quantize(Decimal("0.001")))}  # fmt: skip
 
 
-def start(site, path: str, prompt: str, user, *, key: str = "", regenerated_from: EditRun | None = None) -> EditRun:
+def checked_prompt(prompt: str) -> str:
     prompt = (prompt or "").strip()
     if not prompt:
         raise ValidationError({"prompt": "Say what to change"})
     if len(prompt) > MAX_PROMPT:
         raise ValidationError({"prompt": f"At most {MAX_PROMPT} characters"})
-    key = (key or "")[:64]
-    if key and (same := EditRun.objects.filter(site=site, created_by=user, key=key).first()):
-        return same  # a repeated request: the run it made
-    source = source_for(site)
-    doc, revision = _page(source, path)
+    return prompt
+
+
+def repeated(site, user, key: str) -> EditRun | None:
+    """The run a request with this key made already (a repeat is that run, never a second one)."""
+    return EditRun.objects.filter(site=site, created_by=user, key=key).first() if key else None
+
+
+def create_run(site, path: str, prompt: str, user, *, key: str, base: dict, base_revision, source_kind: str,
+               engine: str = "content", scope: dict | None = None,
+               regenerated_from: EditRun | None = None) -> EditRun:  # fmt: skip
+    """A run of either engine, planned on Claude's worker: under the budget, once per key, audited."""
     try:
         check_budget()
     except BudgetExceeded as exc:
@@ -88,17 +95,28 @@ def start(site, path: str, prompt: str, user, *, key: str = "", regenerated_from
     try:
         with transaction.atomic():
             run = EditRun.objects.create(site=site, path=path, prompt=prompt, key=key, created_by=user,
-                                         source_kind=source.capabilities.kind, base_revision=revision,
-                                         base_hash=document_hash(doc), base=doc,
-                                         regenerated_from=regenerated_from)  # fmt: skip
+                                         source_kind=source_kind, base_revision=base_revision,
+                                         base_hash=document_hash(base), base=base, engine=engine,
+                                         scope=scope or {}, regenerated_from=regenerated_from)  # fmt: skip
     except IntegrityError:  # the same key at the same moment: the other request's run
         return EditRun.objects.get(site=site, created_by=user, key=key)
-    AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="ai_edit_requested", path=path, run=run.pk)
+    AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="ai_edit_requested", path=path, run=run.pk,
+                    engine=engine)  # fmt: skip
     task = create_job(JOB, run, user=user, params={"edit": run.pk})
     EditRun.objects.filter(pk=run.pk).update(task=task)
     enqueue_job(task, queue=QUEUE)
     run.refresh_from_db()
     return run
+
+
+def start(site, path: str, prompt: str, user, *, key: str = "", regenerated_from: EditRun | None = None) -> EditRun:
+    prompt, key = checked_prompt(prompt), (key or "")[:64]
+    if same := repeated(site, user, key):
+        return same
+    source = source_for(site)
+    doc, revision = _page(source, path)
+    return create_run(site, path, prompt, user, key=key, base=doc, base_revision=revision,
+                      source_kind=source.capabilities.kind, regenerated_from=regenerated_from)  # fmt: skip
 
 
 def is_current(run: EditRun, source=None) -> bool:
@@ -122,6 +140,8 @@ def apply(run: EditRun, user) -> dict:
             run = EditRun.objects.select_for_update().get(pk=run.pk)
             if run.status == EditRun.Status.APPLIED:
                 raise ValidationError("This proposal is applied already")
+            if run.engine != "content":
+                raise ValidationError("This proposal is the Visual Editor's: it is applied there, to its draft")
             if run.status != EditRun.Status.PROPOSED:
                 raise ValidationError(f"Only a proposal is applied (this run is {run.get_status_display().lower()})")
             if run.blockers:
@@ -174,6 +194,8 @@ def regenerate(run: EditRun, user, *, key: str = "", prompt: str = "") -> EditRu
     """The same request (or a corrected one) again, on the page as it is now."""
     if run.status in EditRun.ACTIVE:
         raise ValidationError("This run is still being planned")
+    if run.engine != "content":
+        raise ValidationError("This run is the Visual Editor's: ask again there")
     if run.status in EditRun.OPEN:
         EditRun.objects.filter(pk=run.pk).update(status=EditRun.Status.DISCARDED, updated_at=timezone.now())
     return start(run.site, run.path, prompt or run.prompt, user, key=key, regenerated_from=run)

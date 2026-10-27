@@ -26,7 +26,8 @@ import { api, type SiteDetail } from "../../api";
 import { ago, Loading } from "../../components/common";
 import { notifications } from "@mantine/notifications";
 import { contentApi } from "../content/api";
-import { type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
+import { type AssistantRun, type Block, type Breakpoint, type PageDoc, type VisualDoc, visualApi } from "./api";
+import Assistant, { scopes, type Tried } from "./Assistant";
 import Canvas from "./Canvas";
 import { ComponentsTab, InstanceBox, lockedOf, materialize, useComponents } from "./Components";
 import DesignPanel from "./DesignPanel";
@@ -82,6 +83,9 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const dragged = useRef<string | null>(null);
   // One block's menu at a time: a menu that came back open beside another would act on the wrong block
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [panel, setPanel] = useState<string | null>("inspector");
+  // the assistant's proposal on the canvas, not kept yet: autosave and Save wait for Keep or Discard
+  const [tried, setTried] = useState<Tried | null>(null);
 
   // the page as saved: what the editor starts from (and an unsaved copy of it to recover, if this browser has one)
   const ownSave = useRef<number | null>(null); // the revision our own save made: it does not reset the editor
@@ -94,6 +98,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     setSaved(page.data);
     setDoc(docOf(page.data));
     setHist({ past: [], future: [], group: "", at: 0 });
+    setTried(null);
     setConflict(false);
     const stored = readStored(site, path);
     setRecover(stored && stored.revision === page.data.revision && !same(stored.doc, docOf(page.data)) ? stored.doc : null);
@@ -138,6 +143,14 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
     setHist((h) => ({ past: [...h.past, doc], future: h.future.slice(1), group: "", at: 0 }));
     setDoc(hist.future[0]);
   }, [doc, hist]);
+
+  // the tried proposal undone by hand (Undo): discarded, as if Discard was pressed
+  useEffect(() => {
+    if (tried && doc === tried.before) {
+      setTried(null);
+      visualApi.assistantAction(site, tried.run.id, "discard").catch(() => undefined);
+    }
+  }, [doc, tried, site]);
 
   // live canvas: the blocks rendered by the site's builder (debounced), their CSS
   useEffect(() => {
@@ -186,10 +199,10 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const saveNow = (auto = false) => doc && save.mutate({ sent: doc, auto });
   // autosave: a while after the last change, not during a conflict, a refused style or a save already on its way
   useEffect(() => {
-    if (!autosave || !dirty || conflict || renderError || save.isPending || !doc) return;
+    if (!autosave || !dirty || conflict || renderError || save.isPending || tried || !doc) return;
     const t = setTimeout(() => save.mutate({ sent: doc, auto: true }), AUTOSAVE_MS);
     return () => clearTimeout(t);
-  }, [autosave, dirty, conflict, renderError, doc, save.isPending]); // eslint-disable-line react-hooks/exhaustive-deps — a change made while saving is saved after it
+  }, [autosave, dirty, conflict, renderError, doc, save.isPending, tried]); // eslint-disable-line react-hooks/exhaustive-deps — a change made while saving is saved after it
   const publish = useMutation({
     mutationFn: () => contentApi.publish(site, [path]),
     onSuccess: (r) => notifyOk(r.job ? `Publishing: job #${r.job}${r.release ? `, release ${r.release}` : ""}` : "Published"),
@@ -210,7 +223,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (dirty && !save.isPending) saveNow();
+        if (dirty && !save.isPending && !tried) saveNow();
       } else if (mod && e.key.toLowerCase() === "z" && !typing) {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -263,6 +276,19 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   };
   /** What the block's component keeps its own: its locked properties; a block of a component's section, all of it
    * unless the section's blocks are its slot. */
+  /** The assistant's proposal in the draft as one step of undo, until it is kept or discarded. */
+  const tryProposal = (run: AssistantRun) => {
+    if (!run.proposed) return;
+    setTried({ run, before: doc, after: run.proposed });
+    change(run.proposed, `ai:${run.id}`);
+  };
+  const discardTried = () => {
+    if (!tried) return;
+    if (doc === tried.after) undo();
+    else if (window.confirm("Discard it and your changes made since you tried it?")) change(tried.before, "ai:discard");
+    else return;
+    setTried(null);
+  };
   const lockedFor = (b: Block | null): Set<string> | "all" | undefined => {
     if (!b) return undefined;
     const comp = (x: Block) => components.data?.components.find((c) => c.ref === x.component?.ref);
@@ -424,7 +450,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <IconHistory size={18} />
             </ActionIcon>
           </Tooltip>
-          <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} disabled={!dirty || !!renderError} loading={save.isPending && !save.variables?.auto} onClick={() => saveNow()}>
+          <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} disabled={!dirty || !!renderError || !!tried} loading={save.isPending && !save.variables?.auto} onClick={() => saveNow()}>
             Save draft
           </Button>
           {info.can_publish && (
@@ -542,31 +568,55 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
         </Box>
         {/* inspector */}
         <Box style={{ borderLeft: "1px solid var(--mantine-color-default-border)", minHeight: 0, display: "flex", flexDirection: "column" }}>
-          {block && (
-            <InstanceBox
-              site={site}
-              path={path}
-              block={block}
-              info={saved.instances?.[block.id]}
-              inInstance={!!parentOf(block.id)?.component}
-              taken={tree.allIds(blocks)}
-              dirty={dirty}
-              revision={saved.revision}
-              onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
-              onSaved={(p) => void qc.setQueryData(["visual", site, "page", path], p)}
-            />
+          <Tabs value={panel} onChange={setPanel}>
+            <Tabs.List grow>
+              <Tabs.Tab value="inspector">Inspector</Tabs.Tab>
+              <Tabs.Tab value="assistant">Assistant</Tabs.Tab>
+            </Tabs.List>
+          </Tabs>
+          {panel === "assistant" ? (
+            <Box style={{ flex: 1, minHeight: 0 }}>
+              <Assistant
+                site={site}
+                path={path}
+                doc={doc}
+                revision={saved.revision}
+                options={scopes(blocks, block, label)}
+                tried={tried}
+                onTry={tryProposal}
+                onKeep={() => setTried(null)}
+                onDiscard={discardTried}
+              />
+            </Box>
+          ) : (
+            <>
+              {block && (
+                <InstanceBox
+                  site={site}
+                  path={path}
+                  block={block}
+                  info={saved.instances?.[block.id]}
+                  inInstance={!!parentOf(block.id)?.component}
+                  taken={tree.allIds(blocks)}
+                  dirty={dirty}
+                  revision={saved.revision}
+                  onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
+                  onSaved={(p) => void qc.setQueryData(["visual", site, "page", path], p)}
+                />
+              )}
+              <Box style={{ flex: 1, minHeight: 0 }}>
+                <Inspector
+                  doc={doc}
+                  block={block}
+                  breakpoint={bp}
+                  schema={info.schema}
+                  onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
+                  onPage={(fields, group) => change({ ...doc, ...fields }, group)}
+                  locked={lockedFor(block)}
+                />
+              </Box>
+            </>
           )}
-          <Box style={{ flex: 1, minHeight: 0 }}>
-            <Inspector
-              doc={doc}
-              block={block}
-              breakpoint={bp}
-              schema={info.schema}
-              onBlock={(b, group) => setBlocks(tree.update(blocks, b), group)}
-              onPage={(fields, group) => change({ ...doc, ...fields }, group)}
-              locked={lockedFor(block)}
-            />
-          </Box>
         </Box>
       </div>
       <Drawer opened={historyOpen} onClose={() => setHistoryOpen(false)} position="right" size="md" title={`History of ${path}`} zIndex={400}>

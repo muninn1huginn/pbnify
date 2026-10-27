@@ -97,6 +97,29 @@ export type Design = {
   history: { revision: number; author: string; created_at: string }[];
 };
 
+export type Scope = { level: "block" | "section" | "page"; target?: string };
+
+/** A run of the assistant (an AI Editor run of the "visual" engine): asked on the editor's document, within a scope. */
+export type AssistantRun = {
+  id: number;
+  prompt: string;
+  status: "queued" | "planning" | "proposed" | "clarify" | "failed" | "applied" | "discarded" | "stale" | "cancelled";
+  status_label: string;
+  scope: Scope;
+  summary: string;
+  clarification: string;
+  error: string;
+  /** the document with the plan in it */
+  proposed: VisualDoc | null;
+  changes: { kind: "page" | "added" | "removed" | "moved" | "field" | "style"; block: string | null; type: string | null; key: string | null; before: string | null; after: string | null }[];
+  checks: { level: "blocker" | "warning" | "info"; message: string }[];
+  blockers: string[];
+  usd: string;
+  created_by: string | null;
+  created_at: string;
+  regenerated_from: number | null;
+};
+
 const base = (site: number) => `/sites/${site}/visual-editor`;
 const q = (path: string) => `?path=${encodeURIComponent(path)}`;
 
@@ -118,6 +141,13 @@ export const visualApi = {
   revertImpact: (site: number, ref: string, version: number) => post<Impact>(`${base(site)}/components/${ref}/revert/`, { version, dry_run: true }),
   revert: (site: number, ref: string, version: number) => post<{ version: number; pages: number }>(`${base(site)}/components/${ref}/revert/`, { version }),
   sync: (site: number, ref: string) => post<{ pages: number }>(`${base(site)}/components/${ref}/sync/`),
+  assistantRuns: (site: number, path: string) => api<{ runs: AssistantRun[] }>(`${base(site)}/assistant/${q(path)}`),
+  ask: (site: number, path: string, body: { prompt: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>
+    post<AssistantRun>(`${base(site)}/assistant/${q(path)}`, body),
+  assistantRun: (site: number, id: number) => api<AssistantRun>(`${base(site)}/assistant/${id}/`),
+  assistantAction: (site: number, id: number, action: "keep" | "discard" | "cancel") => post<AssistantRun>(`${base(site)}/assistant/${id}/${action}/`),
+  regenerate: (site: number, id: number, body: { prompt?: string; scope: Scope; document: VisualDoc; base: number; key: string }) =>
+    post<AssistantRun>(`${base(site)}/assistant/${id}/regenerate/`, body),
   design: (site: number) => api<Design>(`${base(site)}/design/`),
   setDesign: (site: number, changes: Record<string, string | number | null>, revision: number) => put<Design>(`${base(site)}/design/`, { changes, base: revision }),
   restoreDesign: (site: number, revision: number, current: number) => post<Design>(`${base(site)}/design/restore/`, { revision, base: current }),

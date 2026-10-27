@@ -59,7 +59,8 @@ def _key(request) -> str:
 def editor(request, site_id: int):
     site = _site(request, site_id)
     path = request.query_params.get("path")
-    runs = EditRun.objects.filter(site=site).select_related("created_by", "applied_by", "prompt_version")
+    runs = EditRun.objects.filter(site=site, engine="content").select_related("created_by", "applied_by",
+                                                                             "prompt_version")  # fmt: skip
     if path:
         runs = runs.filter(path=_path(request))
     out = {"capabilities": services.capabilities(site), "runs": [run_json(r) for r in runs[:RUNS_SHOWN]],

@@ -30,12 +30,26 @@ class BudgetExceeded(Exception):
     pass
 
 
-def prompt_version() -> PromptVersion:
-    preset = PromptPreset.objects.filter(purpose=PURPOSE, is_active=True).first()
+# engine → plan(run) -> run: "content" here, others registered by their apps (AppConfig.ready)
+PLANNERS: dict = {}
+
+
+def register_planner(engine: str, planner) -> None:
+    PLANNERS[engine] = planner
+
+
+def prompt_version(purpose: str = PURPOSE) -> PromptVersion:
+    preset = PromptPreset.objects.filter(purpose=purpose, is_active=True).first()
     version = preset.published() if preset else None
     if version is None:
-        raise ValueError(f"No published prompt for {PURPOSE}: AI prompts")
+        raise ValueError(f"No published prompt for {purpose}: AI prompts")
     return version
+
+
+def usd_of(run: EditRun):
+    """What the run's calls cost so far (every attempt)."""
+    return UsageRecord.objects.filter(idempotency_key__startswith=f"edit{run.pk}:").aggregate(
+        s=Sum("cost_usd"))["s"] or 0  # fmt: skip
 
 
 def model() -> str:
@@ -82,8 +96,7 @@ def plan(run: EditRun) -> EditRun:
             break
         note = ("\n\nYour previous plan was refused, nothing of it was applied. Fix these and answer again:\n- "
                 + "\n- ".join(checked.problems[:10]))  # fmt: skip
-    run.usd = UsageRecord.objects.filter(idempotency_key__startswith=f"edit{run.pk}:").aggregate(
-        s=Sum("cost_usd"))["s"] or 0  # fmt: skip
+    run.usd = usd_of(run)
     run.plan = {"schema_version": operations.SCHEMA_VERSION, "summary": checked.summary,
                 "operations": checked.operations, "warnings": checked.warnings,
                 "clarification": checked.clarification}  # fmt: skip
@@ -132,3 +145,6 @@ def fake_answer(ctx: dict) -> dict:
         if first is not None:
             plan["operations"] = [{"op": "replace_block", "block": first["id"], "html": done}]
     return plan
+
+
+register_planner("content", plan)

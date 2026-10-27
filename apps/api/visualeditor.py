@@ -19,16 +19,29 @@
                                                     version, on every page; dry_run: what it would do, nothing saved
     POST sites/<id>/visual-editor/components/<ref>/revert/      {version, dry_run} → an earlier version back
     POST sites/<id>/visual-editor/components/<ref>/sync/        older instances to the current version
+    GET  sites/<id>/visual-editor/assistant/?path=  the page's assistant runs
+    POST sites/<id>/visual-editor/assistant/?path=  {prompt, scope: {level, target}, document, base, key} → a run
+                                                    (202) planned on the editor's document; the same key: that run
+    GET  sites/<id>/visual-editor/assistant/<run>/  the run: status, plan, changes, checks, the proposed document
+    POST sites/<id>/visual-editor/assistant/<run>/keep/      the proposal kept in the editor's draft
+    POST sites/<id>/visual-editor/assistant/<run>/discard/ | cancel/
+    POST sites/<id>/visual-editor/assistant/<run>/regenerate/  {document, base, key, prompt?, scope?} → a new run
 
 Who may see a site may edit its content, as in Content.
 """
 
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from apps.aieditor.models import EditRun
 from apps.cms.sources import NoContent
 from apps.visualeditor import services
+from apps.visualeditor.assistant import services as assistant
 
+from .aieditor import run_json
 from .aigen import _bad, _guarded, _site
 from .content import _path
 
@@ -154,3 +167,53 @@ def component_sync(request, site_id: int, ref: str):
 def canvas(request, site_id: int):
     site = _site(request, site_id)
     return _call(lambda: Response({"url": services.canvas_url(site)}))
+
+
+# --- the assistant (apps.visualeditor.assistant): AI Editor runs of the "visual" engine ---------------------------
+RUNS_SHOWN = 20
+
+
+def _assistant_json(run: EditRun) -> dict:
+    return {**run_json(run), "scope": run.scope}
+
+
+def _assistant_run(request, site_id: int, run_id: int) -> EditRun:
+    site = _site(request, site_id)
+    qs = EditRun.objects.select_related("site__domain", "created_by", "applied_by", "prompt_version")
+    return get_object_or_404(qs, pk=run_id, site=site, engine=assistant.ENGINE)
+
+
+def _key(request) -> str:
+    return str(request.data.get("key") or "")[:64]
+
+
+@api_view(["GET", "POST"])
+def assistant_runs(request, site_id: int):
+    site, path = _site(request, site_id), _path(request)
+    if request.method == "GET":
+        runs = EditRun.objects.filter(site=site, path=path, engine=assistant.ENGINE).select_related(
+            "created_by", "applied_by", "prompt_version")  # fmt: skip
+        return Response({"runs": [_assistant_json(r) for r in runs[:RUNS_SHOWN]]})
+    return _call(lambda: Response(_assistant_json(assistant.start(
+        site, path, request.data.get("document") or {}, _base(request), request.data.get("scope"),
+        str(request.data.get("prompt") or ""), request.user, key=_key(request))),
+        status=status.HTTP_202_ACCEPTED))  # fmt: skip
+
+
+@api_view(["GET"])
+def assistant_run(request, site_id: int, run_id: int):
+    return Response(_assistant_json(_assistant_run(request, site_id, run_id)))
+
+
+@api_view(["POST"])
+def assistant_action(request, site_id: int, run_id: int, action: str):
+    run = _assistant_run(request, site_id, run_id)
+    if action == "regenerate":
+        return _call(lambda: Response(_assistant_json(assistant.regenerate(
+            run, request.user, request.data.get("document") or {}, _base(request), key=_key(request),
+            prompt=str(request.data.get("prompt") or ""), scope=request.data.get("scope"))),
+            status=status.HTTP_202_ACCEPTED))  # fmt: skip
+    act = {"keep": assistant.keep, "discard": assistant.discard, "cancel": assistant.cancel}.get(action)
+    if act is None:
+        raise Http404("No such action")
+    return _call(lambda: Response(_assistant_json(act(run, request.user))))
