@@ -96,3 +96,41 @@ def test_draft_preview_publish_and_every_page_carries_it(restored, operator, adm
 def test_an_ai_site_has_its_design_not_this(ai_run, admin):
     r = api(admin).get(url(ai_run.site))
     assert r.status_code == 400 and "design" in r.json()["detail"]
+
+
+@pytest.fixture
+def fake_claude(settings):
+    from apps.aigen.providers import FakeProvider
+
+    settings.AIGEN_PROVIDER = "fake"
+    FakeProvider.reset()
+    yield FakeProvider
+    FakeProvider.reset()
+
+
+def test_the_ai_editor_proposes_the_css_and_its_draft_is_the_operators_to_keep(restored, operator, fake_claude):
+    c = api(operator)
+    c.put(url(restored), {"css": "a{color:#003366}", "base": None}, format="json")
+    r = c.post(url(restored, "ai/"), {"prompt": "Make the text easier to read", "key": "css1"}, format="json")
+    assert r.status_code == 202, r.json()
+    run = c.get(url(restored, f"ai/{r.json()['id']}/")).json()
+    assert run["status"] == "proposed", run
+    assert "+body{line-height:1.6;max-width:46rem;margin:0 auto}" in run["changes"][0]["diff"]
+    assert run["proposed"]["css"].startswith("a{color:#003366}")
+    asked = [x for x in fake_claude.calls if x.kind == "site_css_edit"][0]
+    assert "a{color:#003366}" in asked.prompt and "glow.test" in asked.prompt and "<main" in asked.prompt
+    assert c.get(url(restored)).json()["css"] == "a{color:#003366}\n", "nothing changed until applied"
+
+    state = c.post(url(restored, f"ai/{run['id']}/apply/")).json()
+    assert state["status"] == "draft" and "line-height:1.6" in state["css"]
+    assert state["revisions"][0]["note"].startswith("AI: Make the text")
+    assert c.get(url(restored, f"ai/{run['id']}/")).json()["status"] == "applied"
+
+    # a stylesheet the check refuses twice: failed, nothing kept; asked on an older CSS: stale
+    bad = c.post(url(restored, "ai/"), {"prompt": "A url background", "key": "css2"}, format="json").json()
+    bad = c.get(url(restored, f"ai/{bad['id']}/")).json()
+    assert bad["status"] == "failed" and "url" in bad["error"]
+    old = c.post(url(restored, "ai/"), {"prompt": "Readable", "key": "css3"}, format="json").json()
+    c.put(url(restored), {"css": "p{margin:0}", "base": state["revision"]}, format="json")
+    r = c.post(url(restored, f"ai/{old['id']}/apply/"))
+    assert r.status_code == 400 and "ask again" in r.json()["detail"]

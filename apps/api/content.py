@@ -13,12 +13,16 @@
     PUT  sites/<id>/content/css/                save {css, base, note} → the CSS (refused whole with its problems)
     POST sites/<id>/content/css/restore/        {revision} → a new draft from an old one
     POST sites/<id>/content/css/publish/        the draft becomes the site's (a site on line is rebuilt)
+    POST sites/<id>/content/css/ai/             {prompt, key} → an AI Editor run proposing the CSS (202)
+    GET  sites/<id>/content/css/ai/<run>/       the run: its summary, the CSS's diff, the proposed CSS
+    POST sites/<id>/content/css/ai/<run>/<action>/  apply (the CSS's next draft) | discard | cancel
 
 A page is named by its URL path, the same for both kinds. Who may see a site may edit its content; publishing
 asks for more (the source says what).
 """
 
 from django.core.exceptions import ValidationError
+from django.http import Http404
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
@@ -153,3 +157,48 @@ def css_restore(request, site_id: int):
 def css_publish(request, site_id: int):
     return _call(request, site_id, lambda s: sitecss.publish(_restored(s).site, request.user,
                                                              can_publish=s.can_publish(request.user)))  # fmt: skip
+
+
+@api_view(["POST"])
+def css_ai(request, site_id: int):
+    from apps.cms import sitecss_ai
+
+    from .aieditor import run_json
+
+    site = _site(request, site_id)
+    return _guarded(lambda: Response(run_json(sitecss_ai.start(site, str(request.data.get("prompt") or ""),
+                                                               request.user, key=str(request.data.get("key") or ""))),
+                                     status=202))  # fmt: skip
+
+
+@api_view(["GET"])
+def css_ai_run(request, site_id: int, run_id: int):
+    from .aieditor import run_json
+
+    return Response(run_json(_css_run(request, site_id, run_id)))
+
+
+@api_view(["POST"])
+def css_ai_action(request, site_id: int, run_id: int, action: str):
+    from apps.aieditor import services as runs
+    from apps.cms import sitecss_ai
+
+    from .aieditor import run_json
+
+    run = _css_run(request, site_id, run_id)
+    if action == "apply":
+        return _guarded(lambda: Response(sitecss_ai.apply(run, request.user)))
+    act = {"discard": runs.discard, "cancel": runs.cancel}.get(action)
+    if act is None:
+        raise Http404("No such action")
+    return _guarded(lambda: Response(run_json(act(run, request.user))))
+
+
+def _css_run(request, site_id: int, run_id: int):
+    from django.shortcuts import get_object_or_404
+
+    from apps.aieditor.models import EditRun
+    from apps.cms.sitecss_ai import ENGINE
+
+    qs = EditRun.objects.select_related("site__domain", "created_by", "applied_by", "prompt_version")
+    return get_object_or_404(qs, pk=run_id, site=_site(request, site_id), engine=ENGINE)

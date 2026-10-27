@@ -44,3 +44,10 @@ def test_a_restored_site_gets_its_own_css(page):
     expect(drawer.get_by_text("draft", exact=True)).to_be_visible()
     saved = page.request.get(f"/api/sites/{site['id']}/content/css/").json()
     assert saved["css"] == "body{font-family:Georgia, serif;line-height:1.6}\n" and saved["status"] == "draft"
+
+    # the AI Editor's design edit: a proposal of the CSS, put in the draft
+    drawer.get_by_label("Ask AI").fill("Make the text easier to read")
+    drawer.get_by_role("button", name="Propose").click()
+    expect(drawer.get_by_test_id("css-diff")).to_contain_text("+body{line-height:1.6", timeout=30_000)
+    drawer.get_by_role("button", name="Put it in the draft").click()
+    expect(css).to_have_value(re.compile(r"max-width:46rem"))

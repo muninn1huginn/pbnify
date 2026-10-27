@@ -34,6 +34,21 @@ export default function SiteCss({ site, opened, onClose, canPublish }: { site: n
   const publish = useMutation({ mutationFn: () => contentApi.publishCss(site), onSuccess: (r) => (done(r), notifyOk(`Published${r.job ? `: job #${r.job}` : ""}`)), onError: notifyError });
   const preview = useMutation({ mutationFn: () => contentApi.preview(site), onSuccess: (r) => r.url && window.open(r.url, "_blank", "noopener"), onError: notifyError });
   const dirty = !!data && css !== data.css;
+  const [ask, setAsk] = useState("");
+  const [runId, setRunId] = useState<number | null>(null);
+  const run = useQuery({
+    queryKey: ["content", site, "css-run", runId],
+    queryFn: () => contentApi.cssRun(site, runId!),
+    enabled: runId !== null,
+    refetchInterval: (q) => (q.state.data && ["queued", "planning"].includes(q.state.data.status) ? 1500 : false),
+  });
+  const askAi = useMutation({ mutationFn: () => contentApi.askCss(site, ask, `${Date.now()}-${Math.random()}`.slice(0, 40)), onSuccess: (r) => setRunId(r.id), onError: notifyError });
+  const applyAi = useMutation({
+    mutationFn: () => contentApi.cssRunAction(site, runId!, "apply"),
+    onSuccess: (r) => (done(r as Awaited<ReturnType<typeof contentApi.css>>), setRunId(null), setAsk(""), notifyOk("The proposal is the CSS's draft: preview it, then publish")),
+    onError: notifyError,
+  });
+  const discardAi = useMutation({ mutationFn: () => contentApi.cssRunAction(site, runId!, "discard"), onSuccess: () => setRunId(null), onError: notifyError });
 
   return (
     <Drawer opened={opened} onClose={() => (!dirty || window.confirm("Close? The CSS not saved is lost.")) && onClose()} position="right" size="xl" title="Site CSS" zIndex={400}>
@@ -84,6 +99,59 @@ export default function SiteCss({ site, opened, onClose, canPublish }: { site: n
               </Button>
             )}
           </Group>
+          <Stack gap={4} p={8} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 6 }} data-testid="css-ai">
+            <Text size="sm" fw={600}>
+              Ask AI to change the look
+            </Text>
+            <Textarea size="xs" aria-label="Ask AI" placeholder="Make the text easier to read on phones; a calmer blue for links…" autosize minRows={2} value={ask} onChange={(e) => setAsk(e.currentTarget.value)} />
+            <Group gap="xs">
+              <Button size="xs" variant="light" disabled={!ask.trim() || dirty} loading={askAi.isPending} onClick={() => askAi.mutate()}>
+                Propose
+              </Button>
+              {dirty && (
+                <Text size="xs" c="dimmed">
+                  Save the draft first: AI works on the CSS as saved.
+                </Text>
+              )}
+            </Group>
+            {run.data && (
+              <Stack gap={4}>
+                <Group gap="xs">
+                  <Badge size="sm" variant="light" color={run.data.status === "proposed" ? "teal" : run.data.status === "failed" ? "red" : "gray"}>
+                    {run.data.status_label}
+                  </Badge>
+                  <Text size="xs" c="dimmed">
+                    ${Number(run.data.usd).toFixed(3)}
+                  </Text>
+                </Group>
+                {run.data.status === "proposed" ? (
+                  <>
+                    <Text size="sm">{run.data.summary}</Text>
+                    {run.data.checks.map((c, i) => (
+                      <Text key={i} size="xs" c="yellow.8">
+                        ! {c.message}
+                      </Text>
+                    ))}
+                    <ScrollArea.Autosize mah={220}>
+                      <pre style={{ fontSize: 11, margin: 0, whiteSpace: "pre-wrap" }} data-testid="css-diff">
+                        {run.data.changes[0]?.diff}
+                      </pre>
+                    </ScrollArea.Autosize>
+                    <Group gap="xs">
+                      <Button size="xs" loading={applyAi.isPending} onClick={() => applyAi.mutate()}>
+                        Put it in the draft
+                      </Button>
+                      <Button size="xs" variant="default" onClick={() => discardAi.mutate()}>
+                        Discard
+                      </Button>
+                    </Group>
+                  </>
+                ) : (
+                  run.data.error && <Text size="xs">{run.data.error}</Text>
+                )}
+              </Stack>
+            )}
+          </Stack>
           <details>
             <summary>
               <Text span size="xs" c="dimmed">

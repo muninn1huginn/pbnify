@@ -138,6 +138,9 @@ urlpatterns = [
     path("sites/<int:site_id>/content/css/", content.css),
     path("sites/<int:site_id>/content/css/restore/", content.css_restore),
     path("sites/<int:site_id>/content/css/publish/", content.css_publish),
+    path("sites/<int:site_id>/content/css/ai/", content.css_ai),
+    path("sites/<int:site_id>/content/css/ai/<int:run_id>/", content.css_ai_run),
+    path("sites/<int:site_id>/content/css/ai/<int:run_id>/<str:action>/", content.css_ai_action),
     # AI Site Editor (apps.aieditor): a page changed as asked, proposed, applied as a Content revision
     path("sites/<int:site_id>/ai-editor/", aieditor.editor),
     path("sites/<int:site_id>/ai-editor/runs/", aieditor.start),

@@ -116,6 +116,9 @@ RULES: dict[str, dict[str, str]] = {
         for a in ("restore", "discard", "revert", "publish", "preview", "css/restore", "css/publish")
     },
     "api/sites/<int:site_id>/content/css/": {"get": THEIRS, "put": THEIRS},
+    "api/sites/<int:site_id>/content/css/ai/": {"post": THEIRS},
+    "api/sites/<int:site_id>/content/css/ai/<int:run_id>/": {"get": THEIRS},
+    "api/sites/<int:site_id>/content/css/ai/<int:run_id>/<str:action>/": {"post": THEIRS},
     "api/sites/<int:site_id>/ai-editor/": {"get": THEIRS},
     "api/sites/<int:site_id>/visual-editor/": {"get": THEIRS},
     "api/sites/<int:site_id>/visual-editor/page/": {"get": THEIRS, "put": THEIRS},

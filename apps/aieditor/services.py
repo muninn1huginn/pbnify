@@ -36,8 +36,8 @@ MODES = {
     "seo": "Title and meta description (the address stays)",
 }
 NOT_YET = {
-    "design": "Colours, fonts and layout come from the site's look or its own stylesheet, not from a page: not "
-    "edited here yet",
+    "design": "Colours, fonts and layout are the site's, not a page's: a restored site's in Site CSS (where AI "
+    "proposes them too), an AI site's in its design",
     "media": "Replacing images is not supported yet: images already on the page can be kept or moved",
     "pages": "One page at a time: other pages, addresses and redirects are not changed",
 }

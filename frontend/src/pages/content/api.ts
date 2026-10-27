@@ -59,6 +59,18 @@ export type SiteCss = {
   job?: number | null;
 };
 
+export type CssRun = {
+  id: number;
+  prompt: string;
+  status: string;
+  status_label: string;
+  summary: string;
+  error: string;
+  usd: string;
+  changes: { kind: "css"; diff: string }[];
+  checks: { level: string; message: string }[];
+};
+
 const base = (site: number) => `/sites/${site}/content`;
 const q = (path: string) => `?path=${encodeURIComponent(path)}`;
 
@@ -83,6 +95,10 @@ export const contentApi = {
   saveCss: (site: number, css: string, baseRevision: number | null) => put<SiteCss>(`${base(site)}/css/`, { css, base: baseRevision }),
   restoreCss: (site: number, revision: number) => post<SiteCss>(`${base(site)}/css/restore/`, { revision }),
   publishCss: (site: number) => post<SiteCss>(`${base(site)}/css/publish/`),
+  /** the AI Editor's design edit: a run proposing the site's CSS (its diff in changes[0].diff) */
+  askCss: (site: number, prompt: string, key: string) => post<CssRun>(`${base(site)}/css/ai/`, { prompt, key }),
+  cssRun: (site: number, id: number) => api<CssRun>(`${base(site)}/css/ai/${id}/`),
+  cssRunAction: (site: number, id: number, action: "apply" | "discard" | "cancel") => post<SiteCss | CssRun>(`${base(site)}/css/ai/${id}/${action}/`),
 };
 
 // --- AI Site Editor (apps/api/aieditor.py): a change asked in words, proposed, applied as the page's next revision ---
