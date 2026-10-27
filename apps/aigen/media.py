@@ -9,6 +9,7 @@ are reviewed per asset (models.MediaAsset); a release cannot contain an asset wh
 
 import hashlib
 import io
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -133,8 +134,10 @@ def variants(asset: MediaAsset) -> list[dict]:
     for width in (w for w in VARIANT_WIDTHS if w < asset.width):
         height = max(1, round(asset.height * width / asset.width))
         target = Path(asset.path).with_name(f"{asset.sha256}-{width}w.webp")
-        if not target.exists():
-            target.write_bytes(_resized(Path(asset.path).read_bytes(), width, height))
+        if not target.exists():  # written aside, then renamed: two builds at once never read half a file
+            tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+            tmp.write_bytes(_resized(Path(asset.path).read_bytes(), width, height))
+            os.replace(tmp, target)
         out.append({"width": width, "height": height, "path": str(target)})
     return out
 
