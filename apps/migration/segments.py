@@ -15,6 +15,7 @@ import hashlib
 import html as htmllib
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from apps.builder.dom import Edits, Node, parse
@@ -193,6 +194,16 @@ def usable(block: Block, translated: str | None) -> bool:
     if not translated or not same_placeholders(block.text, translated):
         return False
     return all(int(m.group(2)) in block.tags for m in PLACEHOLDER.finditer(translated))
+
+
+def fragment(markup: str) -> tuple[str, Callable[[str | None], str | None]]:
+    """A fragment of inline markup (a rich text field: a link, a bold word) as one segment, and the way back: a
+    translation as the fragment again, its tags as they were (None when it does not keep the placeholders)."""
+    src = f"<p>{markup}</p>"
+    node = parse(src).find("p")
+    tags: dict = {}
+    block = Block(node, SPACE.sub(" ", _encode(src, node, tags)).strip(), tags)
+    return block.text, lambda translated: _decode(src, translated, tags, {}) if usable(block, translated) else None
 
 
 def apply_translations(src: str, translations: dict[str, str], *, lang: str = "", metadata: bool = True):

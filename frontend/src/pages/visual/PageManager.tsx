@@ -25,7 +25,7 @@ const SAVE_FIRST = "Save this page first: these changes are made on the pages as
 const notifyOk = (message: string) => notifications.show({ color: "teal", message, position: "bottom-right" });
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type Dialog = { kind: "new" } | { kind: "slug"; page: ManagedPage } | { kind: "archive"; page: ManagedPage } | null;
+type Dialog = { kind: "new" } | { kind: "slug"; page: ManagedPage } | { kind: "archive"; page: ManagedPage } | { kind: "translate"; page: ManagedPage } | null;
 
 /** The pages in route order: a category, then its articles (of its language); the rest by address. Archived pages
  * are listed apart. */
@@ -51,7 +51,13 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
   const [error, setError] = useState("");
   const [ticked, setTicked] = useState<string[]>([]); // pages for the assistant, in the order ticked
   const [batchOpen, setBatchOpen] = useState(false);
-  const [form, setForm] = useState({ title: "", page_type: "custom", category_id: "", slug: "", in_menu: false, redirect_to: "", template: "" });
+  const [form, setForm] = useState({ title: "", page_type: "custom", category_id: "", slug: "", in_menu: false, redirect_to: "", template: "", locales: [] as string[] });
+  const translating = dialog?.kind === "translate" ? dialog.page : null;
+  const estimate = useQuery({
+    queryKey: ["visual", site, "translation-estimate", translating?.path, form.locales],
+    queryFn: () => visualApi.translationEstimate(site, translating!.path, form.locales),
+    enabled: !!translating && form.locales.length > 0,
+  });
   const close = () => (setDialog(null), setError(""));
   /** The lists again; the page being edited too when the server may have changed it (its links rewritten). */
   const done = (message: string, open?: string, pageChanged = false) => {
@@ -64,12 +70,20 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
   };
   const create = useMutation({
     mutationFn: () =>
-      visualApi.createPage(site, { title: form.title, page_type: form.page_type, category_id: form.category_id, slug: form.slug, in_menu: form.in_menu, template: form.template ? Number(form.template) : undefined }),
-    onSuccess: (r) => done("A new draft page: write it, then publish the site", r.path),
+      visualApi.createPage(site, {
+        title: form.title,
+        page_type: form.page_type,
+        category_id: form.category_id,
+        slug: form.slug,
+        in_menu: form.in_menu,
+        template: form.template ? Number(form.template) : undefined,
+        locales: form.template ? form.locales : [],
+      }),
+    onSuccess: (r) => done(r.translating?.length ? `A new draft page; its ${r.translating.join(", ")} version(s) are being translated` : "A new draft page: write it, then publish the site", r.path),
     onError: (e) => setError(errorOf(e)),
   });
   const action = useMutation({
-    mutationFn: ({ page, kind, body }: { page: ManagedPage; kind: "duplicate" | "slug" | "menu" | "archive" | "restore"; body?: Record<string, unknown> }) =>
+    mutationFn: ({ page, kind, body }: { page: ManagedPage; kind: "duplicate" | "slug" | "menu" | "archive" | "restore" | "translate"; body?: Record<string, unknown> }) =>
       visualApi.pageAction(site, page.path, kind, body),
     onSuccess: (r, { page, kind }) => {
       const moved = r.moved ? Object.keys(r.moved).length : 0;
@@ -79,6 +93,7 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
         menu: "The main menu changed",
         archive: `Archived${r.pages_rewritten ? `; links on ${r.pages_rewritten} page(s) lead elsewhere now` : ""}${r.redirects?.length ? "; a draft redirect is in Redirects" : ""}`,
         restore: "Back, as it was",
+        translate: "Being translated: each language's page appears when it is written and checked",
       };
       const followed = kind === "slug" && page.path === current ? r.path : kind === "duplicate" ? r.path : kind === "archive" && page.path === current ? "/" : undefined;
       done(messages[kind], followed, kind === "slug" || kind === "archive");
@@ -171,6 +186,11 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
               <Menu.Item disabled={dirty || ["home", "category"].includes(p.page_type)} onClick={() => action.mutate({ page: p, kind: "duplicate" })}>
                 Duplicate
               </Menu.Item>
+              {p.primary && !!p.untranslated.length && (
+                <Menu.Item disabled={dirty || p.status === "planned"} onClick={() => (setForm((f) => ({ ...f, locales: [...p.untranslated] })), setDialog({ kind: "translate", page: p }))}>
+                  Translate into {p.untranslated.join(", ")}…
+                </Menu.Item>
+              )}
               <Menu.Item disabled={dirty} onClick={() => action.mutate({ page: p, kind: "menu", body: { on: !p.in_menu } })}>
                 {p.in_menu ? "Out of the main menu" : "In the main menu"}
               </Menu.Item>
@@ -195,7 +215,7 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
               size="xs"
               leftSection={<IconPlus size={12} />}
               disabled={dirty}
-              onClick={() => (setForm({ title: "", page_type: "custom", category_id: list.data.categories[0]?.id ?? "", slug: "", in_menu: false, redirect_to: "", template: "" }), setDialog({ kind: "new" }))}
+              onClick={() => (setForm({ title: "", page_type: "custom", category_id: list.data.categories[0]?.id ?? "", slug: "", in_menu: false, redirect_to: "", template: "", locales: [] }), setDialog({ kind: "new" }))}
             >
               New
             </Button>
@@ -270,8 +290,24 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
             />
           )}
           <Checkbox label="In the main menu" checked={form.in_menu} onChange={(e) => setForm({ ...form, in_menu: e.currentTarget.checked })} />
+          {list.data.locales.length > 1 && (
+            <Checkbox.Group
+              label="Also in"
+              description={form.template ? "Translated from the template's text at once (its layout kept); paid as Claude's work" : "Start from a template to translate at once; a page to write is translated later, from its menu"}
+              value={form.template ? form.locales : []}
+              onChange={(v) => setForm({ ...form, locales: v })}
+            >
+              <Group gap="xs" mt={4}>
+                {list.data.locales
+                  .filter((l) => l !== list.data.primary)
+                  .map((l) => (
+                    <Checkbox key={l} value={l} label={l} disabled={!form.template} />
+                  ))}
+              </Group>
+            </Checkbox.Group>
+          )}
           <Text size="xs" c="dimmed">
-            Made in the site&apos;s main language, as a draft to write; it is in the site with the next release. Other languages: the AI Generator translates.
+            Made in the site&apos;s main language ({list.data.primary}), as a draft; it is in the site with the next release.
           </Text>
           {error && (
             <Alert color="red" variant="light" p={6}>
@@ -282,6 +318,42 @@ export default function PageManager({ site, current, revision, dirty, onOpen }: 
             Create
           </Button>
         </Stack>
+      </Modal>
+
+      <Modal opened={dialog?.kind === "translate"} onClose={close} title={`Translate «${translating?.title}»`} zIndex={400}>
+        {translating && (
+          <Stack gap="xs">
+            <Checkbox.Group label="Into" value={form.locales} onChange={(v) => setForm({ ...form, locales: v })}>
+              <Group gap="xs" mt={4}>
+                {translating.untranslated.map((l) => (
+                  <Checkbox key={l} value={l} label={l} />
+                ))}
+              </Group>
+            </Checkbox.Group>
+            <Text size="xs" c="dimmed">
+              From the page as saved. A page made in the editor keeps its layout, only its texts are translated; each language&apos;s page is checked like any and goes live with the next release.
+            </Text>
+            {estimate.data && (
+              <Text size="sm">
+                About ${estimate.data.usd}
+                {estimate.data.problems.length ? "" : " (an estimate)"}
+              </Text>
+            )}
+            {(error || !!estimate.data?.problems.length) && (
+              <Alert color="red" variant="light" p={6}>
+                <Text size="xs">{error || estimate.data?.problems.join("; ")}</Text>
+              </Alert>
+            )}
+            <Button
+              size="xs"
+              loading={action.isPending}
+              disabled={!form.locales.length || !estimate.data || !!estimate.data.problems.length}
+              onClick={() => action.mutate({ page: translating, kind: "translate", body: { locales: form.locales } })}
+            >
+              Translate
+            </Button>
+          </Stack>
+        )}
       </Modal>
 
       <Modal opened={dialog?.kind === "slug"} onClose={close} title={`Address of «${page?.title}»`} zIndex={400}>

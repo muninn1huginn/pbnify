@@ -178,9 +178,14 @@ export type ManagedPage = {
   in_menu: boolean;
   /** the site's primary locale (a new page is made in it) */
   primary: boolean;
+  /** a primary page: the site's languages it has no text in yet */
+  untranslated: string[];
   linked_from: string[];
   broken_links: string[];
 };
+
+/** What translating a page would cost (aigen/services/locales.py), and what stops it. */
+export type TranslationEstimate = { locales: string[]; missing: string[]; usd: string; budget_cap_usd: string; problems: string[] };
 
 export type Scope = { level: "block" | "section" | "page"; target?: string };
 
@@ -254,9 +259,10 @@ export const visualApi = {
   assets: (site: number) => api<{ assets: Asset[] }>(`${base(site)}/assets/`),
   /** an image out of the library: refused while a page or a release in use shows it */
   deleteAsset: (id: number) => api<void>(`/ai-generator/media/${id}/`, { method: "DELETE" }),
-  pages: (site: number) => api<{ pages: ManagedPage[]; types: string[]; categories: { id: string; title: string }[] }>(`${base(site)}/pages/`),
-  createPage: (site: number, body: { title: string; page_type: string; category_id?: string; slug?: string; in_menu: boolean; template?: number }) =>
-    post<{ path: string }>(`${base(site)}/pages/`, body),
+  pages: (site: number) => api<{ pages: ManagedPage[]; types: string[]; locales: string[]; primary: string; categories: { id: string; title: string }[] }>(`${base(site)}/pages/`),
+  createPage: (site: number, body: { title: string; page_type: string; category_id?: string; slug?: string; in_menu: boolean; template?: number; locales?: string[] }) =>
+    post<{ path: string; translating?: string[] }>(`${base(site)}/pages/`, body),
+  translationEstimate: (site: number, path: string, locales: string[]) => post<TranslationEstimate>(`${base(site)}/pages/translate/${q(path)}`, { locales, dry_run: true }),
   templates: (site: number) => api<{ templates: PageTemplate[] }>(`${base(site)}/templates/`),
   saveTemplate: (site: number, path: string, name: string, description: string, revision: number) =>
     post<PageTemplate>(`${base(site)}/templates/${q(path)}`, { name, description, base: revision }),
@@ -265,7 +271,7 @@ export const visualApi = {
     post<TemplatePreview>(`${base(site)}/templates/${id}/apply/${q(path)}`, { base: revision, dry_run: true }),
   applyTemplate: (site: number, path: string, id: number, revision: number) =>
     post<{ page: PageDoc; notes: string[] }>(`${base(site)}/templates/${id}/apply/${q(path)}`, { base: revision }),
-  pageAction: (site: number, path: string, action: "duplicate" | "slug" | "menu" | "archive" | "restore", body: Record<string, unknown> = {}) =>
+  pageAction: (site: number, path: string, action: "duplicate" | "slug" | "menu" | "archive" | "restore" | "translate", body: Record<string, unknown> = {}) =>
     post<{ path: string; moved?: Record<string, string>; pages_rewritten?: number; redirects?: number[] }>(`${base(site)}/pages/${action}/${q(path)}`, body),
   // a request for several pages (apps/aieditor/batch.py): the Visual Editor's (an AI site's blocks) or the Content
   // editor's (any page's HTML: a restored site's too)

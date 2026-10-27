@@ -21,6 +21,7 @@ from ..validation import (
     CONTENT_SCHEMA,
     TRANSLATION_SCHEMA,
 )
+from . import layout
 
 
 def keywords_brief(keywords: list[dict]) -> str:
@@ -138,6 +139,8 @@ def page_request(run: GenerationRun, page: GeneratedPage, *, notes: str = "") ->
     source = run.pages.filter(logical_id=page.logical_id, locale=primary).select_related("current_revision").first()
     if source is None or source.current_revision is None:
         return None
+    if layout.designed(source.current_revision.content):  # made in the Visual Editor: its texts, its layout kept
+        return layout.request(run, page, source.current_revision)
     version = run_prompt(run, "translation")
     content = translation_source(source.current_revision.content)
     values = {

@@ -314,6 +314,9 @@ def page_list(site: Site) -> dict:
     by_pk = {p.pk: p for p in every}
     titles = {p.category_id: (p.current_revision.content.get("title") if p.current_revision else p.title)
               for p in every if p.page_type == "category" and p.locale == src.primary}  # fmt: skip
+    written = {(p.logical_id, p.locale) for p in every if p.current_revision_id}
+    untranslated = {p.logical_id: [loc for loc in src.run.locales if (p.logical_id, loc) not in written]
+                    for p in every if p.locale == src.primary}  # fmt: skip
     rows = []
     for p in every:
         path = where[p.pk]
@@ -324,29 +327,48 @@ def page_list(site: Site) -> dict:
             "status": "archived" if p.archived_at else src._status(p, published) if p.current_revision else "planned",
             "archived": bool(p.archived_at), "live": (p.logical_id, p.locale) in published,
             "in_menu": p.logical_id in menu, "primary": p.locale == src.primary,
+            "untranslated": untranslated.get(p.logical_id, []) if p.locale == src.primary else [],
             "linked_from": sorted({where[pk] for pk in links["to"].get(path, []) if pk in by_pk and pk != p.pk}),
             "broken_links": sorted(set(links["broken"].get(p.pk, []))),
         })  # fmt: skip
-    return {"pages": rows, "types": list(aipages.NEW_TYPES),
+    return {"pages": rows, "types": list(aipages.NEW_TYPES), "locales": src.run.locales, "primary": src.primary,
             "categories": [{"id": k, "title": v} for k, v in titles.items()]}  # fmt: skip
 
 
 def page_create(site: Site, user, data: dict) -> dict:
-    """A new page; with {template}, made of that template's blocks (apps.visualeditor.templates)."""
+    """A new page; with {template}, made of that template's blocks (apps.visualeditor.templates); with {locales},
+    translated into those languages of the site at once (aigen.locales.translate_page)."""
+    from apps.aigen.services import locales as ailocales
     from apps.aigen.services import pages as aipages
 
     from . import templates
 
     src = source(site)
+    wanted = data.get("locales") or []
+    if not isinstance(wanted, list) or not set(wanted) <= set(src.run.locales) - {src.primary}:
+        raise ValidationError({"locales": f"Some of the site's other languages: {', '.join(src.run.locales[1:])}"})
     blocks = templates.new_page_blocks(site, data["template"]) if data.get("template") else None
+    if wanted:  # what would stop the translation stops the page too: no page made only half
+        others = [loc for loc in src.run.locales if loc != src.primary]
+        est = ailocales.translation_estimate(src.run, wanted, others, {"title": data.get("title"),
+                                                                       "blocks": blocks or []})  # fmt: skip
+        if est["problems"]:
+            raise ValidationError(est["problems"])
     page = aipages.create(src.run, user, title=data.get("title"), page_type=data.get("page_type"),
                           category_id=str(data.get("category_id") or ""), slug=str(data.get("slug") or ""),
                           in_menu=data.get("in_menu") is True, blocks=blocks)  # fmt: skip
-    return {"path": src._paths(src._all())[page.pk]}
+    out = {"path": src._paths(src._all())[page.pk]}
+    if wanted:
+        page.refresh_from_db()
+        ailocales.translate_page(page, wanted, user)
+        out["translating"] = wanted
+    return out
 
 
 def page_action(site: Site, path: str, action: str, user, data: dict) -> dict:
-    """duplicate | slug {slug} | menu {on} | archive {redirect_to} | restore -> {path, …}."""
+    """duplicate | slug {slug} | menu {on} | archive {redirect_to} | restore | translate {locales, dry_run} ->
+    {path, …}."""
+    from apps.aigen.services import locales as ailocales
     from apps.aigen.services import pages as aipages
 
     src = source(site)
@@ -368,6 +390,12 @@ def page_action(site: Site, path: str, action: str, user, data: dict) -> dict:
     if action == "restore":
         aipages.restore(page, user)
         return {"path": src._paths(src._all())[page.pk]}
+    if action == "translate":
+        wanted = data.get("locales") if isinstance(data.get("locales"), list) else []
+        if data.get("dry_run") is True:
+            return {"path": path, **ailocales.page_translation_estimate(page, wanted)}
+        ailocales.translate_page(page, wanted, user)
+        return {"path": path, "translating": wanted}
     raise ValidationError(f"No action {action}")
 
 

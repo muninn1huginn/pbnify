@@ -26,10 +26,13 @@
     GET  sites/<id>/visual-editor/assets/           the site's image library, each image with the pages that show it
                                                     (uploads and rights: ai-generator/sites/<id>/media/)
     GET  sites/<id>/visual-editor/pages/            the Page Manager: every page, its address, menu, links, archive
-    POST sites/<id>/visual-editor/pages/            {title, page_type, category_id, slug, in_menu, template} →
-                                                    {path}; with a template, the page is made of its blocks
+    POST sites/<id>/visual-editor/pages/            {title, page_type, category_id, slug, in_menu, template,
+                                                    locales} → {path}; with a template, made of its blocks; with
+                                                    locales, translated into those of the site's languages at once
     POST sites/<id>/visual-editor/pages/<action>/?path=  duplicate | slug {slug} (links to it follow) | menu {on} |
-                                                    archive {redirect_to: where links and a redirect lead} | restore
+                                                    archive {redirect_to: where links and a redirect lead} | restore |
+                                                    translate {locales, dry_run}: into the site's languages it lacks
+                                                    (dry_run: the estimate and what stops it)
     GET  sites/<id>/visual-editor/templates/        the site's page templates
     POST sites/<id>/visual-editor/templates/?path=  {name, description, base} → the saved page as a new template
     DELETE sites/<id>/visual-editor/templates/<template>/
@@ -295,7 +298,7 @@ def assistant_action(request, site_id: int, run_id: int, action: str):
 
 
 # --- the Page Manager ------------------------------------------------------------------------------------------
-PAGE_ACTIONS = ("duplicate", "slug", "menu", "archive", "restore")
+PAGE_ACTIONS = ("duplicate", "slug", "menu", "archive", "restore", "translate")
 
 
 @api_view(["GET", "POST"])

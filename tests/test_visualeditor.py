@@ -862,6 +862,100 @@ def test_a_page_saved_as_a_template_starts_a_page_and_remakes_another(ai_run, ad
                   format="json").status_code == 400  # fmt: skip
 
 
+def test_a_designed_page_is_translated_text_by_text_keeping_its_layout(ai_run, admin):
+    from apps.aigen import services as aigen
+    from apps.aigen.models import GeneratedPage
+
+    site = ai_run.site
+    aigen.add_locale(ai_run, "pl-PL", admin)
+    c = api(admin)
+    a = next(p["path"] for p in c.get(url(site, "pages/")).json()["pages"] if p["primary"] and p["status"] != "planned")
+    doc = c.get(url(site, f"page/?path={a}")).json()
+    text = {"id": "btxt00001", "type": "paragraph", "text": "Read our menu today",
+            "html": 'Read <a href="/">our <strong>menu</strong></a> today'}  # fmt: skip
+    button = {"id": "bbtn00001", "type": "button", "text": "Order", "href": "/", "style": {"base": {"color": "#123"}}}
+    section = {"id": "bsec00001", "type": "section", "style": {"base": {"columns": "2"}}, "children": [text, button]}
+    doc = c.put(url(site, f"page/?path={a}"), {"document": {**doc, "blocks": [section]}, "base": doc["revision"]},
+                format="json").json()  # fmt: skip
+    saved = c.post(url(site, f"templates/?path={a}"), {"name": "Menu", "base": doc["revision"]}, format="json")
+    tid = saved.json()["id"]
+
+    # a new page from it, in Polish at once: its texts translated, its layout the source's
+    pages = url(site, "pages/")
+    bad = c.post(pages, {"title": "Menu", "page_type": "custom", "template": tid, "locales": ["de"]}, format="json")
+    assert bad.status_code == 400 and not GeneratedPage.objects.filter(title="Menu").exists(), "no page made half"
+    r = c.post(pages, {"title": "Menu", "page_type": "custom", "template": tid, "locales": ["pl-PL"]}, format="json")
+    assert r.status_code == 201, r.json()
+    assert r.json()["translating"] == ["pl-PL"]
+    uk = GeneratedPage.objects.get(run=ai_run, title="Menu", locale="uk-UA")
+    pl = GeneratedPage.objects.get(run=ai_run, logical_id=uk.logical_id, locale="pl-PL")
+    src, out = uk.current_revision.content, pl.current_revision.content
+    assert out["title"] == "[pl-PL] Menu" and out["slug"].startswith("pl-pl-")
+    sec = out["blocks"][0]
+    assert sec["type"] == "section" and sec["style"] == {"base": {"columns": "2"}}
+    para, button = sec["children"]
+    assert para["html"] == '[pl-PL] Read <a href="/">our <strong>menu</strong></a> today'
+    assert para["text"] == "[pl-PL] Read our menu today"
+    assert button == {**src["blocks"][0]["children"][1], "id": button["id"], "text": "[pl-PL] Order"}
+    ids = {b["id"] for b in [sec, para, button]}
+    assert not ids & {b["id"] for b in [src["blocks"][0], *src["blocks"][0]["children"]]}, "new ids: own classes"
+    assert pl.current_revision.prompt_version.preset.purpose == "migration_translate"
+
+    # a page made in the main language only, translated later from the Page Manager
+    r = c.post(pages, {"title": "Later", "page_type": "custom", "template": tid}, format="json").json()
+    listed = {p["path"]: p for p in c.get(pages).json()["pages"]}
+    assert listed[r["path"]]["untranslated"] == ["pl-PL"] and listed[a]["untranslated"] == []
+    translate = url(site, f"pages/translate/?path={r['path']}")
+    est = c.post(translate, {"locales": ["pl-PL"], "dry_run": True}, format="json").json()
+    assert est["problems"] == [] and est["missing"] == ["pl-PL"] and float(est["usd"]) > 0
+    assert c.post(translate, {"locales": ["pl-PL"]}, format="json").status_code == 200
+    assert {p["path"]: p for p in c.get(pages).json()["pages"]}[r["path"]]["untranslated"] == []
+    again = c.post(translate, {"locales": ["pl-PL"], "dry_run": True}, format="json").json()
+    assert any("Not a language this page lacks" in p for p in again["problems"])
+
+
+def test_every_text_of_a_designed_page_is_a_segment_and_one_left_out_stays(ai_run, admin):
+    from apps.aigen.services import layout
+
+    site = ai_run.site
+    c = api(admin)
+    a = next(p["path"] for p in c.get(url(site, "pages/")).json()["pages"] if p["status"] != "planned")
+    doc = c.get(url(site, f"page/?path={a}")).json()
+    blocks = [
+        {"id": "bfaq00001", "type": "faq", "text": "Questions", "collapse": "one",
+         "qa": [{"q": "Why?", "a": "See the shop", "a_html": 'See <a href="/">the shop</a>'}]},
+        {"id": "blst00001", "type": "list", "items": ["One", "Two"], "items_html": ["<b>One</b>", ""]},
+        {"id": "btbl00001", "type": "table", "rows": [["Size", "Price"], ["S", "10"]], "header": True},
+        {"id": "btab00001", "type": "tabs", "tabs": [{"label": "A", "text": "Alpha"}, {"label": "B", "text": "Beta"}]},
+    ]  # fmt: skip
+    doc = c.put(url(site, f"page/?path={a}"), {"document": {**doc, "blocks": blocks}, "base": doc["revision"]},
+                format="json").json()  # fmt: skip
+    revision = AiSource(site)._find(a).current_revision
+    assert layout.designed(revision.content)
+    items = layout.segments(revision.content, revision.pk, 7)
+    texts = [x["text"] for x in items]
+    for wanted in ("Questions", "Why?", "See <1>the shop</1>", "<1>One</1>", "Two", "Size", "10", "Alpha", "B"):
+        assert wanted in texts, wanted
+    assert all(x["id"].startswith(f"r{revision.pk}-v7-s") for x in items)
+
+    def answer(x):
+        if x["text"] == "Two":
+            return None  # left out
+        if x["text"] == "See <1>the shop</1>":
+            return {"id": x["id"], "text": "Zobacz sklep"}  # the placeholder lost
+        return {"id": x["id"], "text": x["text"] if x["kind"] == "slug" else f"PL {x['text']}"}
+
+    content, _, missing = layout.content_of({"segments": [r for r in map(answer, items) if r]})
+    assert sorted(missing) == ["See <1>the shop</1>", "Two"]
+    faq, lst, table, tabs = content["blocks"]
+    assert faq["text"] == "PL Questions" and faq["collapse"] == "one" and faq["qa"][0]["q"] == "PL Why?"
+    assert faq["qa"][0]["a_html"] == 'See <a href="/">the shop</a>', "kept in the source language"
+    assert lst["items_html"][0] == "PL <strong>One</strong>" and lst["items"] == ["PL One", "Two"]
+    assert table["rows"] == [["PL Size", "PL Price"], ["PL S", "PL 10"]] and table["header"] is True
+    assert tabs["tabs"] == [{"label": "PL A", "text": "PL Alpha"}, {"label": "PL B", "text": "PL Beta"}]
+    assert layout.content_of({"segments": [{"id": "s1", "text": "x"}]})[0] is None
+
+
 # --- the assistant on the design system -------------------------------------------------------------------------
 def test_the_assistant_proposes_design_tokens_and_the_operator_applies_them(ai_run, admin, fake_claude):
     site = ai_run.site

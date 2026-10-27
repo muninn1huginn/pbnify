@@ -45,8 +45,9 @@ class PromptPreset(TimeStamped):
         # Publishing (apps.publishing)
         PUBLISHING_ARTICLE = "publishing_article", "Publishing: a new article"
         PUBLISHING_IDEAS = "publishing_ideas", "Publishing: article topics"
-        # Website Migration (apps.migration)
-        MIGRATION_TRANSLATE = "migration_translate", "Migration: translate a site's text"
+        # Website Migration (apps.migration); its text translation also translates a designed AI page
+        # (apps.aigen.services.layout)
+        MIGRATION_TRANSLATE = "migration_translate", "Translation, text by text: a migrated site, a designed page"
         MIGRATION_REWRITE = "migration_rewrite", "Migration: rewrite a block"
         # AI Site Editor (apps.aieditor)
         SITE_EDIT = "site_edit", "AI Site Editor: change a page"
