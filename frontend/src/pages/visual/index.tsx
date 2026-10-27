@@ -49,7 +49,7 @@ type History = { past: VisualDoc[]; future: VisualDoc[]; group: string; at: numb
 const GROUP_MS = 800; // typing in one field is one step of undo
 
 const words = (b: Block) =>
-  (b.text || b.heading || b.items?.join(", ") || b.qa?.[0]?.q || b.rows?.[0]?.join(" · ") || (b.type === "image" ? b.alt || `image #${b.asset}` : b.type === "divider" ? (b.line === false ? "space" : "line") : "")).slice(0, 60);
+  (b.text || b.heading || b.items?.join(", ") || b.qa?.[0]?.q || b.rows?.[0]?.join(" · ") || b.tabs?.map((t) => t.label).join(" · ") || (b.type === "image" ? b.alt || `image #${b.asset}` : b.type === "divider" ? (b.line === false ? "space" : "line") : "")).slice(0, 60);
 const storeKey = (site: number, path: string) => `pbnify:ve:${site}:${path}`;
 const same = (a: VisualDoc | null, b: VisualDoc | null) => JSON.stringify(a) === JSON.stringify(b);
 const docOf = (p: PageDoc): VisualDoc => ({ schema_version: p.schema_version, title: p.title, description: p.description, summary: p.summary, blocks: p.blocks });
@@ -75,6 +75,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
   const [hist, setHist] = useState<History>({ past: [], future: [], group: "", at: 0 });
   const [selected, setSelected] = useState<string | null>(null);
   const [bp, setBp] = useState<Breakpoint>("base");
+  const [styleState, setStyleState] = useState<"normal" | "hover">("normal"); // the style edited: a width's, or hover
   const [zoom, setZoom] = useState("1");
   const [tab, setTab] = useState<string | null>("navigator");
   const [rendered, setRendered] = useState<Record<string, string>>({});
@@ -569,7 +570,7 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
               <Loader size="sm" />
             </Center>
           ) : (
-            <Canvas src={canvas.data?.url ? `${canvas.data.url}${path.replace(/^\//, "")}` : null} width={width} zoom={Number(zoom)} order={order} rendered={rendered} css={css} selected={selected} onSelect={setSelected} />
+            <Canvas src={canvas.data?.url ? `${canvas.data.url}${path.replace(/^\//, "")}` : null} width={width} zoom={Number(zoom)} order={order} rendered={rendered} css={css} selected={selected} onSelect={setSelected} state={styleState} />
           )}
         </Box>
         {/* inspector */}
@@ -620,6 +621,8 @@ function Editor({ site, path, info, siteName, onPath }: { site: number; path: st
                   onPage={(fields, group) => change({ ...doc, ...fields }, group)}
                   locked={lockedFor(block)}
                   onPickImage={() => setTab("assets")}
+                  state={styleState}
+                  onState={setStyleState}
                 />
               </Box>
             </>

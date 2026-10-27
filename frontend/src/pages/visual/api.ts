@@ -3,11 +3,13 @@ import { api, patch, post, put } from "../../api";
 
 export type Breakpoint = "base" | "tablet" | "mobile_l" | "mobile_p";
 export type StyleProps = Record<string, string | boolean>;
-export type BlockStyle = Partial<Record<Breakpoint, StyleProps>>;
+/** a breakpoint, or the hover state (under the pointer or with the keyboard's focus, on every width) */
+export type StyleKey = Breakpoint | "hover";
+export type BlockStyle = Partial<Record<StyleKey, StyleProps>>;
 
 export type Block = {
   id: string;
-  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "image" | "button" | "card" | "divider" | "table" | "section";
+  type: "heading" | "paragraph" | "list" | "faq" | "callout" | "quote" | "cta" | "image" | "button" | "card" | "divider" | "table" | "tabs" | "section";
   /** a section's blocks (one level: never a section) */
   children?: Block[];
   text?: string;
@@ -32,6 +34,10 @@ export type Block = {
   /** a table: rows of the same number of cells; its first row the header when `header` */
   rows?: string[][];
   header?: boolean;
+  /** an FAQ that folds: each question on its own ("all") or one open at a time ("one"); absent: always open */
+  collapse?: "all" | "one";
+  /** tabs: 2-6, one shown at a time */
+  tabs?: { label: string; text: string }[];
   style?: BlockStyle;
   /** an instance of the site's reusable component (its master at that version) */
   component?: { ref: string; version: number; variant?: string };
@@ -95,6 +101,8 @@ export type EditorInfo = {
     blocks: { type: Block["type"]; label: string; new: Omit<Block, "id"> }[];
     properties: { name: string; css: string; label: string; layout: boolean }[];
     breakpoints: { key: Breakpoint; max_width: number | null; label: string; canvas: number }[];
+    /** the properties the hover state takes */
+    hover: string[];
   };
   pages: { path: string; title: string; status: string; locale?: string; page_type?: string }[];
   can_publish: boolean;

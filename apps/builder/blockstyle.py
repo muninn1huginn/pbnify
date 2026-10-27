@@ -15,6 +15,10 @@ a wider breakpoint never touches the narrower ones' own values. effective() says
 comes from. Nothing else reaches the CSS: an unknown property or a value outside its pattern is refused (check), and
 css() writes only checked values.
 
+One more key is a state, not a width: hover, what the block shows under the pointer and when it (or a link in it) has
+the keyboard's focus, on every width. It takes a few properties of its own (HOVER_PROPERTIES: colours, shadow,
+opacity, decoration) and a transition preset, which a visitor who asks for reduced motion never gets. CSS only.
+
 The rules are the site's (its stylesheet, under its strict CSP): no inline style, no attribute that tells the
 platform apart. A styled block's elements get one class, named from the site's look seed and the block's id.
 """
@@ -32,6 +36,8 @@ BREAKPOINTS = (
     ("mobile_p", 479, "Mobile portrait", 375),
 )
 KEYS = tuple(b[0] for b in BREAKPOINTS)
+HOVER = "hover"
+STYLE_KEYS = (*KEYS, HOVER)  # what a block's style may have: the breakpoints and the hover state
 
 _LENGTH = r"(?:0|-?\d{1,4}(?:\.\d{1,2})?(?:px|rem|em|%|vw|vh))"
 _PX_EM = r"(?:0|-?\d{1,3}(?:\.\d{1,2})?(?:px|rem|em))"
@@ -80,6 +86,7 @@ PROPERTIES = {
     "text_decoration": ("text-decoration", _one_of("none", "underline", "line-through"), "Decoration"),
     "text_wrap": ("text-wrap", _one_of("wrap", "balance", "pretty", "nowrap"), "Wrapping"),
     "hidden": ("display", lambda v: isinstance(v, bool), "Hidden"),
+    "transition": ("transition", _one_of("none", "fast", "slow"), "Transition"),  # the hover state's only
     # a section's layout (a container: its children side by side)
     "columns": ("grid-template-columns", _one_of("1", "2", "3", "4"), "Columns"),
     "gap": ("gap", _re(_LENGTH), "Gap"),
@@ -93,6 +100,11 @@ PRESETS = {
     "font_family": {"heading": "var(--font-heading)", "body": "var(--font-body)"},
 }  # fmt: skip
 LAYOUT = ("columns", "gap", "align_items", "justify_content")  # a section's only
+# what the hover state may change: what a pointer or the focus may light up, never the layout (nothing moves)
+HOVER_PROPERTIES = ("color", "background_color", "border_color", "box_shadow", "opacity", "text_decoration",
+                    "transition")  # fmt: skip
+_TRANSITION = {"fast": ".15s", "slow": ".35s"}
+_TRANSITIONED = ("color", "background-color", "border-color", "box-shadow", "opacity")
 CONTAINER = "section"  # the block type whose children are blocks (one level: a section holds no section)
 MAX_STYLED_BLOCKS_CSS = 200_000
 ID = re.compile(r"\Ab[0-9a-z]{6,12}\Z")
@@ -119,8 +131,8 @@ def check(style, *, layout: bool = False) -> list[str]:
     """What is wrong with a block's style (empty: it may be built). `layout`: the block is a section."""
     if style is None:
         return []
-    if not isinstance(style, dict) or not set(style) <= set(KEYS):
-        return [f"style: an object of breakpoints ({', '.join(KEYS)})"]
+    if not isinstance(style, dict) or not set(style) <= set(STYLE_KEYS):
+        return [f"style: an object of breakpoints ({', '.join(KEYS)}) and the {HOVER} state"]
     out = []
     for bp, props in style.items():
         if not isinstance(props, dict):
@@ -133,6 +145,10 @@ def check(style, *, layout: bool = False) -> list[str]:
                 out.append(f"style.{bp}.{name}: {str(value)[:40]!r} is not a value it takes")
             elif name in LAYOUT and not layout:
                 out.append(f"style.{bp}.{name}: a section's layout, not this block's")
+            elif bp == HOVER and name not in HOVER_PROPERTIES:
+                out.append(f"style.{bp}.{name}: not what a hover changes ({', '.join(HOVER_PROPERTIES)})")
+            elif bp != HOVER and name == "transition":
+                out.append(f"style.{bp}.{name}: the {HOVER} state's only")
     return out
 
 
@@ -162,6 +178,8 @@ def _declarations(props: dict, *, editor: bool = False) -> str:
             if value:  # the editor's canvas keeps a hidden block there to select, faded
                 out.append("opacity:.35;outline:1px dashed #999" if editor else "display:none")
             continue
+        if name == "transition":  # written apart (_hover): it goes on the block itself, under a media query
+            continue
         if name == "columns":  # n equal columns; one is a plain stack
             out.append(f"display:grid;grid-template-columns:repeat({value},minmax(0,1fr))")
             continue
@@ -173,6 +191,8 @@ def css(blocks: list[dict], seed: str, *, editor: bool = False) -> str:
     """The rules of every styled block, base first, then each breakpoint in its media query (narrower last).
     `editor`: for the Visual Editor's canvas, where a block is a wrapper of its elements (builder editor mode)."""
     by_bp: dict[str, list[str]] = {k: [] for k in KEYS}
+    hover: list[str] = []
+    motion: list[str] = []
     for b in walk(blocks):
         style, block_id = b.get("style"), b.get("id")
         if not style or not isinstance(block_id, str) or not ID.match(block_id):
@@ -184,11 +204,34 @@ def css(blocks: list[dict], seed: str, *, editor: bool = False) -> str:
             decl = _declarations(style.get(key) or {}, editor=editor)
             if decl:
                 by_bp[key].append(f"{selector}{{{decl}}}")
+        hover += _hover(style.get(HOVER) or {}, block_id, selector, editor=editor)
+        motion += _motion(style.get(HOVER) or {}, selector) if not editor else []
     out = list(by_bp["base"])
     for key, width, _, _ in BREAKPOINTS[1:]:
         if by_bp[key]:
             out.append(f"@media (max-width:{width}px){{{''.join(by_bp[key])}}}")
+    out += hover  # after every width: a hover state is over what the width shows
+    if motion:
+        out.append(f"@media (prefers-reduced-motion:no-preference){{{''.join(motion)}}}")
     return "\n".join(out)
+
+
+def _hover(props: dict, block_id: str, selector: str, *, editor: bool) -> list[str]:
+    """The hover state's rule: under the pointer, and with the keyboard's focus on the block or a link in it. On the
+    canvas (which gets no pointer) it shows when the editor asks for the state (data-ve-state on the block)."""
+    decl = _declarations(props, editor=editor)
+    if not decl:
+        return []
+    if editor:
+        return [f'[data-ve="{block_id}"][data-ve-state="hover"]>*{{{decl}}}']
+    return [f"{selector}:hover,{selector}:focus-visible,{selector}:has(:focus-visible){{{decl}}}"]
+
+
+def _motion(props: dict, selector: str) -> list[str]:
+    duration = _TRANSITION.get(props.get("transition"))
+    if not duration or len(props) < 2:  # a transition with nothing to change is nothing
+        return []
+    return [f"{selector}{{transition:{','.join(f'{p} {duration} ease' for p in _TRANSITIONED)}}}"]
 
 
 def walk(blocks: list[dict]):

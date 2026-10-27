@@ -43,6 +43,7 @@ def text_of(content: dict) -> str:
         parts += [b.get("heading", ""), b.get("text", ""), *(b.get("items") or [])]  # a card's heading too
         parts += [x for qa in b.get("qa") or [] for x in (qa.get("q", ""), qa.get("a", ""))]
         parts += [cell for row in b.get("rows") or [] for cell in row]  # a table's cells
+        parts += [x for tab in b.get("tabs") or [] for x in (tab.get("label", ""), tab.get("text", ""))]
     return "\n".join(p for p in parts if p)
 
 

@@ -27,7 +27,7 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from apps.aigen.validation import EDITOR_BLOCKS, IMAGE, MAX_BLOCKS, MAX_TEXT
+from apps.aigen.validation import COLLAPSE, EDITOR_BLOCKS, IMAGE, MAX_BLOCKS, MAX_TEXT
 from apps.builder import blockstyle
 
 from .. import components, document
@@ -46,7 +46,7 @@ FIELDS = {
     "heading": ("text", "level"),
     "paragraph": ("text",),
     "list": ("text", "items"),
-    "faq": ("text", "qa"),
+    "faq": ("text", "qa", "collapse"),
     "callout": ("text",),
     "quote": ("text",),
     "cta": ("text", "href"),
@@ -55,6 +55,7 @@ FIELDS = {
     "card": ("heading", "text", "href", "link_text"),
     "divider": ("line",),
     "table": ("text", "rows", "header"),
+    "tabs": ("tabs",),
     "section": (),
 }
 FORMATTING = {"text": "html", "items": "items_html"}  # plain text set: the inline formatting it had goes
@@ -77,6 +78,10 @@ _FIELDS_SCHEMA = {
         "line": {"type": "boolean"},
         "header": {"type": "boolean"},
         "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+        "collapse": {"type": "string", "enum": ["all", "one", "open"]},
+        "tabs": {"type": "array", "items": {"type": "object", "properties": {"label": {"type": "string"},
+                                                                            "text": {"type": "string"}},
+                                            "required": ["label", "text"], "additionalProperties": False}},
     },
     "additionalProperties": False,
 }  # fmt: skip
@@ -106,7 +111,7 @@ SCHEMA = {
                     "op": {"type": "string", "enum": list(OPERATIONS)},
                     "target": {"type": "string"},
                     "fields": _FIELDS_SCHEMA,
-                    "breakpoint": {"type": "string", "enum": list(blockstyle.KEYS)},
+                    "breakpoint": {"type": "string", "enum": list(blockstyle.STYLE_KEYS)},
                     "property": {"type": "string", "enum": list(blockstyle.PROPERTIES)},
                     "value": {"type": "string"},
                     "block": _BLOCK_SCHEMA,
@@ -272,8 +277,19 @@ def _fields(kind: str, fields, where: str) -> dict:
             raise Refused(f"{where}: {key} of a {kind} is not valid")  # the AI Generator's own rule for it
         elif key == "href" and not (isinstance(value, str) and HREF.match(value)):
             raise Refused(f"{where}: a call to action links to a page of this site (/…)")
+        elif key == "collapse" and value not in (*COLLAPSE, "open"):
+            raise Refused(f"{where}: an FAQ is {', '.join(COLLAPSE)} or open")
         out[key] = value
     return out
+
+
+def _put(block: dict, fields: dict) -> None:
+    """The fields on the block; an FAQ made open again has no collapse (as Claude writes one)."""
+    for key, value in fields.items():
+        if key == "collapse" and value == "open":
+            block.pop("collapse", None)
+        else:
+            block[key] = [{"q": x["q"], "a": x["a"]} for x in value] if key == "qa" else value
 
 
 def _set_fields(d: _Doc, op: dict) -> None:
@@ -283,13 +299,13 @@ def _set_fields(d: _Doc, op: dict) -> None:
     fields = _fields(block["type"], op.get("fields"), bid)
     for key in fields:
         d.may_override(block, components.prop_of(key))
-    for key, value in fields.items():
+    for key in fields:
         if FORMATTING.get(key) in block:
             del block[FORMATTING[key]]
             d.notes.append(f"{bid}: its bold text and links are plain now (the text was rewritten)")
         if key == "qa" and any("a_html" in x for x in block.get("qa") or []):
             d.notes.append(f"{bid}: its answers' bold text and links are plain now")
-        block[key] = [{"q": x["q"], "a": x["a"]} for x in value] if key == "qa" else value
+    _put(block, fields)
 
 
 def _set_style(d: _Doc, op: dict) -> None:
@@ -297,8 +313,8 @@ def _set_style(d: _Doc, op: dict) -> None:
     d.may_change(bid)
     block = d.find(bid)
     bp, prop, value = op.get("breakpoint"), op.get("property"), op.get("value")
-    if bp not in blockstyle.KEYS:
-        raise Refused(f"{bid}: a breakpoint of {', '.join(blockstyle.KEYS)}")
+    if bp not in blockstyle.STYLE_KEYS:
+        raise Refused(f"{bid}: a breakpoint of {', '.join(blockstyle.KEYS)} or the {blockstyle.HOVER} state")
     if prop not in blockstyle.PROPERTIES:
         raise Refused(f"{bid}: no style property {prop!r}")
     if prop in blockstyle.LAYOUT and block["type"] != blockstyle.CONTAINER:
@@ -352,7 +368,8 @@ def _new_block(d: _Doc, spec, *, nested: bool) -> dict:
         raise Refused("a section inside a section (one level of sections)")
     given = {k: v for k, v in spec.items() if k not in ("type", "children")}
     base = {k: v for k, v in document.NEW_BLOCK[kind].items() if k not in ("children",)}
-    block = {**copy.deepcopy(base), **(_fields(kind, given, f"a new {kind}") if given else {}), "id": d.new_id()}
+    block = {**copy.deepcopy(base), "id": d.new_id()}
+    _put(block, _fields(kind, given, f"a new {kind}") if given else {})
     if kind == blockstyle.CONTAINER:
         block["children"] = [_new_block(d, c, nested=True) for c in spec.get("children") or []]
     elif spec.get("children"):
@@ -501,7 +518,7 @@ def diff(before: dict, after: dict) -> list[dict]:
                 out.append({"kind": "field", "block": bid, "type": b["type"], "key": key,
                             "before": _short(a.get(key)), "after": _short(b.get(key))})  # fmt: skip
         sa, sb = a.get("style") or {}, b.get("style") or {}
-        for bp in blockstyle.KEYS:
+        for bp in blockstyle.STYLE_KEYS:
             for prop in sorted(set(sa.get(bp) or {}) | set(sb.get(bp) or {})):
                 x, y = (sa.get(bp) or {}).get(prop), (sb.get(bp) or {}).get(prop)
                 if x != y:

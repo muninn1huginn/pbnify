@@ -14,7 +14,15 @@ through untouched: the editor never drops what it does not show.
 
 from django.core.exceptions import ValidationError
 
-from apps.aigen.validation import BLOCK_TYPES, EDITOR_BLOCKS, IMAGE, MAX_BLOCKS, MAX_TEXT, editor_block_problems
+from apps.aigen.validation import (
+    BLOCK_TYPES,
+    COLLAPSE,
+    EDITOR_BLOCKS,
+    IMAGE,
+    MAX_BLOCKS,
+    MAX_TEXT,
+    editor_block_problems,
+)
 from apps.builder import blockstyle
 from apps.builder.blockstyle import with_ids
 from apps.builder.sanitize import INLINE, clean
@@ -26,7 +34,7 @@ SCHEMA_VERSION = 1
 # editor saves only those (cms.blocks.from_html). Stored pages have both forms, so both are accepted, values checked
 # by type; new blocks get their type's fields only. Anything else is refused.
 FIELDS = {"text": str, "level": int, "items": list, "qa": list, "href": str, "html": str, "items_html": list,
-          "ordered": bool}  # fmt: skip
+          "ordered": bool, "collapse": str}  # fmt: skip
 TYPES = (*BLOCK_TYPES, *EDITOR_BLOCKS)  # and the editor's own (aigen.validation.EDITOR_BLOCKS: their fields there)
 CONTAINER = blockstyle.CONTAINER  # "section": blocks inside, laid out in columns; one level deep
 
@@ -44,11 +52,18 @@ NEW_BLOCK = {  # what "Add" inserts: each type with only its own fields, as the 
     "card": {"type": "card", "heading": "A card", "text": "What it is about.", "href": "", "link_text": ""},
     "divider": {"type": "divider", "line": True},
     "table": {"type": "table", "text": "", "header": True, "rows": [["Column", "Column"], ["Text", "Text"]]},
+    "tabs": {
+        "type": "tabs",
+        "tabs": [
+            {"label": "First", "text": "What the first tab says."},
+            {"label": "Second", "text": "What the second tab says."},
+        ],
+    },
     "section": {"type": "section", "children": [], "style": {"base": {"columns": "2", "gap": "24px"}}},
 }
 LABELS = {"heading": "Heading", "paragraph": "Paragraph", "list": "List", "faq": "FAQ", "callout": "Callout",
           "quote": "Quote", "cta": "Call to action", "image": "Image", "button": "Button", "card": "Card",
-          "divider": "Divider / space", "table": "Table", "section": "Section (columns)"}  # fmt: skip
+          "divider": "Divider / space", "table": "Table", "tabs": "Tabs", "section": "Section (columns)"}  # fmt: skip
 
 
 def of_content(content: dict, revision: int | None) -> dict:
@@ -135,6 +150,8 @@ def _block(b, i: int, *, depth: int = 0, where: str = "") -> tuple[dict, list[st
 
         if not all(ok(x) for x in qa):
             problems.append(f"{where}: FAQ items are {{q, a}}")
+    if "collapse" in out and (kind != "faq" or out["collapse"] not in COLLAPSE):
+        problems.append(f"{where}: collapse is an FAQ's: {' or '.join(COLLAPSE)} (absent: always open)")
     if "id" in b:
         out["id"] = b["id"]
     if "component" in b:

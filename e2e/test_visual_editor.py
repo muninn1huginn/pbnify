@@ -606,3 +606,51 @@ def test_the_assistant_on_two_pages_estimated_proposed_and_applied(page):
         saved = page.request.get(f"{api}/visual-editor/page/?path={p}").json()
         assert saved["revision"] != docs[p]["revision"], p
         assert any((b.get("text") or "").startswith("Rewritten by AI") for b in saved["blocks"]), p
+
+
+def test_a_hover_state_a_folded_faq_and_tabs_are_set_on_the_canvas(page):
+    found = page.request.get("/api/sites/?q=kava.test").json()["results"]
+    site = next(s for s in found if s["domain_name"] == "kava.test")
+    api = f"/api/sites/{site['id']}"
+    info = page.request.get(f"{api}/visual-editor/").json()
+    docs = {p["path"]: page.request.get(f"{api}/visual-editor/page/?path={p['path']}").json()
+            for p in info["pages"] if p["page_type"] == "article"}  # fmt: skip
+    path = next(p for p, d in docs.items() if not any(b.get("component") for b in d["blocks"]))
+    page.goto(f"/sites/{site['id']}/visual?path={path}")
+    canvas = page.frame_locator("iframe[title='Canvas']")
+    expect(canvas.locator("[data-ve]").first).to_be_visible(timeout=30_000)
+    page.get_by_role("switch", name="Autosave").uncheck()
+
+    def add(label):
+        page.get_by_role("tab", name="Add").click()
+        page.get_by_role("button", name=label, exact=True).click()
+
+    # tabs: a third one, its label on the canvas
+    add("Tabs")
+    tabs = canvas.locator("[data-ve-type='tabs'] label")
+    expect(tabs).to_have_count(2)
+    page.get_by_role("button", name="Add a tab").click()
+    page.get_by_label("Tab 3 label").fill("Prices")
+    expect(tabs).to_have_count(3)
+    expect(tabs.nth(2)).to_have_text("Prices")
+
+    # an FAQ folded one at a time: shown open on the canvas
+    add("FAQ")
+    page.get_by_role("textbox", name="Answers").click()
+    page.get_by_role("option", name="Folded: one open at a time").click()
+    expect(canvas.locator("[data-ve-type='faq'] details[open] summary")).to_have_count(1)
+
+    # its hover state: set, and seen on the canvas while chosen
+    page.get_by_text("Hover & focus", exact=True).click()
+    page.get_by_role("textbox", name="Opacity").fill("0.6")
+    expect(canvas.locator("[data-ve-type='faq'] > *").first).to_have_css("opacity", "0.6")
+    page.get_by_text("Normal", exact=True).click()
+    expect(canvas.locator("[data-ve-type='faq'] > *").first).to_have_css("opacity", "1")
+
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=20_000)
+    saved = page.request.get(f"{api}/visual-editor/page/?path={path}").json()
+    kinds = {b["type"]: b for b in saved["blocks"]}
+    assert [t["label"] for t in kinds["tabs"]["tabs"]] == ["First", "Second", "Prices"]
+    faq = [b for b in saved["blocks"] if b["type"] == "faq" and b.get("collapse") == "one"][0]
+    assert faq["style"] == {"hover": {"opacity": "0.6"}}

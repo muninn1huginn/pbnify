@@ -1,6 +1,7 @@
 /** The right panel: what the selected block says and how it looks on the breakpoint being edited; the page's own
  * fields when nothing is selected. Every style field shows where its value comes from (set here, or inherited from a
- * wider breakpoint) and clears back to the inherited one. */
+ * wider breakpoint) and clears back to the inherited one. "Hover & focus" edits the block's hover state instead (its
+ * own few properties, on every width), shown on the canvas while it is chosen. */
 import { ActionIcon, Alert, Badge, Button, ColorInput, Divider, Group, Image, ScrollArea, SegmentedControl, Select, Stack, Switch, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import type { ReactNode } from "react";
@@ -19,6 +20,9 @@ type Props = {
   locked?: Set<string> | "all";
   /** an image block: choose another image of the library (the editor's Assets) */
   onPickImage?: () => void;
+  /** the state whose style is edited (and shown on the canvas) */
+  state: "normal" | "hover";
+  onState: (s: "normal" | "hover") => void;
 };
 
 /** A part of the Inspector the component keeps its own: shown, not changed. */
@@ -52,6 +56,7 @@ const CHOICES: Record<string, string[]> = {
   font_family: ["heading", "body"],
   text_decoration: ["none", "underline", "line-through"],
   text_wrap: ["wrap", "balance", "pretty", "nowrap"],
+  transition: ["none", "fast", "slow"],
 };
 const COLORS = ["color", "background_color", "border_color"];
 const GRADIENT = /^linear-gradient\((\d+)deg, ?([^,]+), ?([^)]+)\)$/;
@@ -121,19 +126,22 @@ function Field({ label, from, here, onClear, children }: { label: string; from: 
   );
 }
 
-function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; breakpoint: Breakpoint; schema: EditorInfo["schema"]; onBlock: Props["onBlock"] }) {
-  const eff = effective(block.style, breakpoint);
+function StyleFields({ block, breakpoint, schema, onBlock, hover }: { block: Block; breakpoint: Breakpoint; schema: EditorInfo["schema"]; onBlock: Props["onBlock"]; hover: boolean }) {
+  // the hover state: its own values only (it inherits nothing: what it does not set stays as the width shows it)
+  const key = hover ? "hover" : breakpoint;
+  const eff = hover ? Object.fromEntries(Object.entries(block.style?.hover ?? {}).map(([k, v]) => [k, [v, "hover"] as const])) : effective(block.style, breakpoint);
   const labels = Object.fromEntries(schema.properties.map((p) => [p.name, p.label]));
-  const bpLabel = Object.fromEntries(schema.breakpoints.map((b) => [b.key, b.label]));
-  const set = (name: string, value: string | boolean | undefined) => onBlock({ ...block, style: withProp(block.style, breakpoint, name, value) }, `style:${name}:${breakpoint}`);
+  const bpLabel: Record<string, string> = { ...Object.fromEntries(schema.breakpoints.map((b) => [b.key, b.label])), hover: "Hover & focus" };
+  const set = (name: string, value: string | boolean | undefined) => onBlock({ ...block, style: withProp(block.style, key, name, value) }, `style:${name}:${key}`);
+  const groups = hover ? [{ title: "Under the pointer or the keyboard's focus", props: schema.hover }] : GROUPS.filter((g) => !g.section || block.type === "section");
   return (
     <Stack gap="xs">
-      {GROUPS.filter((g) => !g.section || block.type === "section").map((g) => (
+      {groups.map((g) => (
         <Stack key={g.title} gap={6}>
           <Divider label={g.title} labelPosition="left" />
           {g.props.map((name) => {
             const [value, from] = eff[name] ?? [undefined, null];
-            const here = from === breakpoint;
+            const here = from === key;
             const inherited = !here && value !== undefined ? String(value) : "";
             const current = here ? value : undefined;
             const common = { label: labels[name], from: from ? bpLabel[from] : null, here, onClear: () => set(name, undefined) };
@@ -173,6 +181,38 @@ function StyleFields({ block, breakpoint, schema, onBlock }: { block: Block; bre
         </Stack>
       ))}
     </Stack>
+  );
+}
+
+/** Tabs: 2-6, each a label and its text (paragraphs: a blank line between them); one shown at a time on the site. */
+function TabsFields({ block, set, locked }: { block: Block; set: (f: Partial<Block>) => void; locked: (p: string) => boolean }) {
+  const tabs = block.tabs ?? [];
+  const put = (i: number, f: Partial<{ label: string; text: string }>) => set({ tabs: tabs.map((t, k) => (k === i ? { ...t, ...f } : t)) });
+  return (
+    <Lock on={locked("tabs")}>
+      <Stack gap="xs">
+        {tabs.map((t, i) => (
+          <Stack key={i} gap={4} p={6} style={{ border: "1px solid var(--mantine-color-default-border)", borderRadius: 4 }}>
+            <Group justify="space-between" wrap="nowrap">
+              <TextInput size="xs" style={{ flex: 1 }} aria-label={`Tab ${i + 1} label`} placeholder="Label" value={t.label} error={!t.label.trim() ? "Required" : undefined} onChange={(e) => put(i, { label: e.currentTarget.value })} />
+              <ActionIcon size="xs" variant="subtle" disabled={i === 0} onClick={() => set({ tabs: tabs.map((x, k) => (k === i - 1 ? tabs[i] : k === i ? tabs[i - 1] : x)) })} aria-label={`Move tab ${i + 1} left`}>
+                ‹
+              </ActionIcon>
+              <ActionIcon size="xs" variant="subtle" color="red" disabled={tabs.length <= 2} onClick={() => set({ tabs: tabs.filter((_, k) => k !== i) })} aria-label={`Remove tab ${i + 1}`}>
+                <IconTrash size={12} />
+              </ActionIcon>
+            </Group>
+            <Textarea size="xs" autosize minRows={2} aria-label={`Tab ${i + 1} text`} value={t.text} onChange={(e) => put(i, { text: e.currentTarget.value })} />
+          </Stack>
+        ))}
+        <Button size="compact-xs" variant="light" leftSection={<IconPlus size={12} />} disabled={tabs.length >= 6} onClick={() => set({ tabs: [...tabs, { label: `Tab ${tabs.length + 1}`, text: "" }] })}>
+          Add a tab
+        </Button>
+        <Text size="xs" c="dimmed">
+          The first tab is shown first; the others&apos; text is in the page too (for search). On the canvas, the first is shown.
+        </Text>
+      </Stack>
+    </Lock>
   );
 }
 
@@ -272,6 +312,7 @@ function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; 
       </Lock>
     );
   if (block.type === "table") return <TableFields block={block} set={set} locked={locked} />;
+  if (block.type === "tabs") return <TabsFields block={block} set={set} locked={locked} />;
   if (block.type === "image")
     return (
       <Stack gap="xs">
@@ -313,6 +354,20 @@ function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; 
         {note}
         <Lock on={locked("text")}>
           <TextInput size="xs" label="Heading (optional)" value={block.text ?? ""} onChange={(e) => set({ text: e.currentTarget.value })} />
+        </Lock>
+        <Lock on={locked("collapse")}>
+          <Select
+            size="xs"
+            label="Answers"
+            allowDeselect={false}
+            data={[
+              { value: "open", label: "Always shown" },
+              { value: "all", label: "Folded: each opens on a click" },
+              { value: "one", label: "Folded: one open at a time" },
+            ]}
+            value={block.collapse ?? "open"}
+            onChange={(v) => set({ collapse: v === "all" || v === "one" ? v : undefined })}
+          />
         </Lock>
         <Lock on={locked("qa")}>
           {qa.map((x, i) => (
@@ -356,7 +411,7 @@ function ContentFields({ block, onBlock, locked, onPickImage }: { block: Block; 
   );
 }
 
-export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage, locked, onPickImage }: Props) {
+export default function Inspector({ doc, block, breakpoint, schema, onBlock, onPage, locked, onPickImage, state, onState }: Props) {
   const isLocked = (p: string) => locked === "all" || !!locked?.has(p);
   if (!block)
     return (
@@ -390,11 +445,19 @@ export default function Inspector({ doc, block, breakpoint, schema, onBlock, onP
           </Text>
         </Group>
         <ContentFields block={block} onBlock={onBlock} locked={isLocked} onPickImage={onPickImage} />
-        <Text fw={600} size="sm" mt="xs">
-          Style · {schema.breakpoints.find((b) => b.key === breakpoint)?.label}
-        </Text>
+        <Group justify="space-between" mt="xs" wrap="nowrap">
+          <Text fw={600} size="sm">
+            Style · {state === "hover" ? "every width" : schema.breakpoints.find((b) => b.key === breakpoint)?.label}
+          </Text>
+          <SegmentedControl size="xs" value={state} onChange={(v) => onState(v as "normal" | "hover")} data={[{ value: "normal", label: "Normal" }, { value: "hover", label: "Hover & focus" }]} />
+        </Group>
+        {state === "hover" && (
+          <Text size="xs" c="dimmed">
+            What the block shows under the pointer and when it (or a link in it) has the keyboard&apos;s focus; the canvas shows it now. A transition is left out for visitors who ask for less motion.
+          </Text>
+        )}
         <Lock on={isLocked("style")}>
-          <StyleFields block={block} breakpoint={breakpoint} schema={schema} onBlock={onBlock} />
+          <StyleFields block={block} breakpoint={breakpoint} schema={schema} onBlock={onBlock} hover={state === "hover"} />
         </Lock>
       </Stack>
     </ScrollArea>

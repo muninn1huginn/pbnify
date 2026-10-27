@@ -71,17 +71,19 @@ INLINE = Policy(
 AI_BODY = Policy(
     tags=_tags({
         "h2": "", "h3": "", "h4": "", "p": "data-block data-variant", "ul": "", "ol": "", "li": "", "blockquote": "",
-        "section": "data-block", "aside": "data-block data-href data-link", "strong": "", "em": "", "a": "href",
-        "br": "",
+        "section": "data-block data-collapse", "aside": "data-block data-href data-link", "strong": "", "em": "",
+        "a": "href", "br": "",
         "figure": "data-block data-asset data-alt", "img": "src alt", "figcaption": "",
         "hr": "data-block", "table": "data-block data-caption data-header", "thead": "", "tbody": "", "tr": "",
         "th": "", "td": "",
     }),
     rename={"b": "strong", "i": "em", "h1": "h2", "h5": "h4", "h6": "h4"},
-    attr_values={"p.data-block": frozenset({"cta", "button"}), "section.data-block": frozenset({"faq", "section"}),
+    attr_values={"p.data-block": frozenset({"cta", "button"}),
+                 "section.data-block": frozenset({"faq", "section", "tabs"}),
                  "aside.data-block": frozenset({"callout", "card"}), "figure.data-block": frozenset({"image"}),
                  "hr.data-block": frozenset({"divider", "space"}), "table.data-block": frozenset({"table"}),
-                 "p.data-variant": frozenset({"primary", "secondary"}), "table.data-header": frozenset({"true"})},
+                 "p.data-variant": frozenset({"primary", "secondary"}), "table.data-header": frozenset({"true"}),
+                 "section.data-collapse": frozenset({"all", "one"})},
 )  # fmt: skip
 
 

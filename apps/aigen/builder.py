@@ -26,12 +26,14 @@ from apps.builder.look import DEFAULT_COLORS, DEFAULT_FONTS, Look
 from apps.builder.sanitize import INLINE, clean
 from apps.builder.static_builder import MANIFEST, validate_build
 
-from .validation import FONTS, IMAGE
+from .validation import COLLAPSE, FONTS, IMAGE
 
 TEMPLATES = ("ai-editorial", "editorial-classic")
 # Header buttons are newer than the Look's class pools: their names come from their own pick, so adding them
 # changed no existing site's classes.
 BUTTON_POOLS = (["actions", "header-actions", "cta", "auth", "user-links"], ["btn", "button", "action", "cta-btn"])
+# A collapsible FAQ and tabs (the Visual Editor's interactions, CSS only) have their own pick too.
+INTERACTION_POOLS = (["faq-item", "qa", "toggle", "disclosure", "fold"], ["tabs", "tabset", "switcher", "panes"])
 
 
 class BuilderUnavailable(Exception):
@@ -106,7 +108,7 @@ def _blocks(blocks: list[dict], look: Look, editor: bool, assets: dict) -> list[
         if b.get("type") == blockstyle.CONTAINER:
             parts = [_section(b, look, editor, assets)]
         else:
-            parts = render_block(b, look, assets)
+            parts = render_block(b, look, assets, editor=editor)
         parts = [p for p in parts if p]
         if blockstyle.styled(b) and not editor:
             cls = blockstyle.class_of(look.seed, b["id"])
@@ -129,8 +131,9 @@ def _section(b: dict, look: Look, editor: bool, assets: dict) -> str:
     return "<section>" + "\n".join(cells) + "</section>"
 
 
-def render_block(b: dict, look: Look, assets: dict | None = None) -> list[str]:
-    """One block as its elements (a block may be several: a list's lead, the questions of an FAQ)."""
+def render_block(b: dict, look: Look, assets: dict | None = None, *, editor: bool = False) -> list[str]:
+    """One block as its elements (a block may be several: a list's lead, the questions of an FAQ). `editor`: for the
+    canvas, which takes no clicks: a collapsible FAQ is shown open (its answers seen and selected there)."""
     c, out, e = look.cls, [], html.escape
     t, text = b.get("type"), _inline(b.get("html"), b.get("text"))
     if t == "heading":
@@ -150,8 +153,17 @@ def render_block(b: dict, look: Look, assets: dict | None = None) -> list[str]:
     elif t == "faq":
         if b.get("text"):
             out.append(f"<h2>{e(b['text'])}</h2>")
-        out += [f"<h3>{e(qa.get('q', ''))}</h3><p>{_inline(qa.get('a_html'), qa.get('a', ''))}</p>"
-                for qa in b.get("qa") or []]  # fmt: skip
+        if b.get("collapse") in COLLAPSE:  # each question a disclosure: its heading the summary, the answer inside
+            fold, _ = interaction_classes(look.seed)
+            group = blockstyle.class_of(look.seed, str(b.get("id") or "faq"))
+            # on the canvas every one open, so without a name (a browser keeps one of a name open)
+            attrs = f' class="{fold}"' + (" open" if editor else f' name="{group}"' if b["collapse"] == "one" else "")
+            out += [f'<details{attrs}><summary><h3>{e(qa.get("q", ""))}</h3></summary>'
+                    f"<p>{_inline(qa.get('a_html'), qa.get('a', ''))}</p></details>"
+                    for qa in b.get("qa") or []]  # fmt: skip
+        else:
+            out += [f"<h3>{e(qa.get('q', ''))}</h3><p>{_inline(qa.get('a_html'), qa.get('a', ''))}</p>"
+                    for qa in b.get("qa") or []]  # fmt: skip
     elif t == "callout":
         out.append(f'<p class="{c["lead"]}">{text}</p>')
     elif t == "quote":
@@ -184,7 +196,26 @@ def render_block(b: dict, look: Look, assets: dict | None = None) -> list[str]:
         tbody = "".join("<tr>" + "".join(f"<td>{e(x)}</td>" for x in r) + "</tr>" for r in body)
         caption = f"<caption>{e(b['text'])}</caption>" if b.get("text") else ""
         out.append(f"<table>{caption}{thead}<tbody>{tbody}</tbody></table>")
+    elif t == "tabs" and b.get("tabs"):
+        out.append(tabs_html(b, look.seed))
     return out
+
+
+def tabs_html(b: dict, seed: str) -> str:
+    """Tabs without a script: a radio button per tab (the native keyboard: arrows move between them), its label the
+    tab, the panels after them, the checked one's shown by the site's CSS (interaction_css). Every panel's text is in
+    the page."""
+    e = html.escape
+    _, cls = interaction_classes(seed)
+    group = blockstyle.class_of(seed, str(b.get("id") or "tabs"))
+    heads, panels = [], []
+    for i, tab in enumerate(b["tabs"], 1):
+        checked = " checked" if i == 1 else ""
+        heads.append(f'<input type="radio" name="{group}" id="{group}-{i}"{checked}>'
+                     f'<label for="{group}-{i}">{e(tab.get("label") or "")}</label>')  # fmt: skip
+        paras = "".join(f"<p>{e(p)}</p>" for p in (tab.get("text") or "").split("\n\n") if p.strip())
+        panels.append(f"<div>{paras}</div>")
+    return f'<div class="{cls}">' + "".join(heads) + "".join(panels) + "</div>"
 
 
 def figure(asset: dict, alt: str, caption: str, *, eager: bool = False) -> str:
@@ -289,6 +320,28 @@ def button_css(actions: str, button: str) -> str:
     )
 
 
+def interaction_classes(seed: str) -> tuple[str, str]:
+    """(collapsible FAQ item, tabs) class names on this site."""
+    rnd = random.Random(f"{seed}:interactions")
+    return rnd.choice(INTERACTION_POOLS[0]), rnd.choice(INTERACTION_POOLS[1])
+
+
+def interaction_css(fold: str, tabs: str) -> str:
+    """A plain look for a collapsible FAQ and for tabs (up to 6: the checked one's panel shown); Claude's CSS, which
+    comes after it, may restyle them. The focus is always seen."""
+    shown = ",".join(f".{tabs}>input:nth-of-type({i}):checked~div:nth-of-type({i})" for i in range(1, 7))
+    return (
+        f".{fold}>summary{{cursor:pointer}}\n.{fold}>summary>h3{{display:inline}}\n"
+        f".{tabs}{{display:flex;flex-wrap:wrap;gap:0 .25rem}}\n"
+        f".{tabs}>input{{position:absolute;opacity:0;width:1px;height:1px;margin:0}}\n"
+        f".{tabs}>label{{padding:.5rem 1rem;cursor:pointer;border-bottom:2px solid transparent}}\n"
+        f".{tabs}>input:checked+label{{border-bottom-color:var(--accent,currentColor);font-weight:600}}\n"
+        f".{tabs}>input:focus-visible+label{{outline:2px solid var(--accent,currentColor);outline-offset:2px}}\n"
+        f".{tabs}>div{{display:none;flex-basis:100%;padding-top:1rem}}\n"
+        f"{shown}{{display:block}}\n"
+    )
+
+
 def styled_look(seed: str, tokens: dict) -> Look:
     """The site's Look with the allowlisted tokens applied on top; the Look itself is never stored changed."""
     look = Look.from_seed(seed) if seed else Look.neutral()
@@ -349,7 +402,11 @@ class JinjaBuilder:
         # the buttons' look: for the header's, a page's button blocks, and always on the canvas (one may be added)
         used = buttons or editor or any(b.get("type") == "button" for p in data["pages"]
                                         for b in blockstyle.walk(p["content"].get("blocks") or []))  # fmt: skip
-        extra = (button_css(actions, button) if used else "") + (data["tokens"].get("custom_css") or "")
+        every = [b for p in data["pages"] for b in blockstyle.walk(p["content"].get("blocks") or [])]
+        interactive = editor or any(b.get("type") == "tabs" or b.get("collapse") for b in every)
+        extra = (button_css(actions, button) if used else "") + (
+            interaction_css(*interaction_classes(data["look_seed"])) if interactive else "")  # fmt: skip
+        extra += data["tokens"].get("custom_css") or ""
         if not editor:
             styled = [b for p in data["pages"] for b in blockstyle.walk(p["content"].get("blocks") or [])
                       if blockstyle.styled(b)]  # fmt: skip

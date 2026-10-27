@@ -24,7 +24,7 @@ const notifyError = (e: unknown) =>
 const SAVE_FIRST = "Save the page first: this works on the page as saved";
 
 const DEFAULT = "default";
-const KINDS: Record<string, string> = { text: "Text", choice: "Level", list: "Items", faq: "Questions", link: "Link", style: "Style (every breakpoint)", slot: "Its blocks (a slot)" };
+const KINDS: Record<string, string> = { text: "Text", choice: "Level", list: "Items", faq: "Questions", tabs: "Tabs", link: "Link", style: "Style (every breakpoint)", slot: "Its blocks (a slot)" };
 
 /** The properties the component keeps its own (locked in the Inspector), for an instance of it. */
 export const lockedOf = (c: Component | undefined) => new Set((c?.properties ?? []).filter((p) => !p.open).map((p) => p.name));

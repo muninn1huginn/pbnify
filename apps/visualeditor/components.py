@@ -41,7 +41,7 @@ PROPERTIES = {
     "heading": {"text": "text", "level": "choice", "style": "style"},
     "paragraph": {"text": "text", "style": "style"},
     "list": {"text": "text", "items": "list", "style": "style"},
-    "faq": {"text": "text", "qa": "faq", "style": "style"},
+    "faq": {"text": "text", "qa": "faq", "collapse": "choice", "style": "style"},
     "callout": {"text": "text", "style": "style"},
     "quote": {"text": "text", "style": "style"},
     "cta": {"text": "text", "href": "link", "style": "style"},
@@ -50,6 +50,7 @@ PROPERTIES = {
     "card": {"heading": "text", "text": "text", "href": "link", "link_text": "text", "style": "style"},
     "divider": {"line": "choice", "style": "style"},
     "table": {"text": "text", "rows": "table", "header": "choice", "style": "style"},
+    "tabs": {"tabs": "tabs", "style": "style"},
     "section": {"style": "style", "children": "slot"},
 }
 _PART_OF = {"html": "text", "items_html": "items", "ordered": "items"}  # a field that goes with a property
@@ -75,7 +76,7 @@ def overrides(instance: dict, master: dict) -> list[str]:
     """What the instance changed against the master it was made from (module docstring)."""
     keys = sorted(k for k in set(instance) | set(master) if k not in _OWN and instance.get(k) != master.get(k))
     a, b = instance.get("style") or {}, master.get("style") or {}
-    keys += [f"style.{bp}" for bp in blockstyle.KEYS if a.get(bp) != b.get(bp)]
+    keys += [f"style.{bp}" for bp in blockstyle.STYLE_KEYS if a.get(bp) != b.get(bp)]
     if [strip(c) for c in instance.get("children") or []] != (master.get("children") or []):
         keys.append("children")
     return keys
@@ -92,8 +93,8 @@ def apply(master: dict, instance: dict, keys: list[str], taken: set[str]) -> dic
             out[key] = instance[key]
         else:
             out.pop(key, None)
-    style = {bp: dict(master.get("style", {})[bp]) for bp in blockstyle.KEYS if bp in (master.get("style") or {})}
-    for bp in blockstyle.KEYS:
+    style = {bp: dict(master.get("style", {})[bp]) for bp in blockstyle.STYLE_KEYS if bp in (master.get("style") or {})}
+    for bp in blockstyle.STYLE_KEYS:
         if f"style.{bp}" in keys:
             if bp in (instance.get("style") or {}):
                 style[bp] = instance["style"][bp]

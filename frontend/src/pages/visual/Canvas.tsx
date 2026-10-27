@@ -13,7 +13,7 @@ const EDITOR_CSS = `
 a{pointer-events:auto}
 `;
 
-export default function Canvas({ src, width, zoom, order, rendered, css, selected, onSelect }: {
+export default function Canvas({ src, width, zoom, order, rendered, css, selected, onSelect, state = "normal" }: {
   src: string | null;
   width: number;
   zoom: number;
@@ -23,6 +23,8 @@ export default function Canvas({ src, width, zoom, order, rendered, css, selecte
   css: string;
   selected: string | null;
   onSelect: (id: string | null) => void;
+  /** the selected block shown in its hover state (its rules: [data-ve-state="hover"], apps/builder/blockstyle.py) */
+  state?: "normal" | "hover";
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const anchor = useRef<{ parent: Element; before: Node | null } | null>(null);
@@ -82,12 +84,14 @@ export default function Canvas({ src, width, zoom, order, rendered, css, selecte
     const d = doc();
     if (!ready || !d) return;
     d.querySelectorAll("[data-ve-selected]").forEach((el) => el.removeAttribute("data-ve-selected"));
+    d.querySelectorAll("[data-ve-state]").forEach((el) => el.removeAttribute("data-ve-state"));
     if (selected) {
       const el = d.querySelector(`[data-ve="${CSS.escape(selected)}"]`);
       el?.setAttribute("data-ve-selected", "");
+      if (state === "hover") el?.setAttribute("data-ve-state", "hover");
       el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
-  }, [ready, selected, order, rendered]);
+  }, [ready, selected, order, rendered, state]);
 
   useEffect(() => {
     setReady(false);

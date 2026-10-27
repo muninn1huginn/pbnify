@@ -1,5 +1,5 @@
 /** The responsive model (apps/builder/blockstyle.py): desktop first, a narrower breakpoint over the wider ones. */
-import type { BlockStyle, Breakpoint } from "./api";
+import type { BlockStyle, Breakpoint, StyleKey } from "./api";
 
 export const ORDER: Breakpoint[] = ["base", "tablet", "mobile_l", "mobile_p"];
 
@@ -13,7 +13,7 @@ export function effective(style: BlockStyle | undefined, bp: Breakpoint): Record
 }
 
 /** The style with one property set (or cleared, value undefined) on one breakpoint; empty breakpoints dropped. */
-export function withProp(style: BlockStyle | undefined, bp: Breakpoint, name: string, value: string | boolean | undefined): BlockStyle | undefined {
+export function withProp(style: BlockStyle | undefined, bp: StyleKey, name: string, value: string | boolean | undefined): BlockStyle | undefined {
   const next: BlockStyle = { ...(style ?? {}) };
   const props = { ...(next[bp] ?? {}) };
   if (value === undefined || value === "") delete props[name];

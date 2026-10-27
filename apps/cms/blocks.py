@@ -4,6 +4,8 @@ The editor works on HTML; an AI page is typed blocks (apps.aigen: heading, parag
 cta) that the site builder renders. Blocks with no plain-HTML form are wrapped for the editor only:
 
     faq      <section data-block="faq"><h2>title</h2><h3>question</h3><p>answer</p>…</section>
+             (data-collapse="all" or "one" when the Visual Editor made it collapsible)
+    tabs     <section data-block="tabs"><h3>label</h3><p>text</p>…</section> (a tab: its label, its paragraphs)
     callout  <aside data-block="callout"><p>text</p></aside>
     cta      <p data-block="cta"><a href="/path/">label</a></p>
     image    <figure data-block="image" data-asset="12" data-alt="…"><img …><figcaption>caption</figcaption></figure>
@@ -58,7 +60,13 @@ def to_html(blocks: list[dict]) -> str:
             for qa in b.get("qa") or []:
                 answer = qa.get("a_html") or e(qa.get("a") or "")
                 inner += f"<h3>{e(qa.get('q') or '')}</h3><p>{answer}</p>"
-            out.append(f'<section data-block="faq">{inner}</section>')
+            fold = f' data-collapse="{e(b["collapse"])}"' if b.get("collapse") else ""
+            out.append(f'<section data-block="faq"{fold}>{inner}</section>')
+        elif t == "tabs":
+            inner = "".join(f"<h3>{e(tab.get('label') or '')}</h3>"
+                            + "".join(f"<p>{e(p)}</p>" for p in (tab.get("text") or "").split("\n\n") if p.strip())
+                            for tab in b.get("tabs") or [])  # fmt: skip
+            out.append(f'<section data-block="tabs">{inner}</section>')
         elif t == "callout":
             out.append(f'<aside data-block="callout"><p>{_rich(b)}</p></aside>')
         elif t == "quote":
@@ -163,6 +171,9 @@ def _parse(page: str, nodes, *, inside: bool = False) -> list[dict]:
                                "caption": caption.text() if caption is not None else ""})  # fmt: skip
         elif node.tag == "section" and kind == "faq":
             blocks.append(_faq(page, node))
+        elif node.tag == "section" and kind == "tabs":
+            if tabs := _tabs(node):
+                blocks.append(tabs)
         elif node.tag == "section" and kind == "section":
             children = _parse(page, node.children, inside=True)
             if inside:  # a section holds no section: its blocks take its place
@@ -202,7 +213,7 @@ def carry_visual(old: list[dict], new: list[dict]) -> list[dict]:
         if b.get("type") == "section":
             return ("section", tuple(sig(c) for c in b.get("children") or []))
         return (b.get("type"), b.get("text"), tuple(b.get("items") or ()), str(b.get("qa") or ""), b.get("asset"),
-                b.get("heading"), str(b.get("rows") or ""))  # fmt: skip
+                b.get("heading"), str(b.get("rows") or ""), str(b.get("tabs") or ""))  # fmt: skip
 
     out = [dict(b) for b in new]
     pairs = SequenceMatcher(None, [sig(b) for b in old], [sig(b) for b in new], autojunk=False).get_opcodes()
@@ -222,8 +233,21 @@ def sections(blocks: list[dict]) -> int:
     return sum(1 for b in blocks if b.get("type") == "section")
 
 
+def _tabs(node: Node) -> dict | None:
+    """Tabs: each heading a tab's label, the paragraphs after it its text. Fewer than two is not tabs (dropped)."""
+    tabs: list[dict] = []
+    for child in node.children:
+        if child.tag in ("h2", "h3", "h4") and child.text():
+            tabs.append({"label": child.text()[:60], "text": ""})
+        elif child.tag == "p" and tabs and child.text():
+            tabs[-1]["text"] = (tabs[-1]["text"] + "\n\n" + child.text()).strip()
+    return {"type": "tabs", "tabs": tabs[:6]} if len(tabs) >= 2 else None
+
+
 def _faq(page: str, node: Node) -> dict:
     block: dict = {"type": "faq", "text": "", "qa": []}
+    if node.attrs.get("data-collapse") in ("all", "one"):
+        block["collapse"] = node.attrs["data-collapse"]
     answers: list[list[tuple[str, str]]] = []  # per question: (text, html) of its paragraphs
     for child in node.children:
         if child.tag == "h2" and not block["qa"]:

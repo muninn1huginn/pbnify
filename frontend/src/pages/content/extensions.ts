@@ -66,19 +66,30 @@ function dataBlock(name: string, tag: string, kind: string, content: string, gro
   });
 }
 
-// Styled in the editor by [data-block]; the server reads data-block and builds the page from blocks.
-export const Faq = dataBlock("faq", "section", "faq", "block+");
-export const Callout = dataBlock("callout", "aside", "callout", "paragraph+");
-export const Cta = dataBlock("cta", "p", "cta", "text*");
-// The Visual Editor's container: kept around its blocks here; its layout is edited there.
-export const Section = dataBlock("section", "section", "section", "block+");
-
 /** An attribute kept as it is: what the editor does not show of a block, carried through it to the server. */
 const kept = (name: string, fallback: string | null = null) => ({
   default: fallback,
   parseHTML: (el: HTMLElement) => el.getAttribute(name) ?? fallback,
   renderHTML: (attrs: Record<string, string | null>) => (attrs[name] != null ? { [name]: attrs[name] } : {}),
 });
+
+// Styled in the editor by [data-block]; the server reads data-block and builds the page from blocks.
+export const Faq = Node.create({
+  name: "faq",
+  group: "block",
+  content: "block+",
+  defining: true,
+  // folded or not is set in the Visual Editor: kept here as it is
+  addAttributes: () => ({ "data-collapse": kept("data-collapse") }),
+  parseHTML: () => [{ tag: 'section[data-block="faq"]', priority: 100 }],
+  renderHTML: ({ HTMLAttributes }) => ["section", mergeAttributes(HTMLAttributes, { "data-block": "faq" }), 0],
+});
+// Tabs: a heading per tab, its paragraphs after it; one shown at a time on the site (built there, not here).
+export const Tabs = dataBlock("tabs", "section", "tabs", "block+");
+export const Callout = dataBlock("callout", "aside", "callout", "paragraph+");
+export const Cta = dataBlock("cta", "p", "cta", "text*");
+// The Visual Editor's container: kept around its blocks here; its layout is edited there.
+export const Section = dataBlock("section", "section", "section", "block+");
 
 // The Visual Editor's blocks: their words edited here, what they are (a variant, a link, a header row) kept.
 export const ButtonBlock = Node.create({
@@ -159,7 +170,7 @@ export function extensionsFor(kind: SourceKind, nodes: string[], placeholder: st
     links,
     Placeholder.configure({ placeholder }),
   ];
-  if (kind === "ai") return [...common, Faq, Callout, Cta, Section, ImageBlock, ButtonBlock, CardBlock, DividerBlock, AiTable, TableRow, TableHeader, TableCell];
+  if (kind === "ai") return [...common, Faq, Tabs, Callout, Cta, Section, ImageBlock, ButtonBlock, CardBlock, DividerBlock, AiTable, TableRow, TableHeader, TableCell];
   return [
     ...common,
     KeepAttributes,

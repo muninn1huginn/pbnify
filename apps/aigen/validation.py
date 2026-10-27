@@ -21,7 +21,8 @@ PAGE_TYPES = ("home", "category", "article", "about", "contact", "legal", "custo
 BLOCK_TYPES = ("heading", "paragraph", "list", "faq", "callout", "cta", "quote")
 # Blocks a person builds in the Visual Editor, never in Claude's answer schema: an image of the site's library (its
 # rights and alt text checked with the page's other images, apps.aigen.media.check_media), a button, a card, a
-# divider (a line, or space), a table of plain text. Each: its fields and the check of each.
+# divider (a line, or space), a table of plain text, tabs (a label and a text each, one shown at a time, no script).
+# Each: its fields and the check of each.
 IMAGE = "image"
 _INTERNAL = re.compile(r"^/[a-z0-9/._-]*$")  # a page of this site, as a call to action's
 
@@ -37,6 +38,13 @@ def _rows(v) -> bool:
     return len({len(r) for r in v}) == 1 and all(isinstance(c, str) and len(c) <= 500 for r in v for c in r)
 
 
+def _tabs(v) -> bool:
+    """Tabs: 2-6, each a label (up to 60) and its text (paragraphs, up to 3000)."""
+    return (isinstance(v, list) and 2 <= len(v) <= 6
+            and all(isinstance(t, dict) and set(t) == {"label", "text"} and _text(60, required=True)(t["label"])
+                    and _text(3000)(t["text"]) for t in v))  # fmt: skip
+
+
 EDITOR_BLOCKS = {
     IMAGE: {"asset": lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0, "alt": _text(500),
             "caption": _text(500)},
@@ -46,8 +54,12 @@ EDITOR_BLOCKS = {
              _INTERNAL.match(v))), "link_text": _text(80)},
     "divider": {"line": lambda v: isinstance(v, bool)},
     "table": {"text": _text(300), "rows": _rows, "header": lambda v: isinstance(v, bool)},
+    "tabs": {"tabs": _tabs},
 }  # fmt: skip
-REQUIRED = {IMAGE: ("asset",), "button": ("text", "href"), "table": ("rows",)}
+REQUIRED = {IMAGE: ("asset",), "button": ("text", "href"), "table": ("rows",), "tabs": ("tabs",)}
+# An FAQ the editor made collapsible (absent: open, as Claude writes it): every question a <details> that opens on its
+# own ("all"), or one open at a time ("one": <details name>). No script: what is folded is in the page, for search too.
+COLLAPSE = ("all", "one")
 
 
 def editor_block_problems(b: dict) -> list[str]:
@@ -657,6 +669,8 @@ def check_content(data: dict) -> list[str]:
             b["level"] = 2
         if b.get("type") == "cta" and not re.match(r"^/[a-z0-9/._-]*$", b.get("href") or ""):
             problems.append(f"Block {i + 1}: a call to action may only link inside the site")
+        if "collapse" in b and (b.get("type") != "faq" or b["collapse"] not in COLLAPSE):
+            problems.append(f"Block {i + 1}: collapse is an FAQ's, {' or '.join(COLLAPSE)}")
         problems += [f"Block {i + 1}: {p}" for p in _formatting_problems(b)]
         problems += [f"Block {i + 1}: {p}" for p in _visual_problems(b)]
     ids = [b["id"] for b in every if isinstance(b.get("id"), str)]
