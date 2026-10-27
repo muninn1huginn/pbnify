@@ -245,6 +245,23 @@ def test_the_sites_design_tokens_change_every_page(page):
     expect(page.get_by_text("The earlier design is back")).to_be_visible(timeout=20_000)
     expect(heading).to_have_css("color", before, timeout=30_000)
 
+    # the assistant on the design system: a proposal of tokens, applied by the operator
+    prior = page.request.get(f"{api}/visual-editor/design/").json()["set"]
+    ai = page.get_by_test_id("design-ai")
+    ai.get_by_label("Ask AI about the design").fill("Rounder cards with softer shadows")
+    ai.get_by_role("button", name="Propose").click()
+    changes = page.get_by_test_id("design-changes")
+    expect(changes).to_contain_text("soft", timeout=20_000)
+    page.once("dialog", lambda d: d.accept())
+    ai.get_by_role("button", name=re.compile(r"Apply to all \d+ pages")).click()
+    expect(page.get_by_test_id("design-changes")).to_have_count(0, timeout=20_000)  # applied: the proposal is gone
+    design = page.request.get(f"{api}/visual-editor/design/").json()
+    assert design["set"]["shadow"] == "soft"
+    # the site's shadows back as they were, for the tests after this one
+    back = {"changes": {"shadow": prior.get("shadow"), "radius": prior.get("radius")}, "base": design["revision"]}
+    csrf = {"X-CSRFToken": next(c["value"] for c in page.context.cookies() if c["name"] == "csrftoken")}
+    assert page.request.put(f"{api}/visual-editor/design/", data=back, headers=csrf).ok
+
 
 def test_autosave_saves_a_while_after_the_last_change(page):
     found = page.request.get("/api/sites/?q=kava.test").json()["results"]

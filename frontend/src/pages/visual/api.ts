@@ -121,6 +121,19 @@ export type EditorInfo = {
   can_publish: boolean;
 };
 
+/** The assistant's proposal for the design: each token it changes, as the site shows it now and after. */
+export type DesignRun = {
+  id: number;
+  prompt: string;
+  status: AssistantRun["status"];
+  status_label: string;
+  summary: string;
+  error: string;
+  usd: string;
+  changes: { kind: "token"; name: string; before: string | number | null; after: string | number }[];
+  checks: { level: string; message: string }[];
+};
+
 export type Design = {
   revision: number;
   /** the tokens this site's design sets */
@@ -253,4 +266,8 @@ export const visualApi = {
   design: (site: number) => api<Design>(`${base(site)}/design/`),
   setDesign: (site: number, changes: Record<string, string | number | null>, revision: number) => put<Design>(`${base(site)}/design/`, { changes, base: revision }),
   restoreDesign: (site: number, revision: number, current: number) => post<Design>(`${base(site)}/design/restore/`, { revision, base: current }),
+  /** the assistant on the design system (apps/visualeditor/design_ai.py): a run proposing token changes */
+  askDesign: (site: number, prompt: string, key: string) => post<DesignRun>(`${base(site)}/design/ai/`, { prompt, key }),
+  designRun: (site: number, id: number) => api<DesignRun>(`${base(site)}/design/ai/${id}/`),
+  designRunAction: (site: number, id: number, action: "apply" | "discard" | "cancel") => post<Design | DesignRun>(`${base(site)}/design/ai/${id}/${action}/`),
 };
