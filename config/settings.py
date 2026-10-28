@@ -432,7 +432,7 @@ API_RATE_LIMITS = {
     "competitors": int(os.environ.get("RATE_LIMIT_COMPETITORS", "60")),
     # Telegram allows ~30 messages a second per bot and 20 a minute per group; the platform stays well under.
     "telegram": int(os.environ.get("RATE_LIMIT_TELEGRAM", "60")),
-    # Registries' RDAP servers limit clients (often ~10/s, some far less); a daily check of every domain fits
+    # Registries' RDAP servers limit clients (often ~10/s, some far less); 3 600 an hour checks 80 000 domains a day
     "rdap": int(os.environ.get("RATE_LIMIT_RDAP", "60")),
 }
 RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "redis")  # redis | memory
