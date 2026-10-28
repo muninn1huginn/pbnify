@@ -281,6 +281,27 @@ def test_the_sites_name_alone_is_no_anchor_for_one_of_its_pages():
     assert found and all("cadastr" in f for f in found), found
 
 
+def test_a_heading_is_an_anchor_only_when_it_names_the_page():
+    """Found on casinorater.ca: a catalogue's pages share their sections ("Payments", "Welcome bonus"), and a page
+    about a software maker has a section on a casino carrying its games ("N1 Casino"). Neither names the page."""
+    from apps.interlinking import anchors
+
+    common = [(2, "Payments"), (2, "Welcome bonus")]
+    pages = {f"/review-{i}/": _page(f"/review-{i}/", f"Review {i} Casino", headings=common) for i in range(12)}
+    pages["/baccarat/"] = _page("/baccarat/", "Online Baccarat Casino",
+                                headings=[*common, (2, "Speed Baccarat"), (3, "N1 Casino")])  # fmt: skip
+    pages["/blackjack/"] = _page("/blackjack/", "Online Blackjack Casino")
+    pages["/live/"] = _page("/live/", "Live Dealer Casino", headings=[(2, "Classic Blackjack")])
+    index = Index(pages)
+    found = {" ".join(stems) for _, stems in anchors.phrases(pages["/baccarat/"], index, "", [])}
+    assert "speed baccarat" in found, "a section with the page's own name in it"
+    assert not {"payment", "welcom bonus", "n1 casino"} & found, found
+    live = {" ".join(stems) for _, stems in anchors.phrases(pages["/live/"], index, "", [])}
+    assert not any("blackjack" in f for f in live), "blackjack is the blackjack page's name"
+    sentence = "<p>Play at the casino in Canada with friends.</p>"
+    assert anchors.choose(sentence, pages["/live/"], index, lang="en", allowed=["natural"]) is None, "site words"
+
+
 # --- the whole run on a restored site ----------------------------------------------------------------------------
 
 
@@ -311,6 +332,23 @@ def test_stub_pages_are_not_copies_of_each_other():
     pages = {"/goto/app/": page("/goto/app/", {"carreg": 1}, 1), "/goto/cash/": page("/goto/cash/", {"carreg": 1}, 1),
              "/guide/": page("/guide/", text, 400), "/pt/guide/": page("/pt/guide/", text, 400)}  # fmt: skip
     assert engine.copies(Index(pages, {}), {}) == {"/pt/guide/"}
+
+
+def test_a_sentence_the_pages_repeat_links_once_not_once_a_page(restored, operator):
+    """A blurb every review carries ("…a rich night cream for dry skin…"): one page of them gets the link."""
+    out = restored.wayback_plan.output_path
+    blurb = "<p>Our winter tip: a rich night cream for dry skin keeps the barrier calm overnight.</p>"
+    for name in ("shipping", "returns", "careers", "press", "gift-cards", "stores"):  # a site of more than skin care
+        (out / name).mkdir()
+        (out / name / "index.html").write_text(page(f"{name} | Glow", name, f"<p>All about {name} at our shop.</p>"))
+    for name, topic in (("winter", "Winter skin"), ("travel", "Travel skin")):
+        (out / name).mkdir()
+        (out / name / "index.html").write_text(page(f"{topic} | Glow", topic, f"<p>Notes on {name} days.</p>{blurb}"))
+    launch(restored)
+    r = run(restored, "suggest", operator)
+    sources = [s.source_path for s in r.suggestions.filter(target_path="/night-cream/")]
+    assert len([p for p in sources if p in ("/winter/", "/travel/")]) == 1, (sources, r.result)
+    assert r.result["skipped"]["the same sentence on another page links there already"] >= 1
 
 
 def test_a_copy_of_a_page_under_another_address_is_never_linked_to_it(restored, operator):

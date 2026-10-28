@@ -244,6 +244,7 @@ def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -
     for e in LinkEdge.objects.filter(site=site, in_content=True).exclude(final_path=""):
         used[e.final_path][e.anchor.casefold()] += e.count
     per_source, per_target, made = Counter(), Counter(), []
+    sentences: dict[str, set] = defaultdict(set)  # the sentences each target is linked from in this run
     texts: dict[str, PageText | None] = {}
     taken: dict[str, dict] = defaultdict(dict)
     skipped = Counter({"copies of another page, left out": len(duplicates)} if duplicates else {})
@@ -274,6 +275,11 @@ def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -
             skipped["no words of the text fit as the anchor"] += 1
             continue
         piece, choice = found
+        sentence = " ".join(choice.match.context.split()).casefold()
+        if sentence in sentences[tgt]:  # a block the pages repeat (a casino's blurb): one link from it, not one a page
+            skipped["the same sentence on another page links there already"] += 1
+            continue
+        sentences[tgt].add(sentence)
         taken[src].setdefault(piece, set()).add(choice.match.block)
         used[tgt][choice.match.surface.casefold()] += 1
         warnings = list(choice.warnings)

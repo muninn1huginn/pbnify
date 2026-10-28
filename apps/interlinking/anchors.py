@@ -69,14 +69,74 @@ def _subphrases(text: str, lang: str, site_title: set[str] = frozenset()):
                 continue
             if not _own(words[i : i + n], stop[i : i + n], site_title, lang):
                 continue
-            yield [stem(w, lang) if not s else w for w, s in zip(words[i : i + n], stop[i : i + n], strict=True)]
+            piece = list(zip(words[i : i + n], stop[i : i + n], strict=True))
+            yield [stem(w, lang) if not s else w for w, s in piece], [stem(w, lang) for w, s in piece if not s]
+
+
+FEW_PAGES = 0.1  # a word in the names or headings of at most this share of the pages (and at least 2) tells a page
+
+
+def _content(text: str, lang: str) -> list[str]:
+    words, stop = _words(text or "", lang)
+    return [stem(w, lang) for w, s in zip(words, stop, strict=True) if not s]
+
+
+def _vocabulary(index: Index) -> tuple[dict[str, set[str]], Counter, int]:
+    """Each page's name as stems (its H1 and its title without the site's name), on how many pages each word is in
+    the name or a heading, and how many pages is "few": once per index."""
+    if not hasattr(index, "_vocabulary"):
+        names, common = {}, Counter()
+        for path, p in index.pages.items():
+            lang = p.lang or "en"
+            names[path] = {s for t in (p.h1, clean_title(p.title, index.site_title, lang)) for s in _content(t, lang)}
+            heads = {s for h in p.headings if h[0] in (2, 3) for s in _content(h[1], lang)}
+            common.update((names[path] | heads) - index.site_title)
+        index._vocabulary = names, common, max(2, round(FEW_PAGES * len(index.pages)))
+    return index._vocabulary
+
+
+def distinctive(text: str, target: Page, index: Index) -> bool:
+    """Whether words of the target can be the anchor of a link to it. On a catalogue every page has a "Payments" and
+    a "Welcome bonus" section and a title starting "Best online…": so the words need one that few pages have in their
+    name or headings, and none of them may name another page instead ("Classic blackjack" of the live casino page,
+    while /online-blackjack/ is the blackjack page)."""
+    return distinctive_stems(_content(text, target.lang or "en"), target, index)
+
+
+def names_it(heading: str, target: Page, index: Index) -> bool:
+    """A heading is a section of the page, and often about something else: a review of a software maker has "N1
+    Casino" (a casino carrying its games), a bonus page "Playthrough requirements". It is an anchor for the page only
+    with a word of the page's own name in it ("Speed baccarat" of the baccarat page) and when it is distinctive."""
+    names, _, _ = _vocabulary(index)
+    content = _content(heading, target.lang or "en")
+    own = names.get(target.path, set()) - index.site_title
+    return bool(own.intersection(content)) and distinctive_stems(content, target, index)
+
+
+def anchor_vocabulary(target: Page, index: Index, keywords: list[str]) -> set[str]:
+    """The words a natural anchor may be made of: the page's name, its keywords and the headings that name it, not
+    every heading ("SSL encryption" of the baccarat page's section on safety)."""
+    lang = target.lang or "en"
+    names, _, _ = _vocabulary(index)
+    texts = [h[1] for h in target.headings if h[0] in (2, 3) and names_it(h[1], target, index)] + list(keywords)
+    return names.get(target.path, set()) | {s for t in texts for s in _content(t, lang)}
+
+
+def distinctive_stems(content: list[str], target: Page, index: Index) -> bool:
+    names, common, few = _vocabulary(index)
+    stems = [s for s in content if s not in index.site_title]
+    if not any(common[s] <= few for s in stems):
+        return False
+    own = names.get(target.path, set())
+    return not any(s not in own and s in name for s in stems for path, name in names.items() if path != target.path)
 
 
 def phrases(target: Page, index: Index, brand: str, keywords: list[str]) -> list[tuple[str, list[str]]]:
     """(type, stems) of every phrase worth looking for, in the order they are preferred."""
     lang = target.lang or "en"
-    whole = [target.h1, clean_title(target.title, index.site_title, lang),
-             *[h[1] for h in target.headings if h[0] in (2, 3)], *keywords]  # fmt: skip
+    # the page's name and its SEO keywords are its own; its headings only when they tell it from the other pages
+    headings = [h[1] for h in target.headings if h[0] in (2, 3) and names_it(h[1], target, index)]
+    whole = [target.h1, clean_title(target.title, index.site_title, lang), *headings, *keywords]
     out, seen = [], set()
     for text in whole:
         stems = _phrase_stems(text or "", lang)
@@ -86,7 +146,9 @@ def phrases(target: Page, index: Index, brand: str, keywords: list[str]) -> list
             seen.add(tuple(stems))
             out.append(("exact", stems))
     for text in whole:
-        for stems in _subphrases(text or "", lang, index.site_title):
+        for stems, content in _subphrases(text or "", lang, index.site_title):
+            if not distinctive_stems(content, target, index):  # "best online" of "Best online baccarat"
+                continue
             if tuple(stems) not in seen:
                 seen.add(tuple(stems))
                 out.append(("partial", stems))
@@ -110,8 +172,11 @@ def choose(fragment: str, target: Page, index: Index, *, lang: str, allowed: lis
         if m is not None and not insert.readable(m.surface):
             found.append((kind, m))
     if "natural" in allowed:
-        m = insert.natural(fragment, index.targets[target.path].vocab, index.rarity, lang, taken=taken)
-        if m is not None and not insert.readable(m.surface):
+        vocab = anchor_vocabulary(target, index, keywords or [])
+        m = insert.natural(fragment, vocab, index.rarity, lang, taken=taken)
+        # words of its sentence, so like a heading it must name the page: not "Casino Canada" (the site's own words)
+        # or "choose the best" (a heading's that names it)
+        if m is not None and not insert.readable(m.surface) and names_it(m.surface, target, index):
             found.append(("natural", m))
     found.sort(key=lambda km: allowed.index(km[0]))  # the settings' order of the types; within one, as found
     for kind, m in found:
