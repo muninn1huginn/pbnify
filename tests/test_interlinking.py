@@ -301,6 +301,18 @@ def test_analyze_reports_without_changing_anything(restored, operator):
     assert run(restored, "analyze", operator, full=True).stats["parsed"] == 5
 
 
+def test_stub_pages_are_not_copies_of_each_other():
+    """Redirect stubs ("Carregando…", one word each) are alike for being empty, not one page under two addresses."""
+    text = {f"word{i}": 1 for i in range(40)}
+
+    def page(path, terms, words):
+        return crawl.Page(path=path, file=path, content_hash=path, title=path, terms=terms, words=words, lang="en")
+
+    pages = {"/goto/app/": page("/goto/app/", {"carreg": 1}, 1), "/goto/cash/": page("/goto/cash/", {"carreg": 1}, 1),
+             "/guide/": page("/guide/", text, 400), "/pt/guide/": page("/pt/guide/", text, 400)}  # fmt: skip
+    assert engine.copies(Index(pages, {}), {}) == {"/pt/guide/"}
+
+
 def test_a_copy_of_a_page_under_another_address_is_never_linked_to_it(restored, operator):
     """A migrated site had every page twice (/bonus/ and /pt-br/bonus/, no canonical): the copy, the one fewer
     pages link to, takes no link and gives none."""

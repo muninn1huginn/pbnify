@@ -30,6 +30,7 @@ S = LinkSuggestion.Status
 ORPHAN_BOOST = 0.5  # a page no other page links to comes first
 TEXTLESS_BOOST = 0.25  # one only menus link to, next
 COPY = 0.9  # texts this alike are one page under two addresses (no canonical between them): never linked
+COPY_MIN_WORDS = 10  # a page with less text is a stub (a "loading…" redirect page), alike others for being empty
 
 
 # --- analyze ---------------------------------------------------------------------------------------------------
@@ -186,8 +187,8 @@ def copies(index: Index, counts: dict) -> set[str]:
         return len(counts[p].inbound) if p in counts else 0, -len(p), p
 
     groups = defaultdict(list)  # only pages with the same heaviest words can be copies: not every pair is compared
-    for p in index.pages:
-        if index.vectors[p]:
+    for p, page in index.pages.items():
+        if index.vectors[p] and page.words >= COPY_MIN_WORDS:
             groups[index.heaviest(p)].append(p)
     return {p for group in groups.values() for p in group for q in group
             if rank(q) > rank(p) and index.alike(p, q) >= COPY}  # fmt: skip
