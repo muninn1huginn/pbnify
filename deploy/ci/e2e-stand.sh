@@ -63,6 +63,37 @@ for rel, (title, body) in pages.items():
                                         f'<main>{body}</main></body></html>')
 assert run_job(create_job('launch_site', links).pk).status == 'succeeded'
 "
+# a migrated site (e2e/test_migration.py): imported here from a fake old site, as the unit tests do it; the stand's
+# server crawls nothing (only public addresses, and the stand has none to reach), it builds from this snapshot
+uv run python manage.py shell -c "
+import httpx
+from django.contrib.auth.models import User
+from apps.core import http
+from apps.domains.models import Domain, Registrar
+from apps.migration import services, source
+from apps.sites.models import Site, Template
+head = '<link rel=\"stylesheet\" href=\"/css/site.css\">'
+routes = {
+    'https://oldcafe.test/': f'<html><head><title>Old Cafe</title>{head}</head><body><h1>Old Cafe</h1>'
+                             '<p>Old Cafe roasts coffee.</p><a href=\"/menu/\">Menu</a></body></html>',
+    'https://oldcafe.test/menu/': f'<html><head><title>Menu | Old Cafe</title>{head}</head><body><h1>Menu</h1>'
+                                  '<p>Espresso at Old Cafe.</p><a href=\"/\">Home</a></body></html>',
+    'https://oldcafe.test/css/site.css': 'body{font-family:serif}',
+}
+def answer(request):
+    url = str(request.url)
+    if url not in routes:
+        return httpx.Response(404, text='not found', headers={'content-type': 'text/html'})
+    ctype = 'text/css' if url.endswith('.css') else 'text/html; charset=utf-8'
+    return httpx.Response(200, content=routes[url].encode(), headers={'content-type': ctype})
+http.TRANSPORT_OVERRIDE = httpx.MockTransport(answer)
+source.public_host = lambda host: host == 'oldcafe.test'
+fr = Registrar.objects.get(name='fr')
+domain = Domain.objects.create(name='newcafe.test', registrar=fr, source=Domain.Source.OWNED)
+site = Site.objects.create(domain=domain, kind=Site.Kind.MIGRATED, template=Template.objects.first(), locale='en')
+job = services.start(site, User.objects.get(username='e2e'), source_url='https://oldcafe.test/')
+assert job.status == 'built', (job.status, job.error)
+"
 nohup uv run python manage.py runserver 127.0.0.1:8000 --noreload >"$state/server.log" 2>&1 &
 for _ in $(seq 60); do
 	curl -sf -o /dev/null http://127.0.0.1:8000/login && echo "stand up" && exit 0

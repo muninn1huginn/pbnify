@@ -107,7 +107,8 @@ Dockerfile рендерера довелося додати `pip install playwri
 - Зібрати frontend (`npm run build`) і пройти вручну в браузері: New Site → Migrate a website → Scan/Import →
   Rules → Translation (Estimate, Translate and build, Review) → AI Rewrite (Rewrite, Accept) → Old → new addresses →
   Approve → Launch. Досі UI перевірено лише `tsc`.
-- e2e-тест (`e2e/`) на шлях міграції з фейковим джерелом і `AIGEN_PROVIDER=fake` — поки немає.
+- e2e-тест `e2e/test_migration.py`: правило → підрахунок → Build again → Preview → Approve (стенд імпортує сайт із
+  фейкового джерела в `e2e-stand.sh`). Переклад і AI Rewrite у браузері e2e ще не проходить.
 - Деплой: міграції `site_migration` 0001–0005(6), `aigen` 0018, `sites` 0007 — лише додають (перевірено
   `check_migrations.py`). Промпти `migration_translate` / `migration_rewrite` засіваються міграцією 0004.
 
