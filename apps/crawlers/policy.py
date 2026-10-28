@@ -20,7 +20,11 @@ the simulator and the tests can check one against the other.
 """
 
 import hashlib
+import json
 import re
+import shutil
+import subprocess
+import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -148,6 +152,30 @@ def validate_pattern(pattern: str, match: str) -> None:
         raise not_re2
     if compiled.search(""):
         raise InvalidRule("The expression matches an empty User-Agent, so it matches everything")
+    if refused := caddy_refuses(combined([rule_regex(pattern, match)])):
+        raise InvalidRule(f"Caddy refuses the expression: {refused}")
+
+
+def caddy_refuses(regex: str) -> str | None:
+    """Why Caddy refuses the expression, compiled the way the nodes compile it (header_regexp, Go's regexp): the
+    checks above approximate RE2, this is the real one. None: accepted, or no caddy binary here (the app image has
+    one; the nodes' `caddy validate` at apply is the last word either way)."""
+    caddy = shutil.which("caddy")
+    if not caddy:
+        return None
+    matcher = {"header_regexp": {"User-Agent": {"pattern": regex}}}
+    config = {"apps": {"http": {"servers": {"check": {"listen": [":0"], "routes": [{"match": [matcher]}]}}}}}
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        json.dump(config, f)
+        f.flush()
+        try:
+            proc = subprocess.run([caddy, "validate", "--config", f.name], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    if proc.returncode == 0:
+        return None
+    error = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "refused"
+    return error.rsplit("error parsing regexp: ", 1)[-1][:300]
 
 
 def validate_rule(*, pattern: str, match: str, category: str, action: str) -> None:

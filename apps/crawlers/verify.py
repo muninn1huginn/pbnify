@@ -1,4 +1,5 @@
-"""Checking a site's answers against its policy over the network: the status, and the page byte for byte.
+"""Checking a site's answers against its policy over the network: the status, and the page byte for byte, on the
+home page and, for a blocking answer, on a page deeper in.
 
 The expected answer is the policy's own decision (AccessPolicy.decide) for the probe's User-Agent from the
 platform's address (PLATFORM_PUBLIC_IP). In a controlled experiment the platform is usually outside the test
@@ -7,6 +8,7 @@ address as a source to check the experiment's pages themselves.
 """
 
 import hashlib
+import secrets
 import time
 
 import httpx
@@ -16,10 +18,10 @@ from .models import Action
 from .policy import AccessPolicy
 
 
-def probe(domain: str, user_agent: str) -> dict:
+def probe(domain: str, user_agent: str, path: str = "/") -> dict:
     started = time.monotonic()
     try:
-        resp = httpx.get(f"https://{domain}/", headers={"User-Agent": user_agent}, follow_redirects=True,
+        resp = httpx.get(f"https://{domain}{path}", headers={"User-Agent": user_agent}, follow_redirects=True,
                          timeout=settings.HEALTHCHECK_TIMEOUT)  # fmt: skip
     except httpx.HTTPError as exc:
         return {"error": str(exc)[:300]}
@@ -40,7 +42,17 @@ def check(domain: str, policy: AccessPolicy, user_agent: str, name: str = "") ->
         return {**result, "ok": False, "template_ok": None, "error": got["error"]}
     template_ok = got["body_sha256"] == decision.template.body_sha256 if decision.template else None
     ok = got["status"] == expected and template_ok is not False
-    return {**result, "got": got["status"], "ms": got["ms"], "template_ok": template_ok, "ok": ok}
+    result |= {"got": got["status"], "ms": got["ms"], "template_ok": template_ok, "ok": ok}
+    if ok and expected != 200:
+        # The rule answers for the whole site, not only its home page: a page deeper in (one that does not exist,
+        # so a rule missing there shows as a 404) must get the same answer
+        path = f"/{secrets.token_hex(4)}/{secrets.token_hex(3)}/"
+        deep = probe(domain, user_agent, path)
+        deep_template = deep.get("body_sha256") == decision.template.body_sha256 if decision.template else True
+        if deep.get("status") != expected or not deep_template:
+            result |= {"ok": False, "path": path, "got": deep.get("status"), "template_ok": deep_template,
+                       "error": deep.get("error")}  # fmt: skip
+    return result
 
 
 def probes_for(policy: AccessPolicy) -> list[tuple[str, str]]:
@@ -59,8 +71,9 @@ def probes_for(policy: AccessPolicy) -> list[tuple[str, str]]:
 
 
 def describe(c: dict) -> str:
+    where = f" on {c['path']}" if c.get("path") else ""
     if c.get("error"):
-        return f"{c['name']}: {c['error']}"
+        return f"{c['name']}{where}: {c['error']}"
     if c["got"] != c["expected"]:
-        return f"{c['name']}: expected {c['expected']}, got {c['got']}"
-    return f"{c['name']}: {c['got']} without the page of {c['template']}"
+        return f"{c['name']}{where}: expected {c['expected']}, got {c['got']}"
+    return f"{c['name']}{where}: {c['got']} without the page of {c['template']}"

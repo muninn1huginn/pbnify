@@ -383,6 +383,8 @@ def simulate(request):
     agents = agents or sim.default_user_agents(policy)
     sources = NetworkSource.objects.filter(enabled=True)
     sources = list(sources.filter(pk__in=data["source_ids"]) if data["source_ids"] else sources)
+    if missing := sorted(set(data["source_ids"]) - {s.pk for s in sources}):  # not silently left out of the answer
+        return _bad(f"No enabled network source with id {', '.join(map(str, missing))}")
     addresses = sim.default_addresses(sources)
     for ip in data["ips"]:
         try:

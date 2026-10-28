@@ -10,6 +10,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_PROJECT_ENVIRONMENT=/opt/ven
 RUN apt-get update && apt-get install -y --no-install-recommends rsync openssh-client \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /usr/local/bin/uv
+# Caddy only to check a Crawler Access expression as the nodes compile it (Go's regexp), when the rule is saved
+COPY --from=caddy:2.10.2 /usr/bin/caddy /usr/local/bin/caddy
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --group ops

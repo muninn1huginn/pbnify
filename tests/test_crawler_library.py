@@ -282,9 +282,16 @@ def test_checks_compare_status_and_page_and_catch_a_scope_leak(make_site, monkey
     policy = effective_policy(site)
     body = policy.decide(AHREFS).template.body
     served = {"status": 403, "body_sha256": hashlib.sha256(body.encode()).hexdigest(), "ms": 3}
-    monkeypatch.setattr(verify, "probe", lambda domain, ua: served)
+    paths = []
+    monkeypatch.setattr(verify, "probe", lambda domain, ua, path="/": paths.append(path) or served)
     c = verify.check("glow.test", policy, AHREFS, "AhrefsBot")
     assert c["ok"] and c["template_ok"] and c["template"] == f"{page.name} v1"
+    assert paths[0] == "/" and paths[1].count("/") == 3, "the home page and a page deeper in"
+    # the rule answers on the home page only: the page deeper in gets the site's 404
+    monkeypatch.setattr(verify, "probe", lambda domain, ua, path="/": served if path == "/" else {"status": 404})
+    c = verify.check("glow.test", policy, AHREFS, "AhrefsBot")
+    assert not c["ok"] and f"on {c['path']}: expected 403, got 404" in verify.describe(c)
+    monkeypatch.setattr(verify, "probe", lambda domain, ua, path="/": served)
     served = {**served, "body_sha256": "0" * 64}
     c = verify.check("glow.test", policy, AHREFS, "AhrefsBot")
     assert not c["ok"] and c["template_ok"] is False and "without the page" in verify.describe(c)
@@ -577,6 +584,7 @@ def test_bad_request_bodies_are_400_not_500(make_site):
         ("/api/crawler/simulate/", {"site_id": "x"}),
         ("/api/crawler/simulate/", {"site_id": make_site().pk, "user_agents": "a string, not a list"}),
         ("/api/crawler/simulate/", {"site_id": 999999}),
+        ("/api/crawler/simulate/", {"site_id": make_site("other.test").pk, "source_ids": [999999]}),
     ]
     for url, body in cases:
         r = c.post(url, body, format="json")
@@ -772,3 +780,33 @@ def test_a_pool_of_addresses_is_added_at_once():
     }
     assert AuditLog.objects.filter(details__action="crawler_sources_added").exists()
     assert api.post(url, {"addresses": pool, "name": "Lab"}, format="json").status_code == 400, "nothing new"
+
+
+def test_an_expression_is_compiled_by_caddy_itself_when_saved(monkeypatch):
+    from apps.crawlers import policy
+
+    conditional = "(a)?(?(1)b|c)crawler"  # Python compiles it; Go's regexp (Caddy) refuses it
+    monkeypatch.setattr(policy.shutil, "which", lambda name: None)
+    policy.validate_pattern(conditional, "regex")  # no caddy here: the approximation alone
+
+    seen = []
+
+    def caddy(cmd, **kw):
+        seen.append(open(cmd[-1]).read())
+        error = "Error: ... compiling matcher regexp: error parsing regexp: invalid or unsupported Perl syntax: `(?(`"
+        return subprocess.CompletedProcess(cmd, 1, "", error)
+
+    monkeypatch.setattr(policy.shutil, "which", lambda name: "/usr/local/bin/caddy")
+    monkeypatch.setattr(policy.subprocess, "run", caddy)
+    with pytest.raises(policy.InvalidRule, match=r"Caddy refuses the expression: invalid or unsupported Perl syntax"):
+        policy.validate_pattern(conditional, "regex")
+    assert '"header_regexp"' in seen[0] and "(?i)(?:(a)?(?(1)b|c)crawler)" in seen[0], "as the nodes get it"
+
+
+@pytest.mark.skipif(not __import__("shutil").which("caddy"), reason="no caddy binary here (the app image has one)")
+def test_the_real_caddy_refuses_what_python_accepts():
+    from apps.crawlers import policy
+
+    with pytest.raises(policy.InvalidRule, match="Caddy refuses"):
+        policy.validate_pattern("(a)?(?(1)b|c)crawler", "regex")
+    policy.validate_pattern("ahrefs(bot)?", "regex")
