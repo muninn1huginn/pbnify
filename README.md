@@ -371,16 +371,16 @@ cd frontend && npx tsc --noEmit && npm run build
 
 ## Документація
 
-| Документ | Про що |
-|---|---|
-| [`docs/TODO.md`](docs/TODO.md) | Що лишилось зробити, від найважливішого |
-| [`docs/MIGRATION.md`](docs/MIGRATION.md) | Міграція сайтів: етапи, ізоляція рендерингу |
-| [`docs/TRAFFIC.md`](docs/TRAFFIC.md) | Трафік і боти з логів Caddy |
-| [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) | Notification Center |
-| [`docs/AI_EDITOR_REPORT.md`](docs/AI_EDITOR_REPORT.md) · [`AI_EDITOR_TODO.md`](docs/AI_EDITOR_TODO.md) | Редактори: що зроблено, межі, що лишилось |
-| [`docs/INTERNAL_LINKING_ENGINE_RELEASE_REPORT.md`](docs/INTERNAL_LINKING_ENGINE_RELEASE_REPORT.md) | Internal Linking Engine |
-| [`docs/redirect-manager-status.md`](docs/redirect-manager-status.md) | Redirect Manager |
-| [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) | Аудит безпеки (OWASP Top 10, API Top 10) |
+Кожен модуль описано окремо — [**`docs/`**](docs/README.md):
+
+| Сайти й інфраструктура | Контент | Посилання й боти | Нагляд |
+|---|---|---|---|
+| [Інфраструктура](docs/INFRASTRUCTURE.md) | [Wayback](docs/WAYBACK.md) | [Link Placement](docs/LINK_PLACEMENT.md) | [Моніторинг](docs/MONITORING.md) |
+| [Доступ](docs/ACCESS.md) | [Міграція](docs/MIGRATION.md) | [Internal Linking](docs/INTERNAL_LINKING.md) | [Трафік](docs/TRAFFIC.md) |
+| [Costs](docs/COSTS.md) | [AI Generator](docs/AI_GENERATOR.md) | [Redirects](docs/REDIRECTS.md) | [Сповіщення](docs/NOTIFICATIONS.md) |
+| | [Редактори](docs/EDITORS.md) · [Publishing](docs/PUBLISHING.md) | [Crawler Access](docs/CRAWLER_ACCESS.md) | [Аудит безпеки](docs/SECURITY_AUDIT.md) |
+
+Що лишилось зробити — [`docs/TODO.md`](docs/TODO.md).
 
 <details>
 <summary><b>Модулі й структура репозиторію</b></summary>

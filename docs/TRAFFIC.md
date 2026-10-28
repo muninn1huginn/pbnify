@@ -1,6 +1,6 @@
 # Traffic: архітектура
 
-Стан: етапи 1–3 реалізовано (`apps/traffic`, `apps/api/traffic.py`, сторінка Traffic, вкладка сайту, Dashboard, Sites, сповіщення); етап 4 — згодом. Мета — бачити по кожному сайту відвідувачів, ботів пошукових систем, топ сторінок і
+Модуль `apps/traffic`, сторінка Traffic і вкладка сайту. Мета — бачити по кожному сайту відвідувачів, ботів пошукових систем, топ сторінок і
 джерел, 404, і отримувати сигнал, коли сайт «помирає» (Googlebot перестав заходити, трафік упав до нуля). Без
 жодного JS-лічильника на сайтах: однаковий лічильник на всіх сайтах — слід мережі.
 
@@ -227,14 +227,15 @@ Tunnel (`trust_cf`) і лише коли запит прийшов з loopback (
 - Сайт переїхав на інший сервер: те, що старий сервер записав після останнього збору, втрачається (до години).
 - Реальний час — ні: дані щогодинні.
 
-## 12. Етапи
+## 12. Що є і що згодом
 
-1. ✅ **Збір** — логи на всіх сайтах, агент, черга й воркер, моделі, курсори, злиття.
-2. ✅ **Сторінки** — API, Traffic, вкладка сайту.
-3. ✅ **Інтеграція** — Dashboard, колонки в Sites, сповіщення, очищення.
-4. ✅ **Рев'ю архітектури** (розділ 14) — verified-боти, три групи клієнтів, Data Quality, батчі, бенчмарки,
-   First Googlebot, таймлайн ботів, New Page Discovery, Before/After Deployment, 404 → Redirect Manager.
-5. **Згодом** — тижневі унікальні; перевірка інших ботів, що публікують свої діапазони.
+Є:
+- збір: логи на всіх сайтах, агент, черга й воркер, курсори, злиття;
+- сторінка Traffic і вкладка сайту, Dashboard, колонки в Sites, сповіщення;
+- verified-боти, три групи клієнтів, Data Quality, First Googlebot, таймлайн ботів, New Page Discovery,
+  Before/After Deployment, 404 → Redirect Manager.
+
+Згодом: тижневі унікальні відвідувачі; перевірка інших ботів, що публікують свої діапазони адрес.
 
 ## 13. Тести
 
@@ -243,37 +244,3 @@ Tunnel (`trust_cf`) і лише коли запит прийшов з loopback (
 - злиття: повтор того самого збору нічого не подвоює; день на межі UTC/локального часу; закриття дня;
 - API: обмеження оператора (`test_isolation`), сталий набір запитів, сортування й фільтри;
 - e2e: сторінка Traffic і вкладка сайту рендеряться, без горизонтального скролу на 390 px.
-
-## 14. Рев'ю архітектури (2026-10-24): що змінено
-
-| Пункт | Що зроблено | Де / тест |
-|---|---|---|
-| **P0.1** обсяги з реальним HLL, JSON, топами | виміряно бенчмарком (розділ 10); мережа виявилась більшою за першу оцінку — виправлено | `traffic_benchmark` |
-| **P0.2** ротація, truncate, gzip, недописані рядки, недоступні файли | truncate на місці, пошкоджений `.gz`, надто довгий рядок, файл зник між переліком і читанням; відсутність прав — помилка сайту, а не «порожньо» | `agent.SiteLog`; `test_a_log_truncated_in_place…`, `test_a_damaged_rotated_file…`, `test_an_over_long_line…`, `test_an_unreadable_log…` |
-| **P0.3** ідемпотентне злиття за batch ID | `batch_id = sha256(site, курсор до, після)`, `TrafficSite.last_batch`, запис лише при незмінному курсорі | `store.apply`; `test_a_retried_store_counts_nothing_twice…` |
-| **P0.4** пізні дані, локальні дні, DST | години в UTC → свій локальний день; пізні дані в свої дні, скетч ще 3 дні | `test_hours_go_into_local_days_across_the_clock_change`, `test_late_data_lands…` |
-| **P0.5** відомі боти / невідомі / оцінені люди | три групи; невідомий клієнт ніколи не людина | `agent.Classifier`; `test_known_bots_estimated_people_and_unknown…` |
-| **P0.6** Cloudflare IP лише з довіреного проксі | заголовок — тільки на сервері з власним тунелем і тільки з loopback | `trust_cf`; `test_cloudflares_visitor_header…` |
-| **P0.7** User-Agent ≠ справжній Googlebot | verified за опублікованими діапазонами Google і Bing; сигнали лише на verified; без діапазонів — мовчать | `ranges.py`; `test_googlebot_is_verified…`, `test_no_signal_stands_on_unsure_data…` |
-| **P0.8** частковий збір не успіх | `status` ok / partial / failed, `collected_at` лише за повного | `collect.collect_server`; `test_a_collection_that_missed_a_site…` |
-| **P0.9** повтор не дублює лічильники, HLL, топи | див. P0.3 | `test_a_retried_store…` |
-| **P1.1** streaming JSONL | рядок за рядком | `SiteLog.lines` |
-| **P1.2** обмежені батчі, backpressure | бюджет байтів на сайт, дедлайн на сервер, сайти від найдовше нечитаних, lock на сервер | `test_a_budget…`, `test_out_of_time…`, `test_one_collection_of_a_server_at_a_time` |
-| **P1.3** компактний HLL | розріджений + zlib поки мало відвідувачів, щільний + zlib далі | `hll_encode`; `test_the_sketch…travels_small` |
-| **P1.4** обсяг логів на сервері | ротація 10 МБ × 3 (було 20 × 5); обсяг логів — у стані сервера | `ACCESS_LOG_FORM`, `TrafficServerState.logs_bytes` |
-| **P1.5** gzip-ротація | читання з `.gz` від зсуву, у бенчмарку й тестах | `test_rotation…`, `test_a_budget…` |
-| **P1.6** ліміти CPU, RAM, часу | `nice -n 10`, `timeout`, `RLIMIT_AS` 512 МБ, дедлайн 80 с | `collect.run_agent`, `agent.main` |
-| **P1.7** великі URL і Referrer | шлях ≤ 200, хост ≤ 100, ≤ 1000 ключів на лічильник | `test_keys_are_cut_and_counters_bounded` |
-| **P1.8** окрема retention для топів і ботів | топи 30 днів, боти й статуси 180, лічильники назавжди | `store.tidy` |
-| **P1.9** бенчмарки 100 / 1 000 / 20 000 | розділ 10 | `traffic_benchmark` |
-| Verified Bot Activity | `verified` за назвою, «Googlebot ✓», «not verified» у таймлайні | сторінка Traffic, вкладка сайту |
-| First Googlebot Visit | `TrafficSite.first_googlebot_at` (verified) | вкладка сайту |
-| Last Bot Visit Timeline | `bot_last` / `verified_last` | вкладка сайту |
-| New Page Discovery | `TrafficPage`: що й коли вперше взяв verified Googlebot | вкладка сайту |
-| Traffic Before/After Deployment | 7 днів до і після останніх 5 деплоїв | вкладка сайту, `report._deploys` |
-| 404 → Redirect Manager | «redirect it» відкриває нове правило з цим шляхом (чернетка, як завжди в Redirects) | `RuleModal source` |
-| Data Quality для кожного сайту | ok / catching_up / incomplete / stale / pending / error | таблиця, вкладка сайту, підсумок |
-
-Сирі персональні дані на платформу не їдуть: IP лишаються на ноді (хеш у скетчі, перевірка діапазонів). Monitoring,
-Crawler Access, Deployment і Notification Center не переписувались: Traffic користується ними (rollout для логів,
-каталог подій, Redirects).
