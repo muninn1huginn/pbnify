@@ -161,3 +161,35 @@ def test_old_finished_jobs_are_purged_but_the_newest_of_each_kind_stays(make_sit
     assert set(Job.objects.values_list("pk", flat=True)) == {newest_redeploy, only_launch, stuck.pk}
     assert not JobStep.objects.filter(job_id__in=[old, old_failed]).exists()
     assert purge_finished_jobs(0) == 0, "0 keeps everything"
+
+
+def test_each_provider_account_has_a_budget_of_its_own_and_its_own_pause(settings, monkeypatch):
+    import httpx
+
+    from apps.core import http
+    from apps.dns.adapters import CloudflareDns
+
+    settings.API_RATE_LIMITS = {"dns": 2}
+    answers = {"a": 200, "b": 200}
+
+    def cloudflare(request):
+        token = request.headers["Authorization"].split()[-1]
+        return httpx.Response(answers[token], json={"success": True, "result": {}}, headers={"retry-after": "30"})
+
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", httpx.MockTransport(cloudflare))
+    one = CloudflareDns(DnsProvider.objects.create(name="a", api_type="cloudflare", credentials={"api_token": "a"}))
+    two = CloudflareDns(DnsProvider.objects.create(name="b", api_type="cloudflare", credentials={"api_token": "b"}))
+    one._req("GET", "/zones")
+    one._req("GET", "/zones")
+    with pytest.raises(ratelimit.RateLimited, match=f"dns@{one.provider.pk}"):
+        one._req("GET", "/zones")
+    two._req("GET", "/zones")  # the first account's budget is spent, not the second's
+
+    ratelimit.reset_memory()
+    answers["a"] = 429
+    one._req("GET", "/zones")  # answered 429
+    with pytest.raises(ratelimit.RateLimited) as paused:
+        one._req("GET", "/zones")
+    assert 25 < paused.value.retry_after <= 30, "as long as the provider asked"
+    two._req("GET", "/zones")
+    two._req("GET", "/zones")

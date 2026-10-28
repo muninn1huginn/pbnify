@@ -187,7 +187,7 @@ class NamecheapRegistrar(RegistrarAdapter):
             "ClientIp": c["client_ip"], "Command": command, **params,
         }  # fmt: skip
         # POST keeps long parameter lists (contacts) out of URLs and logs.
-        resp = http.request("registrar", "POST", self.base, data=query, timeout=60)
+        resp = http.request("registrar", "POST", self.base, data=query, timeout=60, account=self.registrar.pk)
         if resp.status_code >= 400:
             raise RegistrarError(f"Namecheap {command}: HTTP {resp.status_code}")
         try:
@@ -347,7 +347,7 @@ class DynadotRegistrar(RegistrarAdapter):
 
     def _call(self, command: str, *, ok_errors: tuple[str, ...] = (), **params) -> dict:
         resp = http.request("registrar", "GET", self.base, params={"key": self.credentials["api_key"],
-                            "command": command, **params}, timeout=60)  # fmt: skip
+                            "command": command, **params}, timeout=60, account=self.registrar.pk)  # fmt: skip
         if resp.status_code >= 400:
             raise RegistrarError(f"Dynadot {command}: HTTP {resp.status_code}")
         try:
@@ -442,7 +442,7 @@ class HostingerRegistrar(RegistrarAdapter):
 
     def _call(self, method: str, path: str, **kwargs):
         url = path if path.startswith("https://") else f"{self.BASE}{path}"
-        resp = http.request("registrar", method, url, timeout=60,
+        resp = http.request("registrar", method, url, timeout=60, account=self.registrar.pk,
                             headers={"Authorization": f"Bearer {self.credentials['api_token']}"}, **kwargs)  # fmt: skip
         if resp.status_code == 404:
             return None

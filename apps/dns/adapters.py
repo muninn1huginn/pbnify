@@ -120,7 +120,7 @@ class CloudflareDns(DnsAdapter):
 
     def _req(self, method, path, **kw):
         resp = http.request(
-            "dns", method, f"{self.BASE}{path}",
+            "dns", method, f"{self.BASE}{path}", account=self.provider.pk,
             headers={"Authorization": f"Bearer {self.credentials['api_token']}"}, **kw,
         )  # fmt: skip
         try:

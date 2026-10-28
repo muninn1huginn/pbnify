@@ -117,7 +117,7 @@ class _BearerApi(HostingAdapter):
 
     def _req(self, method, path, **kw) -> dict:
         resp = http.request(
-            "hosting", method, f"{self.BASE}{path}", timeout=60,
+            "hosting", method, f"{self.BASE}{path}", timeout=60, account=self.provider.pk,
             headers={"Authorization": f"Bearer {self.credentials['api_token']}"}, **kw,
         )  # fmt: skip
         if resp.status_code >= 400:

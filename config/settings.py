@@ -425,6 +425,7 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 # --- External API rate limits (calls per minute, enforced across all workers via Redis) ---
+# registrar, dns and hosting: per provider account (each registrar, DNS account, hosting account has this budget).
 API_RATE_LIMITS = {
     "registrar": int(os.environ.get("RATE_LIMIT_REGISTRAR", "20")),
     "dns": int(os.environ.get("RATE_LIMIT_DNS", "60")),
