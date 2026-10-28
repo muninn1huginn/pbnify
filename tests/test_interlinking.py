@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 from django.contrib.auth.models import User
 from django.db.models import F
+from django.test import Client
 from rest_framework.test import APIClient
 
 from apps.cms.models import ContentPage
@@ -305,6 +306,10 @@ def test_suggest_apply_and_nothing_but_the_link_changes(restored, operator, admi
 
     preview = api(operator).get(f"/api/interlinking/suggestions/{s.pk}/preview/").json()
     assert '<a href="/night-cream/">night cream for dry skin</a>' in preview["after"]
+    whole = api(operator).get(f"/api/interlinking/suggestions/{s.pk}/page-preview/").json()["url"]
+    shown = Client().get(whole + "blog/hydration/").content.decode()
+    assert 'a rich <a href="/night-cream/">night cream for dry skin</a> locks' in shown and "<footer>" in shown
+    assert ContentPage.objects.count() == 0, "the whole page is shown, nothing is saved"
     assert "<a " not in preview["before"]
 
     services.decide([s], "approve", operator)
@@ -629,6 +634,12 @@ def test_an_ai_site_runs_end_to_end(ai_site, admin, settings):
     # the whole title is the anchor of both links to it already (the category's list): another one is taken
     assert s.anchor == "mask for curly hair" and s.anchor_type == "partial" and not s.warnings
     assert s.change["piece"] == "0/html"
+    revision = adapter.source.generated(first).current_revision_id
+    whole = api(admin).get(f"/api/interlinking/suggestions/{s.pk}/page-preview/").json()["url"]
+    shown = Client().get(whole + first.lstrip("/")).content.decode()
+    relative = "../" + second.rstrip("/").rsplit("/", 1)[1] + "/"  # a preview's addresses are relative
+    assert f'keratin hair <a href="{relative}">mask for curly hair</a> keeps' in shown
+    assert adapter.source.generated(first).current_revision_id == revision, "previewed, not saved"
     services.decide([s], "approve", admin)
     done = run(ai_site, "apply", admin)
     assert done.result["applied"] == 1 and done.result["publish"]["published"] is True, done.result

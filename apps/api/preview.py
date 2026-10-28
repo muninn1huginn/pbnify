@@ -191,7 +191,13 @@ def content_edit_preview_url(site_id: int, edit: int) -> str:
     return f"/preview/{token}/"
 
 
-def _content_transform(site_id: int, edit: int | None = None):
+def content_link_preview_url(site_id: int, suggestion: int) -> str:
+    """The Content preview with one page as an Internal Linking proposal would make it, read when served."""
+    token = signing.dumps({"s": site_id, "k": "content_link", "l": suggestion}, salt=SALT, compress=True)
+    return f"/preview/{token}/"
+
+
+def _content_transform(site_id: int, edit: int | None = None, link: int | None = None):
     from apps.cms import images, restored, sitecss
     from apps.cms.overlay import apply_page, draft_of
     from apps.cms.placements import with_placements
@@ -205,6 +211,19 @@ def _content_transform(site_id: int, edit: int | None = None):
         if run is None:
             raise Http404
         proposal = (restored.file_of(run.path), run.proposed)
+    if link is not None:
+        from django.core.exceptions import ValidationError
+
+        from apps.interlinking.engine import proposed_document
+        from apps.interlinking.models import LinkSuggestion
+
+        s = LinkSuggestion.objects.filter(pk=link, site=site).first()
+        if s is None:
+            raise Http404
+        try:
+            proposal = (restored.file_of(s.source_path), proposed_document(s))
+        except ValidationError as exc:
+            raise Http404 from exc
 
     def transform(rel: str, text: str) -> str:
         if proposal is not None and rel == proposal[0]:
@@ -292,9 +311,9 @@ def preview(request, token: str, path: str = ""):
         raise Http404 from exc
     if data["k"] == "wayback":
         return _serve(request, _wayback_root(data["s"]), path)
-    if data["k"] in ("content", "content_edit"):
-        return _serve(request, _content_root(data["s"]), path, transform=_content_transform(data["s"], data.get("e")),
-                      extra=_content_images(data["s"]))  # fmt: skip
+    if data["k"] in ("content", "content_edit", "content_link"):
+        transform = _content_transform(data["s"], data.get("e"), data.get("l"))
+        return _serve(request, _content_root(data["s"]), path, transform=transform, extra=_content_images(data["s"]))
     if data["k"] == "content_ai":
         return _serve(request, _content_ai_root(data["s"], data.get("b", "")), path, rewrite_root=True)
     if data["k"] == "canvas":

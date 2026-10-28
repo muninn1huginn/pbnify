@@ -22,7 +22,7 @@ from apps.builder.dom import parse
 from apps.core.models import AuditLog
 
 from . import anchors, crawl, graph, insert
-from .adapters import BlocksAdapter, PageText, adapter_for
+from .adapters import BlocksAdapter, HtmlAdapter, PageText, adapter_for
 from .index import Index
 from .models import ACTIVE, InterlinkSettings, LinkEdge, LinkPage, LinkRun, LinkSuggestion
 
@@ -498,6 +498,43 @@ def preview(s: LinkSuggestion) -> dict:
     added = len(after) - len(before)
     return {"piece": piece, "before": before[start:end], "after": after[start : end + added],
             "href": insert.href_of(s.target_path), "anchor": s.anchor}  # fmt: skip
+
+
+def proposed_document(s: LinkSuggestion) -> dict:
+    """A restored or migrated page's Content document with the suggestion's link in it (nothing saved)."""
+    adapter = adapter_for(s.site)
+    if not isinstance(adapter, HtmlAdapter):
+        raise ValidationError("The site's pages are not HTML documents")
+    text, pieces = _with_link(adapter, s)
+    return adapter.document(text, pieces)
+
+
+def page_preview(s: LinkSuggestion) -> str | None:
+    """The whole source page with the link in it, as the site will show it: a restored or migrated page in
+    Content's preview (the link put in as the page is served), an AI page in the next release's preview."""
+    adapter = adapter_for(s.site)
+    if adapter is None:
+        raise ValidationError("The site has no content source")
+    if isinstance(adapter, HtmlAdapter):
+        from apps.api.preview import content_link_preview_url
+
+        proposed_document(s)  # the link can go in: else say why now, not as a broken preview
+        return content_link_preview_url(s.site_id, s.pk)
+    text, pieces = _with_link(adapter, s)
+    return adapter.source.preview_content(s.source_path, adapter.content(text, pieces))
+
+
+def _with_link(adapter, s: LinkSuggestion) -> tuple[PageText, dict]:
+    text = adapter.open(s.source_path)
+    if linked(text, s.target_path, s.site.domain.name):
+        raise ValidationError("The page links to the target already")
+    lang = LinkPage.objects.filter(site=s.site, path=s.source_path).values_list("lang", flat=True).first() or "en"
+    pieces = dict(text.pieces)
+    try:
+        _put_link(text, pieces, s, lang, {})
+    except (insert.Unsafe, ValueError) as exc:
+        raise ValidationError(str(exc)) from exc
+    return text, pieces
 
 
 def edit(s: LinkSuggestion, user, *, anchor: str | None = None, target: str | None = None) -> LinkSuggestion:

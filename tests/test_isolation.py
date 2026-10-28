@@ -98,6 +98,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/interlinking/suggestions/bulk/": {"post": SCOPED},
     "api/interlinking/suggestions/<int:pk>/": {"patch": THEIRS},
     "api/interlinking/suggestions/<int:pk>/preview/": {"get": THEIRS},
+    "api/interlinking/suggestions/<int:pk>/page-preview/": {"get": THEIRS},
     "api/interlinking/pages/": {"get": SCOPED},
     "api/interlinking/page-links/": {"get": SCOPED},
     "api/interlinking/graph/": {"get": SCOPED},

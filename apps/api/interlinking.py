@@ -194,6 +194,16 @@ def suggestion_preview(request, pk):
         return _invalid(exc)
 
 
+@api_view(["GET"])
+def suggestion_page_preview(request, pk):
+    """{"url": the whole source page with the link in it}: a build for an AI site, so asked for on its own."""
+    s = get_object_or_404(_suggestions(request), pk=pk)
+    try:
+        return Response({"url": engine.page_preview(s)})
+    except ValidationError as exc:
+        return _invalid(exc)
+
+
 @api_view(["POST"])
 def suggestions_bulk(request):
     """{"ids": [...], "action": approve | reject | reopen}."""

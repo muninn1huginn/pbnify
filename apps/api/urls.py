@@ -118,6 +118,7 @@ urlpatterns = [
     path("interlinking/suggestions/bulk/", interlinking.suggestions_bulk),
     path("interlinking/suggestions/<int:pk>/", interlinking.suggestion),
     path("interlinking/suggestions/<int:pk>/preview/", interlinking.suggestion_preview),
+    path("interlinking/suggestions/<int:pk>/page-preview/", interlinking.suggestion_page_preview),
     path("interlinking/pages/", interlinking.pages),
     path("interlinking/page-links/", interlinking.page_links),
     path("interlinking/graph/", interlinking.graph_view),

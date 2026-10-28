@@ -235,6 +235,10 @@ class AiSource:
         page = self._find(path)
         return self._preview(override=(page, self._content(page, document)))
 
+    def preview_content(self, path: str, content: dict) -> str | None:
+        """The next release's preview with this page's content as given (typed blocks; not saved)."""
+        return self._preview(override=(self._find(path), content))
+
     def editor_canvas(self) -> str | None:
         """The site as the Visual Editor's canvas shows it: the next release built in editor mode (each block in a
         wrapper it selects by, no block styles in the stylesheet: the editor sends them live), served as a canvas

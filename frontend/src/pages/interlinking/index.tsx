@@ -253,6 +253,12 @@ function EditModal({ s, onClose }: { s: Suggestion; onClose: () => void }) {
 
 function PreviewModal({ s, onClose }: { s: Suggestion; onClose: () => void }) {
   const { data, error, isLoading } = useQuery({ queryKey: ["interlinking", "preview", s.id], queryFn: () => api<{ before?: string; after?: string; already?: boolean }>(`/interlinking/suggestions/${s.id}/preview/`) });
+  // the whole page is a build for an AI site: made only when asked for
+  const page = useMutation({
+    mutationFn: () => api<{ url: string | null }>(`/interlinking/suggestions/${s.id}/page-preview/`),
+    onSuccess: (r) => (r.url ? window.open(r.url, "_blank", "noopener") : notifyError(new Error("The site has no preview yet"))),
+    onError: notifyError,
+  });
   return (
     <Modal opened onClose={onClose} title={`${s.source} → ${s.target}`} size="xl">
       {isLoading && <Text size="sm">Reading the page…</Text>}
@@ -268,6 +274,11 @@ function PreviewModal({ s, onClose }: { s: Suggestion; onClose: () => void }) {
             After (only the link is added)
           </Text>
           <Code block>{data.after}</Code>
+          <Group>
+            <Button variant="light" loading={page.isPending} onClick={() => page.mutate()}>
+              Open the whole page with the link
+            </Button>
+          </Group>
         </Stack>
       )}
     </Modal>
