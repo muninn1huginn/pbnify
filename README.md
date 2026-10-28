@@ -1,15 +1,27 @@
 <div align="center">
 
-<img src="frontend/public/brand/icon-512.png" alt="PBNify" width="110" />
+<img src="frontend/public/brand/icon-512.png" alt="PBNify" width="120" />
 
 # PBNify
 
-**Від домену у вашому акаунті до живого, захищеного й моніторованого сайту — одним кліком.**
+### Від домену у вашому акаунті до живого, захищеного й моніторованого сайту — одним кліком
 
-[Можливості](#можливості) · [Архітектура](#архітектура) · [Швидкий старт](#швидкий-старт) ·
-[Продакшн](#продакшн) · [Тести](#тести) · [Документація](#документація)
+Домени · DNS · сервери · Wayback · міграція · AI-сайти з SEO · редактори · деплой · HTTPS · моніторинг · сповіщення
 
 <br />
+
+[**Можливості**](#можливості) ·
+[**Архітектура**](#архітектура) ·
+[**Масштаб**](#продуктивність-і-масштаб) ·
+[**Швидкий старт**](#швидкий-старт) ·
+[**Продакшн**](#продакшн) ·
+[**Документація**](#документація)
+
+<br />
+
+<img src="https://skillicons.dev/icons?i=py,django,react,ts,vite,postgres,redis,docker,ansible,cloudflare,linux&perline=11" alt="Технології" />
+
+<br /><br />
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5-092E20?logo=django&logoColor=white)
@@ -17,9 +29,13 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![Mantine](https://img.shields.io/badge/Mantine-8-339AF0?logo=mantine&logoColor=white)
+<br />
 ![Caddy](https://img.shields.io/badge/Caddy-2-1F88C0?logo=caddy&logoColor=white)
 ![Cloudflare](https://img.shields.io/badge/Cloudflare-DNS%20%7C%20Tunnel-F38020?logo=cloudflare&logoColor=white)
+![Ansible](https://img.shields.io/badge/Ansible-core-EE0000?logo=ansible&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude-API-D97757?logo=anthropic&logoColor=white)
 
 </div>
 
@@ -27,62 +43,225 @@
 
 ## Що це
 
-Консоль оператора мережі сайтів. PBNify бере домен, яким ви вже володієте, і доводить його до живого сайту:
-відновлює контент з Web Archive, переносить наявний сайт або генерує новий через Claude, створює DNS-зону,
-розміщує на сервері, видає HTTPS, стежить за аптаймом і сповіщає тих, кого це стосується.
+PBNify бере домен, яким ви вже володієте, і доводить його до живого сайту:
+1. Наповнює сайт: відновлює контент з Web Archive, переносить ваш наявний сайт або генерує новий через Claude з
+   SEO-оптимізацією.
+2. Створює DNS-зону й ставить сайт на власний чи орендований сервер.
+3. Видає HTTPS, стежить за аптаймом і сповіщає людей, яких це стосується.
 
-Кожна дія — ідемпотентна задача з кроками й повтором. Платні та небезпечні операції вимкнені, доки їх явно не
-дозволено.
+Сайти редагуються в консолі: текст — у Content, сторінки AI-сайтів — у візуальному редакторі, будь-що — словами
+через AI.
+
+Кожен крок — ідемпотентна задача з повтором. Платні й небезпечні дії вимагають явного підтвердження.
 
 <div align="center">
 
 | 🧩 Django-застосунки | ✅ Тести | 🌐 Браузерні e2e | 📈 Перевірено на |
 |:---:|:---:|:---:|:---:|
-| **29** | **1 030** | **57** | **20 000** сайтів |
+| **29** | **1 030** | **61** | **20 000** сайтів |
 
 </div>
 
 ## Можливості
 
-| | |
-|---|---|
-| 🚀 **Launch** | Власність у реєстратора → DNS і NS → вибір сервера → збірка → rsync → атомарне перемикання → HTTPS-перевірка |
-| 🗂️ **Сайти й домени** | Масові дії, теги, проєкти, «вибрати всі за фільтром», CSV усього списку |
-| 🖥️ **Сервери** | VPS або власна машина (Proxmox LXC), Ansible-налаштування, щоденний аудит безпеки, ресурси, файловий менеджер, Cloudflare Tunnel |
-| 🧭 **Розміщення** | Автовибір сервера й акаунта DNS за правилами (/24, ASN, провайдер) з поясненням; автоперенос з лежачого сервера |
-| 🕰️ **Wayback** | Аналіз CDX, вибір знімка без паркінгу й спаму, композитне відновлення, чистка трекерів і шкідливого коду |
-| 🔁 **Міграція** | Живий сайт за URL → знімок → заміна бренду, переклад, AI Rewrite → Preview → затвердження ([докладно](docs/MIGRATION.md)) |
-| 🤖 **AI Generator і SEO** | Claude пише план і тексти, HTML збирає платформа; конкуренти з DataForSEO, FAQ, кілька мов з hreflang |
-| ✍️ **Редактори** | Content (текст і CSS будь-якого сайту), Visual Editor (блоки, компоненти, шаблони), AI Editor (зміна словами) |
-| 📰 **Publishing** | N статей на місяць з розкидом дат, теми з підказок Google, внутрішні посилання, рев'ю за бажанням |
-| 🔗 **Посилання** | Link Placement на акцептори, Internal Linking без AI, Redirect Manager з перевіркою графа й відкатом |
-| 📊 **Нагляд** | Моніторинг і SSL, трафік і боти з логів Caddy, індексація Google, Crawler Access з A/B-експериментами |
-| 🔔 **Сповіщення** | Дзвіночок, Telegram, email; дедуплікація, recovery, тихі години, дайджест, ескалація |
-| 💸 **Costs** | Сервери, домени, проксі, Claude і DataForSEO в одному місці; бюджети й прогноз на 12 місяців |
-| 👥 **Доступ** | Адмін і оператор, проєкти з передачею й шарингом, обов'язкова 2FA, аудит кожної дії |
+<table>
+<tr><th colspan="2" align="left">🌐 Сайти й інфраструктура</th></tr>
+<tr><td width="200"><b>Launch одним кліком</b></td><td>Власність у реєстратора → DNS-зона й NS → сервер → збірка → rsync → атомарне перемикання релізу → HTTPS-перевірка</td></tr>
+<tr><td><b>Домени й сайти</b></td><td>Масові дії (Launch, Redeploy, Delete, Move to project), теги, «вибрати всі за фільтром», CSV</td></tr>
+<tr><td><b>Розміщення</b></td><td>Автовибір сервера й акаунта DNS за правилами (/24, ASN, провайдер) з поясненням «чому»; автоперенос з мертвого сервера</td></tr>
+<tr><td><b>Сервери</b></td><td>VPS у провайдера або власна машина (Proxmox LXC), Ansible-налаштування, щоденний аудит безпеки, ресурси, файловий менеджер з diff, Cloudflare Tunnel для сайтів за NAT</td></tr>
+<tr><td><b>Повне видалення</b></td><td>Сайт, DNS-зона, NS назад до реєстратора, сервер у провайдера — однією кнопкою</td></tr>
+
+<tr><th colspan="2" align="left">📝 Контент</th></tr>
+<tr><td><b>Відновлення з Wayback</b></td><td>Аналіз CDX, вибір знімка без паркінгу й спаму, композитне відновлення, звіт якості; чистка трекерів, реклами, шкідливого коду</td></tr>
+<tr><td><b>Міграція сайту</b></td><td>Живий сайт за URL → знімок → заміна бренду, переклад, AI Rewrite, JS-рендеринг в ізоляції → Preview → затвердження</td></tr>
+<tr><td><b>AI Generator і SEO</b></td><td>Claude дає план і тексти як дані, HTML будує платформа. Конкуренти з DataForSEO, TF-IDF, FAQ, кілька мов з hreflang, ревізії й бюджет</td></tr>
+<tr><td><b>Publishing</b></td><td>N статей на місяць з розкидом дат, теми з підказок Google, статті з внутрішніми посиланнями на сторінці самого сайту</td></tr>
+<tr><td><b>Редактори</b></td><td>Content (текст і CSS будь-якого сайту), Visual Editor (блоки, компоненти, шаблони), AI Editor (зміна словами, пакетом до 30 сторінок)</td></tr>
+<tr><td><b>Посилання</b></td><td>Link Placement на акцептори з preview і approve; Internal Linking без AI; Redirect Manager з перевіркою графа й відкатом</td></tr>
+
+<tr><th colspan="2" align="left">🛰️ Нагляд</th></tr>
+<tr><td><b>Моніторинг</b></td><td>Щогодинні HTTPS-перевірки, аптайм, SSL, ресурси серверів, групування алертів (впав сервер — один алерт)</td></tr>
+<tr><td><b>Трафік і індексація</b></td><td>Люди й боти з логів Caddy без лічильника на сайті; сторінки в індексі Google через <code>site:</code></td></tr>
+<tr><td><b>Crawler Access</b></td><td>Реєстр User-Agent, дії Allow / Log / 403–503, A/B-експерименти, поступовий rollout з автовідкатом</td></tr>
+<tr><td><b>Сповіщення</b></td><td>Дзвіночок, Telegram, email: дедуплікація, recovery, тихі години, дайджест, ескалація</td></tr>
+
+<tr><th colspan="2" align="left">💸 Гроші й команда</th></tr>
+<tr><td><b>Costs</b></td><td>Сервери, домени, проксі, Claude і DataForSEO в одному місці; бюджети, вартість сайту, прогноз на 12 місяців, продовження доменів</td></tr>
+<tr><td><b>Проєкти й ролі</b></td><td>Адмін і оператор; доступ визначає проєкт; передача й шаринг проєктів; запрошення; обов'язкова 2FA</td></tr>
+</table>
 
 ## Архітектура
 
 ```mermaid
 flowchart LR
-    Operator((Оператор)) -->|HTTPS + 2FA| Proxy[Caddy]
-    Proxy --> Web[Django + DRF<br/>React SPA]
-    Web --> PG[(PostgreSQL)]
-    Web --> Redis[(Redis)]
+    Operator((Оператор)) -->|HTTPS + 2FA| Proxy[Caddy<br/>TLS · 80/443]
+    Proxy --> SPA[React SPA]
+    SPA -->|REST /api| Django[Django + DRF<br/>gunicorn 6×4<br/>без приватних SSH-ключів]
+    Django --> PG[(PostgreSQL 16)]
+    Django -->|черги · кеш · ліміти| Redis[(Redis)]
     Redis --> Workers[Celery workers]
-    Workers -->|API| Providers[Реєстратори · Cloudflare<br/>Vultr · DigitalOcean]
+    Beat[Celery beat] --> Redis
+    Workers -->|API| Ext[Реєстратори · Cloudflare<br/>Vultr · DigitalOcean]
     Workers -->|API| AI[Claude · DataForSEO]
-    Workers --> WA[(Web Archive)]
-    Workers -->|SSH · rsync · Ansible| Nodes[Ноди сайтів<br/>Caddy · nftables · cloudflared]
-    Visitors((Відвідувачі)) --> Nodes
+    Workers -->|CDX| WA[(Web Archive)]
+    Workers -->|Ansible · SSH · rsync| Nodes[Ноди сайтів<br/>Caddy · nftables · cloudflared]
+    Visitors((Відвідувачі)) -->|HTTPS| Nodes
 ```
 
-- **Консоль без приватних ключів.** Усе, що йде по SSH, виконує воркер, а `web` лише чекає відповіді.
-- **Окремі черги:** `provisioning`, `deploy`, `generation`, `wayback`, `monitoring`, `traffic`, `notifications`.
-  Масова генерація не голодить моніторинг, а лежачий Telegram не тримає деплой.
-- **Ліміти API на кожен акаунт провайдера.** Пауза після 429 стосується лише того акаунта, який його отримав.
-- **JS-сторінки міграції** рендерить ізольований Chromium без секретів. Назовні він ходить лише через проксі на
-  публічні адреси.
+| Черга | Що робить | SSH-ключі |
+|---|---|---|
+| `provisioning` | Launch, підготовка й аудит серверів, видалення, ресурси, RDAP | deploy + admin |
+| `deploy` | Збірка й rsync, релізи, Crawler Access, файловий менеджер | deploy |
+| `generation` | AI Generator, SEO, переклад | — |
+| `wayback` | Web Archive, міграція сайтів | — |
+| `monitoring` · `traffic` | Перевірки сайтів; збір трафіку (один SSH на сервер на годину) | — · deploy |
+| `notifications` | Telegram і email, retry, дайджест, ескалація | — |
+
+Окремі черги потрібні, щоб масова генерація не голодила моніторинг, а недоступний Telegram не тримав деплой.
+Консоль не має приватних ключів: усе, що йде по SSH, вона доручає воркеру й чекає відповіді (`apps/core/remote.py`).
+
+**Як запускається сайт.** Кроки: `validate` → `register_domain` → `setup_dns_zone` → `assign_server` →
+`prepare_server` → `dns_records` → `build_and_upload` → `activate` → `health`. Кожен крок — `JobStep` з
+лічильником спроб. Повторний Launch продовжує з місця зупинки. Тимчасові збої переходять у `waiting` і
+повторюються самі.
+
+## AI Generator і SEO
+
+```mermaid
+flowchart LR
+    S[Spec] --> BP[Blueprint] -->|рев'ю| SEO[SEO<br/>ключі · конкуренти] -->|рев'ю| G[Сторінки<br/>Claude → JSON] --> QA[QA] --> PV[Preview] -->|approve| L[Launch]
+```
+
+- **Claude ніколи не віддає HTML чи shell.** Відповідь — JSON за схемою, HTML рендерить платформа з шаблонів з
+  екрануванням.
+- **Затверджено саме те, що опублікують.** Ревізії незмінні, approve прив'язаний до хешу ревізії.
+- **Від 40 сторінок — Message Batches** (удвічі дешевше). Бюджет на запуск, пауза при вичерпанні, облік токенів.
+- **Промпти мають версії:** тест, публікація, відкат.
+- **Мову можна додати до готового сайту.** Спершу оцінка вартості, потім `/<lang>/`, перемикач мов, hreflang і
+  sitemap.
+
+## Редактори
+
+Три інструменти на тих самих ревізіях. Нічого не потрапляє на сайт без публікації, і на сторінках немає слідів
+редактора.
+
+- **Content** — текст, `<title>` і meta будь-якої сторінки:
+  - у відновлених і мігрованих решта сторінки лишається байт у байт;
+  - CSS сайту поверх старої верстки (allowlist, без `url()`);
+  - зображення з бібліотеки з перевіркою прав;
+  - історія з diff і відновленням.
+- **Visual Editor** — сторінки AI-сайтів:
+  - canvas, Navigator, Inspector, 4 брейкпоінти, секції з колонками, undo/redo;
+  - дизайн-токени, компоненти з варіантами й override, шаблони сторінок;
+  - Page Manager, переклад сторінок;
+  - асистент: три версії на вибір.
+- **AI Editor** — зміна словами: план → перевірка фактів і посилань → preview → чернетка. Пакетом до 30 сторінок з
+  оцінкою й бюджетом.
+
+## Сповіщення й витрати
+
+**Notification Center.** Модуль пише подію в тій самій транзакції, що й операцію (outbox), а розсилка йде окремою
+чергою. Тому недоступний канал ніколи не валить задачу.
+- Задача, що падає на кожному retry, дає одне сповіщення.
+- Аварія 2000 сайтів згортається в 100 подій «сервер лежить».
+- Recovery закриває інцидент.
+
+Докладно — [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md).
+
+**Costs** розрізняє регулярні рахунки й разові витрати:
+- **Регулярні рахунки:** сервери, домени, проксі. Ціни беруться з API провайдерів або вводяться вручну.
+- **Разові витрати:** купівля домену, сервер, кожен виклик Claude і DataForSEO. Кожна записується в `Charge` рівно
+  один раз, з сайтом і проєктом.
+
+Є місячні бюджети на кожен вид витрат. При перевищенні покупку відхилено, а генерація стає на паузу.
+
+**Domains: Health & Renewal.** Розділ Costs, присвячений доменам:
+- RDAP-перевірка: hold, redemption, делегування, transfer lock;
+- продовження на 1–5 років і автопродовження там, де це вміє API реєстратора.
+
+## Провайдери
+
+| Тип | Провайдер | Стан |
+|---|---|---|
+| Реєстратор | **Hostinger** | ✅ перевірено на реальному акаунті (купівля — у hPanel) |
+| Реєстратор | **Namecheap**, **Dynadot** | 🧪 за документацією API |
+| DNS | **Cloudflare** | ✅ зона, NS, Tunnel, Always Use HTTPS |
+| Хостинг | **Власний сервер** (SSH) | ✅ Proxmox LXC, Debian 12 |
+| Хостинг | **Vultr**, **DigitalOcean** | 🧪 за документацією API, з білінгом |
+| AI · SEO | **Claude**, **DataForSEO** | ✅ |
+| Сповіщення | **Telegram**, **SMTP** | ✅ |
+| Проксі | **HTTP**, **HTTPS**, **SOCKS5** | 🧪 для Web Archive, N проксі ≈ N× швидкість |
+| Усі типи | **fake** | розробка й тести без платних викликів |
+
+Ключі зберігаються зашифрованими (Fernet). Кнопка **Check** перевіряє доступ і показує, яких прав бракує.
+
+Ліміти запитів (`RATE_LIMIT_*`) діють на **кожен акаунт** окремо. Відповідь 429 ставить на паузу лише той акаунт,
+який її отримав.
+
+## Ролі й доступ
+
+| | Адмін | Оператор |
+|---|:---:|:---:|
+| Сайти, домени, задачі, моніторинг | усі | своїх і спільних проєктів |
+| Сервери, провайдери, Costs, Crawler Access | ✅ | — |
+| AI prompts, налаштування, канали сповіщень | ✅ | — |
+| Approve AI-релізу, деплой Link Placement | ✅ | за правом |
+
+Кожен маршрут API має правило доступу. `tests/test_isolation.py` перевіряє, що чуже недосяжне, а новий маршрут без
+правила валить тести.
+
+## Продуктивність і масштаб
+
+Стрес-тест на синтетичній мережі (хост 8 vCPU / 7 ГБ RAM):
+- **20 000 сайтів**, 800 серверів, 22 000 доменів;
+- ~35 млн рядків, база 8,3 ГБ.
+
+| Що | Час |
+|---|---|
+| Списки сайтів, доменів, задач, серверів | 5–60 мс |
+| Monitoring, Traffic, Costs → Domains (пагінація на сервері) | 0,1–0,2 с |
+| Dashboard | 1,1 с без кешу (кеш 20 с) |
+| Costs, Publishing, Monitoring (огляд) | 0,2–0,6 с |
+| CSV-експорти (20–100 тис. рядків) | 0,7–1,7 с, потоком |
+| Uptime-прогін, запис | ~5 с на 20 000 сайтів (пакетами по 200) |
+| Publishing tick · розклад Internal Linking | 0,2 с · 0,9 с |
+
+Під навантаженням 25 клієнтів без пауз сервер тримає **64 запити/с**. Це приблизно кілька сотень відкритих консолей.
+Межа — CPU Postgres.
+
+> [!TIP]
+> Для мережі від 20 000 сайтів поставте 16 ГБ RAM і задайте в `.env`: `PG_SHARED_BUFFERS=2GB`–`4GB`,
+> `PG_EFFECTIVE_CACHE_SIZE` ≈ ¾ RAM.
+
+## Безпека
+
+<details>
+<summary><b>Сайти, сервери, платформа</b></summary>
+
+<br />
+
+**Сайти**
+- CSP «лише власні файли», X-Frame-Options, Permissions-Policy.
+- Dot-файли, дампи й ключі не потрапляють у реліз.
+- Сканер шкідливого коду й SEO-спаму у відновлених сайтах.
+- Режим «без JavaScript».
+
+**Сервери**
+- nftables, fail2ban, SSH лише за ключами, заблокований пароль root, автооновлення безпеки.
+- Аудит після налаштування й щодня; провал аудиту — інцидент.
+- Два ключі: deploy і admin. Admin-ключ є лише у воркера `provisioning`.
+- Ключ платформи працює лише з адреси платформи.
+
+**Платформа**
+- 2FA (TOTP), блокування після 5 невдалих входів, IP-allowlist, сесії на 12 год.
+- Власна CSP консолі.
+- Секрети в БД — Fernet із ротацією ключа.
+- Прев'ю відкривається в пісочниці за підписаними URL.
+
+Повний аудит — [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md).
+
+</details>
 
 ## Швидкий старт
 
@@ -90,70 +269,84 @@ flowchart LR
 uv sync
 export DJANGO_DEBUG=1 RATE_LIMIT_BACKEND=memory CELERY_TASK_ALWAYS_EAGER=1
 uv run python manage.py migrate
-uv run python manage.py seed_fake          # fake-реєстратор, DNS, хостинг, шаблон
+uv run python manage.py seed_fake                  # fake-реєстратор, DNS, хостинг, шаблон
 uv run python manage.py createsuperuser
 (cd frontend && npm ci && npm run build)
 uv run python manage.py runserver --noreload 0.0.0.0:8000
 ```
 
 > [!TIP]
-> `uv run python manage.py launch_demo my-brand.test` робить наскрізний fake-запуск. Фронтенд у режимі розробки:
-> `cd frontend && npm run dev` (порт 5173, проксі на Django).
+> - Фронтенд у режимі розробки: `cd frontend && npm run dev` (порт 5173, проксі на Django).
+> - Наскрізний fake-запуск: `uv run python manage.py launch_demo my-brand.test`.
+
+> [!WARNING]
+> З `CELERY_TASK_ALWAYS_EAGER` задачі виконуються всередині `runserver`, тому запускайте його з `--noreload`.
 
 ## Продакшн
 
-Один скрипт розгортає все: на цьому хості чи на іншому, за IP або з доменом. Його можна запускати повторно: `.env`,
-ключі в `secrets/` і дані зберігаються.
+`deploy.sh` піднімає все: на цьому хості чи на іншому, за IP або з доменом. Його можна запускати скільки
+завгодно разів: `.env`, ключі в `secrets/` і дані лишаються.
 
 ```bash
 ./deploy.sh                                          # цей хост, https://<IP>
 ./deploy.sh --domain pbnify.dev --allow 10.8.0.0/24  # з доменом і allowlist
-./deploy.sh --host root@203.0.113.5 --domain pbnify.net --allow any
+./deploy.sh --host root@203.0.113.5 --domain pbnify.net --allow any   # інший хост
 ./deploy.sh --admin boss                             # перший адмін
 ```
 
-Потрібні Docker із Compose, `openssl`, `ssh-keygen`, `curl` і вільні порти 80/443.
+**Що потрібно на хості:** Docker із Compose (`--install-docker` поставить його сам), `openssl`, `ssh-keygen`,
+`curl`; вільні порти 80 і 443.
 
-Оновлення з дампом бази й автовідкатом коду:
+| Адреса | Сертифікат | Хто відкриває консоль |
+|---|---|---|
+| за IP | власний CA Caddy | приватні мережі |
+| `--domain` | Let's Encrypt | лише `--allow` |
 
-```bash
-deploy/ci/server-deploy.sh <sha>
-```
+**Сервіси:**
+- `proxy` (Caddy) — єдиний із відкритими портами;
+- `web`, `db`, `redis`, `beat`, `migrate`;
+- сім воркерів;
+- `renderer` і `render-proxy` — ізольований Chromium для міграції;
+- `backup` — щоденний `pg_dump`, зберігається 14 днів.
+
+**Оновлення з цього хоста:** `deploy/ci/server-deploy.sh <sha>`.
+1. Перевіряє, що робоче дерево чисте.
+2. Знімає дамп БД у `var/predeploy/`.
+3. Деплоїть.
+4. Перевіряє `/login` і API; якщо щось не так, повертає попередній коміт.
 
 <details>
-<summary><b>Сервіси Compose</b></summary>
+<summary><b>Конфігурація</b></summary>
 
 <br />
 
-| Сервіс | Роль |
+Повний перелік — у [`.env.example`](.env.example).
+
+| Змінна | Призначення |
 |---|---|
-| `proxy` | Caddy, єдиний з відкритими портами |
-| `web` | gunicorn 6×4 |
-| `db`, `redis` | PostgreSQL 16, брокер і кеш |
-| `beat`, `migrate` | розклад і міграції (вони завершуються до старту воркерів) |
-| `worker-*` | сім воркерів за чергами |
-| `renderer`, `render-proxy` | ізольований Chromium для міграції (профіль `renderer`) |
-| `backup` | щоденний `pg_dump`, 14 днів |
+| `DJANGO_SECRET_KEY`, `DATABASE_URL`, `REDIS_URL` | Основа |
+| `FIELD_ENCRYPTION_KEY` | Ключ секретів у БД; ротація — `новий,старий` + `rotate_encryption_key` |
+| `ADMIN_IP_ALLOWLIST`, `TRUSTED_PROXIES`, `REQUIRE_2FA` | Доступ до консолі |
+| `PAID_OPERATIONS_ENABLED` | Глобальний вимикач платних операцій |
+| `RATE_LIMIT_*` | Ліміти зовнішніх API на хвилину, на кожен акаунт |
+| `WEB_WORKERS`, `WEB_THREADS`, `MONITOR_CONCURRENCY` | Продуктивність (6, 4, 64) |
+| `PLATFORM_PUBLIC_IP`, `DEPLOY_*`, `ADMIN_SSH_KEY_PATH` | Деплой на ноди |
+| `WAYBACK_*`, `WAYBACK_WORKERS` | Паралельність і якість відновлення |
+| `AIGEN_PROVIDER`, `AIGEN_MODEL_PRICES_JSON` | `claude` або `fake`; ціни моделей |
+| `CELERY_TASK_ALWAYS_EAGER`, `RATE_LIMIT_BACKEND=memory` | Розробка без Celery і Redis |
 
 </details>
 
-**Конфігурація** — у [`.env.example`](.env.example). Основне:
-- `ADMIN_IP_ALLOWLIST` — звідки доступна консоль;
-- `REQUIRE_2FA`;
-- `PAID_OPERATIONS_ENABLED` — глобальний вимикач платних операцій;
-- `RATE_LIMIT_*` — ліміти зовнішніх API на акаунт на хвилину;
-- `PG_SHARED_BUFFERS` і `PG_EFFECTIVE_CACHE_SIZE` — для великих мереж.
-
-## Тести
+## Тести й якість
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -n 8                                   # SQLite
+uv run pytest -n 8                                   # 1 030 тестів (SQLite)
 cd frontend && npx tsc --noEmit && npm run build
 ```
 
 > [!IMPORTANT]
-> Перед мерджем запускайте тести на PostgreSQL, як на проді: SQLite пропускає частину помилок.
+> Перед мерджем запускайте тести на **PostgreSQL**: SQLite пропускає помилки, які бувають лише на проді.
 > ```bash
 > docker run -d --rm --name pbn-test-pg -e POSTGRES_USER=pbnify -e POSTGRES_PASSWORD=pbnify \
 >   -e POSTGRES_DB=pbnify -p 127.0.0.1:55432:5432 postgres:16-alpine
@@ -161,29 +354,52 @@ cd frontend && npx tsc --noEmit && npm run build
 > docker stop pbn-test-pg
 > ```
 
-- **Зовнішні сервіси** в тестах замінено fake-адаптерами та записаними відповідями.
-- **Ізоляція доступу.** `tests/test_isolation.py` перевіряє правило доступу кожного маршруту API. Новий маршрут
-  без правила валить тести.
-- **e2e.** Запустіть `deploy/ci/e2e-stand.sh <каталог>`, потім `pytest e2e/` у контейнері
+- **Без зовнішніх сервісів:** їх замінюють fake-адаптери та записані HTTP-відповіді.
+- **Справжній Caddy в тестах.** Crawler Access перевіряється справжнім Caddy, якщо він є в `PATH`. В образі
+  застосунку він є: так правило перевіряється ще при збереженні.
+- **e2e (Playwright, 61 сценарій).** Запустіть `deploy/ci/e2e-stand.sh <каталог>`, потім `pytest e2e/` у контейнері
   `mcr.microsoft.com/playwright/python:v1.48.0-jammy`.
-- **CI** — [`.forgejo/workflows/ci.yml`](.forgejo/workflows/ci.yml): ruff, pytest на PostgreSQL, аудит
-  залежностей, gitleaks, e2e, збірка образу з Trivy і cosign.
+
+**CI** ([`.forgejo/workflows/ci.yml`](.forgejo/workflows/ci.yml)) запускає лише перевірки змінених частин:
+- ruff і актуальність міграцій;
+- pytest на PostgreSQL;
+- pip-audit, `npm audit`, gitleaks, shellcheck;
+- e2e;
+- образ з Trivy, SBOM і підписом cosign.
+
+Деплой із CI вмикає `FORGEJO_AUTO_DEPLOY=true`.
 
 ## Документація
 
-| | |
+| Документ | Про що |
 |---|---|
 | [`docs/TODO.md`](docs/TODO.md) | Що лишилось зробити, від найважливішого |
 | [`docs/MIGRATION.md`](docs/MIGRATION.md) | Міграція сайтів: етапи, ізоляція рендерингу |
 | [`docs/TRAFFIC.md`](docs/TRAFFIC.md) | Трафік і боти з логів Caddy |
 | [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) | Notification Center |
-| [`docs/AI_EDITOR_REPORT.md`](docs/AI_EDITOR_REPORT.md) · [`TODO`](docs/AI_EDITOR_TODO.md) | Редактори: що зроблено і що лишилось |
+| [`docs/AI_EDITOR_REPORT.md`](docs/AI_EDITOR_REPORT.md) · [`AI_EDITOR_TODO.md`](docs/AI_EDITOR_TODO.md) | Редактори: що зроблено, межі, що лишилось |
 | [`docs/INTERNAL_LINKING_ENGINE_RELEASE_REPORT.md`](docs/INTERNAL_LINKING_ENGINE_RELEASE_REPORT.md) | Internal Linking Engine |
 | [`docs/redirect-manager-status.md`](docs/redirect-manager-status.md) | Redirect Manager |
 | [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) | Аудит безпеки (OWASP Top 10, API Top 10) |
 
 <details>
-<summary><b>Структура репозиторію</b></summary>
+<summary><b>Модулі й структура репозиторію</b></summary>
+
+<br />
+
+| Модуль | Відповідальність |
+|---|---|
+| `apps/core` | Задачі й кроки, віддалені виклики, аудит, шифрування, ліміти API, 2FA |
+| `apps/projects` | Проєкти, спільний доступ, правила видимості (`access.py`) |
+| `apps/domains` · `apps/dns` | Реєстратори, перевірка власності, RDAP; DNS-зони, Cloudflare Tunnel |
+| `apps/infra` · `apps/deploy` · `apps/pipeline` | Сервери, розміщення, Ansible, аудит, файли; збірка, rsync, релізи; Launch |
+| `apps/wayback` · `apps/migration` | Відновлення з Web Archive; міграція живих сайтів |
+| `apps/aigen` · `apps/seo` · `apps/publishing` | AI Generator; DataForSEO і SEO QA; нові статті на живих сайтах |
+| `apps/cms` · `apps/visualeditor` · `apps/aieditor` | Content, Visual Editor, AI Editor |
+| `apps/linkplacement` · `apps/interlinking` · `apps/redirects` | Зовнішні посилання, внутрішні посилання, редиректи |
+| `apps/monitoring` · `apps/traffic` · `apps/indexing` | Аптайм і SSL; трафік з логів Caddy; індекс Google |
+| `apps/crawlers` | Crawler Access: правила, джерела, шаблони відповідей, A/B |
+| `apps/notifications` · `apps/costs` | Сповіщення; витрати й бюджети |
 
 ```
 apps/            Django-застосунки
@@ -201,15 +417,18 @@ deploy.sh        розгортання одним скриптом
 ## Стан і обмеження
 
 > [!CAUTION]
-> - **Не перевірено на реальних акаунтах:** Namecheap, Dynadot, Vultr і DigitalOcean (написано за документацією
->   API), а також пул проксі для Web Archive.
-> - **Реальна мережа:** на проді один сервер сайтів і один акаунт Cloudflare, тож розподіл і автоперенос наживо не
->   перевірені. Масштаб 20 000 сайтів перевірено на синтетиці.
-> - **Бекапи** бази лежать лише на тому ж хості, копії поза ним ще немає.
-> - **CI/CD:** прод збирає образ сам, а не тягне перевірений з реєстру, бо реєстр із сервера недоступний.
-> - **Visual Editor з асистентом** перевірено лише на fake-провайдері.
+> Не все перевірено на реальних акаунтах і в реальному масштабі.
 >
-> Повний перелік — у [`docs/TODO.md`](docs/TODO.md).
+> - **Реєстратори й хостинги:** Namecheap, Dynadot, Vultr і DigitalOcean написані за документацією API. Пул проксі
+>   для Web Archive на реальних проксі не перевірявся.
+> - **Мережа:** на проді один сервер сайтів і один акаунт Cloudflare, тож розподіл і автоперенос наживо не
+>   перевірені.
+> - **Масштаб 20 000 сайтів** перевірено лише на синтетиці.
+> - **Бекапи:** дампи БД лежать лише на тому ж хості.
+> - **CI/CD:** прод збирає образ сам, а не тягне перевірений з реєстру, бо реєстр із сервера недоступний.
+> - **AI-редактори:** Visual Editor з асистентом і переклад зверстаних сторінок перевірено лише на fake-провайдері.
+>
+> Повний перелік — [`docs/TODO.md`](docs/TODO.md).
 
 <div align="center">
 <br />
