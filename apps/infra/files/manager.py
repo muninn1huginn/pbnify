@@ -28,7 +28,7 @@ from apps.core.models import AuditLog
 from ..models import FileLock, FileVersion
 from . import paths
 from .errors import FileConflict, FileError, PathDenied, SshFailed, TooLarge
-from .fs import Attr, RemoteFs, pool
+from .fs import Attr, RemoteFs, mark_unreachable, pool
 
 LANGUAGES = {"html": "html", "htm": "html", "css": "css", "js": "javascript", "mjs": "javascript",
              "json": "json", "yaml": "yaml", "yml": "yaml", "md": "markdown", "markdown": "markdown",
@@ -109,6 +109,8 @@ class FileManager:
     def _convert(self, exc: Exception, path: str) -> FileError:
         if isinstance(exc, paramiko.SSHException | EOFError | TimeoutError):
             pool.discard(self.server)  # the connection is not to be trusted any more
+            if isinstance(exc, TimeoutError):  # the server stopped answering: the next requests are told at once
+                mark_unreachable(self.server, f"{self.server.ssh_address} stopped answering: {exc or 'timed out'}")
             return SshFailed(f"SFTP: {exc}")
         code = getattr(exc, "errno", None)
         if code in (errno.EACCES, errno.EPERM):

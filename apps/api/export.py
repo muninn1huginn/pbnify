@@ -5,7 +5,7 @@ rules: frontend/src/lib/csv.ts).
 - a cell starting with = + - @ (or a tab or carriage return) gets a leading apostrophe: a spreadsheet would
   otherwise run it as a formula ("CSV injection");
 - dates ISO 8601, booleans yes/no, nothing for None;
-- streamed, so a long list never sits in memory whole.
+- streamed, so a long list never sits in memory whole; LINES_PER_CHUNK lines to a chunk, not one each.
 """
 
 import csv
@@ -18,6 +18,7 @@ from django.utils.http import content_disposition_header
 
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 MAX_ROWS = 100_000
+LINES_PER_CHUNK = 500
 
 Column = tuple[str, Callable[[object], object]]
 
@@ -47,11 +48,16 @@ def csv_response(name: str, columns: list[Column], rows: Iterable) -> StreamingH
     writer = csv.writer(_Echo())
 
     def lines():
-        yield "﻿" + writer.writerow([header for header, _ in columns])
+        chunk = ["﻿" + writer.writerow([header for header, _ in columns])]
         for i, row in enumerate(rows):
             if i >= MAX_ROWS:
                 break
-            yield writer.writerow([cell(get(row)) for _, get in columns])
+            chunk.append(writer.writerow([cell(get(row)) for _, get in columns]))
+            if len(chunk) >= LINES_PER_CHUNK:
+                yield "".join(chunk)
+                chunk = []
+        if chunk:
+            yield "".join(chunk)
 
     response = StreamingHttpResponse(lines(), content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = content_disposition_header(True, f"{name}-{timezone.localdate()}.csv")

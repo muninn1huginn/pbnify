@@ -15,6 +15,7 @@ from typing import BinaryIO, Protocol
 
 import paramiko
 from django.conf import settings
+from django.core.cache import cache
 
 from apps.core.ssh import paramiko_client
 
@@ -133,9 +134,9 @@ class SftpFs:
         self.client = paramiko_client()
         self.client.connect(address, port=port, username=settings.DEPLOY_SSH_USER,
                             key_filename=settings.DEPLOY_SSH_KEY_PATH or None, look_for_keys=False,
-                            allow_agent=False, timeout=20, banner_timeout=20, auth_timeout=20)  # fmt: skip
+                            allow_agent=False, timeout=10, banner_timeout=15, auth_timeout=15)  # fmt: skip
         self.sftp = self.client.open_sftp()
-        self.sftp.get_channel().settimeout(120)
+        self.sftp.get_channel().settimeout(60)  # silence, not a transfer's length: a big download keeps going
 
     @staticmethod
     def _attr(a: paramiko.SFTPAttributes, name: str) -> Attr:
@@ -202,6 +203,24 @@ class SftpFs:
         self.client.close()
 
 
+UNREACHABLE_FOR = 60  # a server SSH could not reach: the file manager says so at once for this long
+
+
+def _unreachable_key(server_pk: int) -> str:
+    return f"files:unreachable:{server_pk}"
+
+
+def mark_unreachable(server, why: str) -> None:
+    """Every worker and the web app see it (the shared cache): the next requests answer at once instead of each
+    holding a web thread and a deploy worker while SSH times out again."""
+    cache.set(_unreachable_key(server.pk), why, UNREACHABLE_FOR)
+
+
+def unreachable(server_pk: int) -> str | None:
+    """Why the server could not be reached, if that was less than UNREACHABLE_FOR ago."""
+    return cache.get(_unreachable_key(server_pk))
+
+
 class ConnectionPool:
     """One SFTP connection per server address in a worker process, reused while fresh: browsing is many small
     calls. Celery's prefork workers run one task at a time per process, so no locking is needed."""
@@ -234,7 +253,9 @@ class ConnectionPool:
             except paramiko.BadHostKeyException as exc:
                 raise SshFailed(f"{server.ssh_address} presents a different host key than before") from exc
             except (paramiko.SSHException, OSError) as exc:
-                raise SshFailed(f"SSH to {server.ssh_address}:{server.ssh_port} failed: {exc}") from exc
+                why = f"SSH to {server.ssh_address}:{server.ssh_port} failed: {exc}"
+                mark_unreachable(server, why)
+                raise SshFailed(why) from exc
         self._open[key] = (fs, time.monotonic())
         return fs
 

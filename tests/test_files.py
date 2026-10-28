@@ -285,6 +285,31 @@ def test_ssh_failures_reach_the_operator(monkeypatch, admin):
     assert r.status_code == 502 and "run Prepare" in r.json()["detail"]
 
 
+def test_an_unreachable_server_is_answered_at_once_for_a_minute(monkeypatch, admin):
+    from django.core.cache import cache
+
+    own = HostingProvider.objects.create(name="own", api_type="manual")
+    server = Server.objects.create(provider=own, name="n2", ssh_host="203.0.113.6", status=Server.Status.ACTIVE)
+    tries = []
+
+    def silent(self, address, port):
+        tries.append(address)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr("apps.infra.files.fs.SftpFs.__init__", silent)
+    c = client(admin)
+    try:
+        for _ in range(3):
+            r = c.get(f"/api/servers/{server.pk}/files/")
+            assert r.status_code == 502 and "timed out" in r.json()["detail"]
+        assert len(tries) == 1, "SSH is not tried again while the server is known to be unreachable"
+        cache.delete(f"files:unreachable:{server.pk}")  # the minute is over
+        c.get(f"/api/servers/{server.pk}/files/")
+        assert len(tries) == 2
+    finally:
+        cache.delete(f"files:unreachable:{server.pk}")
+
+
 def test_sftp_opens_new_files_writable_and_exclusive(monkeypatch):
     """paramiko's "x" alone creates a file it then refuses to write: "w" must be there too (found on a real node)."""
     from apps.infra.files.fs import SftpFs

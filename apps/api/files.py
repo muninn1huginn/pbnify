@@ -21,6 +21,7 @@ from apps.core.models import AuditLog
 from apps.infra import tasks as infra_tasks
 from apps.infra.files import paths
 from apps.infra.files.errors import FileConflict, FileError, PathDenied, SshFailed, TooLarge
+from apps.infra.files.fs import UNREACHABLE_FOR, unreachable
 from apps.infra.files.manager import decode_text, transfer_dir
 from apps.infra.models import FileVersion, Server
 
@@ -102,7 +103,11 @@ class ServerFilesViewSet(viewsets.ViewSet):
         return get_object_or_404(servers, pk=server_pk)
 
     def _run(self, server, op: str, params: dict, timeout: float = 120) -> Response | dict:
-        """The operation on the deploy worker; its result, or the error as a response with a fitting status."""
+        """The operation on the deploy worker; its result, or the error as a response with a fitting status. A server
+        SSH just failed to reach is answered at once (a web thread held for each try was what it cost)."""
+        if why := unreachable(server.pk):
+            return Response({"detail": f"{why}. Not tried again for up to {UNREACHABLE_FOR} s.",
+                             "error": "SshFailed"}, status=status.HTTP_502_BAD_GATEWAY)  # fmt: skip
         try:
             return remote.call(infra_tasks.file_op, server.pk, self.request.user.pk, op, params, queue="deploy",
                                timeout=timeout)  # fmt: skip

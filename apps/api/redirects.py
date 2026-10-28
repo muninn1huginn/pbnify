@@ -22,10 +22,15 @@ from .permissions import Heavy, IsAdmin
 PAGE_SIZE = 100
 MAX_TESTED = 50  # rules a group Test asks at once: in the request, which must end in time
 R = RedirectRule
-EXPORT = [("source_url", lambda r: r.source), ("destination_url", lambda r: r.destination_url),
-          ("status_code", lambda r: r.status_code), ("match_type", lambda r: r.match_type),
-          ("query_policy", lambda r: r.query_policy), ("enabled", lambda r: r.enabled),
-          ("state", lambda r: r.state), ("description", lambda r: r.description)]  # fmt: skip
+# Read as plain values, a chunk at a time: a model with its site, domain, server and provider for each of 100 000
+# rules was 10 of the export's 11 s.
+EXPORT = [("source_url", lambda r: r["source_path"] + (f"?{r['source_query']}" if r["source_query"] else "")),
+          ("destination_url", lambda r: r["destination_url"]), ("status_code", lambda r: r["status_code"]),
+          ("match_type", lambda r: r["match_type"]), ("query_policy", lambda r: r["query_policy"]),
+          ("enabled", lambda r: r["enabled"]), ("state", lambda r: r["state"]),
+          ("description", lambda r: r["description"])]  # fmt: skip
+EXPORT_FIELDS = ("source_path", "source_query", "destination_url", "status_code", "match_type", "query_policy",
+                 "enabled", "state", "description")  # fmt: skip
 
 
 def check_json(c: RedirectCheck | None) -> dict | None:
@@ -175,7 +180,8 @@ def redirects_export(request):
     rules = _rules(request)
     if (site := request.query_params.get("site", "")).isdigit():
         rules = rules.filter(site_id=int(site))
-    return csv_response("redirects", EXPORT, rules.order_by("site__domain__name", "source_path"))
+    rows = rules.order_by("site__domain__name", "source_path").values(*EXPORT_FIELDS)
+    return csv_response("redirects", EXPORT, rows.iterator(chunk_size=2000))
 
 
 @api_view(["POST"])
