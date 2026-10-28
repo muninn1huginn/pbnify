@@ -23,6 +23,7 @@ from apps.costs.usage import month_usage
 from apps.domains import renewal
 from apps.domains.models import Domain
 
+from .export import csv_response
 from .permissions import Heavy, IsAdmin
 
 
@@ -62,16 +63,121 @@ def servers(request):
                                               "monthly_cost": _sum(rows, "monthly_cost")}})  # fmt: skip
 
 
+DOMAIN_PAGE = 50
+DOMAIN_PAGE_MAX = 1000  # "Select the lapsing ones" takes every match at once
+
+
+def _health_matches(row: dict, wanted: str) -> bool:
+    if wanted == "unchecked":
+        return row["registered"] and not row["health"]
+    if wanted == "critical":
+        return row["health"] == "critical"
+    return row["health"] in ("critical", "warning")  # "problems"
+
+
+def _domain_filter(rows: list[dict], p) -> list[dict]:
+    """The Domains tab's filters (?q, status=registered|all|<status>, registrar, project, auto_renew=on|off,
+    expiring=<days>, unpriced, lapsing, renewable, health=problems|critical|unchecked); none given: every row."""
+    q, state, expiring = p.get("q", "").strip().lower(), p.get("status", "all"), p.get("expiring", "")
+    checks = []
+    if state == "registered":
+        checks.append(lambda r: r["registered"])
+    elif state != "all":
+        checks.append(lambda r: r["status"] == state)
+    for key in ("registrar", "project"):
+        if p.get(key):
+            checks.append(lambda r, k=f"{key}_id", v=p[key]: str(r[k]) == v)
+    if p.get("auto_renew") in ("on", "off"):
+        checks.append(lambda r, on=p["auto_renew"] == "on": r["auto_renew"] == on)
+    if expiring.isdigit():
+        checks.append(lambda r, n=int(expiring): r["days_left"] is not None and 0 <= r["days_left"] <= n)
+    if p.get("unpriced") == "1":
+        checks.append(lambda r: r["yearly_cost"] is None)
+    if p.get("lapsing") == "1":
+        checks.append(lambda r: r["lapsing"])
+    if p.get("renewable") == "1":
+        checks.append(lambda r: r["can_renew"])
+    if p.get("health"):
+        checks.append(lambda r, h=p["health"]: _health_matches(r, h))
+    if q:
+        checks.append(lambda r: q in f"{r['name']} {r['project'] or ''} {r['server'] or ''}".lower())
+    return [r for r in rows if all(check(r) for check in checks)]
+
+
+DOMAIN_SORTS = {"name": "name", "registrar": "registrar", "status": "status", "site": "site_status",
+                "health": "health", "expires_at": "expires_at", "auto_renew": "auto_renew",
+                "yearly_cost": "yearly_cost", "purchase_price": "purchase_price", "synced_at": "synced_at"}  # fmt: skip
+MONEY_SORTS = {"yearly_cost", "purchase_price"}
+
+
+def _domain_sort(rows: list[dict], p) -> list[dict]:
+    """?sort=<column>&desc=1, as the table sorted them in the browser: empty values last either way."""
+    sort = p.get("sort", "expires_at")
+    field = DOMAIN_SORTS.get(sort, "expires_at")
+    key = (lambda r: Decimal(r[field])) if field in MONEY_SORTS else (lambda r: r[field])
+    empty = [r for r in rows if r[field] in (None, "")]
+    full = sorted((r for r in rows if r[field] not in (None, "")), key=key, reverse=p.get("desc") == "1")
+    return full + empty
+
+
+def _domain_options(rows: list[dict]) -> dict:
+    """What the filters offer: the registrars, projects and statuses of every domain, not only the shown ones."""
+
+    def pairs(key):
+        seen = {r[f"{key}_id"]: r[key] or "" for r in rows if r[f"{key}_id"] is not None}
+        return sorted(({"value": str(k), "label": v} for k, v in seen.items()), key=lambda o: o["label"].lower())
+
+    return {"registrars": pairs("registrar"), "projects": pairs("project"),
+            "statuses": sorted({r["status"] for r in rows})}  # fmt: skip
+
+
 @api_view(["GET"])
 @permission_classes([IsAdmin])
 def domains(request):
-    """Every domain on the platform, with expiry, auto-renew and what keeping it costs."""
+    """One page of the platform's domains with expiry, auto-renew and what keeping them costs (filters:
+    _domain_filter, order: _domain_sort, ?page, ?page_size). `totals` are over every domain, `matching` over the
+    filtered ones, all pages."""
+    p = request.query_params
     rows = ledger.domain_rows()
     registered = [r for r in rows if r["registered"]]
     totals = {"domains": len(rows), "registered": len(registered), "yearly_cost": _sum(registered, "yearly_cost"),
               "lapsing": sum(1 for r in rows if r["lapsing"]),
               "at_risk": sum(1 for r in rows if r["health"] == "critical")}  # fmt: skip
-    return Response({"rows": rows, "totals": totals})
+    found = _domain_sort(_domain_filter(rows, p), p)
+    size = min(int(p.get("page_size", "")), DOMAIN_PAGE_MAX) if p.get("page_size", "").isdigit() else 0
+    size = size or DOMAIN_PAGE
+    pages = max(1, -(-len(found) // size))
+    page = min(int(p["page"]), pages) if p.get("page", "").isdigit() and int(p["page"]) > 0 else 1
+    matching = {"domains": len(found),
+                "auto_renew_off": sum(1 for r in found if r["registered"] and not r["auto_renew"]),
+                "yearly_cost": _sum(found, "yearly_cost"), "purchase_price": _sum(found, "purchase_price"),
+                "lapsing_renewable": sum(1 for r in found if r["lapsing"] and r["can_renew"])}  # fmt: skip
+    at_risk = [{"id": r["id"], "name": r["name"], "health_problems": r["health_problems"]}
+               for r in rows if r["health"] == "critical"][:8]  # fmt: skip
+    return Response({"rows": found[(page - 1) * size : page * size], "count": len(found), "page": page,
+                     "page_size": size, "totals": totals, "matching": matching, "at_risk": at_risk,
+                     "options": _domain_options(rows)})  # fmt: skip
+
+
+@api_view(["GET"])
+@permission_classes([IsAdmin])
+@throttle_classes([Heavy])
+def domains_export(request):
+    """The Domains tab as CSV with the same filters and order: every matching domain, not only the page."""
+    rows = _domain_sort(_domain_filter(ledger.domain_rows(), request.query_params), request.query_params)
+    columns = [
+        ("Domain", lambda r: r["name"]), ("Project", lambda r: r["project"]), ("Registrar", lambda r: r["registrar"]),
+        ("Status", lambda r: r["status"]), ("Health", lambda r: r["health"]),
+        ("Health problems", lambda r: "; ".join(p["message"] for p in r["health_problems"])),
+        ("Site status", lambda r: r["site_status"]), ("Server", lambda r: r["server"]),
+        ("Expires", lambda r: r["expires_at"]), ("Days left", lambda r: r["days_left"]),
+        ("Auto-renew", lambda r: r["auto_renew"]), ("Per year", lambda r: r["yearly_cost"]),
+        ("Renewal price", lambda r: r["renewal_price"] or r["purchase_price"]),
+        ("Renewal years", lambda r: r["renewal_years"]), ("Price from", lambda r: r["price_source"]),
+        ("Bought for", lambda r: r["purchase_price"]), ("Bought on", lambda r: r["purchased_at"]),
+        ("Synced at", lambda r: r["synced_at"]),
+    ]  # fmt: skip
+    return csv_response("domains-costs", columns, rows)
 
 
 # --- Domain Health & Renewal: actions on the rows of the Domains tab ------------------------------------------------

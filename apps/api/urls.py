@@ -136,6 +136,7 @@ urlpatterns = [
     path("costs/sync/", costs.sync),
     path("costs/servers/", costs.servers),
     path("costs/domains/", costs.domains),
+    path("costs/domains/export/", costs.domains_export),
     path("costs/usage/", costs.usage),
     path("costs/domains/renew/", costs.domains_renew),
     path("costs/domains/check/", costs.domains_check),

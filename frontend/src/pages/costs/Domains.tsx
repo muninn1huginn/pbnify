@@ -9,12 +9,13 @@ import {
   TextInput,
   Tooltip,
 } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
 import { IconSearch } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { api } from "../../api";
+import { api, qs } from "../../api";
 import { Loading, StatusBadge, ago, fmtDate } from "../../components/common";
 import DataTable, { type Column } from "../../components/DataTable";
 import {
@@ -27,8 +28,13 @@ import {
 } from "./DomainHealth";
 import { SourceMark, plural, usd, type DomainRow } from "./shared";
 
+// One page of the list: the server filters, sorts and pages it (22 000 domains do not fit a browser table).
 type Ledger = {
   rows: DomainRow[];
+  count: number;
+  page: number;
+  page_size: number;
+  /** every domain on the platform */
   totals: {
     domains: number;
     registered: number;
@@ -36,7 +42,23 @@ type Ledger = {
     lapsing: number;
     at_risk: number;
   };
+  /** the domains these filters match, all pages */
+  matching: {
+    domains: number;
+    auto_renew_off: number;
+    yearly_cost: string;
+    purchase_price: string;
+    lapsing_renewable: number;
+  };
+  at_risk: Pick<DomainRow, "id" | "name" | "health_problems">[];
+  options: {
+    registrars: { value: string; label: string }[];
+    projects: { value: string; label: string }[];
+    statuses: string[];
+  };
 };
+
+const FILTERS = ["q", "registrar", "project", "status", "auto_renew", "expiring", "unpriced", "lapsing", "health"];
 
 const HEALTH_FILTER = [
   { value: "problems", label: "Health problems" },
@@ -229,10 +251,6 @@ const EXPIRING = [
 
 export default function DomainsTab() {
   const [params, setParams] = useSearchParams();
-  const { data, isLoading } = useQuery({
-    queryKey: ["costs", "domains"],
-    queryFn: () => api<Ledger>("/costs/domains/"),
-  });
   const q = params.get("q") ?? "";
   const registrar = params.get("registrar") ?? "";
   const project = params.get("project") ?? "";
@@ -242,77 +260,68 @@ export default function DomainsTab() {
   const unpriced = params.get("unpriced") === "1";
   const lapsing = params.get("lapsing") === "1";
   const healthFilter = params.get("health") ?? "";
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const sort = {
+    key: params.get("sort") ?? "expires_at",
+    desc: params.get("desc") === "1",
+  };
+  const page = Number(params.get("page") ?? 1) || 1;
+  const [debouncedQ] = useDebouncedValue(q, 300);
+  const filters: Record<string, string> = {
+    ...Object.fromEntries(FILTERS.map((k) => [k, params.get(k) ?? ""])),
+    q: debouncedQ,
+    status,
+  };
+  const query = { ...filters, sort: sort.key, desc: sort.desc ? "1" : "" };
+  const { data, isLoading } = useQuery({
+    queryKey: ["costs", "domains", query, page],
+    queryFn: () => api<Ledger>(`/costs/domains/${qs({ ...query, page })}`),
+    placeholderData: keepPreviousData,
+  });
+  // what is ticked stays ticked on other pages and through other filters (the rows themselves: the modal prices them)
+  const [selected, setSelected] = useState<Map<number, DomainRow>>(new Map());
   const [renewing, setRenewing] = useState<DomainRow[] | null>(null);
+  const [selecting, setSelecting] = useState(false);
   const set = (key: string, value: string | null | boolean) =>
     setParams(
       (p) => {
         const v = value === true ? "1" : value || "";
         if (v) p.set(key, v);
         else p.delete(key);
+        if (key !== "page") p.delete("page"); // another filter or order: from its first page
         return p;
       },
       { replace: true },
     );
 
   const rows = data?.rows ?? [];
-  const options = useMemo(() => {
-    const registrars = new Map<string, string>();
-    const projects = new Map<string, string>();
-    const statuses = new Set<string>();
-    for (const r of rows) {
-      if (r.registrar_id != null)
-        registrars.set(String(r.registrar_id), r.registrar ?? "");
-      if (r.project_id != null)
-        projects.set(String(r.project_id), r.project ?? "");
-      statuses.add(r.status);
-    }
-    const sorted = (m: Map<string, string>) =>
-      [...m]
-        .map(([value, label]) => ({ value, label }))
-        .sort((a, b) => a.label.localeCompare(b.label));
-    return {
-      registrars: sorted(registrars),
-      projects: sorted(projects),
-      statuses: [
-        { value: "registered", label: "Registered" },
-        { value: "all", label: "All statuses" },
-        ...[...statuses]
-          .sort()
-          .map((s) => ({ value: s, label: s.replace(/_/g, " ") })),
-      ],
-    };
-  }, [rows]);
+  const options = {
+    registrars: data?.options.registrars ?? [],
+    projects: data?.options.projects ?? [],
+    statuses: [
+      { value: "registered", label: "Registered" },
+      { value: "all", label: "All statuses" },
+      ...(data?.options.statuses ?? []).map((s) => ({
+        value: s,
+        label: s.replace(/_/g, " "),
+      })),
+    ],
+  };
+  const selectLapsing = () => {
+    setSelecting(true);
+    api<Ledger>(
+      `/costs/domains/${qs({ ...filters, lapsing: "1", renewable: "1", page_size: 1000 })}`,
+    )
+      .then((r) => setSelected(new Map(r.rows.map((d) => [d.id, d]))))
+      .finally(() => setSelecting(false));
+  };
 
-  const filtered = rows.filter(
-    (d) =>
-      (status === "all" ||
-        (status === "registered" ? d.registered : d.status === status)) &&
-      (!registrar || String(d.registrar_id) === registrar) &&
-      (!project || String(d.project_id) === project) &&
-      (!autoRenew || d.auto_renew === (autoRenew === "on")) &&
-      (!expiring ||
-        (d.days_left != null &&
-          d.days_left >= 0 &&
-          d.days_left <= Number(expiring))) &&
-      (!unpriced || d.yearly_cost == null) &&
-      (!lapsing || d.lapsing) &&
-      (!healthFilter ||
-        (healthFilter === "unchecked"
-          ? d.registered && !d.health
-          : healthFilter === "critical"
-            ? d.health === "critical"
-            : d.health === "critical" || d.health === "warning")) &&
-      (!q ||
-        `${d.name} ${d.project ?? ""} ${d.server ?? ""}`
-          .toLowerCase()
-          .includes(q.toLowerCase())),
-  );
-
-  const toggle = (id: number) =>
-    setSelected((s) =>
-      s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id),
-    );
+  const toggle = (d: DomainRow) =>
+    setSelected((s) => {
+      const next = new Map(s);
+      if (next.has(d.id)) next.delete(d.id);
+      else next.set(d.id, d);
+      return next;
+    });
   const columns: Column<DomainRow>[] = [
     {
       key: "select",
@@ -326,7 +335,7 @@ export default function DomainsTab() {
           <Checkbox
             size="xs"
             checked={selected.has(d.id)}
-            onChange={() => toggle(d.id)}
+            onChange={() => toggle(d)}
             aria-label={`Select ${d.name}`}
           />
         ) : null,
@@ -355,12 +364,12 @@ export default function DomainsTab() {
       render: (d) => <RowActions d={d} onRenew={(row) => setRenewing([row])} />,
     },
   ];
-  const chosen = rows.filter((d) => selected.has(d.id));
+  const chosen = [...selected.values()];
 
   if (isLoading || !data) return <Loading />;
   return (
     <>
-      <ProblemsList rows={rows} />
+      <ProblemsList rows={data.at_risk} total={data.totals.at_risk} />
       {chosen.length > 0 && (
         <Group
           mb="sm"
@@ -382,20 +391,45 @@ export default function DomainsTab() {
           <Button
             size="xs"
             variant="subtle"
-            onClick={() => setSelected(new Set())}
+            onClick={() => setSelected(new Map())}
           >
             Clear
           </Button>
         </Group>
       )}
       <DataTable
-        rows={filtered}
+        rows={rows}
         columns={columns}
         rowKey={(d) => d.id}
-        initialSort={{ key: "expires_at", desc: false }}
-        exportName="domains-costs"
         minWidth={1000}
-        empty={rows.length ? "Nothing matches these filters" : "No domains yet"}
+        empty={
+          data.totals.domains ? "Nothing matches these filters" : "No domains yet"
+        }
+        remote={{
+          count: data.count,
+          page: data.page,
+          pageSize: data.page_size,
+          onPage: (p) => set("page", p > 1 ? String(p) : null),
+          sort,
+          onSort: (s) =>
+            setParams(
+              (p) => {
+                p.set("sort", s.key);
+                if (s.desc) p.set("desc", "1");
+                else p.delete("desc");
+                p.delete("page");
+                return p;
+              },
+              { replace: true },
+            ),
+          csvHref: `/api/costs/domains/export/${qs(query)}`,
+          footer: {
+            name: `${data.matching.domains} domains`,
+            auto_renew: `${data.matching.auto_renew_off} off`,
+            yearly_cost: usd(Number(data.matching.yearly_cost)),
+            purchase_price: usd(Number(data.matching.purchase_price)),
+          },
+        }}
         toolbar={
           <>
             <TextInput
@@ -469,42 +503,25 @@ export default function DomainsTab() {
               onChange={(v) => set("health", v)}
             />
             <CheckAllButton />
-            {filtered.some((d) => d.lapsing && d.can_renew) && (
+            {data.matching.lapsing_renewable > 0 && (
               <Button
                 size="xs"
                 variant="light"
                 color="teal"
                 mb={2}
-                onClick={() =>
-                  setSelected(
-                    new Set(
-                      filtered
-                        .filter((d) => d.lapsing && d.can_renew)
-                        .map((d) => d.id),
-                    ),
-                  )
-                }
+                loading={selecting}
+                onClick={selectLapsing}
               >
                 Select the lapsing ones
               </Button>
             )}
           </>
         }
-        footer={(rs) => ({
-          name: `${rs.length} domains`,
-          auto_renew: `${rs.filter((d) => d.registered && !d.auto_renew).length} off`,
-          yearly_cost: usd(
-            rs.reduce((a, d) => a + Number(d.yearly_cost ?? 0), 0),
-          ),
-          purchase_price: usd(
-            rs.reduce((a, d) => a + Number(d.purchase_price ?? 0), 0),
-          ),
-        })}
       />
       {renewing && (
         <RenewModal
           domains={renewing}
-          onClose={() => (setRenewing(null), setSelected(new Set()))}
+          onClose={() => (setRenewing(null), setSelected(new Map()))}
         />
       )}
     </>

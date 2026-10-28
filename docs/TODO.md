@@ -28,7 +28,6 @@ HTTP-навантаження на gunicorn 6×4. Виправлене — у `1
 1. **Пам'ять хоста.** База на 20 000 сайтів ≈ 8,3 ГБ при 7 ГБ RAM: холодний запит читає з диска (перший Dashboard
    — 7 с). Для такої мережі — 16 ГБ RAM і `PG_SHARED_BUFFERS=2–4GB`, `PG_EFFECTIVE_CACHE_SIZE` ≈ 3/4 RAM у `.env`.
 2. **Списки без пагінації** (браузер малює тисячі рядків; на дроті стиснено, але рендер важкий):
-   - `GET /api/costs/domains/` — 12,8 МБ, усі 22 000 доменів (Costs → Domains);
    - `GET /api/ai-generator/sites/` і `GET /api/link-placement/donors/` — по 1,9 МБ, 0,4 і 1,1 с;
    - Monitoring → «Expiring» (`summary()` в `apps/api/monitoring.py`): за 90 днів ≈ 5 000 доменів на 20 000;
    - `GET /api/interlinking/overview/` без `?site` — 630 КБ, кожен просканований сайт.

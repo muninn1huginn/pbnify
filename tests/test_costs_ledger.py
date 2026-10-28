@@ -42,6 +42,32 @@ def network(make_site):
     return {"a": a, "b": b, "today": today}
 
 
+def test_the_domains_tab_is_filtered_sorted_and_paged_on_the_server(network):
+    c = APIClient()
+    c.force_authenticate(get_user_model().objects.create_superuser("root", password="pw-12345"))
+    names = lambda body: [r["name"] for r in body["rows"]]  # noqa: E731
+    body = c.get("/api/costs/domains/?page_size=2").json()
+    assert names(body) == ["s3.test", "s4.test"], "soonest expiry first"
+    assert body["count"] == 5 and body["page_size"] == 2 and body["totals"]["domains"] == 5
+    last = c.get("/api/costs/domains/?page_size=2&page=99").json()
+    assert last["page"] == 3 and len(last["rows"]) == 1, "a page past the end is the last one"
+    body = c.get(f"/api/costs/domains/?project={network['a'].pk}&sort=name&desc=1").json()
+    assert names(body) == ["s4.test", "s2.test", "s1.test", "s0.test"]
+    assert body["matching"] == {"domains": 4, "auto_renew_off": 0, "yearly_cost": "51.00", "purchase_price": "48.00",
+                                "lapsing_renewable": 0}  # fmt: skip
+    assert body["totals"]["domains"] == 5, "the totals stay the platform's"
+    assert [o["label"] for o in body["options"]["projects"]] == ["A", "B"]
+    assert names(c.get("/api/costs/domains/?lapsing=1").json()) == ["s3.test"]
+    assert names(c.get("/api/costs/domains/?q=S1.TE").json()) == ["s1.test"]
+    assert names(c.get("/api/costs/domains/?sort=yearly_cost&desc=1&page_size=1").json()) == ["s4.test"]
+    assert c.get("/api/costs/domains/?auto_renew=off").json()["count"] == 1
+
+    csv = c.get(f"/api/costs/domains/export/?project={network['a'].pk}&sort=name")
+    lines = b"".join(csv.streaming_content).decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("Domain,Project,Registrar") and len(lines) == 5, "every match, not one page"
+    assert lines[1].startswith("s0.test,A,")
+
+
 def test_server_bills_are_split_by_sites_and_idle_servers_stay_unallocated(network):
     r = build(network["today"])
     projects = {p["project"]: p for p in r["projects"]}

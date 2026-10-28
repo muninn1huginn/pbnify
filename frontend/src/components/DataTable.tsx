@@ -2,6 +2,8 @@
  * A list described once by its columns: the same definitions render the cells, sort, page and export the CSV,
  * so what is on screen and what is downloaded cannot drift apart. Filtering stays with the page (it knows its
  * data); the table sorts and pages whatever rows it is given, and exports all of them in the shown order.
+ * A list too long for the browser is the server's to filter, sort and page (`remote`): the table then shows the page
+ * it is given, asks for another page or order, and its CSV link downloads every match from the server.
  */
 import { Group, Table, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
@@ -9,7 +11,7 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import type { CsvColumn, CsvValue } from "../lib/csv";
 import { Pager } from "./common";
-import { CsvButton } from "./Export";
+import { CsvButton, CsvLink } from "./Export";
 
 export interface Column<T> {
   key: string;
@@ -26,7 +28,21 @@ export interface Column<T> {
   extraCsv?: CsvColumn<T>[];
 }
 
-type Sort = { key: string; desc: boolean };
+export type Sort = { key: string; desc: boolean };
+
+export interface Remote {
+  /** matching rows, all pages */
+  count: number;
+  page: number;
+  pageSize: number;
+  onPage: (page: number) => void;
+  sort: Sort;
+  onSort: (sort: Sort) => void;
+  /** the server's CSV of every matching row, in this order */
+  csvHref: string;
+  /** the totals row, over every matching row (the server's) */
+  footer?: Partial<Record<string, ReactNode>>;
+}
 
 function compare(a: CsvValue, b: CsvValue): number {
   if (a === b) return 0;
@@ -55,6 +71,7 @@ export default function DataTable<T>({
   toolbar,
   footer,
   empty = "Nothing to show",
+  remote,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -68,26 +85,30 @@ export default function DataTable<T>({
   /** a totals row over the given rows (all of them, not one page) */
   footer?: (rows: T[]) => Partial<Record<string, ReactNode>>;
   empty?: string;
+  remote?: Remote;
 }) {
-  const [sort, setSort] = useState<Sort | undefined>(initialSort);
-  const [page, setPage] = useState(1);
+  const [localSort, setLocalSort] = useState<Sort | undefined>(initialSort);
+  const [localPage, setPage] = useState(1);
+  const sort = remote ? remote.sort : localSort;
   const sorted = useMemo(() => {
-    const col = columns.find((c) => c.key === sort?.key);
-    if (!col || !sort) return rows;
+    const col = columns.find((c) => c.key === localSort?.key);
+    if (remote || !col || !localSort) return rows;
     const out = [...rows].sort((a, b) => compare(col.value(a), col.value(b)));
-    return sort.desc ? out.reverse() : out;
-  }, [rows, columns, sort]);
-  const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const current = Math.min(page, pages);
-  const shown = sorted.slice((current - 1) * pageSize, current * pageSize);
-  const totals = footer?.(sorted);
+    return localSort.desc ? out.reverse() : out;
+  }, [rows, columns, localSort, remote]);
+  const count = remote ? remote.count : sorted.length;
+  const size = remote ? remote.pageSize : pageSize;
+  const current = remote ? remote.page : Math.min(localPage, Math.max(1, Math.ceil(sorted.length / pageSize)));
+  const shown = remote ? rows : sorted.slice((current - 1) * pageSize, current * pageSize);
+  const totals = remote ? remote.footer : footer?.(sorted);
+  const changeSort = (next: Sort) => (remote ? remote.onSort(next) : (setLocalSort(next), setPage(1)));
 
   const head = (c: Column<T>) => {
     if (c.sortable === false) return <Text size="sm" fw={600}>{c.label}</Text>;
     const active = sort?.key === c.key;
     const Icon = !active ? IconSelector : sort!.desc ? IconChevronDown : IconChevronUp;
     return (
-      <UnstyledButton onClick={() => (setSort({ key: c.key, desc: active ? !sort!.desc : false }), setPage(1))}>
+      <UnstyledButton onClick={() => changeSort({ key: c.key, desc: active ? !sort!.desc : false })}>
         <Group gap={2} wrap="nowrap" justify={c.align === "right" ? "flex-end" : undefined}>
           <Text size="sm" fw={600}>
             {c.label}
@@ -100,12 +121,16 @@ export default function DataTable<T>({
 
   return (
     <div>
-      {(toolbar || exportName) && (
+      {(toolbar || exportName || remote) && (
         <Group justify="space-between" mb="xs" gap="xs" align="flex-end">
           <Group gap="xs" align="flex-end">
             {toolbar}
           </Group>
-          {exportName && <CsvButton name={exportName} columns={csvColumns(columns)} rows={sorted} />}
+          {remote ? (
+            <CsvLink href={remote.csvHref} />
+          ) : (
+            exportName && <CsvButton name={exportName} columns={csvColumns(columns)} rows={sorted} />
+          )}
         </Group>
       )}
       <Table.ScrollContainer minWidth={minWidth}>
@@ -139,7 +164,7 @@ export default function DataTable<T>({
               </Table.Tr>
             )}
           </Table.Tbody>
-          {totals && sorted.length > 0 && (
+          {totals && count > 0 && (
             <Table.Tfoot>
               <Table.Tr>
                 {columns.map((c) => (
@@ -152,7 +177,7 @@ export default function DataTable<T>({
           )}
         </Table>
       </Table.ScrollContainer>
-      {sorted.length > pageSize && <Pager count={sorted.length} page={current} onChange={setPage} size={pageSize} />}
+      {count > size && <Pager count={count} page={current} onChange={remote ? remote.onPage : setPage} size={size} />}
     </div>
   );
 }

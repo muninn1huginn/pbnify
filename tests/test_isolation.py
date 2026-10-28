@@ -116,6 +116,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/costs/sync/": {"post": ADMIN},
     "api/costs/servers/": {"get": ADMIN},
     "api/costs/domains/": {"get": ADMIN},
+    "api/costs/domains/export/": {"get": ADMIN},
     "api/costs/usage/": {"get": ADMIN},
     "api/costs/domains/renew/": {"post": ADMIN},
     "api/costs/domains/check/": {"post": ADMIN},

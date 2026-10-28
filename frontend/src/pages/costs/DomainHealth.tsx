@@ -184,11 +184,11 @@ export function CheckAllButton() {
   );
 }
 
-export function ProblemsList({ rows }: { rows: DomainRow[] }) {
-  const atRisk = rows.filter((d) => d.health === "critical");
-  if (!atRisk.length) return null;
+/** The domains at risk: the first few of them (`rows`) and how many there are in all. */
+export function ProblemsList({ rows: atRisk, total }: { rows: Pick<DomainRow, "id" | "name" | "health_problems">[]; total: number }) {
+  if (!total) return null;
   return (
-    <Alert color="red" variant="light" mb="sm" title={`${plural(atRisk.length, "domain")} at risk`}>
+    <Alert color="red" variant="light" mb="sm" title={`${plural(total, "domain")} at risk`}>
       <List size="sm" spacing={2}>
         {atRisk.slice(0, 8).map((d) => (
           <List.Item key={d.id}>
