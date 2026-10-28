@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from apps.builder.look import Look
+from apps.wayback.ids import host_key
 from apps.wayback.postprocess import process_site, write_meta_files
 
 from .languages import Version, file_of, finish, link_tags, localize, page_key, versions
@@ -203,7 +204,12 @@ def build(job: MigrationJob) -> dict:
     only = set(page_urls) | {a.path for a in job.assets.filter(ok=True)}
     tmp = job_dir(job) / "artifacts" / ".building"
     look = Look.for_site(site)
-    report = process_site(source, tmp, scope_of(job), page_urls, site.domain.name, outbound="keep",
+    # The new domain is the site's own too: a domain rule turned its links to itself into https://<new>/…, and those
+    # are made relative like the old host's, so the preview stays inside the preview (and the site works on any host)
+    scope = scope_of(job)
+    if host_key(site.domain.name) != scope.host:
+        scope.prefixes[host_key(site.domain.name)] = ""
+    report = process_site(source, tmp, scope, page_urls, site.domain.name, outbound="keep",
                           only=only, look=look, strip_scripts=job.strip_scripts)  # fmt: skip
     finish(tmp, alternates)  # hreflang on the new domain: after the cleanup, which drops other hosts' links
     write_meta_files(tmp, site.domain.name, look)  # sitemap and robots for the new domain: in what is previewed

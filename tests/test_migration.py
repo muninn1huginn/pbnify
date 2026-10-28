@@ -24,7 +24,10 @@ HOME = """<!doctype html><html><head><title>Old Cafe</title><link rel="styleshee
 <form action="/contact" method="post"><input name="q"></form></body></html>"""
 ABOUT = '<html><head><title>About</title></head><body><a href="/">Home</a><p>We roast.</p></body></html>'
 MENU = '<html><head><title>Menu</title></head><body><a href="/gone/">Old page</a><p>Espresso.</p></body></html>'
-POST = "<html><head><title>Post</title></head><body><p>From the sitemap only.</p></body></html>"
+POST = (
+    "<html><head><title>Post</title></head><body><p>From the sitemap only.</p>"
+    '<a href="https://oldcafe.test/about/">About us</a></body></html>'
+)
 CSS = "body{background:url('../img/bg.png')}"
 SITEMAP = (
     "<urlset><url><loc>https://oldcafe.test/blog/post/</loc></url><url><loc>https://evil.test/x/</loc></url></urlset>"
@@ -326,6 +329,8 @@ def test_a_brand_profile_and_rules_go_into_the_build_counted_first_and_the_snaps
         "<title>New Cafe</title>" in (root / "index.html").read_text()
         and "We brew" in (root / "about" / "index.html").read_text()
     )
+    post = (root / "blog" / "post" / "index.html").read_text()
+    assert 'href="../../about/"' in post and "https://newcafe.test/about/" not in post, "its own link stays inside"
     assert job.rules_hash and job.report["transform"]["pages_changed"] >= 2
     assert (source.snapshot_dir(job) / "index.html").read_bytes() == before, "the snapshot is never written"
     first = job.artifact_hash
