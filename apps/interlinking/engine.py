@@ -50,13 +50,17 @@ def persist(site, release: crawl.Release, analysis: graph.Analysis, *, editable:
             types: dict[str, str], keywords: dict[str, list[str]]) -> None:  # fmt: skip
     """The scan as the site's pages and links: rows of pages no longer served go, the links are written again."""
     now = timezone.now()
+    fields = ["file", "canonical", "noindex", "title", "description", "h1", "headings", "terms", "words", "lang",
+              "content_hash", "keywords", "page_type", "in_sitemap", "editable", "inbound", "content_inbound",
+              "outbound", "content_outbound", "external_links", "depth", "scanned_at"]  # fmt: skip
     with transaction.atomic():
         LinkPage.objects.filter(site=site).exclude(path__in=list(release.pages)).delete()
         existing = {r.path: r for r in LinkPage.objects.filter(site=site)}
-        rows = []
+        rows, changed = [], []
         for path, page in release.pages.items():
             c = analysis.counts[path]
             row = existing.get(path) or LinkPage(site=site, path=path)
+            before = [getattr(row, f) for f in fields] if row.pk else None
             row.file, row.canonical, row.noindex = page.file, page.canonical, page.noindex
             row.title, row.description, row.h1, row.headings = page.title, page.description, page.h1, page.headings
             row.terms, row.words, row.lang, row.content_hash = page.terms, page.words, page.lang, page.content_hash
@@ -68,11 +72,10 @@ def persist(site, release: crawl.Release, analysis: graph.Analysis, *, editable:
             if not page.reused or row.pk is None:
                 row.scanned_at = now
             rows.append(row)
+            if before is not None and before != [getattr(row, f) for f in fields]:
+                changed.append(row)  # a page nothing changed on is not written again (thousands on a large site)
         LinkPage.objects.bulk_create([r for r in rows if r.pk is None], batch_size=500)
-        fields = ["file", "canonical", "noindex", "title", "description", "h1", "headings", "terms", "words", "lang",
-                  "content_hash", "keywords", "page_type", "in_sitemap", "editable", "inbound", "content_inbound",
-                  "outbound", "content_outbound", "external_links", "depth", "scanned_at"]  # fmt: skip
-        LinkPage.objects.bulk_update([r for r in rows if r.pk is not None], fields, batch_size=500)
+        LinkPage.objects.bulk_update(changed, fields, batch_size=500)
         ids = dict(LinkPage.objects.filter(site=site).values_list("path", "pk"))
         LinkEdge.objects.filter(site=site).delete()
         LinkEdge.objects.bulk_create([
@@ -175,7 +178,12 @@ def copies(index: Index, counts: dict) -> set[str]:
     def rank(p):
         return len(counts[p].inbound) if p in counts else 0, -len(p), p
 
-    return {p for p in index.pages for q in index.related(p) if rank(q) > rank(p) and index.alike(p, q) >= COPY}
+    groups = defaultdict(list)  # only pages with the same heaviest words can be copies: not every pair is compared
+    for p in index.pages:
+        if index.vectors[p]:
+            groups[index.heaviest(p)].append(p)
+    return {p for group in groups.values() for p in group for q in group
+            if rank(q) > rank(p) and index.alike(p, q) >= COPY}  # fmt: skip
 
 
 def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -> list[LinkSuggestion]:

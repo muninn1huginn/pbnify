@@ -31,6 +31,7 @@ COMMON_TITLE_SHARE = 0.5  # a title word in more than this share of the titles i
 COMMON_TITLE_MIN = 3  # and in this many titles at least: on a small site two titles sharing a word say nothing
 INFORMATIVE = 0.75  # rarity: a shared word is a reason when at most a quarter of the other pages have it
 MIN_SHARED = 2
+RELATED_MAX = 60  # pages scored for one source at most: it takes a couple of links a run
 SLUG_NOISE = {"index", "html", "htm", "php", "asp", "aspx", "page", "amp"}
 
 
@@ -71,12 +72,15 @@ class Index:
             df.update(set(p.terms))
         self.n = n
         self.df = df
+        self._idf = {}  # asked millions of times on a large site: each word's once
         title_df = Counter()
         for p in pages.values():
             title_df.update(_content_stems(p.title, p.lang or "en"))
         self.site_title = {s for s, c in title_df.items() if c >= COMMON_TITLE_MIN and c / n > COMMON_TITLE_SHARE}
         self.targets = {path: self._target(p, (keywords or {}).get(path, [])) for path, p in pages.items()}
-        self.norms = {path: self._norm(p.terms) for path, p in pages.items()}
+        # each page's terms weighted (count × idf) and scaled to length 1: two texts' likeness is a dot product
+        self.vectors = {path: self._vector(p.terms) for path, p in pages.items()}
+        self.phrased = {path for path, t in self.targets.items() if any(" " in k for k, _ in t.keywords)}
         self.by_stem: dict[str, set[str]] = {}
         for path, t in self.targets.items():
             for s in t.vocab:
@@ -85,7 +89,10 @@ class Index:
     def idf(self, s: str) -> float:
         if self.n < 2:
             return 1.0
-        return max(0.0, min(1.0, math.log((self.n + 1) / (self.df.get(s, 0) + 1)) / math.log(self.n + 1)))
+        if (v := self._idf.get(s)) is None:
+            v = self._idf[s] = max(0.0, min(1.0, math.log((self.n + 1) / (self.df.get(s, 0) + 1))
+                                            / math.log(self.n + 1)))  # fmt: skip
+        return v
 
     def rarity(self, s: str) -> float:
         """For a word two pages share: 1 when no other page has it, 0 when every other page does."""
@@ -94,8 +101,10 @@ class Index:
             return 1.0
         return max(0.0, 1 - max(0, self.df.get(s, 0) - 2) / pool)
 
-    def _norm(self, terms: dict) -> float:
-        return math.sqrt(sum((c * self.idf(s)) ** 2 for s, c in terms.items())) or 1.0
+    def _vector(self, terms: dict) -> dict[str, float]:
+        weighted = {s: c * self.idf(s) for s, c in terms.items()}
+        norm = math.sqrt(sum(w * w for w in weighted.values())) or 1.0
+        return {s: w / norm for s, w in weighted.items() if w}
 
     def _target(self, p: Page, keywords: list[str]) -> Target:
         lang = p.lang or "en"
@@ -114,9 +123,11 @@ class Index:
         found = [s for s in stems if s in terms]
         return sum(self.idf(s) for s in found) / weight, found
 
-    def _cosine(self, a: dict, b: dict, na: float, nb: float) -> float:
-        dot = sum(c * b[s] * self.idf(s) ** 2 for s, c in a.items() if s in b)
-        return dot / (na * nb)
+    def _cosine(self, source: str, target: str) -> float:
+        a, b = self.vectors[source], self.vectors[target]
+        if len(a) > len(b):
+            a, b = b, a
+        return sum(w * b[s] for s, w in a.items() if s in b)
 
     def score(self, source: str, target: str, weights: dict[str, float]) -> Score:
         src, t = self.pages[source], self.targets[target]
@@ -124,7 +135,7 @@ class Index:
         title, title_found = self._coverage(t.title, terms)
         heads, heads_found = self._coverage(t.headings, terms)
         slug, _ = self._coverage(t.slug, terms)
-        content = self._cosine(terms, self.pages[target].terms, self.norms[source], self.norms[target])
+        content = self._cosine(source, target)
         kw_found = [k for k, key in t.keywords if key and all(s in terms for s in key.split())]
         raw = {"title": title, "headings": heads, "content": content, "slug": slug,
                "keywords": len(kw_found) / len(t.keywords) if t.keywords else 0.0}  # fmt: skip
@@ -149,14 +160,25 @@ class Index:
 
     def alike(self, source: str, target: str) -> float:
         """How alike the two texts are (0–1): the content signal before its weight."""
-        return self._cosine(self.pages[source].terms, self.pages[target].terms, self.norms[source], self.norms[target])
+        return self._cosine(source, target)
+
+    def heaviest(self, path: str, n: int = 3) -> frozenset:
+        """The page's n most telling words: two copies of one text have the same ones."""
+        v = self.vectors[path]
+        return frozenset(sorted(v, key=lambda s: (-v[s], s))[:n])
 
     def related(self, source: str) -> set[str]:
-        """The pages sharing an informative word of their title, headings or keywords with the source's text: the
-        only ones worth scoring (the rest score zero)."""
-        found = set()
+        """The pages sharing informative words of their title, headings or keywords with the source's text: the
+        only ones worth scoring. A page sharing one such word scores zero (MIN_SHARED) unless a keyword of several
+        words is in the text, so it is left out here: on a large site most pairs are like that."""
+        hits, weight = Counter(), Counter()
         for s in self.pages[source].terms:
-            if s in self.by_stem and self.rarity(s) >= INFORMATIVE:
-                found |= self.by_stem[s]
-        found.discard(source)
-        return found
+            if s in self.by_stem and (r := self.rarity(s)) >= INFORMATIVE:
+                for p in self.by_stem[s]:
+                    hits[p] += 1
+                    weight[p] += r
+        hits.pop(source, None)
+        found = [p for p, n in hits.items() if n >= MIN_SHARED or p in self.phrased]
+        if len(found) > RELATED_MAX:  # a large site: the closest ones (pairs grow as the square of the pages)
+            found = sorted(found, key=lambda p: (-weight[p], p))[:RELATED_MAX]
+        return set(found)
