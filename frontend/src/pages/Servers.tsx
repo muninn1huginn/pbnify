@@ -579,7 +579,12 @@ function ResourceDetails({ r }: { r: ServerResources }) {
       : []),
     ["Sites directory", fmtBytes(r.sites_bytes)],
     ["Memory", r.memory ? `${fmtBytes(r.memory.total - r.memory.available)} of ${fmtBytes(r.memory.total)}` : "—"],
-    ["Load", r.load ? `${r.load["1m"]} · ${r.load["5m"]} · ${r.load["15m"]} on ${r.load.cpus} CPU` : "—"],
+    ...(r.load?.host
+      ? ([
+          ["CPU (container)", r.load.pct != null ? `${r.load.pct}% of ${r.load.cpus} CPU` : "—"],
+          ["Load (host)", `${r.load["1m"]} · ${r.load["5m"]} · ${r.load["15m"]}`],
+        ] as [string, string][])
+      : ([["Load", r.load ? `${r.load["1m"]} · ${r.load["5m"]} · ${r.load["15m"]} on ${r.load.cpus} CPU` : "—"]] as [string, string][])),
     ["Uptime", fmtUptime(r.uptime_s)],
     ...Object.entries(r.services ?? {}).map(([k, v]) => [k, v] as [string, string]),
     ["Collected", r.collected_at ? fmtDate(r.collected_at) : "never"],
@@ -707,27 +712,46 @@ export default function ServersPage() {
     },
   });
 
-  // Audits log in over SSH (on the provisioning worker): a few at a time.
-  const runAudits = async (targets: Server[]) => {
-    setAuditing(targets.map((s) => s.id));
-    const queue = [...targets];
-    let bad = 0;
-    await Promise.all(
-      Array.from({ length: 3 }, async () => {
-        for (let s = queue.shift(); s; s = queue.shift()) {
-          try {
-            const r = await post<Server>(`/servers/${s.id}/audit/`);
-            if (!r.security.ok) bad += 1;
-          } catch {
-            bad += 1;
-          }
-          setAuditing((a) => a.filter((id) => id !== s!.id));
-          qc.invalidateQueries({ queryKey: ["servers"] });
-        }
-      }),
-    );
-    setAuditing([]);
-    notifyOk(`Audited ${plural(targets.length, "server")}${bad ? `, ${bad} with issues` : ", all secure"}`);
+  // One server: audited while the request waits, its result at once.
+  const auditOne = async (s: Server) => {
+    setAuditing([s.id]);
+    try {
+      const r = await post<Server>(`/servers/${s.id}/audit/`);
+      notifyOk(`Audited ${s.name}${r.security.ok ? ": secure" : ": issues found"}`);
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setAuditing([]);
+      qc.invalidateQueries({ queryKey: ["servers"] });
+    }
+  };
+
+  // Many: queued on the provisioning worker (202), several at once; the page follows each server's
+  // security.checked_at until all are newer than the request, showing which are still to come.
+  const auditAll = async (targets: Server[]) => {
+    const ids = targets.map((s) => s.id);
+    setAuditing(ids);
+    try {
+      const { started_at } = await post<{ servers: number[]; started_at: string }>("/servers/audit_all/", { ids });
+      const since = Date.parse(started_at);
+      const deadline = Date.now() + 15 * 60_000;
+      let fresh: Server[] = [];
+      for (;;) {
+        const page = await api<Page<Server>>(`/servers/${qs({ page_size: 500 })}`);
+        qc.setQueryData(["servers", "all"], page);
+        fresh = page.results.filter((s) => ids.includes(s.id) && Date.parse(s.security?.checked_at ?? "") >= since);
+        setAuditing(ids.filter((id) => !fresh.some((s) => s.id === id)));
+        if (fresh.length === ids.length || Date.now() > deadline) break;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      const bad = fresh.filter((s) => !s.security?.ok).length;
+      const missing = ids.length - fresh.length;
+      notifyOk(`Audited ${plural(fresh.length, "server")}${bad ? `, ${bad} with issues` : ", all secure"}${missing ? `; ${missing} did not answer in time` : ""}`);
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setAuditing([]);
+    }
   };
 
   // Resource snapshots: read-only SSH from the provisioning worker; all requested servers in one call.
@@ -818,7 +842,7 @@ export default function ServersPage() {
           <Button variant="light" leftSection={<IconChartBar size={16} />} disabled={!collectable.length || collecting.length > 0} onClick={() => collectStats(collectable)}>
             {collecting.length > 0 ? `Collecting… ${collecting.length} to go` : "Collect stats"}
           </Button>
-          <Button variant="light" leftSection={<IconShieldCheck size={16} />} loading={auditing.length > 0} disabled={!auditable.length} onClick={() => runAudits(auditable)}>
+          <Button variant="light" leftSection={<IconShieldCheck size={16} />} loading={auditing.length > 0} disabled={!auditable.length} onClick={() => auditAll(auditable)}>
             Audit all ({auditable.length})
           </Button>
           {own.length > 0 ? (
@@ -1033,7 +1057,7 @@ export default function ServersPage() {
                       )}
                       {!s.security?.fake && (
                         <Tooltip label="Audit now (read-only)">
-                          <ActionIcon variant="subtle" onClick={() => runAudits([s])} loading={auditing.includes(s.id)} aria-label={`Audit ${s.name}`}>
+                          <ActionIcon variant="subtle" onClick={() => auditOne(s)} loading={auditing.includes(s.id)} aria-label={`Audit ${s.name}`}>
                             <IconShieldCheck size={16} />
                           </ActionIcon>
                         </Tooltip>

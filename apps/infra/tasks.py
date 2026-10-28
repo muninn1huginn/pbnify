@@ -41,6 +41,17 @@ def audit_servers() -> dict:
 
 
 @shared_task(acks_late=True)
+def audit_these(server_ids: list[int]) -> dict:
+    """Audit all (the Servers page): these servers in the background on the provisioning worker, several at once;
+    the page follows each server's security.checked_at."""
+    from .models import Server
+    from .security import audit_many
+
+    results = audit_many(Server.objects.select_related("provider").filter(pk__in=server_ids))
+    return {"audited": len(results), "failing": sum(1 for r in results.values() if not r["ok"])}
+
+
+@shared_task(acks_late=True)
 def collect_resources(server_ids: list[int]) -> int:
     """Resource snapshots of these servers, in the background on the provisioning worker (it holds the admin
     key); the Servers page follows each server's resources.collected_at."""

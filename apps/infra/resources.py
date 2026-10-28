@@ -25,6 +25,13 @@ echo "mem=$(awk '/^MemTotal:/{{t=$2}} /^MemAvailable:/{{a=$2}} END{{print t" "a}
 echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
 echo "cpus=$(nproc 2>/dev/null)"
 echo "uptime=$(cut -d' ' -f1 /proc/uptime)"
+virt=$(systemd-detect-virt -c 2>/dev/null); echo "virt=$virt"
+if [ -n "$virt" ] && [ "$virt" != none ] && [ -r /sys/fs/cgroup/cpu.stat ]; then  # a second, in a container only
+  t1=$(date +%s%N); u1=$(awk '/^usage_usec/{{print $2}}' /sys/fs/cgroup/cpu.stat); sleep 1
+  t2=$(date +%s%N); u2=$(awk '/^usage_usec/{{print $2}}' /sys/fs/cgroup/cpu.stat)
+  echo "cg_cpu=$u1 $u2 $t1 $t2"
+  echo "cg_max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null)"
+fi
 echo "caddy=$(systemctl is-active caddy 2>/dev/null)"
 echo "cloudflared=$(systemctl is-active cloudflared 2>/dev/null)"
 """
@@ -48,6 +55,19 @@ def _disk(value: str) -> dict | None:
     return out
 
 
+def _container_cpu_pct(values: dict, cpus: int) -> float | None:
+    """The container's CPU use over the probe's second, as a share of what it may use (cpu.max, else its CPUs)."""
+    try:
+        u1, u2, t1, t2 = (int(x) for x in values.get("cg_cpu", "").split())
+    except ValueError:
+        return None
+    quota, _, period = values.get("cg_max", "").partition(" ")
+    limit = int(quota) / int(period) if quota.isdigit() and period.strip().isdigit() else cpus
+    if not limit or t2 <= t1:
+        return None
+    return round((u2 - u1) / ((t2 - t1) / 1000) / limit * 100, 1)
+
+
 def parse(output: str, *, tunnel: bool = False) -> dict:
     values = {k: v.strip() for k, v in (line.split("=", 1) for line in output.splitlines() if "=" in line)}
     result: dict = {"collected_at": timezone.now().isoformat()}
@@ -67,6 +87,10 @@ def parse(output: str, *, tunnel: bool = False) -> dict:
                           "pct": round(load[0] / cpus * 100, 1) if cpus else None}  # fmt: skip
     except (ValueError, IndexError):
         result["load"] = None
+    if result["load"] and values.get("virt", "none") not in ("", "none"):
+        # A container (LXC) without lxcfs sees the host's /proc/loadavg: its own CPU comes from its cgroup instead
+        result["load"]["host"] = True
+        result["load"]["pct"] = _container_cpu_pct(values, result["load"]["cpus"])
     try:
         result["uptime_s"] = int(float(values.get("uptime", "")))
     except ValueError:

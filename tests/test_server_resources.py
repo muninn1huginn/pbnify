@@ -34,6 +34,17 @@ def test_parse_reads_every_figure_and_warns_on_a_full_disk():
     assert r["warnings"] == ["Disk 90% full", "cloudflared is inactive"] and r["ok"] is False
 
 
+def test_a_container_shows_its_own_cpu_not_its_hosts_load():
+    second = 1_000_000_000  # ns
+    out = PROBE_OUTPUT.replace("load=0.50", "load=12.00") + f"virt=lxc\ncg_cpu=1000000 1500000 0 {second}\n"
+    load = parse(out + "cg_max=max 100000\n")["load"]
+    assert load["host"] is True and load["1m"] == 12.0
+    assert load["pct"] == 25.0, "half a CPU-second of 2 CPUs, not the host's 12 / 2"
+    assert parse(out + "cg_max=50000 100000\n")["load"]["pct"] == 100.0, "of its quota: half a CPU"
+    assert parse(out.replace("cg_cpu", "x"))["load"]["pct"] is None, "no cgroup figures: unknown, not the host's"
+    assert "host" not in parse(PROBE_OUTPUT + "virt=none\n")["load"]
+
+
 def test_parse_without_tunnel_ignores_cloudflared_and_tolerates_gaps():
     r = parse("disk_root=100 10 90\ncaddy=active\n")
     assert r["services"] == {"caddy": "active"} and r["ok"] is True
@@ -88,6 +99,21 @@ def test_collect_stats_endpoint(fakes, settings):
     r = c.post("/api/servers/collect_stats/", {}, format="json")
     assert sorted(r.json()["servers"]) == sorted([a.pk, b.pk])
     assert c.get(f"/api/servers/{b.pk}/").json()["resources"]["collected_at"]
+
+
+def test_audit_all_runs_in_the_background_and_lands_on_each_server(fakes):
+    admin = get_user_model().objects.create_superuser("root", password="pw-12345")
+    c = APIClient()
+    c.force_authenticate(admin)
+    a = Server.objects.create(provider=fakes["hosting"], name="a", status=Server.Status.ACTIVE)
+    b = Server.objects.create(provider=fakes["hosting"], name="b", status=Server.Status.ACTIVE)
+    r = c.post("/api/servers/audit_all/", {"ids": [a.pk]}, format="json")
+    assert r.status_code == 202 and r.json()["servers"] == [a.pk]
+    assert c.get(f"/api/servers/{a.pk}/").json()["security"]["checked_at"]
+    assert not c.get(f"/api/servers/{b.pk}/").json()["security"]
+    r = c.post("/api/servers/audit_all/", {}, format="json")
+    assert sorted(r.json()["servers"]) == sorted([a.pk, b.pk])
+    assert c.get(f"/api/servers/{b.pk}/").json()["security"]["checked_at"]
 
 
 def test_many_servers_are_read_in_parallel(fakes, monkeypatch, settings):

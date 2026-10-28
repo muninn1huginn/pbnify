@@ -905,6 +905,24 @@ class ServerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
             infra_tasks.collect_resources.apply_async(args=[ids], queue="provisioning")
         return Response({"servers": ids, "started_at": started_at}, status=status.HTTP_202_ACCEPTED)
 
+    @action(detail=False, methods=["post"])
+    def audit_all(self, request):
+        """The security audit of {"ids": [...]} or, without ids, of every server that exists: queued for the
+        provisioning worker (several at once), answered at once with 202; the page follows security.checked_at.
+        Hundreds of servers were hundreds of requests from the browser, each holding a web thread over SSH."""
+        if not is_admin(request.user):
+            return Response({"detail": "Only admins can do this"}, status=status.HTTP_403_FORBIDDEN)
+        servers = Server.objects.exclude(status__in=[Server.Status.CREATING, Server.Status.DELETED])
+        if ids := request.data.get("ids"):
+            servers = servers.filter(pk__in=ids)
+        ids = list(servers.values_list("pk", flat=True))
+        started_at = timezone.now()
+        if settings.CELERY_TASK_ALWAYS_EAGER:
+            infra_tasks.audit_these(ids)
+        else:
+            infra_tasks.audit_these.apply_async(args=[ids], queue="provisioning")
+        return Response({"servers": ids, "started_at": started_at}, status=status.HTTP_202_ACCEPTED)
+
     @action(detail=False, methods=["get"], url_path="deploy_key")
     def deploy_key(self, request):
         """Public half of the platform's admin SSH key: goes into /root/.ssh/authorized_keys of own servers."""

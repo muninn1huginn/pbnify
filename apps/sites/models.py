@@ -129,8 +129,15 @@ class BrandProfile(TimeStamped):
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.brand_name) or slugify(self.site.domain.name.replace(".", "-"))
+            self.slug = self._free_slug(slugify(self.brand_name) or slugify(self.site.domain.name.replace(".", "-")))
         super().save(*args, **kwargs)
+
+    def _free_slug(self, base: str) -> str:
+        """The slug is unique: a second site of the same brand name gets base-2, base-3…"""
+        base = base[:110]
+        others = BrandProfile.objects.filter(slug__startswith=base).exclude(pk=self.pk)
+        taken = set(others.values_list("slug", flat=True))
+        return next(s for s in (base, *(f"{base}-{i}" for i in range(2, len(taken) + 3))) if s not in taken)
 
 
 class SiteCategory(models.Model):

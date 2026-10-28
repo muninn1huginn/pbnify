@@ -193,3 +193,14 @@ def test_each_provider_account_has_a_budget_of_its_own_and_its_own_pause(setting
     assert 25 < paused.value.retry_after <= 30, "as long as the provider asked"
     two._req("GET", "/zones")
     two._req("GET", "/zones")
+
+
+def test_the_demo_launches_again_and_two_sites_may_share_a_brand_name(settings, tmp_path):
+    from django.core.management import call_command
+
+    from apps.sites.models import BrandProfile
+
+    call_command("launch_demo", "one.test", stdout=open(tmp_path / "out", "w"))
+    call_command("launch_demo", "two.test", stdout=open(tmp_path / "out", "w"))
+    call_command("launch_demo", "two.test", stdout=open(tmp_path / "out", "w"))  # again: nothing new
+    assert sorted(BrandProfile.objects.values_list("slug", flat=True)) == ["lumiere-skin-notes", "lumiere-skin-notes-2"]

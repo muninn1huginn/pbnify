@@ -458,7 +458,8 @@ export interface ServerResources {
   sites_disk?: DiskUsage | null;
   sites_bytes?: number | null;
   memory?: { total: number; available: number; pct: number } | null;
-  load?: { "1m": number; "5m": number; "15m": number; cpus: number; pct: number | null } | null;
+  /** host: a container that sees its host's load average; pct is then its own CPU use (cgroup) */
+  load?: { "1m": number; "5m": number; "15m": number; cpus: number; pct: number | null; host?: boolean } | null;
   uptime_s?: number | null;
   services?: Record<string, string>;
   warnings?: string[];
