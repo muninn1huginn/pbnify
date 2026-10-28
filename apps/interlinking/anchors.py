@@ -53,13 +53,21 @@ def clean_title(title: str, site_title: set[str], lang: str) -> str:
     return min(parts, key=lambda p: (sum(stem(w, lang) in site_title for w in _words(p, lang)[0]), -len(p)))
 
 
-def _subphrases(text: str, lang: str):
+def _own(words: list[str], stop: list[bool], site_title: set[str], lang: str) -> bool:
+    """A word of the page's own, not only the site's: "Ice Casino" of "Cadastro no Ice Casino" names the site, a
+    link to the sign-up page needs "cadastro"."""
+    return any(not s and stem(w, lang) not in site_title for w, s in zip(words, stop, strict=True))
+
+
+def _subphrases(text: str, lang: str, site_title: set[str] = frozenset()):
     """The phrase's start or end, 2–4 words: a piece cut out of its middle ("hair mask for curly" of "keratin hair
     mask for curly hair") reads as a broken phrase."""
     words, stop = _words(text, lang)
     for n in PARTIAL_WORDS:
         for i in sorted({0, len(words) - n}) if len(words) > n else ():
             if stop[i] or stop[i + n - 1] or sum(not s for s in stop[i : i + n]) < 2:
+                continue
+            if not _own(words[i : i + n], stop[i : i + n], site_title, lang):
                 continue
             yield [stem(w, lang) if not s else w for w, s in zip(words[i : i + n], stop[i : i + n], strict=True)]
 
@@ -72,11 +80,13 @@ def phrases(target: Page, index: Index, brand: str, keywords: list[str]) -> list
     out, seen = [], set()
     for text in whole:
         stems = _phrase_stems(text or "", lang)
+        if not _own(*_words(text or "", lang), index.site_title, lang):
+            continue
         if stems and len(stems) <= insert.MAX_ANCHOR_WORDS and tuple(stems) not in seen:
             seen.add(tuple(stems))
             out.append(("exact", stems))
     for text in whole:
-        for stems in _subphrases(text or "", lang):
+        for stems in _subphrases(text or "", lang, index.site_title):
             if tuple(stems) not in seen:
                 seen.add(tuple(stems))
                 out.append(("partial", stems))

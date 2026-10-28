@@ -169,6 +169,15 @@ def find_anchor(text: PageText, target: crawl.Page, index: Index, cfg: Interlink
     return (best[1], best[2]) if best else None
 
 
+def copies(index: Index, counts: dict) -> set[str]:
+    """Pages that are another page's copy (texts COPY alike): of each such pair, the one fewer pages link to (else
+    the longer address). A link to it would send readers and search engines to the duplicate."""
+    def rank(p):
+        return len(counts[p].inbound) if p in counts else 0, -len(p), p
+
+    return {p for p in index.pages for q in index.related(p) if rank(q) > rank(p) and index.alike(p, q) >= COPY}
+
+
 def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -> list[LinkSuggestion]:
     cfg = InterlinkSettings.of(site)
     adapter = adapter_for(site)
@@ -184,24 +193,24 @@ def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -
     statuses = adapter.statuses()
     ours = our_drafts(site)
 
+    duplicates = copies(index, analysis.counts)
+
     def target_ok(p: str) -> bool:
         r = rows.get(p)
-        return (r is not None and in_scope(p, cfg) and not r.canonical and (cfg.link_noindex or not r.noindex)
+        return (r is not None and p not in duplicates and in_scope(p, cfg) and not r.canonical
+                and (cfg.link_noindex or not r.noindex)
                 and (not cfg.page_types or r.page_type in cfg.page_types))  # fmt: skip
 
     sources = [p for p, r in rows.items() if r.editable and target_ok(p) and r.content_outbound < cfg.max_content_links]
     taken_pairs = set(LinkSuggestion.objects.filter(site=site, status__in=[*ACTIVE, S.REJECTED])
                       .values_list("source_path", "target_path"))  # fmt: skip
-    candidates, copies = [], 0
+    candidates = []
     for src in sources:
         lang = pages[src].lang
         for tgt in index.related(src):
             if (src, tgt) in taken_pairs or tgt in analysis.counts[src].outbound or not target_ok(tgt):
                 continue
             if pages[tgt].lang != lang:
-                continue
-            if index.alike(src, tgt) >= COPY:
-                copies += 1
                 continue
             scored = index.score(src, tgt, weights)
             if scored.score < cfg.min_score:
@@ -221,7 +230,7 @@ def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -
     per_source, per_target, made = Counter(), Counter(), []
     texts: dict[str, PageText | None] = {}
     taken: dict[str, dict] = defaultdict(dict)
-    skipped = Counter({"the two pages are copies of each other": copies} if copies else {})
+    skipped = Counter({"copies of another page, left out": len(duplicates)} if duplicates else {})
     for _, src, tgt, scored, why in candidates:
         if len(made) >= cfg.max_links_per_run:
             break

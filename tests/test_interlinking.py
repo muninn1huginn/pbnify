@@ -249,6 +249,17 @@ def test_one_common_word_is_not_a_reason():
     assert good.score > 0.2 and good.reasons and set(good.signals) <= {"title", "headings", "content", "slug"}
 
 
+def test_the_sites_name_alone_is_no_anchor_for_one_of_its_pages():
+    """"Ice Casino" of "Cadastro no Ice Casino" is in every title of the site: an anchor needs "cadastro"."""
+    from apps.interlinking import anchors
+
+    titles = ["Cadastro no Ice Casino", "Login no Ice Casino", "Bônus do Ice Casino", "Giros grátis Ice Casino"]
+    pages = {f"/{i}/": _page(f"/{i}/", t, lang="pt", terms={"ice": 2, "casino": 2}) for i, t in enumerate(titles)}
+    index = Index(pages)
+    found = [" ".join(stems) for _, stems in anchors.phrases(pages["/0/"], index, "", [])]
+    assert found and all("cadastr" in f for f in found), found
+
+
 # --- the whole run on a restored site ----------------------------------------------------------------------------
 
 
@@ -270,16 +281,16 @@ def test_analyze_reports_without_changing_anything(restored, operator):
 
 
 def test_a_copy_of_a_page_under_another_address_is_never_linked_to_it(restored, operator):
-    """A migrated site had every page twice (/bonus/ and /pt-br/bonus/, no canonical): the copy is not a page to
-    link to, however alike it is."""
+    """A migrated site had every page twice (/bonus/ and /pt-br/bonus/, no canonical): the copy, the one fewer
+    pages link to, takes no link and gives none."""
     out = restored.wayback_plan.output_path
     (out / "pt" / "night-cream").mkdir(parents=True)
     (out / "pt" / "night-cream" / "index.html").write_text(CREAM)
     launch(restored)
     r = run(restored, "suggest", operator)
     pairs = {(s.source_path, s.target_path) for s in r.suggestions.all()}
-    assert ("/night-cream/", "/pt/night-cream/") not in pairs and ("/pt/night-cream/", "/night-cream/") not in pairs
-    assert r.result["skipped"]["the two pages are copies of each other"] == 2
+    assert not [p for p in pairs if "/pt/night-cream/" in p]
+    assert r.result["skipped"]["copies of another page, left out"] == 1
     assert ("/blog/hydration/", "/night-cream/") in pairs, "a page that is not a copy is linked as before"
 
 
