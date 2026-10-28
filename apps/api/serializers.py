@@ -51,10 +51,14 @@ def _allowed_source(user, source):
 
 
 def has_content(site) -> bool:
-    """Pages the Content editor can open: a restored archive, or the AI Generator's pages (apps.cms.sources)."""
+    """Pages the Content editor can open: a restored archive, a migrated site's approved import, or the AI
+    Generator's pages (apps.cms.sources)."""
     if site.kind == site.Kind.WAYBACK:
         plan = getattr(site, "wayback_plan", None)
         return bool(plan and plan.output_dir)
+    if site.kind == site.Kind.MIGRATED:
+        job = getattr(site, "migration", None)
+        return bool(job and job.approved_hash)
     return getattr(site, "ai_spec", None) is not None
 
 

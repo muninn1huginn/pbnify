@@ -195,10 +195,13 @@ def test_approval_is_an_admins_incomplete_only_on_purpose_and_the_deploy_takes_e
 
 
 def test_a_migrated_site_launches_through_the_usual_pipeline_and_its_pages_are_editable(target, admin, live_web):
+    from apps.api.serializers import has_content
     from apps.cms.sources import source_for
 
     job = services.start(target, admin, source_url="https://oldcafe.test/")
+    assert not has_content(Site.objects.get(pk=target.pk)), "nothing approved: no Content button"
     services.approve(MigrationJob.objects.get(pk=job.pk), admin, accept_incomplete=True)
+    assert has_content(Site.objects.get(pk=target.pk)), "the Sites tab shows its Content button"
     result = run_job(create_job("launch_site", target, user=admin).pk)
     assert result.status == "succeeded", result.error
     target.refresh_from_db()
