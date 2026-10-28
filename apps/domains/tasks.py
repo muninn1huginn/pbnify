@@ -11,7 +11,7 @@ def sync_registrars() -> dict:
 
 @shared_task
 def check_domain_health() -> dict:
-    """Daily, after the registrar sync: every registered domain as the registry sees it (apps.domains.health)."""
+    """Hourly: the registered domains due a check, as the registry sees them (apps.domains.health.check_all)."""
     from .health import check_all
 
     return check_all()

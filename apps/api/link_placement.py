@@ -102,9 +102,13 @@ class AcceptorViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
-        qs = services.acceptors_for(self.request.user).annotate(
-            placement_count=Count("placements", distinct=True),
-            live_count=Count("placements", filter=Q(placements__in_site=True), distinct=True),
+        qs = (
+            services.acceptors_for(self.request.user)
+            .prefetch_related("allowed_users")
+            .annotate(
+                placement_count=Count("placements", distinct=True),
+                live_count=Count("placements", filter=Q(placements__in_site=True), distinct=True),
+            )
         )
         p = self.request.query_params
         if p.get("status"):
@@ -403,6 +407,8 @@ class PlanSerializer(serializers.ModelSerializer):
         read_only_fields = ["status"]
 
     def get_counts(self, obj):
+        if (counts := self.context.get("counts")) is not None:  # the list's, in one query
+            return counts.get(obj.pk, {})
         rows = obj.placements.values("status").annotate(n=Count("pk"))
         return {r["status"]: r["n"] for r in rows}
 
@@ -416,6 +422,16 @@ class PlanViewSet(viewsets.ModelViewSet):
         if q := self.request.query_params.get("q"):
             qs = qs.filter(name__icontains=q)
         return qs.order_by("-created_at")
+
+    def list(self, request, *args, **kwargs):
+        plans = list(self.filter_queryset(self.get_queryset()))
+        counts = {}
+        rows = (Placement.objects.filter(plan__in=[p.pk for p in plans]).values("plan_id", "status")
+                .annotate(n=Count("pk")).order_by())  # fmt: skip
+        for r in rows:
+            counts.setdefault(r["plan_id"], {})[r["status"]] = r["n"]
+        context = {**self.get_serializer_context(), "counts": counts}
+        return Response(self.get_serializer_class()(plans, many=True, context=context).data)
 
     def perform_create(self, serializer):
         plan = serializer.save(created_by=self.request.user)
@@ -471,12 +487,15 @@ def check_page(request):
 @api_view(["GET"])
 def jobs(request):
     placements = services.placements_for(request.user)
-    names = {str(p.pk): str(p) for p in placements.select_related("donor_site__domain", "acceptor")}
     qs = services.jobs_for_placements(placements).order_by("-created_at")
     if request.query_params.get("status"):
         qs = qs.filter(status__in=request.query_params["status"].split(","))
+    shown = list(qs.prefetch_related("steps")[:200])
+    # the names of the shown jobs' placements only (all of them: 1.7 s at 20 000 placements)
+    names = {str(p.pk): str(p) for p in placements.filter(pk__in={int(j.object_id) for j in shown})
+             .select_related("donor_site__domain", "acceptor")}  # fmt: skip
     rows = []
-    for job in qs.prefetch_related("steps")[:200]:
+    for job in shown:
         steps = list(job.steps.all())
         done = sum(1 for s in steps if s.status in ("done", "skipped"))
         current = next((s.name for s in steps if s.status in ("running", "pending", "failed")), "")

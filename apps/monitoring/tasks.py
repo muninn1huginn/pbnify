@@ -16,7 +16,7 @@ from apps.notifications.targets import audience_of_domains
 from apps.sites.models import Site
 
 from .alerts import open_alert, resolve_alert
-from .models import SiteCheck
+from .models import Alert, SiteCheck
 
 log = logging.getLogger(__name__)
 CERT_EVERY = timedelta(hours=20)  # a certificate's expiry moves by days: read it about once a day
@@ -81,6 +81,14 @@ def _check_all_sites():
     threads and touch no database; results are written here, in this thread."""
     sites = list(Site.objects.filter(status=Site.Status.LIVE).select_related("server__provider", "domain"))
     now = timezone.now()
+    # Healthy sites resolve only what is open: an UPDATE per site and key found nothing to close 38 000 times an
+    # hour at 20 000 sites. An alert opened meanwhile (Check now) is resolved by the next run.
+    open_keys = set(Alert.objects.filter(resolved_at__isnull=True).values_list("key", flat=True))
+
+    def resolve(key: str, event_type: str) -> None:
+        if key in open_keys:
+            resolve_alert(key, event_type=event_type)
+
     with ThreadPoolExecutor(max_workers=settings.MONITOR_CONCURRENCY) as pool:
         results = list(pool.map(lambda s: _probe(s, _cert_due(s, now)), sites))
     failed_by_server = defaultdict(list)
@@ -99,10 +107,10 @@ def _check_all_sites():
                     log.exception("recording the check of %s failed", site)
                 totals[site.server_id] += 1
                 if result["ok"]:
-                    resolve_alert(f"site:{site.pk}:down", event_type="monitoring.site_down")
+                    resolve(f"site:{site.pk}:down", "monitoring.site_down")
                 else:
                     failed_by_server[site.server_id].append(site)
-                _check_certificate(site, result)
+                _check_certificate(site, result, resolve)
     servers = Server.objects.in_bulk([pk for pk in totals if pk])
     for server_id, total in totals.items():
         failed = failed_by_server.get(server_id, [])
@@ -114,7 +122,7 @@ def _check_all_sites():
                        [s.domain.name for s in failed], "critical", event_type="monitoring.server_down",
                        obj=servers.get(server_id), recipients=people, target_url="/monitoring")  # fmt: skip
         else:
-            resolve_alert(server_key, event_type="monitoring.server_down")
+            resolve(server_key, "monitoring.server_down")
             for site in failed:
                 open_alert(f"site:{site.pk}:down", f"Site {site.domain.name} is down", [site.domain.name],
                            event_type="monitoring.site_down", obj=site)  # fmt: skip
@@ -129,7 +137,7 @@ def _check_all_sites():
     return {"checked": len(sites), "failed": sum(len(v) for v in failed_by_server.values())}
 
 
-def _check_certificate(site, result: dict) -> None:
+def _check_certificate(site, result: dict, resolve) -> None:
     """A certificate close to expiry means Caddy's renewal is failing: an alert until a check sees a fresh one."""
     days = result.get("ssl_days_left")
     if days is None:
@@ -140,7 +148,7 @@ def _check_certificate(site, result: dict) -> None:
         open_alert(key, f"Certificate of {site.domain.name} expires in {days} day(s)", [site.domain.name], severity,
                    event_type="ssl.expiring", obj=site)  # fmt: skip
     else:
-        resolve_alert(key, event_type="ssl.expiring")
+        resolve(key, "ssl.expiring")
 
 
 @shared_task

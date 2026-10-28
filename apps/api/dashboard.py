@@ -67,6 +67,14 @@ def _traffic(days_qs, period: Q, before: Q, days: int) -> dict:
             "googlebot": agg["gb_now"] or 0, "googlebot_before": agg["gb_before"] or 0}  # fmt: skip
 
 
+def _traffic_days(sites, everything: bool, since: date):
+    """The two periods' days only, in the WHERE (the FILTERs alone summed every stored day: 2.7 s at 20 000 sites);
+    an operator's sites as ids, as Monitoring's: the planner misjudges their scope's subquery and read every day."""
+    days = TrafficDay.objects.all() if everything else TrafficDay.objects.filter(
+        site_id__in=list(sites.values_list("pk", flat=True)))  # fmt: skip
+    return days.filter(day__gte=since)
+
+
 SLOW_CACHE_SECONDS = 600  # the parts that move hourly or slower: movers and the index
 
 
@@ -192,7 +200,10 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         "jobs_before": _jobs(jobs_before),
         "jobs_active": all_jobs.filter(status__in=[Job.Status.RUNNING, Job.Status.PENDING]).count(),
         "jobs_waiting": all_jobs.filter(status=Job.Status.WAITING).count(),
-        "traffic": _traffic(TrafficDay.objects.filter(site__in=all_sites), period, before, days),
+        "traffic": _slow(
+            f"dashboard:traffic:{scope}:{days}",
+            lambda: _traffic(_traffic_days(all_sites, admin and project is None, prev_start), period, before, days),
+        ),
         "index": _slow(f"dashboard:index:{scope}", lambda: _index(all_sites.filter(status=Site.Status.LIVE))),
     }
 

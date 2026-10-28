@@ -124,6 +124,31 @@ def test_warnings_unknowns_and_a_domain_the_registry_does_not_know(domain, monke
     assert not NotificationEvent.objects.filter(event_type="domains.recovered").exists(), "not asked: not well"
 
 
+def test_the_hourly_run_waits_for_the_rate_limit_and_takes_the_longest_unchecked_first(domain, fakes, monkeypatch):
+    from apps.core.ratelimit import RateLimited
+
+    other = Domain.objects.create(name="aaa.com", registrar=fakes["registrar"], status=Domain.Status.LIVE)
+    fresh = Domain.objects.create(name="fresh.com", registrar=fakes["registrar"], status=Domain.Status.LIVE,
+                                  health={"checked_at": timezone.now().isoformat()})  # fmt: skip
+    Domain.objects.filter(pk=domain.pk).update(health={"checked_at": "2026-01-01T00:00:00+00:00"})
+    asked, refusals = [], [RateLimited("rdap", 0.01)]
+
+    def check(d):
+        if refusals:
+            raise refusals.pop()  # the minute's budget is spent: the same domain once it is free
+        asked.append(d.name)
+        Domain.objects.filter(pk=d.pk).update(health={"checked_at": timezone.now().isoformat()})
+        return {"state": "ok"}
+
+    monkeypatch.setattr(health, "check", check)
+    monkeypatch.setattr(health.time, "sleep", lambda s: None)
+    assert health.check_all() == {"ok": 2}
+    assert asked == ["aaa.com", "glow.com"], "never checked, then the oldest; one checked today is not due"
+    assert health.check_all() == {}, "the next hour finds nothing due"
+    Domain.objects.filter(pk=fresh.pk).update(health={})
+    assert health.check_all(budget=0) == {"left": 1}, "out of time: what is left waits for the next hour"
+
+
 def test_expired_with_auto_renew_is_critical_without_the_registry(domain, monkeypatch):
     Domain.objects.filter(pk=domain.pk).update(expires_at=timezone.localdate() - timedelta(days=3))
     domain.refresh_from_db()

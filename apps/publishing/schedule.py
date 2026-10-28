@@ -18,7 +18,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.builder.dom import parse
@@ -272,6 +272,10 @@ def fail(post: Post, error: str) -> None:
 
 def tick(now=None) -> dict:
     now = now or timezone.now()
-    added = sum(ensure_upcoming(plan, now) for plan in PublishingPlan.objects.filter(enabled=True))
+    # only the plans short of UPCOMING dated posts, counted in one query (two a plan: 26 s for 10 000 plans)
+    ahead = Q(posts__publish_at__gt=now) & ~Q(posts__status__in=[S.SKIPPED, S.FAILED])
+    short = (PublishingPlan.objects.filter(enabled=True).annotate(ahead=Count("posts", filter=ahead))
+             .filter(ahead__lt=UPCOMING).select_related("site"))  # fmt: skip
+    added = sum(ensure_upcoming(plan, now) for plan in short)
     return {"planned": added, "writing": start_writing(now), "deploys": len(publish_due(now)),
             "live": confirm(now)}  # fmt: skip

@@ -1,7 +1,7 @@
 """Is each registered domain safe: the registry's view (RDAP) against what the platform expects.
 
     check(domain) → the domain's health {state, problems, statuses, nameservers, registry_expires_at, checked_at}
-    check_all()   daily, every registered domain; a domain at risk is an incident until it is healthy again
+    check_all()   hourly, the domains due (about daily each); a domain at risk is an incident until it is well
 
 States: "critical" (the domain stops working or is about to be lost: a hold, redemption, pending delete, expired,
 gone from the registry, delegated elsewhere than its DNS zone), "warning" (lapsing, unlocked for transfer, the
@@ -12,9 +12,14 @@ the same), and the registrar's own data stays apps.domains.sync's.
 """
 
 import logging
+import time
+from datetime import timedelta
 
+from django.db.models import Q
+from django.db.models.fields.json import KT
 from django.utils import timezone
 
+from apps.core.ratelimit import RateLimited
 from apps.notifications.events import emit, resolve
 
 from .models import Domain
@@ -99,13 +104,33 @@ def _notify(domain: Domain, health: dict) -> None:
         resolve("domains.at_risk", obj=domain)
 
 
-def check_all() -> dict:
+CHECK_EVERY = timedelta(hours=20)  # a domain is checked about daily; hourly runs pick the ones due
+RUN_SECONDS = 45 * 60  # a run ends within the hour: the broker hands a task unfinished after an hour to another worker
+RUN_MOST = 60 * 45  # what one run can ask RDAP for
+
+
+def check_all(budget: float = RUN_SECONDS) -> dict:
+    """Hourly: the registered domains not checked for CHECK_EVERY, the longest unchecked first, for at most `budget`
+    seconds. RDAP allows 60 a minute (shared): a run waits for the next minute, never skips a domain for it (raising
+    RateLimited, every domain after the first 60 went unchecked). 20 000 domains are ~900 an hour."""
+    stop = time.monotonic() + budget
     counts: dict[str, int] = {}
-    for domain in Domain.objects.filter(status__in=Domain.REGISTERED).order_by("name"):
-        try:
-            state = check(domain)["state"]
-        except Exception:  # noqa: BLE001 - one domain's surprise never stops the others
-            log.exception("health check of %s failed", domain)
-            state = "unknown"
+    cutoff = (timezone.now() - CHECK_EVERY).isoformat()
+    checked = KT("health__checked_at")
+    due = Domain.objects.filter(status__in=Domain.REGISTERED).filter(
+        Q(health__checked_at__isnull=True) | Q(health__checked_at__lt=cutoff))  # fmt: skip
+    for domain in list(due.order_by(checked.asc(nulls_first=True), "name")[:RUN_MOST]):
+        state = None
+        while state is None:
+            if time.monotonic() >= stop:
+                counts["left"] = due.count()
+                return counts
+            try:
+                state = check(domain)["state"]
+            except RateLimited as exc:
+                time.sleep(min(exc.retry_after, max(0.0, stop - time.monotonic())) + 0.1)
+            except Exception:  # noqa: BLE001 - one domain's surprise never stops the others
+                log.exception("health check of %s failed", domain)
+                state = "unknown"
         counts[state] = counts.get(state, 0) + 1
     return counts

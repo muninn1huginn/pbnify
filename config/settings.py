@@ -373,9 +373,9 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.pipeline.tasks.remove_failover_leftovers",
         "schedule": 3600.0,
     },
-    "domain-health-daily": {
+    "domain-health-hourly": {  # each domain about daily: ~900 an hour at 20 000 (RDAP: 60 a minute)
         "task": "apps.domains.tasks.check_domain_health",
-        "schedule": 86400.0,
+        "schedule": 3600.0,
     },
     "hosting-billing-daily": {
         "task": "apps.infra.tasks.sync_hosting_billing",

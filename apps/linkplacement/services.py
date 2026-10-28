@@ -12,7 +12,8 @@ from pathlib import Path
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import CharField, Q
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from apps.builder.files import read
@@ -73,7 +74,8 @@ def placements_for(user):
 
 def jobs_for_placements(placements):
     ct = ContentType.objects.get_for_model(Placement)
-    ids = [str(pk) for pk in placements.values_list("pk", flat=True)]
+    # a subquery: the ids as a list were 20 000 literals in the query
+    ids = placements.annotate(sid=Cast("pk", CharField())).values("sid")
     return Job.objects.filter(content_type=ct, object_id__in=ids)
 
 
