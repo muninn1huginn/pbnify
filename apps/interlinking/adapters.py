@@ -122,6 +122,15 @@ class BlocksAdapter:
         self.source = source
         self.site = source.site
         self._rows: list[dict] | None = None
+        self._pages = None
+
+    def _generated(self, path: str):
+        """The page at a path, from one listing of the site's pages (read again after a write)."""
+        if self._pages is None:
+            self._pages = self.source.generated_pages()
+        if path not in self._pages:
+            raise ValidationError(f"{path} is not a written page of this site")
+        return self._pages[path]
 
     def _listed(self) -> list[dict]:
         if self._rows is None:
@@ -143,13 +152,13 @@ class BlocksAdapter:
         return {path: [k["keyword"] for k in seo.get(p.pk) or [] if k.get("keyword")] for path, p in pages.items()}
 
     def open(self, path: str) -> PageText:
-        page = self.source.generated(path)
+        page = self._generated(path)
         content = page.current_revision.content
         return PageText(path, page.current_revision_id, list(_pieces(content.get("blocks") or [])),
                         self.statuses().get(path, ""), {"page": page, "content": content})  # fmt: skip
 
     def current(self, path: str) -> int | None:
-        return self.source.generated(path).current_revision_id
+        return self.source.generated(path).current_revision_id  # asked fresh: what the page is now
 
     def content(self, text: PageText, pieces: dict[str, str]) -> dict:
         content = copy.deepcopy(text.data["content"])
@@ -164,13 +173,13 @@ class BlocksAdapter:
     def write(self, text: PageText, pieces: dict[str, str], user, note: str) -> int | None:
         from apps.aigen.services import edit_page
 
-        self._rows = None
+        self._rows = self._pages = None
         return edit_page(text.data["page"], self.content(text, pieces), user, base_revision=text.base).pk
 
     def restore(self, path: str, revision: int | None, user) -> int | None:
         if revision is None:
             raise ValidationError("An AI page has no state before its first revision")
-        self._rows = None
+        self._rows = self._pages = None
         self.source.restore(path, revision, user)
         return self.current(path)
 

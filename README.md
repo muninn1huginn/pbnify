@@ -42,8 +42,8 @@
 ![Claude](https://img.shields.io/badge/Claude-API-D97757?logo=anthropic&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?logo=astral&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Ruff-lint%20%2B%20format-D7FF64?logo=ruff&logoColor=black)
-![Tests](https://img.shields.io/badge/pytest-955%20passed-0A9EDC?logo=pytest&logoColor=white)
-![e2e](https://img.shields.io/badge/Playwright-59%20e2e-2EAD33?logo=playwright&logoColor=white)
+![Tests](https://img.shields.io/badge/pytest-997%20passed-0A9EDC?logo=pytest&logoColor=white)
+![e2e](https://img.shields.io/badge/Playwright-60%20e2e-2EAD33?logo=playwright&logoColor=white)
 ![OWASP](https://img.shields.io/badge/OWASP-Top%2010%20audited-000000?logo=owasp&logoColor=white)
 ![Scale](https://img.shields.io/badge/перевірено-20%20000%20сайтів-2EA44F)
 
@@ -107,7 +107,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 
 | 🐍 Python | ⚛️ TypeScript | 🧩 Django-застосунки | ✅ Тести | 📈 Перевірено на |
 |:---:|:---:|:---:|:---:|:---:|
-| **54 тис.** рядків | **34 тис.** рядків | **28** | **955** + 59 e2e | **20 000** сайтів |
+| **56 тис.** рядків | **35 тис.** рядків | **29** | **997** + 60 e2e | **20 000** сайтів |
 
 </div>
 
@@ -132,6 +132,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 <tr><td><b>Publishing</b></td><td>Живі сайти ростуть: N статей на місяць у дати з розкидом і випадковий час (без спільного ритму між сайтами). Теми — дешево з підказок Google (один запит DataForSEO ≈ $0.002 на десяток тем) або від Claude; стаття під ключ із питаннями з People also ask і 2–4 внутрішніми посиланнями, перевірена до публікації. Сторінка поста — з власної сторінки сайту (той самий head, шапка, підвал, стилі), розділ статей із пагінацією, найновіші на головній, посилання в меню, sitemap, Article JSON-LD. Рев'ю за бажанням, бюджет на сайт</td></tr>
 <tr><td><b>Редактори</b></td><td>Content — текст будь-якої сторінки (відновленої, мігрованої, AI), CSS сайту, зображення з бібліотеки. Visual Editor — сторінки AI-сайтів на canvas: блоки, секції, брейкпоінти, дизайн-токени, компоненти, шаблони, Page Manager. AI Editor — зміна словами: план, перевірки, preview, застосування чернеткою; на кілька сторінок одразу (<a href="#-редактори">деталі</a>)</td></tr>
 <tr><td><b>Link Placement</b></td><td>Dofollow-посилання на акцептори: на головній, наявній або новій сторінці у стилі сайту, після обраної секції чи абзацу. Preview «до/після» і diff, approve точної ревізії, деплой, щоденна перевірка живого HTML</td></tr>
+<tr><td><b>Internal Linking</b></td><td>Внутрішні посилання між сторінками сайту без AI: живий реліз читається з диска (жодних запитів назовні), граф посилань і його проблеми (сироти, биті, редиректи й ланцюжки, ізольовані групи, глибина, концентрація анкорів, шаблонні посилання окремо від тексту), детерміновані пропозиції з поясненням і вагами сайту, анкор — лише слова, які сторінка вже має. Preview, approve, dry run, вставка ревізією Content (блоки AI-сторінок зберігають id), rollback запуску, Auto з лімітами, розклад (<code>docs/INTERNAL_LINKING_ENGINE_RELEASE_REPORT.md</code>)</td></tr>
 <tr><td><b>Redirect Manager</b></td><td>301/302/307/308 Exact і Prefix з політикою query, перевірка графа (цикли, ланцюжки, конфлікти), оптимізатор ланцюжків, CSV-імпорт з preview, деплой у Caddy з живою перевіркою й відкатом, автопропозиції при переїзді сторінок</td></tr>
 
 <tr><th colspan="2" align="left">🛰️ Нагляд</th></tr>
@@ -358,6 +359,7 @@ flowchart LR
 | `apps/visualeditor` | Visual Editor: документ сторінки, стилі блоків, дизайн-токени, компоненти, шаблони, Page Manager, асистент |
 | `apps/aieditor` | AI Editor: запуски, план, перевірки, пакети на кілька сторінок; спільний для Content і Visual Editor |
 | `apps/migration` | Website Migration: імпорт живого сайту, знімок, правила заміни, бренд-профілі, переклад і AI Rewrite, JS-рендеринг, затвердження |
+| `apps/interlinking` | Internal Linking Engine: сканування релізу, граф, індекс і скоринг, анкори, безпечна вставка, адаптери Content, запуски й rollback |
 | `apps/redirects` | Redirect Manager: правила, перевірка графа, імпорт, рендер у Caddy, деплой з живою перевіркою, автопропозиції |
 | `apps/linkplacement` | Link Placement Manager: акцептори, анкор-плани, розміщення, ревізії, overlay на збірку, перевірки |
 | `apps/crawlers` | Crawler Access: правила, мережеві джерела, шаблони відповідей, A/B, rollout |
@@ -696,7 +698,7 @@ docker compose exec web python manage.py createsuperuser
 ## ✅ Тести й якість
 
 ```bash
-uv run pytest -n 8                              # 955 тестів
+uv run pytest -n 8                              # 997 тестів
 uv run ruff check . && uv run ruff format --check .
 cd frontend && npx tsc --noEmit && npm run build
 ```
@@ -705,7 +707,7 @@ cd frontend && npx tsc --noEmit && npm run build
   archive.org, Cloudflare, реєстратори й Claude тести не викликають.
 - **Що покрито:** пайплайни, провайдери, Wayback, AI Generator, SEO, Link Placement, Crawler Access (з реальним
   Caddy 2.8 і 2.11, якщо задано `CADDY_BIN`), сповіщення, безпека й ізоляція доступу для кожного маршруту API.
-- **Браузерні e2e-тести:** Playwright, 59 сценаріїв на одноразовому стенді з fake-провайдерами:
+- **Браузерні e2e-тести:** Playwright, 60 сценаріїв на одноразовому стенді з fake-провайдерами:
   `deploy/ci/e2e-stand.sh <каталог>`, потім `pytest e2e/` (локально — у контейнері
   `mcr.microsoft.com/playwright/python:v1.48.0-jammy`); див. [`e2e/conftest.py`](e2e/conftest.py).
 
@@ -758,6 +760,8 @@ push у `main`, кожного pull request, щоночі та вручну.
 | [`docs/AI_EDITOR_REPORT.md`](docs/AI_EDITOR_REPORT.md) | Редактори (Content, Visual Editor, AI Editor): що зроблено, безпека, невиконані перевірки, межі |
 | [`docs/AI_EDITOR_TODO.md`](docs/AI_EDITOR_TODO.md) | Редактори: рішення власника й те, що лишилось |
 | [`docs/redirect-manager-status.md`](docs/redirect-manager-status.md) | Redirect Manager: виконання ТЗ по пунктах |
+| [`docs/INTERNAL_LINKING_ENGINE_IMPLEMENTATION_PLAN.md`](docs/INTERNAL_LINKING_ENGINE_IMPLEMENTATION_PLAN.md) | Internal Linking Engine: аудит і план |
+| [`docs/INTERNAL_LINKING_ENGINE_RELEASE_REPORT.md`](docs/INTERNAL_LINKING_ENGINE_RELEASE_REPORT.md) | Internal Linking Engine: що зроблено, тести, обмеження |
 | [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) | Аудит безпеки за OWASP Top 10 і API Top 10: знахідки, виправлення, залишкові ризики |
 
 ## 🗂 Структура репозиторію
@@ -768,7 +772,7 @@ config/                 налаштування, Celery, URL
 frontend/               React SPA (Vite, Mantine); бренд — frontend/public/brand
 ansible/                роль site_node; колекції — ansible/requirements.yml (ставляться при збірці образу)
 site_templates/         шаблони сайтів (editorial-classic, ai-editorial)
-tests/                  pytest (955)
+tests/                  pytest (997)
 e2e/                    браузерні тести (Playwright)
 docs/                   що треба зробити (TODO), документація модулів, аудит безпеки
 deploy/Caddyfile        HTTPS-проксі перед консоллю
