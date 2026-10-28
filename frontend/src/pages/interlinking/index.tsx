@@ -830,11 +830,11 @@ export default function InterlinkingPage() {
   const { data } = useQuery({ queryKey: ["interlinking", "sites"], queryFn: () => api<{ sites: { site: number; domain: string; pages: number; orphans: number }[] }>("/interlinking/overview/"), enabled: !site });
   return (
     <Stack>
-      <Group justify="space-between" align="flex-end">
+      <Group justify="space-between" align="flex-end" wrap="nowrap">
         <div>
           <Title order={2}>Internal Linking</Title>
-          <Text c="dimmed" size="sm">
-            Links between a site's own pages: read from its live release, proposed from words its pages already have, put in as Content revisions. No AI is used.
+          <Text c="dimmed" size="sm" maw={820}>
+            Links between a site's own pages, proposed from words its pages already have and put in as Content revisions. No AI is used.
           </Text>
         </div>
         <SiteSearchSelect value={site} onChange={setSite} label="Site" w={280} />
@@ -842,23 +842,34 @@ export default function InterlinkingPage() {
       {site ? (
         <SiteInterlinking siteId={Number(site)} />
       ) : (
-        <Card withBorder>
-          <Text fw={600} mb="xs">
-            Scanned sites
-          </Text>
-          {!data?.sites.length && <Text c="dimmed">None yet: choose a live site above and Analyze it.</Text>}
-          <Table>
+        <Stack gap="sm">
+          <Alert variant="light">The sites scanned so far. Choose one, here or above, to analyze it, see its proposals or change its settings.</Alert>
+          <Table striped highlightOnHover verticalSpacing="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Site</Table.Th>
+                <Table.Th>Pages</Table.Th>
+                <Table.Th>Without inbound links</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
             <Table.Tbody>
               {(data?.sites ?? []).map((s) => (
                 <Table.Tr key={s.site} style={{ cursor: "pointer" }} onClick={() => setSite(String(s.site))}>
                   <Table.Td>{s.domain}</Table.Td>
-                  <Table.Td>{s.pages} pages</Table.Td>
-                  <Table.Td c={s.orphans ? "orange" : undefined}>{s.orphans} without inbound links</Table.Td>
+                  <Table.Td>{s.pages}</Table.Td>
+                  <Table.Td c={s.orphans ? "orange" : undefined}>{s.orphans}</Table.Td>
                 </Table.Tr>
               ))}
+              {data && !data.sites.length && (
+                <Table.Tr>
+                  <Table.Td colSpan={3} c="dimmed">
+                    No site scanned yet: choose a live site above and Analyze it.
+                  </Table.Td>
+                </Table.Tr>
+              )}
             </Table.Tbody>
           </Table>
-        </Card>
+        </Stack>
       )}
     </Stack>
   );
