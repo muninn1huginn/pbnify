@@ -31,10 +31,7 @@ HTTP-навантаження на gunicorn 6×4. Виправлене — у `1
    агресивних клієнтах, 64 rps на важкій суміші): Costs 0,5 с / 31 запит, Publishing 0,4 с (N+1 у рядках прибрано:
    стала кількість запитів на сторінку), Monitoring 0,4 с, Interlinking overview 0,25 с, Crawler 0,2 с. Для
    десятків операторів досить; для більшого — короткий спільний кеш, як у Dashboard (`cached_build`).
-3. **Запис uptime-прогону** — ~1,4 мс на сайт (UPDATE сайту, INSERT перевірки, UPDATE дня, savepoint): ~30–50 с на
-   годину на 20 000. Можна пакетно на `WRITE_BATCH`: `bulk_update` `last_health`, `bulk_create` перевірок, upsert
-   `DailySiteStat` з `checks = checks + excluded.checks`.
-4. **Дрібне:** CSV-експорти 6 с (domains, 22 000) і 11 с (redirects, 100 000) — майже все в Python; файловий
+3. **Дрібне:** CSV-експорти 6 с (domains, 22 000) і 11 с (redirects, 100 000) — майже все в Python; файловий
    менеджер на недоступному сервері тримає потік gunicorn до 120 с (`servers/<id>/files/`).
 
 Не перевірялося синтетикою: справжні HTTPS-проби, SSH-збір трафіку й аудит, зовнішні API (Claude, реєстратори,

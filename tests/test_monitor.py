@@ -100,3 +100,36 @@ def test_certificates_are_read_about_once_a_day(live_sites, monkeypatch):
     reads.clear()
     check_all_sites()
     assert reads.count(True) == 1
+
+
+def test_a_run_writes_its_results_a_batch_at_a_time(live_sites, monkeypatch):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    monkeypatch.setattr(
+        "apps.deploy.services.http_health",
+        lambda d, u=None, *, read_cert=True: {"ok": d != "live1.test", "status_code": 200, "response_ms": 10,
+                                              "problems": []},
+    )  # fmt: skip
+    first = live_sites[0]
+    DailySiteStat.objects.create(site=first, day=timezone.localdate(), checks=3, ok=2, response_ms_sum=30,
+                                 response_ms_count=3)  # fmt: skip
+    with CaptureQueriesContext(connection) as ctx:
+        check_all_sites()
+    writes = [q["sql"] for q in ctx if q["sql"].split()[0] in ("INSERT", "UPDATE")]
+    assert sum("monitoring_sitecheck" in w for w in writes) == 1, "one INSERT for every check"
+    assert sum("monitoring_dailysitestat" in w for w in writes) == 1, "one upsert for every day"
+    assert sum(w.startswith('UPDATE "sites_site"') for w in writes) == 1
+    day = DailySiteStat.objects.get(site=first)
+    assert (day.checks, day.ok, day.response_ms_sum, day.response_ms_count) == (4, 3, 40, 4), "added to the day"
+    assert DailySiteStat.objects.get(site=live_sites[1]).ok == 0
+    first.refresh_from_db()
+    assert first.last_health["response_ms"] == 10
+
+    # the batch's write fails: the sites are written one by one and nothing is lost
+    def broken(checks):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(SiteCheck, "create_all", broken)
+    check_all_sites()
+    assert SiteCheck.objects.count() == 10 and DailySiteStat.objects.get(site=first).checks == 5

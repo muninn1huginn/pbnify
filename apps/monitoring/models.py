@@ -1,4 +1,4 @@
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, connection, models, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -19,11 +19,17 @@ class SiteCheck(models.Model):
         indexes = [models.Index(fields=["site", "-checked_at"])]
 
     def save(self, *args, **kwargs):
-        """A new check is counted into its day here, whoever writes it (bulk_create bypasses this: don't)."""
+        """A new check is counted into its day here, whoever writes it (bulk_create bypasses this: use create_all)."""
         new = self._state.adding
         super().save(*args, **kwargs)
         if new:
             DailySiteStat.add(self)
+
+    @classmethod
+    def create_all(cls, checks: list["SiteCheck"]) -> None:
+        """Many new checks at once (the hourly run): one INSERT, and their days counted in one more statement."""
+        cls.objects.bulk_create(checks)
+        DailySiteStat.add_all(checks)
 
 
 class DailySiteStat(models.Model):
@@ -60,6 +66,28 @@ class DailySiteStat(models.Model):
                                    response_ms_sum=ms or 0, response_ms_count=int(ms is not None))  # fmt: skip
         except IntegrityError:  # another worker created the day first
             row.update(**delta)
+
+    @classmethod
+    def add_all(cls, checks: list["SiteCheck"]) -> None:
+        """Count many checks into their days in one upsert, added in the database as add() does."""
+        days = {}
+        for check in checks:
+            ms = check.response_ms
+            row = days.setdefault((check.site_id, timezone.localdate(check.checked_at)), [0, 0, 0, 0])
+            row[0] += 1
+            row[1] += int(check.ok)
+            row[2] += ms or 0
+            row[3] += int(ms is not None)
+        if not days:
+            return
+        table = connection.ops.quote_name(cls._meta.db_table)
+        cols = ("checks", "ok", "response_ms_sum", "response_ms_count")
+        values = ", ".join(["(%s, %s, %s, %s, %s, %s)"] * len(days))
+        sets = ", ".join(f"{c} = {table}.{c} + excluded.{c}" for c in cols)
+        params = [v for (site, day), row in days.items() for v in (site, day, *row)]
+        with connection.cursor() as cursor:
+            cursor.execute(f"INSERT INTO {table} (site_id, day, {', '.join(cols)}) VALUES {values} "  # noqa: S608
+                           f"ON CONFLICT (site_id, day) DO UPDATE SET {sets}", params)  # fmt: skip
 
 
 class Alert(models.Model):

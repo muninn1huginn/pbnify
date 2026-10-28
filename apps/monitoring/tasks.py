@@ -24,10 +24,8 @@ SSL_WARN_DAYS, SSL_CRITICAL_DAYS = 14, 3  # Caddy renews at 30 days left: below 
 WRITE_BATCH = 200  # sites written per transaction by the hourly check
 
 
-def _record(site, result: dict) -> dict:
-    """site.last_health and one SiteCheck row (the uptime history, also counted into DailySiteStat)."""
-    record_health(site, result)
-    SiteCheck.objects.create(
+def _check_row(site, result: dict) -> SiteCheck:
+    return SiteCheck(
         site=site,
         ok=result["ok"],
         status_code=result.get("status_code"),
@@ -35,7 +33,35 @@ def _record(site, result: dict) -> dict:
         ssl_days_left=result.get("ssl_days_left"),
         error="; ".join(result.get("problems", []))[:500],
     )
+
+
+def _record(site, result: dict) -> dict:
+    """site.last_health and one SiteCheck row (the uptime history, also counted into DailySiteStat)."""
+    record_health(site, result)
+    _check_row(site, result).save()
     return result
+
+
+def _write(batch: list[tuple]) -> None:
+    """A batch's results in three statements: the sites' last_health, the checks, their days (a statement or more
+    per site and write cost ~1.4 ms a site, 30-50 s an hour at 20 000). If that fails, site by site, so one bad
+    write does not lose the others."""
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            for site, result in batch:
+                site.last_health, site.updated_at = result, now
+            Site.objects.bulk_update([site for site, _ in batch], ["last_health", "updated_at"])
+            SiteCheck.create_all([_check_row(site, result) for site, result in batch])
+        return
+    except Exception:  # noqa: BLE001 - the results are written one by one instead
+        log.exception("writing %d checks at once failed: writing them one by one", len(batch))
+    for site, result in batch:
+        try:
+            with transaction.atomic():
+                _record(site, result)
+        except Exception:  # noqa: BLE001 - one site's bad write must not stop the others' results and alerts
+            log.exception("recording the check of %s failed", site)
 
 
 def check_site(site) -> dict:
@@ -94,17 +120,12 @@ def _check_all_sites():
     failed_by_server = defaultdict(list)
     totals = defaultdict(int)
     pairs = list(zip(sites, results, strict=True))
-    # One transaction per WRITE_BATCH sites, not one per write (five per site): the commits, not the queries, were
-    # what an hourly run of thousands of sites spent its time on. A savepoint per site keeps one bad write from
-    # losing the others.
+    # One transaction and three statements per WRITE_BATCH sites (_write), not a commit or a statement per write.
     for start in range(0, len(pairs), WRITE_BATCH):
+        batch = pairs[start : start + WRITE_BATCH]
         with transaction.atomic():
-            for site, result in pairs[start : start + WRITE_BATCH]:
-                try:
-                    with transaction.atomic():
-                        _record(site, result)
-                except Exception:  # noqa: BLE001 - one site's bad write must not stop the others' results and alerts
-                    log.exception("recording the check of %s failed", site)
+            _write(batch)
+            for site, result in batch:
                 totals[site.server_id] += 1
                 if result["ok"]:
                     resolve(f"site:{site.pk}:down", "monitoring.site_down")
