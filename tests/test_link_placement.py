@@ -551,6 +551,11 @@ def test_only_available_donors_and_allowed_acceptors(live_site, acceptor, operat
     assert c.get("/api/link-placement/donors/").json() == []
     unavailable = c.get("/api/link-placement/donors/?all=1").json()[0]
     assert not unavailable["available"] and "health check" in unavailable["problems"][0]
+    # the picker searches on the server and keeps its chosen site in whatever the search
+    assert [d["domain"] for d in c.get("/api/link-placement/donors/?all=1&limit=50&q=TEA").json()] == ["tea.test"]
+    assert c.get("/api/link-placement/donors/?all=1&limit=50&q=nothing").json() == []
+    kept = c.get(f"/api/link-placement/donors/?all=1&limit=50&q=nothing&id={live_site.pk}").json()
+    assert [d["domain"] for d in kept] == ["tea.test"]
     plan = AnchorPlan.objects.create(name="P", created_by=operator)
     r = c.post(
         "/api/link-placement/placements/",

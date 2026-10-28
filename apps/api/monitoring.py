@@ -128,6 +128,36 @@ def _row(s, daily: dict | None = None, dates: list[date] | None = None) -> dict:
     return out
 
 
+EXPIRING_SHOWN = 60  # on the page; at 20 000 sites some 5 000 domains expire within 90 days
+
+
+def _expiring_domains(domains):
+    soon = timezone.localdate() + timedelta(days=EXPIRY_DAYS)
+    return domains.filter(status__in=Domain.REGISTERED, expires_at__isnull=False, expires_at__lte=soon)
+
+
+def _expiring_certificates(sites):
+    # a certificate that could not be read is null, which jsonb orders below every number: not "expiring"
+    return sites.filter(last_health__ssl_days_left__lte=30).exclude(last_health__ssl_days_left=None)
+
+
+def _expiring(sites, domains, limit: int | None = None) -> list[dict]:
+    """Domains expiring within EXPIRY_DAYS and certificates within 30 days, soonest first (the first `limit`)."""
+    today = timezone.localdate()
+    found = [
+        {"kind": "domain", "name": d.name, "date": d.expires_at, "days_left": (d.expires_at - today).days,
+         "auto_renew": d.auto_renew, "site_id": getattr(getattr(d, "site", None), "id", None)}
+        for d in _expiring_domains(domains).select_related("site").order_by("expires_at")[:limit]
+    ] + [
+        {"kind": "ssl", "name": name, "date": None, "days_left": health["ssl_days_left"], "auto_renew": True,
+         "site_id": pk}
+        for pk, name, health in _expiring_certificates(sites).order_by("last_health__ssl_days_left")
+        .values_list("pk", "domain__name", "last_health")[:limit]
+    ]  # fmt: skip
+    found.sort(key=lambda e: e["days_left"])
+    return found[:limit]
+
+
 def summary(user, days: int, project: int | None) -> dict:
     """The page's head: counts, uptime over the window, alerts and what expires soon (no per-site rows)."""
     days, start, dates = _window(days)
@@ -136,21 +166,10 @@ def summary(user, days: int, project: int | None) -> dict:
     counts = sites.aggregate(total=Count("id"), up=Count("id", filter=STATES["up"]),
                              down=Count("id", filter=STATES["down"]))  # fmt: skip
     total = totals(DailySiteStat.objects.filter(site__in=sites, day__gte=start))
-    today = timezone.localdate()
-    soon = today + timedelta(days=EXPIRY_DAYS)
-    expiring = [
-        {"kind": "domain", "name": d.name, "date": d.expires_at, "days_left": (d.expires_at - today).days,
-         "auto_renew": d.auto_renew, "site_id": getattr(getattr(d, "site", None), "id", None)}
-        for d in domains.filter(status__in=Domain.REGISTERED, expires_at__isnull=False, expires_at__lte=soon)
-        .select_related("site").order_by("expires_at")
-    ] + [
-        {"kind": "ssl", "name": name, "date": None, "days_left": health["ssl_days_left"], "auto_renew": True,
-         "site_id": pk}
-        # a certificate that could not be read is null, which jsonb orders below every number: not "expiring"
-        for pk, name, health in sites.filter(last_health__ssl_days_left__lte=30)
-        .exclude(last_health__ssl_days_left=None).values_list("pk", "domain__name", "last_health")
-    ]  # fmt: skip
-    expiring.sort(key=lambda e: e["days_left"])
+    expiring = _expiring(sites, domains, EXPIRING_SHOWN)
+    soon_30 = timezone.localdate() + timedelta(days=30)
+    expiring_30 = (_expiring_domains(domains).filter(expires_at__lte=soon_30).count()
+                   + _expiring_certificates(sites).count())  # fmt: skip
     admin = is_admin(user)
     site_ids = set() if admin else set(sites.values_list("pk", flat=True))
     names = set() if admin else set(domains.values_list("name", flat=True))
@@ -167,10 +186,12 @@ def summary(user, days: int, project: int | None) -> dict:
             "avg_response_ms": round(total["ms"]) if total["ms"] is not None else None,
             "checks": total["n"],
             "open_alerts": sum(1 for a in alerts if a["resolved_at"] is None),
-            "expiring_30": sum(1 for e in expiring if e["days_left"] <= 30),
+            "expiring_30": expiring_30,
         },
         "alerts": alerts,
         "expiring": expiring,
+        # the list above is the soonest EXPIRING_SHOWN; the CSV (expiring/export/) has all of them
+        "expiring_total": _expiring_domains(domains).count() + _expiring_certificates(sites).count(),
     }
 
 
@@ -210,6 +231,20 @@ def monitoring_sites_export(request):
         ("Problems", lambda r: "; ".join(r["problems"])), ("Checked", lambda r: r["checked_at"]),
     ]  # fmt: skip
     return csv_response("monitoring", columns, (_row(s) for s in rows.rows.iterator(chunk_size=500)))
+
+
+@api_view(["GET"])
+@throttle_classes([Heavy])
+def monitoring_expiring_export(request):
+    """Everything expiring (the page lists the soonest only) as CSV, for the same project."""
+    project = request.query_params.get("project", "")
+    sites, domains = _scope(request.user, int(project) if project.isdigit() else None)
+    columns = [
+        ("What", lambda e: "certificate" if e["kind"] == "ssl" else "domain"), ("Name", lambda e: e["name"]),
+        ("Expires", lambda e: e["date"]), ("Days left", lambda e: e["days_left"]),
+        ("Auto-renew", lambda e: e["auto_renew"]),
+    ]  # fmt: skip
+    return csv_response("expiring", columns, _expiring(sites, domains))
 
 
 @api_view(["POST"])

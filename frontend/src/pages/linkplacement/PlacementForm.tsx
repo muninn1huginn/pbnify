@@ -6,6 +6,7 @@
  * page at that address (the operator decides). Something that looks like a duplicate is shown and made only
  * when the operator confirms it. */
 import { Alert, Anchor, Button, Checkbox, Group, List, Modal, SegmentedControl, Select, Stack, Text, TextInput } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
 import { IconSearch } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
@@ -52,11 +53,13 @@ function PageCheck({ check, onNewPage }: { check: LpPageCheck; onNewPage: () => 
 export function PlacementForm({ plan, placement, onClose }: { plan: number; placement?: Placement; onClose: () => void }) {
   const meta = useLpMeta();
   const acceptors = useAcceptors();
-  const donors = useDonors(true);
   const invalidate = useInvalidate();
   const [form, setForm] = useState<Partial<Form>>(
     placement ?? { anchor_text: "", placement_type: "homepage", source_page_url: "", new_page_topic: "", new_page_path: "", disclosure_type: "sponsored", link_kind: "editorial" },
   );
+  const [donorSearch, setDonorSearch] = useState("");
+  const [donorQ] = useDebouncedValue(donorSearch, 250);
+  const donors = useDonors(donorQ, form.donor_site ?? undefined);
   const [headerAgreed, setHeaderAgreed] = useState(placement?.nav_placement === "header");
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [check, setCheck] = useState<LpPageCheck | null>(null);
@@ -84,6 +87,7 @@ export function PlacementForm({ plan, placement, onClose }: { plan: number; plac
     setCheck(null);
   };
   const donor = donors.data?.find((d) => d.id === form.donor_site);
+  const donorLabel = donor ? `${donor.domain}${donor.available ? "" : " — not available"}` : "";
   const type = form.placement_type ?? "homepage";
   const missing =
     !form.acceptor ||
@@ -114,6 +118,10 @@ export function PlacementForm({ plan, placement, onClose }: { plan: number; plac
           value={form.donor_site ? String(form.donor_site) : null}
           onChange={(v) => set("donor_site", Number(v))}
           searchable
+          // the server searches (a network has thousands of sites): the options are its answer as they are
+          onSearchChange={(v) => setDonorSearch(v === donorLabel ? "" : v)}
+          filter={({ options }) => options}
+          nothingFoundMessage="No site matches"
           required
         />
         {donor && (

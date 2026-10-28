@@ -6,7 +6,7 @@ The AI fallback's switches and budget are the admins'.
 """
 
 from django.core.exceptions import ValidationError
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 from rest_framework.decorators import api_view
@@ -72,15 +72,28 @@ def settings_json(cfg: InterlinkSettings, user) -> dict:
     return out
 
 
+OVERVIEW_PAGE = 50
+
+
 @api_view(["GET"])
 def overview(request):
-    """?site: the site's numbers; without it, every site of the user that has been scanned."""
+    """?site: the site's numbers; without it, one page (?page, ?q a part of the domain) of the user's sites that
+    have been scanned."""
     if (site := _site_param(request)) is None:
-        rows = (LinkPage.objects.filter(site__in=sites_for(request.user)).values("site_id", "site__domain__name")
+        scanned = sites_for(request.user).filter(Exists(LinkPage.objects.filter(site=OuterRef("pk"))))
+        if q := request.query_params.get("q", "").strip():
+            scanned = scanned.filter(domain__name__icontains=q)
+        count = scanned.count()
+        page = request.query_params.get("page", "")
+        page = max(1, min(int(page) if page.isdigit() else 1, -(-count // OVERVIEW_PAGE)))
+        start = (page - 1) * OVERVIEW_PAGE
+        ids = scanned.order_by("domain__name").values_list("pk", flat=True)[start : start + OVERVIEW_PAGE]
+        rows = (LinkPage.objects.filter(site__in=list(ids)).values("site_id", "site__domain__name")
                 .annotate(pages=Count("id"), orphans=Count("id", filter=Q(inbound=0) & ~Q(path="/")))
                 .order_by("site__domain__name"))  # fmt: skip
         return Response({"sites": [{"site": r["site_id"], "domain": r["site__domain__name"], "pages": r["pages"],
-                                    "orphans": r["orphans"]} for r in rows]})  # fmt: skip
+                                    "orphans": r["orphans"]} for r in rows],
+                         "count": count, "page": page, "page_size": OVERVIEW_PAGE})  # fmt: skip
     last = LinkRun.objects.filter(site=site).exclude(kind=LinkRun.Kind.ROLLBACK).first()
     scanned = (LinkRun.objects.filter(site=site, kind__in=["analyze", "suggest", "auto"], status="done")
                .exclude(release="").first())  # fmt: skip
@@ -235,7 +248,8 @@ def pages(request):
     page = max(1, int(request.query_params["page"])) if request.query_params.get("page", "").isdigit() else 1
     rows = qs.order_by("path")[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
     fields = ("path", "title", "h1", "page_type", "inbound", "content_inbound", "outbound", "content_outbound",
-              "external_links", "depth", "words", "noindex", "canonical", "in_sitemap", "editable", "scanned_at")
+              "external_links", "depth", "words", "noindex", "canonical", "in_sitemap", "editable",
+              "scanned_at")  # fmt: skip
     return Response({"count": qs.count(), "results": [{f: getattr(r, f) for f in fields} for r in rows]})
 
 

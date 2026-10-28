@@ -1,8 +1,8 @@
 /** What every Link Placement screen shares: the queries, how to refresh them, the status colours and labels. */
 import { Badge } from "@mantine/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, type Acceptor, type AnchorPlan, type LpDonor, type LpMeta, type LpStatus, type LpType } from "../../api";
+import { api, qs, type Acceptor, type AnchorPlan, type LpDonor, type LpMeta, type LpStatus, type LpType } from "../../api";
 
 export const STATUS_COLORS: Record<LpStatus, string> = {
   draft: "gray",
@@ -38,8 +38,14 @@ export function useAcceptors() {
   return useQuery({ queryKey: ["lp-acceptors"], queryFn: () => api<Acceptor[]>("/link-placement/acceptors/") });
 }
 
-export function useDonors(all = false) {
-  return useQuery({ queryKey: ["lp-donors", all], queryFn: () => api<LpDonor[]>(`/link-placement/donors/${all ? "?all=1" : ""}`) });
+/** Donor sites matching `q` (the first 50: a network has thousands), every one with why it cannot be picked, and
+ * the chosen one (`id`) whatever the search. */
+export function useDonors(q: string, id?: number) {
+  return useQuery({
+    queryKey: ["lp-donors", q, id],
+    queryFn: () => api<LpDonor[]>(`/link-placement/donors/${qs({ all: 1, limit: 50, q, id })}`),
+    placeholderData: keepPreviousData,
+  });
 }
 
 export function usePlans() {

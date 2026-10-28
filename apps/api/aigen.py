@@ -593,11 +593,26 @@ def prompt_save(request, pk):
     return Response(prompt_json(preset))
 
 
+AI_SITES_PAGE = 50
+
+
 @api_view(["GET"])
 def site_ai_summary(request):
     """The user's generated sites, with the spec in brief (none yet on a new site), the latest run and whether
-    the site is live."""
+    the site is live. With ?page: one page of them ({results, count, page, page_size}), ?q a part of the domain,
+    ?has_spec=1 only the sites with a spec."""
+    p = request.query_params
     sites = sites_for(request.user).filter(Q(kind=Site.Kind.GENERATED) | Q(ai_spec__isnull=False))
+    if p.get("q", "").strip():
+        sites = sites.filter(domain__name__icontains=p["q"].strip())
+    if p.get("has_spec") == "1":
+        sites = sites.filter(ai_spec__isnull=False)
+    count = page = None
+    if p.get("page", "").isdigit():
+        count = sites.count()
+        page = max(1, min(int(p["page"]), -(-count // AI_SITES_PAGE)))
+        sites = sites.filter(pk__in=list(sites.order_by("domain__name").values_list("pk", flat=True)
+                                         [(page - 1) * AI_SITES_PAGE : page * AI_SITES_PAGE]))  # fmt: skip
     latest = {}
     runs = GenerationRun.objects.filter(site__in=sites.values("pk")).only("site_id", "status", "cost_usd", "created_at")
     for run in runs.order_by("site_id", "-created_at"):
@@ -628,6 +643,8 @@ def site_ai_summary(request):
                 "cost_usd": str(run.cost_usd) if run else None,
             }
         )
+    if page is not None:
+        return Response({"results": rows, "count": count, "page": page, "page_size": AI_SITES_PAGE})
     return Response(rows)
 
 

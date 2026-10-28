@@ -493,7 +493,7 @@ def test_the_dashboard_shows_the_busiest_servers_and_counts_them_all(api, fakes)
     assert d["server_totals"] == {"servers": 10, "sites": 0, "capacity": 100} and d["monthly_cost"] == "50.00"
 
 
-def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):
+def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes, monkeypatch):
     from datetime import timedelta
 
     from django.utils import timezone
@@ -529,6 +529,16 @@ def test_monitoring_uptime_expiry_and_alerts(api, make_site, fakes):
     r = api.get("/api/monitoring/?days=7")
     assert r.status_code == 200
     assert {(e["kind"], e["days_left"]) for e in r.json()["expiring"]} == {("domain", 20), ("ssl", 12)}
+    assert r.json()["expiring_total"] == 2
+
+    # the page lists the soonest few, the CSV every one
+    monkeypatch.setattr("apps.api.monitoring.EXPIRING_SHOWN", 1)
+    r = api.get("/api/monitoring/?days=7").json()
+    assert [(e["kind"], e["days_left"]) for e in r["expiring"]] == [("ssl", 12)]
+    assert r["expiring_total"] == 2 and r["summary"]["expiring_30"] == 2
+    csv = b"".join(api.get("/api/monitoring/expiring/export/").streaming_content).decode("utf-8-sig").splitlines()
+    expires = timezone.localdate() + timedelta(days=20)
+    assert csv[1:] == ["certificate,watch.test,,12,yes", f"domain,watch.test,{expires},20,yes"]
 
 
 def test_monitoring_site_list_filters_sorts_and_pages_in_the_database(api, make_site, fakes):
@@ -628,3 +638,23 @@ def test_healthz_answers_the_proxy_and_the_deploy_never_the_outside(client, sett
     r = client.get("/healthz")
     assert r.status_code == 200 and r.content == b"ok"
     assert client.get("/healthz", HTTP_X_FORWARDED_FOR="203.0.113.5").status_code == 404, "came through the proxy"
+
+
+def test_the_scanned_sites_are_listed_a_page_at_a_time(api, make_site, monkeypatch):
+    from django.utils import timezone
+
+    from apps.interlinking.models import LinkPage
+
+    for name in ("a.test", "b.test", "c.test"):
+        site = make_site(name)
+        for path, inbound in (("/", 0), ("/lone/", 0), ("/read/", 2)):
+            LinkPage.objects.create(site=site, path=path, file="x.html", content_hash="x", inbound=inbound,
+                                    scanned_at=timezone.now())  # fmt: skip
+    make_site("never.test")  # not scanned: not listed
+    monkeypatch.setattr("apps.api.interlinking.OVERVIEW_PAGE", 2)
+    first = api.get("/api/interlinking/overview/").json()
+    assert first["count"] == 3 and [s["domain"] for s in first["sites"]] == ["a.test", "b.test"]
+    assert (first["sites"][0]["pages"], first["sites"][0]["orphans"]) == (3, 1), "the home page is no orphan"
+    last = api.get("/api/interlinking/overview/?page=9").json()
+    assert last["page"] == 2 and [s["domain"] for s in last["sites"]] == ["c.test"]
+    assert [s["domain"] for s in api.get("/api/interlinking/overview/?q=B.T").json()["sites"]] == ["b.test"]

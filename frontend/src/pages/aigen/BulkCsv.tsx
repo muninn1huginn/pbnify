@@ -1,9 +1,11 @@
-import { Alert, Badge, Button, Card, Checkbox, Group, Modal, Stack, Table, Text, Textarea, Title } from "@mantine/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Alert, Badge, Button, Card, Checkbox, Group, Modal, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
+import { IconSearch } from "@tabler/icons-react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { api, post } from "../../api";
-import { Loading } from "../../components/common";
+import { api, post, qs } from "../../api";
+import { Loading, Pager } from "../../components/common";
 import { notifyError, notifyOk } from "../../components/notify";
 import { RunBadge, money } from "./shared";
 
@@ -33,7 +35,15 @@ export function BulkCsvModal({ opened, onClose }: { opened: boolean; onClose: ()
 
 function Bulk() {
   const qc = useQueryClient();
-  const sites = useQuery({ queryKey: ["ai-sites"], queryFn: () => api<AiSite[]>("/ai-generator/sites/") });
+  const [search, setSearch] = useState("");
+  const [q] = useDebouncedValue(search, 300);
+  const [page, setPage] = useState(1);
+  // one page of the sites with a spec (a network has thousands); what is ticked stays ticked on the others
+  const sites = useQuery({
+    queryKey: ["ai-sites", q, page],
+    queryFn: () => api<{ results: AiSite[]; count: number; page: number; page_size: number }>(`/ai-generator/sites/${qs({ has_spec: 1, q, page })}`),
+    placeholderData: keepPreviousData,
+  });
   const [csv, setCsv] = useState("domain,brand_name,topic,primary_locale,extra_locales,page_target,budget_cap_usd\n");
   const [imported, setImported] = useState<ImportResult | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
@@ -93,7 +103,10 @@ function Bulk() {
         )}
       </Card>
       <Card withBorder>
-        <Title order={5}>Start many</Title>
+        <Group justify="space-between" mb="xs">
+          <Title order={5}>Start many</Title>
+          <TextInput placeholder="Search site" value={search} onChange={(e) => (setSearch(e.currentTarget.value), setPage(1))} w={220} leftSection={<IconSearch size={14} />} />
+        </Group>
         {!sites.data ? (
           <Loading />
         ) : (
@@ -109,7 +122,7 @@ function Bulk() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {sites.data.filter((s) => s.has_spec).map((s) => (
+              {sites.data.results.map((s) => (
                 <Table.Tr key={s.site}>
                   <Table.Td>
                     <Checkbox aria-label={s.domain} checked={picked.includes(s.site)} onChange={(e) => (setEstimate(null), setPicked(e.currentTarget.checked ? [...picked, s.site] : picked.filter((x) => x !== s.site)))} />
@@ -126,6 +139,7 @@ function Bulk() {
             </Table.Tbody>
           </Table>
         )}
+        {sites.data && sites.data.count > sites.data.page_size && <Pager count={sites.data.count} page={sites.data.page} onChange={setPage} size={sites.data.page_size} />}
         <Group mt="sm">
           <Button variant="light" disabled={!picked.length} onClick={() => estimateGroup.mutate()} loading={estimateGroup.isPending}>
             Estimate {picked.length} sites

@@ -464,8 +464,16 @@ class PlanViewSet(viewsets.ModelViewSet):
 
 @api_view(["GET"])
 def donor_sites(request):
-    """The user's sites that can carry a placement now (?all=1: every site, with why the others cannot)."""
+    """The user's sites that can carry a placement now (?all=1: every site, with why the others cannot).
+    A picker asks for a few: ?q=<part of the domain>&limit=50 (at most 100), and ?id= keeps its chosen site in."""
+    p = request.query_params
     sites = sites_for(request.user).exclude(status=Site.Status.ARCHIVED)
+    if p.get("limit", "").isdigit():
+        found = sites.filter(domain__name__icontains=p.get("q", "").strip()).order_by("domain__name")
+        ids = list(found.values_list("pk", flat=True)[: min(int(p["limit"]) or 1, 100)])
+        if p.get("id", "").isdigit():
+            ids.append(int(p["id"]))
+        sites = sites.filter(pk__in=ids)
     rows = donors.rows(sites)
     if request.query_params.get("all") != "1":
         rows = [r for r in rows if r["available"]]

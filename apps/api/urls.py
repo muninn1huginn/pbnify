@@ -64,6 +64,7 @@ urlpatterns = [
     path("monitoring/", monitoring.monitoring),
     path("monitoring/sites/", monitoring.monitoring_sites),
     path("monitoring/sites/export/", monitoring.monitoring_sites_export),
+    path("monitoring/expiring/export/", monitoring.monitoring_expiring_export),
     path("sites/<int:pk>/migration/", migration.migration),
     path("sites/<int:pk>/migration/start/", migration.migration_start),
     path("sites/<int:pk>/migration/pages/", migration.migration_pages),

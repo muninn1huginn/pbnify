@@ -827,7 +827,13 @@ export function SiteInterlinking({ siteId }: { siteId: number }) {
 
 export default function InterlinkingPage() {
   const [site, setSite] = useState<string | null>(null);
-  const { data } = useQuery({ queryKey: ["interlinking", "sites"], queryFn: () => api<{ sites: { site: number; domain: string; pages: number; orphans: number }[] }>("/interlinking/overview/"), enabled: !site });
+  const [page, setPage] = useState(1);
+  const { data } = useQuery({
+    queryKey: ["interlinking", "sites", page],
+    queryFn: () => api<{ sites: { site: number; domain: string; pages: number; orphans: number }[]; count: number; page: number; page_size: number }>(`/interlinking/overview/${qs({ page })}`),
+    enabled: !site,
+    placeholderData: keepPreviousData,
+  });
   return (
     <Stack>
       <Group justify="space-between" align="flex-end" wrap="nowrap">
@@ -869,6 +875,7 @@ export default function InterlinkingPage() {
               )}
             </Table.Tbody>
           </Table>
+          {data && data.count > data.page_size && <Pager count={data.count} page={data.page} onChange={setPage} size={data.page_size} />}
         </Stack>
       )}
     </Stack>

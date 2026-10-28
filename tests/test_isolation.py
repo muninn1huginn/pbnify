@@ -69,6 +69,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/monitoring/": {"get": SCOPED},
     "api/monitoring/sites/": {"get": SCOPED},
     "api/monitoring/sites/export/": {"get": SCOPED},
+    "api/monitoring/expiring/export/": {"get": SCOPED},
     "api/indexing/": {"get": SCOPED},
     "api/indexing/schedule/": {"put": ADMIN},
     "api/indexing/run/": {"post": ADMIN},
@@ -622,6 +623,7 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     # Internal Linking: Bob's runs, proposals and pages out of sight and out of reach
     links = world["interlinking"]
     assert alice.get("/api/interlinking/overview/").json()["sites"] == []
+    assert alice.get("/api/interlinking/overview/").json()["count"] == 0
     for path in ("/api/interlinking/runs/", "/api/interlinking/suggestions/"):
         assert alice.get(path).json()["count"] == 0 and bob.get(path).json()["count"] == 1, path
     for path in ("overview", "pages", "graph"):
@@ -652,6 +654,8 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
 
     # AI Generator: Bob's specs are invisible and untouchable in lists and group actions
     assert alice.get("/api/ai-generator/sites/").json() == [] and len(bob.get("/api/ai-generator/sites/").json()) == 1
+    assert alice.get("/api/ai-generator/sites/?page=1").json()["count"] == 0
+    assert bob.get("/api/ai-generator/sites/?page=1").json()["count"] == 1
     r = alice.post(
         "/api/ai-generator/bulk/start/",
         {"site_ids": [site.pk], "dry_run": False, "idempotency_key": "x"},

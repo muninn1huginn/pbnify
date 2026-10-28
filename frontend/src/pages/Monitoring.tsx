@@ -46,7 +46,9 @@ type Monitoring = {
     expiring_30: number;
   };
   alerts: AlertRow[];
+  /** the soonest only; `expiring_total` in all, the CSV has every one */
   expiring: Expiring[];
+  expiring_total: number;
 };
 
 const ALERT_CSV: CsvColumn<AlertRow>[] = [
@@ -56,14 +58,6 @@ const ALERT_CSV: CsvColumn<AlertRow>[] = [
   { label: "Opened", value: (a) => a.opened_at },
   { label: "Resolved", value: (a) => a.resolved_at },
 ];
-const EXPIRING_CSV: CsvColumn<Expiring>[] = [
-  { label: "What", value: (e) => (e.kind === "ssl" ? "certificate" : "domain") },
-  { label: "Name", value: (e) => e.name },
-  { label: "Expires", value: (e) => e.date },
-  { label: "Days left", value: (e) => e.days_left },
-  { label: "Auto-renew", value: (e) => e.auto_renew },
-];
-
 const GREEN = "#0ca30c";
 const YELLOW = "#fab219";
 const RED = "#d03b3b";
@@ -438,8 +432,13 @@ export default function MonitoringPage() {
           <Group gap={8}>
             <IconCalendarDue size={18} />
             <Text fw={600}>Expiring in the next 90 days</Text>
+            {data.expiring_total > data.expiring.length && (
+              <Text size="sm" c="dimmed">
+                the soonest {data.expiring.length} of {data.expiring_total}
+              </Text>
+            )}
           </Group>
-          <CsvButton name="expiring" columns={EXPIRING_CSV} rows={data.expiring} />
+          <CsvLink href={`/api/monitoring/expiring/export/${qs({ project })}`} />
         </Group>
         {data.expiring.length === 0 ? (
           <Text size="sm" c="dimmed">
