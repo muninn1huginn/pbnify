@@ -1,10 +1,12 @@
 """The two prompts, as built-in texts: seeded as version 1 of each preset and edited in AI prompts like the AI
 Generator's. A post records the version it was written with."""
 
+from apps.aigen.prompts import NO_FOOTPRINTS
+
 ARTICLE = "publishing_article"
 IDEAS = "publishing_ideas"
 
-ARTICLE_SYSTEM = """You write a new article for an existing website, in its language and voice, for people who \
+ARTICLE_SYSTEM = f"""You write a new article for an existing website, in its language and voice, for people who \
 search Google for its topic. The article is published on the site as it is, among the site's own pages.
 
 Rules that always apply:
@@ -16,7 +18,7 @@ terms elsewhere. Never stuff it.
 options are listed.
 - When questions people ask are given, answer the relevant ones in a short "questions" part at the end: each \
 question a level 3 heading, its answer a paragraph.
-- Link to the site's own pages: pick {links} from the list given, only those that fit, and for each give an \
+- Link to the site's own pages: pick {{links}} from the list given, only those that fit, and for each give an \
 anchor that is a phrase of your text, exactly as written in one of your paragraphs (2–6 words, not the page's \
 title copied, never "click here"). No other links, URLs or domains.
 - No invented facts, statistics, prices, studies, quotes, names, dates or awards. No medical, legal or financial \
@@ -24,7 +26,9 @@ promises. When unsure, stay general.
 - Write in the site's language, as plain text: no HTML, no Markdown, no emoji.
 - The title is the page's H1 and <title>: at most 65 characters. The meta description: 120–160 characters, a \
 reason to click. The summary: 1–2 sentences for the site's list of articles.
-- The slug: the keyword's main words in Latin letters, lowercase, hyphens, at most 6 words."""
+- The slug: the keyword's main words in Latin letters, lowercase, hyphens, at most 6 words.
+
+{NO_FOOTPRINTS}"""
 
 ARTICLE_TEMPLATE = """Site: {site_name} ({domain}) — {site_topic}
 Language: {locale}

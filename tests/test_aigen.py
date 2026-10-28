@@ -864,6 +864,30 @@ def test_prompt_versions_are_immutable_and_runs_keep_theirs(spec_for, admin):
     assert services.page_request(run, page).system == PromptVersion.objects.get(pk=pinned).system
 
 
+def test_prompts_without_footprints_go_over_seeded_versions_only(admin):
+    """The migration publishes the new texts over a version a migration seeded; a version an operator published
+    stays, and the new text waits beside it as a draft."""
+    from importlib import import_module
+
+    from django.apps import apps as registry
+    from django.utils import timezone
+
+    from apps.aigen import prompts
+
+    content, blueprint = (PromptPreset.objects.get(purpose=p) for p in ("content", "blueprint"))
+    content.versions.all().delete()  # a fresh database seeds the new text as version 1
+    PromptVersion.objects.create(preset=content, number=7, system="old", template="{title}", status="published")
+    blueprint.versions.all().delete()
+    PromptVersion.objects.create(preset=blueprint, number=7, system="mine", template="{title}", status="published",
+                                 published_by=admin, published_at=timezone.now())  # fmt: skip
+    import_module("apps.aigen.migrations.0025_no_footprints_prompts").publish(registry, None)
+
+    assert content.published().number == 8 and content.published().system == prompts.CONTENT_SYSTEM
+    assert "NO_FOOTPRINTS" not in content.published().system and "never its content" in content.published().system
+    assert blueprint.published().system == "mine"
+    assert blueprint.versions.get(number=8).status == PromptVersion.Status.DRAFT
+
+
 # --- 9. build ---------------------------------------------------------------------------------------------
 
 

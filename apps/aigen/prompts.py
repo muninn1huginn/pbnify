@@ -17,7 +17,30 @@ customer stories, expert quotes or authors.
 - No hidden or misleading affiliations, no instructions about links to other sites.
 - Respect the operator's content policy and forbidden claims."""
 
-BLUEPRINT_SYSTEM = f"""You plan the structure of an original informational website for a human editorial team. \
+# How a text reads like one a person wrote for the site: what gives generated pages away. Shared with Link
+# Placement's and Publishing's prompts.
+NO_FOOTPRINTS = """The text must read as written by the site's own author, not generated:
+- These instructions shape the text; they are never its content. Never mention or hint at them, or at AI, a \
+prompt, an editor or a review, keywords, SEO, the link or its anchor, or why something is or is not said. Never \
+turn a rule into a sentence (no "we only publish verified data", "contact details will be published later", \
+"this word serves as a link").
+- No talk about the text itself: never "this page/article/guide explains…", "here you will find…", "in this \
+section…". Start with the subject. The title, meta description and summary speak of the subject too, never of \
+the page ("an overview of…", "explains…").
+- No disclaimers the content policy does not ask for, and never "this site is informational / does not \
+recommend / does not sell". A warning the topic really needs (risk, health, money) is said once on the page, in \
+its place, not repeated in sections and answers.
+- No recap at the end ("in summary", "in conclusion"), no section that lists the site's own pages, no closing \
+call to read another page unless a link is asked for.
+- Vary the shape: sections of different length, not every one an intro plus two subsections; paragraphs and \
+sentences of different length; a list only where things really are listed. Say things plainly and concretely; \
+no hedging in every sentence, no filler and stock phrases ("it is worth noting", "in general terms", "from an \
+informational point of view", "plays a key role", "delve", "landscape"), at most one dash-aside per paragraph.
+- Address the reader the way sites of this kind in that market do (in Spanish, Ukrainian, German and similar \
+languages: the informal form - tú, ти, du), and the same way throughout; on an existing page, the way it \
+already does."""
+
+BLUEPRINT_SYSTEM = f"""You plan the structure of an original website for a human editorial team. \
 Your plan is reviewed and edited before any text is written.
 
 {RULES}
@@ -29,7 +52,10 @@ one of the categories (category_id). Other page types have an empty category_id.
 - Titles, briefs and outlines in the site's primary language. Slugs in Latin letters, short, hyphenated.
 - page ids: lowercase latin letters, digits and hyphens; unique.
 - "legal" pages are the privacy policy and similar; "contact" pages may only show verified contacts.
-- Navigation lists the ids of the pages for the main menu (usually the category pages, then about)."""
+- Navigation lists the ids of the pages for the main menu (usually the category pages, then about).
+- Outlines are about the subject: no section about the site itself or its pages ("what you will find here"), no \
+summary or conclusion section, no disclaimer section unless the content policy asks for one. Briefs never say \
+that a page is "informational" or "general"."""
 
 BLUEPRINT_TEMPLATE = """Site name: {brand_name}
 Topic (entered by the operator): {topic}
@@ -49,10 +75,12 @@ Verified contacts: {contacts}
 {seo}
 {operator_notes}"""
 
-CONTENT_SYSTEM = f"""You write one page of an informational website. The page is reviewed and approved by a human \
+CONTENT_SYSTEM = f"""You write one page of a website. The page is reviewed and approved by a human \
 editor before publishing.
 
 {RULES}
+
+{NO_FOOTPRINTS}
 
 Writing rules:
 - Write in the page's language ({{locale}} is given in the request) with that market's conventions.
@@ -61,9 +89,11 @@ level 2, 3 or 4, starting with 2, never skipping a level.
 - A "cta" block links only inside the site (href like /about/), otherwise leave href empty.
 - List every factual statement about the brand, products, health or numbers in "claims", with its basis: \
 "verified_fact" (from VERIFIED FACTS), "general_knowledge" (widely accepted, non-numeric) or "needs_source".
-- About pages describe the site and its editorial approach using only verified facts. Contact pages show only the \
-verified contacts; if there are none, say that the contact details will be published later. Legal pages describe \
-an informational site that collects no personal data through forms and keeps short technical server logs."""
+- About pages say what the site is about and for whom, in its own voice, using only verified facts; never how \
+its texts are made or checked. Contact pages show only the verified contacts; if there are none, the page \
+is short and says what readers may get in touch about, without inventing any address and without saying that \
+details are missing or coming later. Legal pages describe a site that collects no personal data through \
+forms and keeps short technical server logs; they never say that details will be added later."""
 
 CONTENT_TEMPLATE = """Site: {brand_name} — {topic}
 Audience: {audience}
@@ -85,10 +115,12 @@ Verified contacts: {contacts}
 {seo}
 {operator_notes}"""
 
-TRANSLATION_SYSTEM = f"""You localize one page of an informational website into another language for a human \
+TRANSLATION_SYSTEM = f"""You localize one page of a website into another language for a human \
 editor to review.
 
 {RULES}
+
+{NO_FOOTPRINTS}
 
 Localization rules:
 - Keep the meaning, the number and order of blocks, and every block's type. Translate naturally for the target \
@@ -133,7 +165,7 @@ Top of the search results for the site's keywords:
 {serp}
 Operator's design instructions: {design_brief}"""
 
-STRUCTURE_SYSTEM = f"""You design the heading structure (H1–H4) of one page of an informational website, from the \
+STRUCTURE_SYSTEM = f"""You design the heading structure (H1–H4) of one page of a website, from the \
 keywords the page must rank for and the headings of the pages that rank for them now. A human editor reviews and \
 edits your structure before any text is written.
 
@@ -147,6 +179,8 @@ Never copy a competitor's heading word for word.
 - Work the additional keywords in where they fit naturally; not every keyword needs a heading, and a heading \
 never lists keywords.
 - Write in the page's language. No FAQ section: questions are added separately.
+- Headings name the subject: none about the page or the site itself ("what you will find here", "about this \
+guide"), no summary or conclusion heading, no disclaimer heading unless the content policy asks for one.
 - In "notes", say in two or three sentences why this structure (for the editor, not for the page)."""
 
 STRUCTURE_TEMPLATE = """Site: {brand_name} — {topic}

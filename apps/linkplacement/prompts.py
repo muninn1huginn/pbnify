@@ -1,9 +1,13 @@
 """The three prompts, as built-in texts: seeded as version 1 of each preset and edited in AI prompts like the
 AI Generator's. A placement records the version it was written with."""
 
+from apps.aigen.prompts import NO_FOOTPRINTS
+
 RULES = """Rules that always apply:
 - {link_rules}
-- Use the anchor text exactly as given, once, and no other links, URLs, domains or calls to click.
+- Use the anchor text exactly as given, once, and no other links, URLs, domains or calls to click. Never \
+comment on the link or its anchor: when the anchor is odd in a sentence (one word, a code, another language), \
+build the sentence around it so it reads naturally, e.g. as a name.
 - Say only what the acceptor's description supports. No invented facts, numbers, prices, awards, guarantees, \
 reviews or quotes. No medical, legal or financial promises.
 - Write in the page's language, in the style and register of the page, as plain text: no HTML, no Markdown.
@@ -17,6 +21,8 @@ INSERT_SYSTEM = f"""You add one short passage with a link to an existing page of
 fits the page's content best. You change nothing else on the page. A human editor reviews the result.
 
 {RULES}
+
+{NO_FOOTPRINTS}
 
 Passage rules:
 - 2–4 sentences that continue the chosen section's subject and lead naturally to the acceptor.
@@ -75,10 +81,12 @@ Pick the section, or the paragraph inside one, whose subject the acceptor contin
 natural addition to it.
 {operator_notes}"""
 
-NEW_PAGE_SYSTEM = f"""You write one new page of an existing informational website, on a topic the editor gave, \
+NEW_PAGE_SYSTEM = f"""You write one new page of an existing website, on a topic the editor gave, \
 with one link in it. The page is built with the site's own design; a human editor reviews it.
 
 {RULES}
+
+{NO_FOOTPRINTS}
 
 Page rules:
 - The title is the page's H1. Blocks are typed: "heading" (level 2, 3 or 4, starting with 2, never skipping a \
