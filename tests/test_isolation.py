@@ -90,6 +90,18 @@ RULES: dict[str, dict[str, str]] = {
     "api/redirects/import/<int:pk>/report/": {"get": THEIRS},
     "api/redirects/suggest/": {"post": THEIRS},
     "api/redirects/settings/": {"get": ADMIN, "put": ADMIN},
+    "api/interlinking/overview/": {"get": SCOPED},
+    "api/interlinking/runs/": {"get": SCOPED, "post": SCOPED},
+    "api/interlinking/runs/<int:pk>/": {"get": THEIRS},
+    "api/interlinking/runs/<int:pk>/cancel/": {"post": THEIRS},
+    "api/interlinking/suggestions/": {"get": SCOPED},
+    "api/interlinking/suggestions/bulk/": {"post": SCOPED},
+    "api/interlinking/suggestions/<int:pk>/": {"patch": THEIRS},
+    "api/interlinking/suggestions/<int:pk>/preview/": {"get": THEIRS},
+    "api/interlinking/pages/": {"get": SCOPED},
+    "api/interlinking/page-links/": {"get": SCOPED},
+    "api/interlinking/graph/": {"get": SCOPED},
+    "api/interlinking/settings/<int:pk>/": {"get": THEIRS, "patch": THEIRS},
     "api/publishing/": {"get": SCOPED},
     "api/publishing/sites/<int:pk>/": {"get": THEIRS},
     "api/publishing/sites/<int:pk>/plan/": {"put": ADMIN},
@@ -432,6 +444,7 @@ def world(fakes):
         "lp": bobs_placement(site, bob),
         "notification": bobs_notification(site, bob),
         "redirects": bobs_redirects(site, bob),
+        "interlinking": bobs_links(site, bob),
         "alice": alice, "bob": bob, "site": site, "domain": site.domain, "server": server,
         "project": Project.objects.get(owner=bob), "job": create_job("redeploy_site", site),
         "registrar": fakes["registrar"],
@@ -444,6 +457,16 @@ def bobs_redirects(site, bob) -> dict:
 
     rule = RedirectRule.objects.create(site=site, source_path="/old/", destination_url="/new/", created_by=bob)
     return {"rule": rule, "batch": RedirectImportBatch.objects.create(site=site, created_by=bob)}
+
+
+def bobs_links(site, bob) -> dict:
+    """A run of the Internal Linking Engine on Bob's site and its proposal."""
+    from apps.interlinking.models import LinkRun, LinkSuggestion
+
+    run = LinkRun.objects.create(site=site, kind="suggest", started_by=bob)
+    suggestion = LinkSuggestion.objects.create(site=site, run=run, source_path="/", target_path="/a/", anchor="a",
+                                               anchor_type="natural", score=0.5)  # fmt: skip
+    return {"run": run, "suggestion": suggestion}
 
 
 def bobs_ai(site, bob) -> dict:
@@ -525,6 +548,10 @@ def url_for(route: str, w) -> str:
     if kind == "redirects":
         target = w["redirects"]["batch" if "/import/" in route else "rule"]
         return path.replace("<int:pk>", str(target.pk))
+    if kind == "interlinking":
+        target = w["site"] if "/settings/" in route else w["interlinking"][
+            "suggestion" if "/suggestions/" in route else "run"]  # fmt: skip
+        return path.replace("<int:pk>", str(target.pk))
     if kind in ("indexing", "publishing", "traffic", "sites"):
         return path.replace("<int:pk>", str(w["site"].pk))
     return path.replace("<int:pk>", str((w["notification"] if kind == "notifications" else w["registrar"]).pk))
@@ -588,6 +615,20 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
     assert alice.post("/api/redirects/", {"site": site.pk, "source": "/z", "destination_url": "/"},
                       format="json").status_code == 404  # fmt: skip
     assert RedirectRule.objects.filter(pk=rule.pk).exists()
+    # Internal Linking: Bob's runs, proposals and pages out of sight and out of reach
+    links = world["interlinking"]
+    assert alice.get("/api/interlinking/overview/").json()["sites"] == []
+    for path in ("/api/interlinking/runs/", "/api/interlinking/suggestions/"):
+        assert alice.get(path).json()["count"] == 0 and bob.get(path).json()["count"] == 1, path
+    for path in ("overview", "pages", "graph"):
+        assert alice.get(f"/api/interlinking/{path}/?site={site.pk}").status_code == 404, path
+    assert alice.get(f"/api/interlinking/page-links/?site={site.pk}&path=/").status_code == 404
+    assert alice.post("/api/interlinking/runs/", {"site": site.pk, "kind": "analyze"},
+                      format="json").status_code == 404  # fmt: skip
+    assert alice.post("/api/interlinking/suggestions/bulk/", {"ids": [links["suggestion"].pk], "action": "reject"},
+                      format="json").json()["changed"] == 0  # fmt: skip
+    links["suggestion"].refresh_from_db()
+    assert links["suggestion"].status == "proposed"
     Site.objects.filter(pk=site.pk).update(status=Site.Status.LIVE)  # Publishing lists live sites only
     assert alice.get("/api/publishing/").json()["count"] == 0 and bob.get("/api/publishing/").json()["count"] == 1
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1

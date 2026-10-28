@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     "apps.indexing",
     "apps.publishing",
     "apps.redirects",
+    "apps.interlinking",
     "apps.traffic",
     "apps.migration",
     "apps.aieditor",

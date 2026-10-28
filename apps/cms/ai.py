@@ -84,6 +84,17 @@ class AiSource:
             return "unpublished"
         return "published" if live == page.current_revision_id else "draft"
 
+    def generated(self, path: str) -> GeneratedPage:
+        """The written page at this path (ValidationError when there is none): for a caller that edits its
+        blocks itself (apps.interlinking) rather than through the editor's HTML."""
+        return self._find(path)
+
+    def generated_pages(self) -> dict[str, GeneratedPage]:
+        """Every written page by its path."""
+        pages = [p for p in self._all() if p.current_revision is not None]
+        paths = self._paths(pages)
+        return {paths[p.pk]: p for p in pages}
+
     def _find(self, path: str) -> GeneratedPage:
         pages = self._all()
         paths = self._paths(pages)

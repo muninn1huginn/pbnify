@@ -17,7 +17,7 @@ CHROME = re.compile(
 )
 
 
-def _chrome(node: Node) -> bool:
+def chrome(node: Node) -> bool:
     """Page furniture, not text: breadcrumbs, bylines, share buttons and the like (by class or id). A text wrapper
     can carry such a class too ("entry-content share-enabled"): furniture holds no headings and one paragraph
     at most."""
@@ -28,12 +28,12 @@ def _chrome(node: Node) -> bool:
 
 
 def skipped(node: Node, stop: Node) -> bool:
-    if node.tag in BLOCK_TAGS and _chrome(node):
+    if node.tag in BLOCK_TAGS and chrome(node):
         return True
     for a in node.ancestors():
         if a is stop:
             return False
-        if a.tag in SKIP or _chrome(a):  # SKIP has aside: a placement's own block is never the site's text
+        if a.tag in SKIP or chrome(a):  # SKIP has aside: a placement's own block is never the site's text
             return True
     return False
 
