@@ -29,6 +29,7 @@ from .models import ACTIVE, InterlinkSettings, LinkEdge, LinkPage, LinkRun, Link
 S = LinkSuggestion.Status
 ORPHAN_BOOST = 0.5  # a page no other page links to comes first
 TEXTLESS_BOOST = 0.25  # one only menus link to, next
+COPY = 0.9  # texts this alike are one page under two addresses (no canonical between them): never linked
 
 
 # --- analyze ---------------------------------------------------------------------------------------------------
@@ -191,13 +192,16 @@ def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -
     sources = [p for p, r in rows.items() if r.editable and target_ok(p) and r.content_outbound < cfg.max_content_links]
     taken_pairs = set(LinkSuggestion.objects.filter(site=site, status__in=[*ACTIVE, S.REJECTED])
                       .values_list("source_path", "target_path"))  # fmt: skip
-    candidates = []
+    candidates, copies = [], 0
     for src in sources:
         lang = pages[src].lang
         for tgt in index.related(src):
             if (src, tgt) in taken_pairs or tgt in analysis.counts[src].outbound or not target_ok(tgt):
                 continue
             if pages[tgt].lang != lang:
+                continue
+            if index.alike(src, tgt) >= COPY:
+                copies += 1
                 continue
             scored = index.score(src, tgt, weights)
             if scored.score < cfg.min_score:
@@ -217,7 +221,7 @@ def plan(site, run: LinkRun, release: crawl.Release, analysis: graph.Analysis) -
     per_source, per_target, made = Counter(), Counter(), []
     texts: dict[str, PageText | None] = {}
     taken: dict[str, dict] = defaultdict(dict)
-    skipped = Counter()
+    skipped = Counter({"the two pages are copies of each other": copies} if copies else {})
     for _, src, tgt, scored, why in candidates:
         if len(made) >= cfg.max_links_per_run:
             break

@@ -147,6 +147,10 @@ class Index:
             return Score(0.0, signals, ["fewer than two informative words in common"], shared)
         return Score(round(sum(signals.values()), 4), signals, reasons, shared)
 
+    def alike(self, source: str, target: str) -> float:
+        """How alike the two texts are (0–1): the content signal before its weight."""
+        return self._cosine(self.pages[source].terms, self.pages[target].terms, self.norms[source], self.norms[target])
+
     def related(self, source: str) -> set[str]:
         """The pages sharing an informative word of their title, headings or keywords with the source's text: the
         only ones worth scoring (the rest score zero)."""

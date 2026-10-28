@@ -269,6 +269,20 @@ def test_analyze_reports_without_changing_anything(restored, operator):
     assert run(restored, "analyze", operator, full=True).stats["parsed"] == 5
 
 
+def test_a_copy_of_a_page_under_another_address_is_never_linked_to_it(restored, operator):
+    """A migrated site had every page twice (/bonus/ and /pt-br/bonus/, no canonical): the copy is not a page to
+    link to, however alike it is."""
+    out = restored.wayback_plan.output_path
+    (out / "pt" / "night-cream").mkdir(parents=True)
+    (out / "pt" / "night-cream" / "index.html").write_text(CREAM)
+    launch(restored)
+    r = run(restored, "suggest", operator)
+    pairs = {(s.source_path, s.target_path) for s in r.suggestions.all()}
+    assert ("/night-cream/", "/pt/night-cream/") not in pairs and ("/pt/night-cream/", "/night-cream/") not in pairs
+    assert r.result["skipped"]["the two pages are copies of each other"] == 2
+    assert ("/blog/hydration/", "/night-cream/") in pairs, "a page that is not a copy is linked as before"
+
+
 def test_suggest_apply_and_nothing_but_the_link_changes(restored, operator, admin, settings):
     r = run(restored, "suggest", operator)
     found = {(s.source_path, s.target_path): s for s in r.suggestions.all()}
