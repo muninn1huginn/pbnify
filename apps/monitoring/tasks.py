@@ -120,7 +120,8 @@ def _check_all_sites():
             people = list(audience_of_domains([s.domain for s in failed]).values_list("pk", flat=True))
             open_alert(server_key, f"Server #{server_id}: all {total} sites are down",
                        [s.domain.name for s in failed], "critical", event_type="monitoring.server_down",
-                       obj=servers.get(server_id), recipients=people, target_url="/monitoring")  # fmt: skip
+                       obj=servers.get(server_id), recipients=people, target_url="/monitoring",
+                       names=False)  # fmt: skip
         else:
             resolve(server_key, "monitoring.server_down")
             for site in failed:

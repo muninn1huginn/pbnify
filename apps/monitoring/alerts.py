@@ -12,7 +12,10 @@ from .models import Alert
 
 
 def open_alert(key: str, message: str, affected: list[str], severity: str = "warning", *, event_type: str,
-               obj=None, recipients=None, target_url: str = "") -> Alert:  # fmt: skip
+               obj=None, recipients=None, target_url: str = "", names: bool = True) -> Alert:  # fmt: skip
+    """names=False: the notification counts the affected instead of naming them — for an incident whose audience
+    spans projects (a server down: everyone with a site on it), where the names would show one project's domains
+    to another. The Alert keeps them all; Monitoring shows each user only theirs."""
     alert = Alert.objects.filter(key=key, resolved_at__isnull=True).first()
     if alert:
         if set(affected) != set(alert.affected):
@@ -23,9 +26,13 @@ def open_alert(key: str, message: str, affected: list[str], severity: str = "war
                                      severity=severity)  # fmt: skip
     # A repeat is counted on the open incident (no new message), so the notification can say "repeated 5×".
     link = target_url or ("" if obj is not None else "/monitoring")  # "": the object's own page
-    event = emit(event_type, obj=obj, dedup_key=key, severity=severity, title=message,
-                 message=_summary(affected), metadata={"alert": alert.pk, "affected": affected[:50]},
-                 target_url=link, recipients=recipients)  # fmt: skip
+    if names:
+        shown = {"message": _summary(affected), "metadata": {"alert": alert.pk, "affected": affected[:50]}}
+    else:
+        shown = {"message": f"{len(affected)} affected, listed on Monitoring",
+                 "metadata": {"alert": alert.pk, "count": len(affected)}}  # fmt: skip
+    event = emit(event_type, obj=obj, dedup_key=key, severity=severity, title=message, target_url=link,
+                 recipients=recipients, **shown)  # fmt: skip
     if not alert.notified and event is not None:
         alert.notified = True
         alert.save(update_fields=["notified"])

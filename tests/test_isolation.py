@@ -688,3 +688,24 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
         "failover_after_hours", "updated_at"}  # fmt: skip
     assert all(set(r) <= {"id", "name", "api_type"} for r in alice.get("/api/meta/").json()["registrars"])
     assert all(set(u) == {"id", "username"} for u in alice.get("/api/users/directory/").json())
+
+
+def test_a_shared_server_down_names_no_one_elses_domains(world, monkeypatch):
+    """Alice and Bob each have a site on one server that goes down: both are told, neither sees the other's domain."""
+    from apps.monitoring import tasks
+    from apps.notifications import dispatch
+    from apps.notifications.models import Notification, NotificationEvent
+
+    r = client(world["alice"]).post("/api/sites/", {"new_domain": "alices.test", "registrar": world["registrar"].pk,
+                                                    "kind": "wayback"}, format="json")  # fmt: skip
+    Site.objects.filter(pk__in=[r.json()["id"], world["site"].pk]).update(server=world["server"], status="live")
+    monkeypatch.setattr(tasks, "_probe", lambda site, cert: {"ok": False, "problems": ["timeout"], "checked_at": "x"})
+    tasks._check_all_sites()
+    for event in NotificationEvent.objects.all():
+        dispatch.dispatch(event.pk)
+    told = Notification.objects.filter(recipient=world["alice"], event__event_type="monitoring.server_down")
+    assert told.count() == 1
+    event = told.get().event
+    assert "bobs.test" not in f"{event.title} {event.message} {event.metadata}", "the count, not the names"
+    alerts = client(world["alice"]).get("/api/monitoring/").json()["alerts"]
+    assert [a["affected"] for a in alerts] == [["alices.test"]], "Monitoring lists her own"
