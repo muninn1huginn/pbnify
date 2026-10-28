@@ -54,6 +54,7 @@ import { TagEditor } from "../components/tags";
 import { SiteTraffic } from "./traffic/SiteTraffic";
 import { MigrationTab } from "./migration/MigrationTab";
 import { notifyOk } from "../components/notify";
+import { SiteInterlinking } from "./interlinking";
 import { SiteRedirects } from "./redirects";
 
 const ACTIVE = ["pending", "running", "waiting"];
@@ -1728,6 +1729,7 @@ export default function SiteDetailPage() {
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
           <Tabs.Tab value="traffic">Traffic</Tabs.Tab>
           <Tabs.Tab value="redirects">Redirects</Tabs.Tab>
+          <Tabs.Tab value="interlinking">Internal links</Tabs.Tab>
           <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="md">
@@ -1750,6 +1752,9 @@ export default function SiteDetailPage() {
         </Tabs.Panel>
         <Tabs.Panel value="redirects" pt="md">
           <SiteRedirects siteId={s.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="interlinking" pt="md">
+          <SiteInterlinking siteId={s.id} />
         </Tabs.Panel>
         <Tabs.Panel value="preview" pt="md">
           <PreviewTab site={s} />

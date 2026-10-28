@@ -13,7 +13,9 @@ a source page by its text. Each signal is the share of the target's informative 
 
 The score is their weighted sum (the weights are the site's settings; a signal the target cannot have, keywords
 on a site without SEO research, gives its weight to the others). Two informative words in common at least, or a
-whole keyword: one shared word, however rare, is never a reason for a link.
+whole keyword: one shared word, however rare, is never a reason for a link. A word is informative for two pages by
+how few of the *other* pages have it (rarity): IDF alone counts the two pages themselves, and on a small site that
+makes every word they share look common.
 """
 
 import math
@@ -26,7 +28,8 @@ from apps.seo.text import Tokens, phrase_key, stem, words
 from .crawl import Page
 
 COMMON_TITLE_SHARE = 0.5  # a title word in more than this share of the titles is the site's, not the page's
-INFORMATIVE = 0.25  # the IDF (0–1) a stem needs to count as a reason
+COMMON_TITLE_MIN = 3  # and in this many titles at least: on a small site two titles sharing a word say nothing
+INFORMATIVE = 0.75  # rarity: a shared word is a reason when at most a quarter of the other pages have it
 MIN_SHARED = 2
 SLUG_NOISE = {"index", "html", "htm", "php", "asp", "aspx", "page", "amp"}
 
@@ -71,7 +74,7 @@ class Index:
         title_df = Counter()
         for p in pages.values():
             title_df.update(_content_stems(p.title, p.lang or "en"))
-        self.site_title = {s for s, c in title_df.items() if n >= 3 and c / n > COMMON_TITLE_SHARE}
+        self.site_title = {s for s, c in title_df.items() if c >= COMMON_TITLE_MIN and c / n > COMMON_TITLE_SHARE}
         self.targets = {path: self._target(p, (keywords or {}).get(path, [])) for path, p in pages.items()}
         self.norms = {path: self._norm(p.terms) for path, p in pages.items()}
         self.by_stem: dict[str, set[str]] = {}
@@ -83,6 +86,13 @@ class Index:
         if self.n < 2:
             return 1.0
         return max(0.0, min(1.0, math.log((self.n + 1) / (self.df.get(s, 0) + 1)) / math.log(self.n + 1)))
+
+    def rarity(self, s: str) -> float:
+        """For a word two pages share: 1 when no other page has it, 0 when every other page does."""
+        pool = self.n - 2
+        if pool <= 0:
+            return 1.0
+        return max(0.0, 1 - max(0, self.df.get(s, 0) - 2) / pool)
 
     def _norm(self, terms: dict) -> float:
         return math.sqrt(sum((c * self.idf(s)) ** 2 for s, c in terms.items())) or 1.0
@@ -122,8 +132,8 @@ class Index:
                   and not (k == "slug" and not t.slug) and not (k == "title" and not t.title)}  # fmt: skip
         total = sum(usable.values()) or 1.0
         signals = {k: round(raw[k] * w / total, 4) for k, w in usable.items()}
-        shared = sorted({s for s in (*title_found, *heads_found) if self.idf(s) >= INFORMATIVE},
-                        key=lambda s: -self.idf(s))  # fmt: skip
+        shared = sorted({s for s in (*title_found, *heads_found) if self.rarity(s) >= INFORMATIVE},
+                        key=lambda s: -self.rarity(s))  # fmt: skip
         reasons = []
         if title_found:
             reasons.append(f"the text has {len(title_found)} of the {len(t.title)} words of its title")
@@ -142,7 +152,7 @@ class Index:
         only ones worth scoring (the rest score zero)."""
         found = set()
         for s in self.pages[source].terms:
-            if s in self.by_stem and self.idf(s) >= INFORMATIVE:
+            if s in self.by_stem and self.rarity(s) >= INFORMATIVE:
                 found |= self.by_stem[s]
         found.discard(source)
         return found

@@ -45,6 +45,23 @@ plan = WaybackSnapshotPlan.objects.create(site=site, source_host='old.test', out
     '<h1>Old Glow</h1><p>Skin care since 2009.</p><p>Second paragraph.</p><ul><li>Serums</li></ul></main></body></html>')
 (plan.output_path / 'about' / 'index.html').write_text('<html><head><title>About</title></head><body><main>'
     '<h1>About</h1><p>A small team.</p></main></body></html>')
+# a restored, launched site whose night cream page no page links to, for Internal Linking (e2e/test_interlinking.py)
+from apps.core.jobs import create_job, run_job
+links = Site.objects.create(domain=Domain.objects.create(name='links.test', registrar=fr, source=Domain.Source.OWNED),
+                            kind=Site.Kind.WAYBACK)
+plan = WaybackSnapshotPlan.objects.create(site=links, source_host='links.test', output_dir='restored',
+                                          review_status=WaybackSnapshotPlan.Review.PASSED)
+pages = {'index.html': ('Links | Skin care', '<h1>Skin care notes</h1><p>We test serums and creams.</p>'),
+         'night-cream/index.html': ('Night cream for dry skin | Links', '<h1>Night cream for dry skin</h1>'
+                                    '<p>A night cream for dry skin repairs the barrier.</p>'),
+         'hydration/index.html': ('Hydration | Links', '<h1>Hydration</h1><p>At night, a rich night cream for dry '
+                                  'skin locks in water.</p>')}
+for rel, (title, body) in pages.items():
+    (plan.output_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    nav = '<nav><a href=\"/\">Home</a> <a href=\"/hydration/\">Hydration</a></nav>'
+    (plan.output_path / rel).write_text(f'<html><head><title>{title}</title></head><body><header>{nav}</header>'
+                                        f'<main>{body}</main></body></html>')
+assert run_job(create_job('launch_site', links).pk).status == 'succeeded'
 "
 nohup uv run python manage.py runserver 127.0.0.1:8000 --noreload >"$state/server.log" 2>&1 &
 for _ in $(seq 60); do

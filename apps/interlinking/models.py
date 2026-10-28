@@ -71,6 +71,9 @@ class InterlinkSettings(TimeStamped):
     max_depth = models.PositiveSmallIntegerField(default=4, help_text="Clicks from the home page: deeper is reported")
     link_noindex = models.BooleanField(default=False, help_text="Propose links to noindex pages")
     rescan_hours = models.PositiveIntegerField(default=24, help_text="An unchanged page is parsed again after this")
+    schedule_hours = models.PositiveIntegerField(
+        default=0, help_text="A run in the site's mode every this many hours (0: only when asked)"
+    )
     publish = models.CharField(max_length=8, choices=Publish.choices, default=Publish.DRAFT)
     # the optional AI fallback (not built: Phase 5). Off; a run's budget is zero calls.
     ai_enabled = models.BooleanField(default=False)

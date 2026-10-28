@@ -418,6 +418,20 @@ def test_modes_switches_and_one_run_at_a_time(restored, operator):
         services.start(restored, "analyze", operator)
 
 
+def test_the_schedule_runs_the_sites_mode_once_a_period(restored, operator):
+    from apps.interlinking.tasks import scheduled_runs
+
+    assert scheduled_runs() == 0, "off by default"
+    Site.objects.filter(pk=restored.pk).update(status=Site.Status.LIVE)
+    cfg = InterlinkSettings.of(restored)
+    cfg.schedule_hours, cfg.mode = 24, "auto"
+    cfg.save()
+    assert scheduled_runs() == 1 and scheduled_runs() == 0, "once a period"
+    r = LinkRun.objects.get(site=restored, kind="auto")
+    assert r.status == LinkRun.Status.DONE and r.started_by is None
+    assert r.result["publish"]["published"] is False, "nobody behind it: drafts only"
+
+
 def test_edit_anchor_and_target(restored, operator):
     r = run(restored, "suggest", operator)
     s = r.suggestions.get(source_path="/blog/hydration/", target_path="/night-cream/")

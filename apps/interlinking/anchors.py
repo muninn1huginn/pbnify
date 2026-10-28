@@ -100,7 +100,7 @@ def choose(fragment: str, target: Page, index: Index, *, lang: str, allowed: lis
         if m is not None and not insert.readable(m.surface):
             found.append((kind, m))
     if "natural" in allowed:
-        m = insert.natural(fragment, index.targets[target.path].vocab, index.idf, lang, taken=taken)
+        m = insert.natural(fragment, index.targets[target.path].vocab, index.rarity, lang, taken=taken)
         if m is not None and not insert.readable(m.surface):
             found.append(("natural", m))
     found.sort(key=lambda km: allowed.index(km[0]))  # the settings' order of the types; within one, as found

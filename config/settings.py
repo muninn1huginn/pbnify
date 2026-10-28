@@ -325,6 +325,10 @@ JOB_RETENTION_DAYS = int(os.environ.get("JOB_RETENTION_DAYS", "180"))
 # The Dashboard's answer is reused this long (it polls every 30 s); 0 = always fresh (tests).
 DASHBOARD_CACHE_SECONDS = int(os.environ.get("DASHBOARD_CACHE_SECONDS", "0" if TESTING else "20"))
 CELERY_BEAT_SCHEDULE = {
+    "internal-linking-scheduled": {
+        "task": "apps.interlinking.tasks.scheduled_runs",
+        "schedule": 3600.0,
+    },
     "verify-link-placements": {
         "task": "apps.linkplacement.tasks.verify_published",
         "schedule": 86400.0,
