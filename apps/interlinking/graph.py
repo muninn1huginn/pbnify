@@ -35,7 +35,7 @@ class Analysis:
     stats: dict
 
 
-def _issue(code: str, severity: str, message: str, pages: list[str], **details) -> dict:
+def issue(code: str, severity: str, message: str, pages: list[str], **details) -> dict:
     return {"code": code, "severity": severity, "message": message, "count": len(pages),
             "pages": sorted(pages)[:MAX_LISTED], **details}  # fmt: skip
 
@@ -125,67 +125,67 @@ def analyze(release: Release, cfg: InterlinkSettings) -> Analysis:
         _depths(counts, home)
     issues = []
     for target, sources in sorted(broken.items()):
-        issues.append(_issue("broken_link", "error", f"Links to {target}, which the site does not serve",
+        issues.append(issue("broken_link", "error", f"Links to {target}, which the site does not serve",
                              sorted(sources), target=target))  # fmt: skip
     for target, sources in sorted(loops.items()):
-        issues.append(_issue("redirect_loop", "error", f"Links to {target}, which redirects in a loop",
+        issues.append(issue("redirect_loop", "error", f"Links to {target}, which redirects in a loop",
                              sorted(sources), target=target))  # fmt: skip
     for target, sources in sorted(chains.items()):
-        issues.append(_issue("redirect_chain", "warning", f"Links to {target}, which takes several redirects to "
+        issues.append(issue("redirect_chain", "warning", f"Links to {target}, which takes several redirects to "
                              "reach its page: link to the page itself", sorted(sources), target=target))  # fmt: skip
     for target, sources in sorted(redirected.items()):
-        issues.append(_issue("redirect_link", "info", f"Links to {target}, which redirects: link to where it ends",
+        issues.append(issue("redirect_link", "info", f"Links to {target}, which redirects: link to where it ends",
                              sorted(sources), target=target))  # fmt: skip
     orphans = [p for p, c in counts.items() if not c.inbound and p != home]
     if orphans:
-        issues.append(_issue("orphan", "warning", "No other page links to these pages", orphans))
+        issues.append(issue("orphan", "warning", "No other page links to these pages", orphans))
     menu_only = [p for p, c in counts.items() if c.inbound and not c.content_inbound and p != home]
     if menu_only:
-        issues.append(_issue("menu_only", "info", "Only menus link to these pages, no text does", menu_only))
+        issues.append(issue("menu_only", "info", "Only menus link to these pages, no text does", menu_only))
     low = [p for p, c in counts.items() if 0 < len(c.inbound) < cfg.min_inbound and p != home]
     if low:
-        issues.append(_issue("low_inbound", "info", f"Fewer than {cfg.min_inbound} pages link to these", low))
+        issues.append(issue("low_inbound", "info", f"Fewer than {cfg.min_inbound} pages link to these", low))
     crowded = [p for p, c in counts.items() if len(c.outbound) > cfg.max_outbound]
     if crowded:
-        issues.append(_issue("many_outbound", "warning", f"More than {cfg.max_outbound} links on the page", crowded))
+        issues.append(issue("many_outbound", "warning", f"More than {cfg.max_outbound} links on the page", crowded))
     if duplicate:
-        issues.append(_issue("duplicate_link", "info", "The text links to the same page more than once",
+        issues.append(issue("duplicate_link", "info", "The text links to the same page more than once",
                              sorted({s for s, _ in duplicate})))  # fmt: skip
     for target, sources in sorted(noindexed.items()):
-        issues.append(_issue("noindex_target", "warning", f"The text links to {target}, which is noindex",
+        issues.append(issue("noindex_target", "warning", f"The text links to {target}, which is noindex",
                              sorted(sources), target=target))  # fmt: skip
     for target, sources in sorted(canonicalized.items()):
-        issues.append(_issue("canonical_target", "warning", f"Links to {target}, whose canonical is "
+        issues.append(issue("canonical_target", "warning", f"Links to {target}, whose canonical is "
                              f"{pages[target].canonical}", sorted(sources), target=target))  # fmt: skip
     if home:
         cut_off = {p for p, c in counts.items() if c.depth is None}
         for group in _groups(counts, cut_off):
             if len(group) > 1:
-                issues.append(_issue("isolated_group", "warning", f"{len(group)} pages link among themselves but "
+                issues.append(issue("isolated_group", "warning", f"{len(group)} pages link among themselves but "
                                      "cannot be reached from the home page", group))  # fmt: skip
         unreachable = [g[0] for g in _groups(counts, cut_off) if len(g) == 1 and counts[g[0]].inbound]
         if unreachable:
-            issues.append(_issue("unreachable", "warning", "Linked only from pages the home page cannot reach",
+            issues.append(issue("unreachable", "warning", "Linked only from pages the home page cannot reach",
                                  unreachable))  # fmt: skip
         deep = [p for p, c in counts.items() if c.depth is not None and c.depth > cfg.max_depth]
         if deep:
-            issues.append(_issue("deep", "info", f"More than {cfg.max_depth} clicks from the home page", deep))
+            issues.append(issue("deep", "info", f"More than {cfg.max_depth} clicks from the home page", deep))
         if not counts[home].outbound and len(pages) > 1:
-            issues.append(_issue("home_no_links", "error", "The home page links to no other page", [home]))
+            issues.append(issue("home_no_links", "error", "The home page links to no other page", [home]))
     for target, seen in sorted(anchors.items()):
         total = sum(seen.values())
         anchor, n = seen.most_common(1)[0]
         if total >= 4 and n / total > cfg.anchor_repeat_share:
-            issues.append(_issue("anchor_concentration", "warning", f"{n} of the {total} links to {target} in "
+            issues.append(issue("anchor_concentration", "warning", f"{n} of the {total} links to {target} in "
                                  f"the text say “{anchor}”", [target], target=target, anchor=anchor))  # fmt: skip
     if release.sitemap_missing:
-        issues.append(_issue("sitemap_missing", "warning", "The sitemap lists addresses the site does not serve",
+        issues.append(issue("sitemap_missing", "warning", "The sitemap lists addresses the site does not serve",
                              release.sitemap_missing))  # fmt: skip
     if release.sitemap:
         unlisted = [p for p, page in pages.items() if p not in release.sitemap and not page.noindex
                     and not page.canonical]  # fmt: skip
         if unlisted:
-            issues.append(_issue("not_in_sitemap", "info", "Indexable pages the sitemap does not list", unlisted))
+            issues.append(issue("not_in_sitemap", "info", "Indexable pages the sitemap does not list", unlisted))
 
     stats = {
         "pages": len(pages), "links": links, "content_links": content_links,

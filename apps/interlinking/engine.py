@@ -107,6 +107,12 @@ def analyze(site, run: LinkRun, *, full: bool = False, heartbeat=None) -> tuple[
     adapter = adapter_for(site)
     editable = set(adapter.statuses()) if adapter else set()
     keywords = adapter.keywords() if isinstance(adapter, BlocksAdapter) else {}
+    if duplicates := copies(Index(release.pages, keywords), analysis.counts):
+        # said in the problems, not only left out of the suggestions: a page under two addresses is the site's to
+        # fix (a canonical, a redirect, or one of them removed), and until then it looks like a mere orphan
+        analysis.issues.append(graph.issue(
+            "duplicate_page", "warning", "These pages repeat another page's text under a second address: they get "
+            "no links; give them a canonical or a redirect, or remove them", list(duplicates)))  # fmt: skip
     persist(site, release, analysis, editable=editable & set(release.pages),
             types=_page_types(site, adapter, release.pages), keywords=keywords)  # fmt: skip
     analysis.stats["live_links"] = mark_live(site, release)
@@ -175,6 +181,7 @@ def find_anchor(text: PageText, target: crawl.Page, index: Index, cfg: Interlink
 def copies(index: Index, counts: dict) -> set[str]:
     """Pages that are another page's copy (texts COPY alike): of each such pair, the one fewer pages link to (else
     the longer address). A link to it would send readers and search engines to the duplicate."""
+
     def rank(p):
         return len(counts[p].inbound) if p in counts else 0, -len(p), p
 

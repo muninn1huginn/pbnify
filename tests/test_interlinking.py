@@ -27,26 +27,44 @@ S = LinkSuggestion.Status
 
 def page(title, h1, body, nav=True, lang="en"):
     menu = '<nav><a href="/">Home</a> <a href="/serums/">Serums</a> <a href="/about/">About</a></nav>' if nav else ""
-    return (f"<!DOCTYPE html><html lang='{lang}'><head><meta charset='utf-8'><title>{title}</title>"
-            f"<link rel='stylesheet' href='/style.css'></head><body><header>{menu}</header>"
-            f"<main id='content'><h1>{h1}</h1>\n{body}\n</main><footer><p>&copy; Glow</p></footer></body></html>")
+    return (
+        f"<!DOCTYPE html><html lang='{lang}'><head><meta charset='utf-8'><title>{title}</title>"
+        f"<link rel='stylesheet' href='/style.css'></head><body><header>{menu}</header>"
+        f"<main id='content'><h1>{h1}</h1>\n{body}\n</main><footer><p>&copy; Glow</p></footer></body></html>"
+    )
 
 
-HOME = page("Glow | Skin care notes", "Glow skin care notes", """<p>We test serums and creams for every skin type.</p>
-<p>Start with our <a href="/serums/">serum guide</a>.</p>""")
+HOME = page(
+    "Glow | Skin care notes",
+    "Glow skin care notes",
+    """<p>We test serums and creams for every skin type.</p>
+<p>Start with our <a href="/serums/">serum guide</a>.</p>""",
+)
 # what an older release still links to: the platform's build refuses these, the scan must still see them
 STALE = '<p>Read <a href="/missing/">old notes</a>.</p>\n<p>Old <a href="/old-serums/">serum list</a> moved.</p>'
 
-SERUMS = page("Vitamin C Serum Guide | Glow", "Vitamin C serum", """<p>A vitamin C serum brightens dull skin.</p>
+SERUMS = page(
+    "Vitamin C Serum Guide | Glow",
+    "Vitamin C serum",
+    """<p>A vitamin C serum brightens dull skin.</p>
 <h2>How to apply vitamin C serum</h2><p>Apply the vitamin C serum in the morning on clean skin.</p>
-<p>Read the <a href="/blog/hydration/">hydration guide</a> next.</p>""")
-CREAM = page("Night Cream for Dry Skin | Glow", "Night cream for dry skin", """<p>A night cream for dry skin repairs
-the barrier while you sleep.</p><h2>Choosing a night cream</h2><p>Pick a rich night cream with ceramides.</p>""")
-HYDRATION = page("Hydration guide | Glow", "Hydration for dry skin", """<p>Dry skin needs water and lipids.</p>
+<p>Read the <a href="/blog/hydration/">hydration guide</a> next.</p>""",
+)
+CREAM = page(
+    "Night Cream for Dry Skin | Glow",
+    "Night cream for dry skin",
+    """<p>A night cream for dry skin repairs
+the barrier while you sleep.</p><h2>Choosing a night cream</h2><p>Pick a rich night cream with ceramides.</p>""",
+)
+HYDRATION = page(
+    "Hydration guide | Glow",
+    "Hydration for dry skin",
+    """<p>Dry skin needs water and lipids.</p>
 <p>At night, a rich night cream for dry skin locks in water after cleansing.</p>
 <script>var s = "night cream for dry skin";</script>
 <p><code>night cream for dry skin</code> is how shops label it.</p>
-<p>In the morning, use a vitamin C serum before sunscreen.</p>""")
+<p>In the morning, use a vitamin C serum before sunscreen.</p>""",
+)
 ABOUT = page("About | Glow", "About Glow", "<p>We are a small team of editors.</p>")
 
 
@@ -143,7 +161,9 @@ def test_another_host_is_external_and_never_read():
 
 
 def test_sitemaps_of_every_shape(tmp_path):
-    (tmp_path / "robots.txt").write_text("Sitemap: https://glow.test/sitemap_index.xml\nSitemap: https://x.test/s.xml\n")
+    (tmp_path / "robots.txt").write_text(
+        "Sitemap: https://glow.test/sitemap_index.xml\nSitemap: https://x.test/s.xml\n"
+    )
     (tmp_path / "sitemap_index.xml").write_text(
         '<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         "<sitemap><loc>https://glow.test/pages.xml</loc></sitemap>"
@@ -251,7 +271,7 @@ def test_one_common_word_is_not_a_reason():
 
 
 def test_the_sites_name_alone_is_no_anchor_for_one_of_its_pages():
-    """"Ice Casino" of "Cadastro no Ice Casino" is in every title of the site: an anchor needs "cadastro"."""
+    """ "Ice Casino" of "Cadastro no Ice Casino" is in every title of the site: an anchor needs "cadastro"."""
     from apps.interlinking import anchors
 
     titles = ["Cadastro no Ice Casino", "Login no Ice Casino", "Bônus do Ice Casino", "Giros grátis Ice Casino"]
@@ -292,6 +312,8 @@ def test_a_copy_of_a_page_under_another_address_is_never_linked_to_it(restored, 
     pairs = {(s.source_path, s.target_path) for s in r.suggestions.all()}
     assert not [p for p in pairs if "/pt/night-cream/" in p]
     assert r.result["skipped"]["copies of another page, left out"] == 1
+    duplicate = next(i for i in r.issues if i["code"] == "duplicate_page")
+    assert duplicate["pages"] == ["/pt/night-cream/"], "said in the problems too, not only as an orphan"
     assert ("/blog/hydration/", "/night-cream/") in pairs, "a page that is not a copy is linked as before"
 
 
