@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
 from django.db.models import Exists, OuterRef
@@ -100,6 +101,13 @@ def run_job(job_id: int) -> RunResult:
         job = Job.objects.select_for_update().get(pk=job_id)
         if job.status in (Job.Status.SUCCEEDED, Job.Status.CANCELLED):
             return RunResult(job.status)
+        if job.status == Job.Status.RUNNING and job.heartbeat_at:
+            # Another worker has it: the broker handed the message out again (acks_late, a task past
+            # visibility_timeout) or it was enqueued twice. Look again when that worker would count as lost,
+            # and resume then if it is.
+            stale_at = job.heartbeat_at + timedelta(seconds=settings.JOB_STALE_AFTER)
+            if stale_at > timezone.now():
+                return RunResult(job.status, retry_in=(stale_at - timezone.now()).total_seconds() + 30)
         job.status = Job.Status.RUNNING
         job.error = ""
         job.heartbeat_at = timezone.now()

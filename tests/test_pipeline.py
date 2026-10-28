@@ -175,6 +175,30 @@ def test_stale_running_job_is_reaped_and_resumable(make_site):
     assert run_job(job.pk).status == Job.Status.SUCCEEDED
 
 
+def test_second_delivery_waits_for_the_running_worker(make_site, settings):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.core.models import JobStep
+
+    settings.JOB_STALE_AFTER = 900
+    site = make_site()
+    job = create_job("launch_site", site)
+    # A worker is in the middle of a step and heartbeating; the broker hands the same message to another one.
+    Job.objects.filter(pk=job.pk).update(status=Job.Status.RUNNING, heartbeat_at=timezone.now() - timedelta(minutes=5))
+    job.steps.filter(name="validate").update(status=JobStep.Status.RUNNING, attempts=1)
+
+    result = run_job(job.pk)
+    assert result.status == Job.Status.RUNNING
+    assert 600 < result.retry_in < 660, "looks again once the first worker would count as lost"
+    assert job.steps.get(name="validate").attempts == 1, "the step is not run a second time"
+
+    # The first worker went silent: the second delivery resumes the job.
+    Job.objects.filter(pk=job.pk).update(heartbeat_at=timezone.now() - timedelta(minutes=20))
+    assert run_job(job.pk).status == Job.Status.SUCCEEDED
+
+
 def test_dev_runner_retries_waiting_jobs(make_site):
     from datetime import timedelta
 

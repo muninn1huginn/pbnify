@@ -105,7 +105,7 @@ def _notify(domain: Domain, health: dict) -> None:
 
 
 CHECK_EVERY = timedelta(hours=20)  # a domain is checked about daily; hourly runs pick the ones due
-RUN_SECONDS = 45 * 60  # a run ends within the hour: the broker hands a task unfinished after an hour to another worker
+RUN_SECONDS = 45 * 60  # a run ends within the hour, before the next one starts
 RUN_MOST = 60 * 45  # what one run can ask RDAP for
 
 
