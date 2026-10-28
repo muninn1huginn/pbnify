@@ -145,6 +145,21 @@ def _adjacent_link(fragment: str, seg: Segment, start: int, end: int) -> bool:
     return seg.after == "a" and not fragment[end : seg.end].strip(" \t\n,.;:—–-")
 
 
+GAP = re.compile(r"[^\W_]")  # a letter or a digit between two words of an anchor: something the words skipped
+
+
+def _whole(fragment: str, window: list[Token]) -> bool:
+    """The words are all there is from the first to the last: no number or other word in between that the
+    tokenizer left out ("billion 2020 dollars" is not "billion dollars"), nor one they are cut out of ("Bit Casino"
+    of "7Bit Casino")."""
+    first, last = window[0].start, window[-1].end
+    if GAP.match(fragment[first - 1 : first] or " ") or GAP.match(fragment[last : last + 1] or " "):
+        return False
+    return not any(
+        GAP.search(ENTITY.sub(" ", fragment[a.end : b.start])) for a, b in zip(window, window[1:], strict=False)
+    )
+
+
 def find(fragment: str, phrase_stems: list[str], lang: str, *, taken: set[int] = frozenset()) -> Match | None:
     """The first place the text has these words in a row (by stem; a stop word by itself), in one run of text,
     in a block that got no link yet and not right beside another link."""
@@ -160,6 +175,8 @@ def find(fragment: str, phrase_stems: list[str], lang: str, *, taken: set[int] =
             if window[0].run != window[-1].run:
                 continue
             if all(t.stem == s or t.word == s for t, s in zip(window, phrase_stems, strict=True)):
+                if not _whole(fragment, window):
+                    continue
                 start, end = window[0].start, window[-1].end
                 if _adjacent_link(fragment, seg, start, end):
                     continue
@@ -178,9 +195,11 @@ def surface_words(text: str) -> list[str]:
 
 
 def natural(fragment: str, vocab: set[str], informative, lang: str, *, taken: set[int] = frozenset(),
-            min_words: int = 2, max_words: int = 4) -> Match | None:  # fmt: skip
+            min_words: int = 2, max_words: int = 4, names: list[list[str]] = ()) -> Match | None:  # fmt: skip
     """The best words of the text to link a page with: 2–4 in a row, starting and ending on a content word, every
-    content word one of the target's (its title, headings, keywords), two at least; the rarest on the site win."""
+    content word one of the target's (its title, headings, keywords), two at least; the rarest on the site win.
+    Words joined by a stop word ("income or wealth", "essay into shape") only as the target's own name says them
+    (`names`: its names as stems, stop words as words): taken apart and put back, they say something else."""
     best, best_weight = None, 0.0
     for seg in segments(fragment):
         if seg.block in taken:
@@ -192,7 +211,9 @@ def natural(fragment: str, vocab: set[str], informative, lang: str, *, taken: se
                 if w[0].run != w[-1].run or w[0].stop or w[-1].stop:
                     continue
                 content = [t for t in w if not t.stop]
-                if len(content) < 2 or any(t.stem not in vocab for t in content):
+                if len(content) < 2 or any(t.stem not in vocab for t in content) or not _whole(fragment, w):
+                    continue
+                if len(content) < len(w) and not _said_in(w, names):
                     continue
                 weight = sum(informative(t.stem) for t in content)
                 if weight > best_weight and not _adjacent_link(fragment, seg, w[0].start, w[-1].end):
@@ -201,6 +222,11 @@ def natural(fragment: str, vocab: set[str], informative, lang: str, *, taken: se
                                                                                      w[-1].end, seg))  # fmt: skip
                     best_weight = weight
     return best
+
+
+def _said_in(window: list[Token], names: list[list[str]]) -> bool:
+    keys = [t.word if t.stop else t.stem for t in window]
+    return any(name[i : i + len(keys)] == keys for name in names for i in range(len(name) - len(keys) + 1))
 
 
 def readable(surface: str) -> str:

@@ -302,6 +302,38 @@ def test_an_image_map_is_a_menu_the_scan_follows():
     assert link.anchor == "Essays" and not link.in_content
 
 
+def test_a_partial_anchor_keeps_the_core_of_the_name():
+    """Found on klopotenko.com: "вершковим маслом" of "Грінки в духовці з вершковим маслом" is butter, which dozens of
+    recipes have in their names; the toast is the page."""
+    from apps.interlinking import anchors
+
+    titles = {"/grinky/": "Грінки в духовці з вершковим маслом"}
+    titles |= {f"/r{i}/": f"Страва {i} в духовці з вершковим маслом" for i in range(4)}
+    titles |= {f"/x{i}/": f"Рецепт номер {i}" for i in range(12)}
+    pages = {p: _page(p, t, lang="uk") for p, t in titles.items()}
+    found = {" ".join(stems) for _, stems in anchors.phrases(pages["/grinky/"], Index(pages), "", [])}
+    assert any(f.startswith("грінк") for f in found), found
+    assert not any("масл" in f and "грінк" not in f for f in found), found
+
+
+def test_an_anchor_is_whole_words_with_nothing_left_out():
+    """ "Bit Casino" cut out of "7Bit Casino", "billion dollars" over "billion 2020 dollars": not the words."""
+    assert insert.find("<p>Try 7Bit Casino now.</p>", stems("bit casino"), "en") is None
+    assert insert.find("<p>A billion 2020 dollars.</p>", stems("billion dollars"), "en") is None
+    assert insert.find("<p>A billion dollars.</p>", stems("billion dollars"), "en") is not None
+
+
+def test_a_natural_anchor_with_a_joining_word_only_as_the_name_says_it():
+    """ "income or wealth" for "Between Wealth and Income": the target's words, put together otherwise."""
+    from apps.seo.text import stem
+
+    vocab = {stem(w, "en") for w in ("wealth", "income", "tax")}
+    name = [[stem("wealth", "en"), "and", stem("income", "en")]]
+    other = insert.natural("<p>Is it income or wealth?</p>", vocab, lambda s: 1.0, "en", names=name)
+    same = insert.natural("<p>Both wealth and income matter.</p>", vocab, lambda s: 1.0, "en", names=name)
+    assert other is None and same is not None and same.surface == "wealth and income"
+
+
 def test_an_index_file_is_the_page_of_its_folder(tmp_path):
     """Caddy answers /index.html with the home page itself (200): a link to it is a link to "/", not a broken one."""
     (tmp_path / "guide").mkdir()

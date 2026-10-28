@@ -103,23 +103,36 @@ def distinctive(text: str, target: Page, index: Index) -> bool:
     return distinctive_stems(_content(text, target.lang or "en"), target, index)
 
 
+def carries_core(content: list[str], target: Page, index: Index) -> bool:
+    """Whether the words have the page's core: the word of its name fewest pages have in theirs. "Грінки в духовці з
+    вершковим маслом" is about toast, and butter is in the names of dozens of recipes: "вершковим маслом" is not
+    its anchor, nor "томатами чері" of "Брускети з сиром і томатами чері"."""
+    names, common, _ = _vocabulary(index)
+    # its H1 when it has one: a title carries an SEO tail ("Рибний суп. Найкращі рецепти … та поради з
+    # приготування"), whose rarest word is not what the page is
+    h1 = set(_content(target.h1, target.lang or "en")) - index.site_title
+    own = h1 or names.get(target.path, set()) - index.site_title
+    if not own:
+        return True
+    rarest = min(common[s] for s in own)
+    return any(s in own and common[s] == rarest for s in content)
+
+
 def names_it(heading: str, target: Page, index: Index) -> bool:
     """A heading is a section of the page, and often about something else: a review of a software maker has "N1
     Casino" (a casino carrying its games), a bonus page "Playthrough requirements". It is an anchor for the page only
-    with a word of the page's own name in it ("Speed baccarat" of the baccarat page) and when it is distinctive."""
-    names, _, _ = _vocabulary(index)
+    with the core of the page's own name in it ("Speed baccarat" of the baccarat page) and when it is distinctive."""
     content = _content(heading, target.lang or "en")
-    own = names.get(target.path, set()) - index.site_title
-    return bool(own.intersection(content)) and distinctive_stems(content, target, index)
+    return carries_core(content, target, index) and distinctive_stems(content, target, index)
 
 
 def anchor_vocabulary(target: Page, index: Index, keywords: list[str]) -> set[str]:
-    """The words a natural anchor may be made of: the page's name, its keywords and the headings that name it, not
-    every heading ("SSL encryption" of the baccarat page's section on safety)."""
+    """The words a natural anchor may be made of: the page's name and its keywords. Not its headings: a heading
+    lends its other words ("SSL encryption" of the baccarat page's section on safety, "приготування супу" of a fish
+    soup's "Поради з приготування")."""
     lang = target.lang or "en"
     names, _, _ = _vocabulary(index)
-    texts = [h[1] for h in target.headings if h[0] in (2, 3) and names_it(h[1], target, index)] + list(keywords)
-    return names.get(target.path, set()) | {s for t in texts for s in _content(t, lang)}
+    return names.get(target.path, set()) | {s for k in keywords for s in _content(k, lang)}
 
 
 def distinctive_stems(content: list[str], target: Page, index: Index) -> bool:
@@ -152,7 +165,8 @@ def phrases(target: Page, index: Index, brand: str, keywords: list[str]) -> list
             out.append(("exact", stems))
     for text in whole:
         for stems, content in _subphrases(text or "", lang, index.site_title):
-            if not distinctive_stems(content, target, index):  # "best online" of "Best online baccarat"
+            # "best online" of "Best online baccarat"; "вершковим маслом" of "Грінки … з вершковим маслом"
+            if not distinctive_stems(content, target, index) or not carries_core(content, target, index):
                 continue
             if tuple(stems) not in seen:
                 seen.add(tuple(stems))
@@ -178,7 +192,8 @@ def choose(fragment: str, target: Page, index: Index, *, lang: str, allowed: lis
             found.append((kind, m))
     if "natural" in allowed:
         vocab = anchor_vocabulary(target, index, keywords or [])
-        m = insert.natural(fragment, vocab, index.rarity, lang, taken=taken)
+        said = [_phrase_stems(t, lang) for t in (target.h1, clean_title(target.title, index.site_title, lang)) if t]
+        m = insert.natural(fragment, vocab, index.rarity, lang, taken=taken, names=said)
         # words of its sentence, so like a heading it must name the page: not "Casino Canada" (the site's own words)
         # or "choose the best" (a heading's that names it)
         if m is not None and not insert.readable(m.surface) and names_it(m.surface, target, index):
