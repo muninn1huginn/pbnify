@@ -28,8 +28,8 @@ HTTP-навантаження на gunicorn 6×4. Виправлене — у `1
 1. **Пам'ять хоста.** База на 20 000 сайтів ≈ 8,3 ГБ при 7 ГБ RAM: холодний запит читає з диска (перший Dashboard
    — 7 с). Для такої мережі — 16 ГБ RAM і `PG_SHARED_BUFFERS=2–4GB`, `PG_EFFECTIVE_CACHE_SIZE` ≈ 3/4 RAM у `.env`.
 2. **Некешовані мережеві агрегати.** Під одночасним навантаженням вузьке місце — CPU Postgres (520 % при 25
-   агресивних клієнтах, 64 rps на важкій суміші): Costs 0,5 с / 31 запит, Publishing 0,4 с / ~95 запитів на сторінку
-   (N+1 у рядках: `ideas_left`, `at_risk`), Monitoring 0,4 с, Interlinking overview 0,25 с, Crawler 0,2 с. Для
+   агресивних клієнтах, 64 rps на важкій суміші): Costs 0,5 с / 31 запит, Publishing 0,4 с (N+1 у рядках прибрано:
+   стала кількість запитів на сторінку), Monitoring 0,4 с, Interlinking overview 0,25 с, Crawler 0,2 с. Для
    десятків операторів досить; для більшого — короткий спільний кеш, як у Dashboard (`cached_build`).
 3. **Запис uptime-прогону** — ~1,4 мс на сайт (UPDATE сайту, INSERT перевірки, UPDATE дня, savepoint): ~30–50 с на
    годину на 20 000. Можна пакетно на `WRITE_BATCH`: `bulk_update` `last_health`, `bulk_create` перевірок, upsert

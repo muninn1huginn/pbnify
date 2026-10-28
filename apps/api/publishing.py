@@ -19,7 +19,7 @@ from apps.costs import charges
 from apps.projects.access import is_admin, sites_for
 from apps.publishing import research, services
 from apps.publishing.models import Post, PublishingPlan
-from apps.publishing.schedule import at_risk
+from apps.publishing.schedule import at_risk, next_posts
 from apps.seo.dataforseo import SeoProviderError
 from apps.sites.models import Site
 
@@ -94,10 +94,13 @@ def publishing_sites(request):
     total = sites.count()
     rows = list(sites.select_related("domain", "publishing_plan").order_by("domain__name")
                 [(page - 1) * PAGE_SIZE : page * PAGE_SIZE])  # fmt: skip
+    by_pk = {s.pk: s for s in rows}
     upcoming = {}
     for p in (Post.objects.filter(site__in=rows, publish_at__gt=now)
               .exclude(status__in=[S.SKIPPED, S.FAILED, S.PUBLISHED]).order_by("publish_at")):  # fmt: skip
+        p.site = by_pk[p.site_id]  # its url() without the site and its domain fetched again
         upcoming.setdefault(p.site_id, p)
+    nexts = next_posts([s.publishing_plan for s in rows if getattr(s, "publishing_plan", None)])
     return Response({
         "counts": counts,
         "count": total,
@@ -108,7 +111,7 @@ def publishing_sites(request):
                 "plan": _summary(getattr(s, "publishing_plan", None)),
                 "published": s.published, "this_month": s.this_month, "waiting": s.waiting, "failing": s.failing,
                 "spent_usd": str(_spent(getattr(s, "publishing_plan", None), month)),
-                "risk": at_risk(s.publishing_plan, now) if getattr(s, "publishing_plan", None) else "",
+                "risk": at_risk(s.publishing_plan, now, nexts) if getattr(s, "publishing_plan", None) else "",
                 "next": post_json(upcoming[s.pk]) if s.pk in upcoming else None,
             }
             for s in rows

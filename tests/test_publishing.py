@@ -382,6 +382,35 @@ def test_the_api(plan, admin):
     assert api.post(f"/api/publishing/posts/{post.pk}/skip/").status_code == 403
 
 
+def test_the_list_of_sites_does_not_query_each_row(plan, admin):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    api = APIClient()
+    api.force_authenticate(admin)
+    soon = timezone.now() + timedelta(hours=10)
+
+    def add_site(name):
+        domain = plan.site.domain.__class__.objects.create(name=name, status="approved")
+        site = Site.objects.create(domain=domain, template=plan.site.template, status=Site.Status.LIVE)
+        other = PublishingPlan.objects.create(site=site, enabled=True, research=PublishingPlan.Research.NONE)
+        Post.objects.create(plan=other, site=site, publish_at=soon, path=f"/blog/{name}/")
+
+    def queries():
+        with CaptureQueriesContext(connection) as ctx:
+            rows = api.get("/api/publishing/").json()["results"]
+        return len(ctx), rows
+
+    add_site("one.test")
+    few, _ = queries()
+    for i in range(5):
+        add_site(f"more{i}.test")
+    many, rows = queries()
+    assert many == few, "the same queries for 2 sites and for 7"
+    row = next(r for r in rows if r["domain"] == "one.test")
+    assert "is planned" in row["risk"] and row["next"]["url"].endswith("one.test/blog/one.test/")
+
+
 def test_a_country_comes_from_the_language_and_a_plan_without_one_stops_instead_of_failing(plan, admin, monkeypatch):
     monkeypatch.setattr(research.dataforseo, "countries", lambda: {"US": 2840, "UA": 2804})
     site = plan.site

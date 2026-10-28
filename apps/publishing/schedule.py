@@ -242,15 +242,29 @@ def stall(plan: PublishingPlan) -> None:
          dedup_key=f"publishing.stalled:plan:{plan.pk}", target_url="/publishing")  # fmt: skip
 
 
-def at_risk(plan: PublishingPlan, now=None) -> str:
-    """Why the plan may miss its next date (empty: on track): stopped, or the next post not ready in time."""
+PENDING = [S.PLANNED, S.WRITING, S.REVIEW, S.SCHEDULED]
+
+
+def next_posts(plans) -> dict[int, Post]:
+    """Each plan's next post still to go out (what at_risk looks at), for a page of plans in one query."""
+    nxt = {}
+    for post in Post.objects.filter(plan__in=plans, status__in=PENDING).order_by("publish_at"):
+        nxt.setdefault(post.plan_id, post)
+    return nxt
+
+
+def at_risk(plan: PublishingPlan, now=None, nexts: dict[int, Post] | None = None) -> str:
+    """Why the plan may miss its next date (empty: on track): stopped, or the next post not ready in time.
+    `nexts`: next_posts() of the plans on a page, so each one is not looked up on its own."""
     if not plan.enabled:
         return ""
     if plan.stalled:
         return f"Stopped: {plan.stalled}"
     now = now or timezone.now()
-    nxt = (Post.objects.filter(plan=plan, status__in=[S.PLANNED, S.WRITING, S.REVIEW, S.SCHEDULED])
-           .order_by("publish_at").first())  # fmt: skip
+    if nexts is None:
+        nxt = Post.objects.filter(plan=plan, status__in=PENDING).order_by("publish_at").first()
+    else:
+        nxt = nexts.get(plan.pk)
     if nxt is None:
         return "No post planned"
     ready = nxt.status == S.SCHEDULED and (not plan.review or nxt.approved)
