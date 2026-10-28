@@ -1,5 +1,5 @@
 # The renderer: Chromium through Playwright, the platform's code and secrets not in it (docs/MIGRATION.md, 7).
-FROM mcr.microsoft.com/playwright/python:v1.48.0-jammy
+FROM mcr.microsoft.com/playwright/python:v1.48.0-jammy@sha256:6bbd515848db4042068571135979b6ee6d330a794b28e037e3a6ccd7f2abfa26
 # the image has the browsers (/ms-playwright) but not the Python package: the same version as they are
 RUN pip install --no-cache-dir playwright==1.48.0
 COPY server.py /app/server.py
