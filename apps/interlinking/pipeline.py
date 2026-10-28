@@ -96,7 +96,8 @@ def run_step(ctx: StepContext):
         run.save(update_fields=["result", "status", "finished_at", "updated_at"])
         return {"run": run.pk, **{k: v for k, v in result.items() if k != "pages"}}
     except Exception as exc:
-        LinkRun.objects.filter(pk=run.pk).update(status=LinkRun.Status.FAILED, error=str(exc)[:2000],
+        status = LinkRun.Status.CANCELLED if isinstance(exc, Cancelled) else LinkRun.Status.FAILED
+        LinkRun.objects.filter(pk=run.pk).update(status=status, error=str(exc)[:2000],
                                                  finished_at=timezone.now())  # fmt: skip
         if not isinstance(exc, Cancelled):
             emit("interlinking.run_failed", obj=site, title=f"{site}: internal linking run failed",

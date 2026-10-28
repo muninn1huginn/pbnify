@@ -19,7 +19,7 @@ type Run = {
   id: number;
   kind: "analyze" | "suggest" | "auto" | "apply" | "rollback";
   dry_run: boolean;
-  status: "running" | "done" | "failed";
+  status: "running" | "done" | "failed" | "cancelled";
   job: number | null;
   job_status: string | null;
   release: string;
@@ -624,7 +624,7 @@ function HistoryPanel({ siteId }: { siteId: number }) {
                 {r.rolled_back && <Text size="xs" c="dimmed">undoes #{r.rolled_back}</Text>}
               </Table.Td>
               <Table.Td>
-                <Badge color={r.status === "done" ? "teal" : r.status === "failed" ? "red" : "blue"} variant="light">
+                <Badge color={r.status === "done" ? "teal" : r.status === "failed" ? "red" : r.status === "cancelled" ? "gray" : "blue"} variant="light">
                   {r.status}
                 </Badge>
                 {r.job && (

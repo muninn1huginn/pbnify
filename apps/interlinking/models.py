@@ -111,11 +111,12 @@ class LinkRun(TimeStamped):
         RUNNING = "running", "Running"
         DONE = "done", "Done"
         FAILED = "failed", "Failed"
+        CANCELLED = "cancelled", "Cancelled"
 
     site = models.ForeignKey("sites.Site", related_name="link_runs", on_delete=models.CASCADE)
     kind = models.CharField(max_length=10, choices=Kind.choices)
     dry_run = models.BooleanField(default=False)
-    status = models.CharField(max_length=8, choices=Status.choices, default=Status.RUNNING)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.RUNNING)
     job = models.ForeignKey("core.Job", null=True, blank=True, related_name="+", on_delete=models.SET_NULL)
     started_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
                                    on_delete=models.SET_NULL)  # fmt: skip

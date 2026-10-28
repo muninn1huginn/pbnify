@@ -137,7 +137,9 @@ def run_job(job_id: int) -> RunResult:
             step.error = f"{exc}\n\n{traceback.format_exc()}"
             step.finished_at = timezone.now()
             step.save()
-            job.status = Job.Status.FAILED
+            # cancelled while the step ran (the step stopped because of it): the job stays cancelled, not failed
+            cancelled = Job.objects.filter(pk=job.pk, status=Job.Status.CANCELLED).exists()
+            job.status = Job.Status.CANCELLED if cancelled else Job.Status.FAILED
             job.error = f"{step.name}: {exc}"
             job.finished_at = timezone.now()
             job.save(update_fields=["status", "error", "finished_at", "updated_at"])

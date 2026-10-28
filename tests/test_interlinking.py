@@ -443,6 +443,23 @@ def test_modes_switches_and_one_run_at_a_time(restored, operator):
         services.start(restored, "analyze", operator)
 
 
+def test_a_cancelled_run_is_cancelled_not_failed(restored, operator, monkeypatch):
+    """Cancelled while it scans: the run stops before proposing, and both it and its job say cancelled."""
+    scan = engine.analyze
+
+    def cancelled_meanwhile(site, run, **kw):
+        out = scan(site, run, **kw)
+        services.cancel(LinkRun.objects.get(pk=run.pk), operator)
+        return out
+
+    monkeypatch.setattr(engine, "analyze", cancelled_meanwhile)
+    r = services.start(restored, "suggest", operator)
+    r.refresh_from_db()
+    assert r.status == LinkRun.Status.CANCELLED and "cancelled" in r.error
+    assert Job.objects.get(pk=r.job_id).status == Job.Status.CANCELLED
+    assert not r.suggestions.exists()
+
+
 def test_the_schedule_runs_the_sites_mode_once_a_period(restored, operator):
     from apps.interlinking.tasks import scheduled_runs
 
