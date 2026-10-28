@@ -140,7 +140,8 @@ def file_of(root: Path, path: str) -> tuple[int, str]:
     except OutsideSite:
         return 404, path
     if target.is_file():
-        return 200, path
+        # Caddy serves "/x/index.html" as it is (200, no redirect): the page of "/x/", so a link to it counts there
+        return 200, path[: -len("index.html")] if target.name == "index.html" else path
     if (target / "index.html").is_file():
         return 308, path + "/"
     return 404, path
@@ -228,7 +229,7 @@ def _anchor_of(a: Node) -> str:
     text = a.text()
     if not text:
         img = a.find("img")
-        text = img.attrs.get("alt", "") if img is not None else ""
+        text = a.attrs.get("alt", "") if a.tag == "area" else img.attrs.get("alt", "") if img is not None else ""
     return " ".join(text.split())[:300]
 
 
@@ -269,14 +270,15 @@ def read_page(text: str, path: str, rel: str, host: str, locale: str, strip: lis
     counted = Counter(s for s, stop in zip(tokens.stems, tokens.stop, strict=True) if not stop)
     page.terms = dict(counted.most_common(TERMS_KEPT))
     links: dict[tuple, Link] = {}
-    for a in (root.find("body") or root).find_all("a"):
+    # <area href> too: old sites' menus are image maps, and search engines follow them (a menu, never the text)
+    for a in (root.find("body") or root).find_all("a", "area"):
         href = normalize(a.attrs.get("href", ""), path, host, strip)
         if href is None:
             continue
         if href.external:
             page.external_links += 1
             continue
-        in_content = main.contains(a) and not regions.skipped(a, main)
+        in_content = a.tag == "a" and main.contains(a) and not regions.skipped(a, main)
         rel_attr = " ".join(a.attrs.get("rel", "").lower().split())[:100]
         key = (href.shown, _anchor_of(a), in_content, rel_attr)
         if key in links:
@@ -310,8 +312,11 @@ def boilerplate(pages: dict[str, Page]) -> None:
             for link in page.links:
                 link.in_content = link.in_main
         return
-    seen = Counter((link.target, link.anchor.casefold()) for page in pages.values()
-                   for link in {(x.target, x.anchor.casefold()): x for x in page.links if x.in_main}.values())
+    seen = Counter(
+        (link.target, link.anchor.casefold())
+        for page in pages.values()
+        for link in {(x.target, x.anchor.casefold()): x for x in page.links if x.in_main}.values()
+    )
     limit = max(3, TEMPLATE_SHARE * len(pages))
     for page in pages.values():
         for link in page.links:

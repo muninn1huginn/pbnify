@@ -281,6 +281,37 @@ def test_the_sites_name_alone_is_no_anchor_for_one_of_its_pages():
     assert found and all("cadastr" in f for f in found), found
 
 
+def test_a_phrase_two_pages_are_called_by_is_no_anchor_of_either():
+    """Found on paulgraham.com: "two kinds" of "Two Kinds of Judgement" is also "Two Kinds of Moderate"."""
+    from apps.interlinking import anchors
+
+    titles = {"/judgement/": "Two Kinds of Judgement", "/moderate/": "Two Kinds of Moderate", "/spam/": "Spam Filters"}
+    pages = {p: _page(p, t) for p, t in titles.items()}
+    pages |= {f"/essay-{i}/": _page(f"/essay-{i}/", f"Essay number {i}") for i in range(12)}
+    index = Index(pages)
+    found = {" ".join(stems) for _, stems in anchors.phrases(pages["/judgement/"], index, "", [])}
+    assert "two kind of judge" in found and "two kind" not in found, found
+
+
+def test_an_image_map_is_a_menu_the_scan_follows():
+    """Found on paulgraham.com: the menu is <map><area href>: without it every essay was out of the home's reach."""
+    html = ('<html><head><title>Home</title></head><body><map name="m"><area shape=rect href="articles.html" '
+            'alt="Essays"></map><img usemap="#m" src="menu.gif"><p>Hello.</p></body></html>')  # fmt: skip
+    page = crawl.read_page(html, "/", "index.html", "example.test", "en", [], "x")
+    link = next(x for x in page.links if x.target == "/articles.html")
+    assert link.anchor == "Essays" and not link.in_content
+
+
+def test_an_index_file_is_the_page_of_its_folder(tmp_path):
+    """Caddy answers /index.html with the home page itself (200): a link to it is a link to "/", not a broken one."""
+    (tmp_path / "guide").mkdir()
+    (tmp_path / "index.html").write_text("home")
+    (tmp_path / "guide" / "index.html").write_text("guide")
+    assert crawl.file_of(tmp_path, "/index.html") == (200, "/")
+    assert crawl.file_of(tmp_path, "/guide/index.html") == (200, "/guide/")
+    assert crawl.file_of(tmp_path, "/guide") == (308, "/guide/")
+
+
 def test_a_heading_is_an_anchor_only_when_it_names_the_page():
     """Found on casinorater.ca: a catalogue's pages share their sections ("Payments", "Welcome bonus"), and a page
     about a software maker has a section on a casino carrying its games ("N1 Casino"). Neither names the page."""

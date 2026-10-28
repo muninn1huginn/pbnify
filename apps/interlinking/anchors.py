@@ -127,8 +127,13 @@ def distinctive_stems(content: list[str], target: Page, index: Index) -> bool:
     stems = [s for s in content if s not in index.site_title]
     if not any(common[s] <= few for s in stems):
         return False
-    own = names.get(target.path, set())
-    return not any(s not in own and s in name for s in stems for path, name in names.items() if path != target.path)
+    own, phrase = names.get(target.path, set()), set(stems)
+    others = [name for path, name in names.items() if path != target.path]
+    # a word that names another page, or the whole phrase in another page's name too ("two kinds": "Two Kinds of
+    # Judgement" and "Two Kinds of Moderate"; "silicon valley": two essays called so)
+    return not any(s not in own and s in name for s in stems for name in others) and not any(
+        phrase <= name for name in others
+    )
 
 
 def phrases(target: Page, index: Index, brand: str, keywords: list[str]) -> list[tuple[str, list[str]]]:
