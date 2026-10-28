@@ -322,8 +322,12 @@ class ProjectViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "patch", "delete"]
 
     def get_queryset(self):
+        return self._annotated(projects_for(self.request.user))
+
+    @staticmethod
+    def _annotated(qs):
         return (
-            projects_for(self.request.user).select_related("owner").prefetch_related("memberships__user")
+            qs.select_related("owner").prefetch_related("memberships__user")
             .annotate(domain_count=Count("domains", distinct=True), site_count=Count("domains__site", distinct=True))
             .order_by("name", "pk")  # a grouped query drops Meta.ordering
         )  # fmt: skip
@@ -364,6 +368,30 @@ class ProjectViewSet(viewsets.ModelViewSet):
         AuditLog.record(AuditLog.Kind.CONFIG, project, actor=request.user, action="project_shared",
                         user=user.username, removed=bool(request.data.get("remove")))  # fmt: skip
         return Response(self.get_serializer(self.get_queryset().get(pk=project.pk)).data)
+
+    @action(detail=True, methods=["post"])
+    def transfer(self, request, pk=None):
+        """{"user": id, "keep_access": bool}: they own the project from now on, with its domains, sites and jobs
+        (the project alone decides who sees them). The previous owner stays a member with keep_access, else loses
+        it (an admin sees everything anyway). The owner's and admins' to do."""
+        project = self.get_object()
+        self._guard(project)
+        heir = User.objects.filter(pk=request.data.get("user"), is_staff=True, is_active=True).first()
+        if heir is None or heir.pk == project.owner_id:
+            return Response({"user": ["Pick an active person other than the owner"]}, status=400)
+        previous = project.owner
+        with transaction.atomic():
+            project.owner = heir
+            project.save(update_fields=["owner", "updated_at"])
+            ProjectMember.objects.filter(project=project, user=heir).delete()  # an owner is not also a member
+            if request.data.get("keep_access"):
+                ProjectMember.objects.get_or_create(project=project, user=previous,
+                                                    defaults={"added_by": request.user})  # fmt: skip
+        AuditLog.record(AuditLog.Kind.CONFIG, project, actor=request.user, action="project_transferred",
+                        previous=previous.username, owner=heir.username,
+                        kept_access=bool(request.data.get("keep_access")))  # fmt: skip
+        # as it is now, also to a previous owner who no longer sees it
+        return Response(self.get_serializer(self._annotated(Project.objects.filter(pk=project.pk)).get()).data)
 
 
 # --- Claude API ---------------------------------------------------------------------------------------

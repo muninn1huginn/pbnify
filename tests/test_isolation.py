@@ -183,6 +183,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^domains/bulk_delete/$": {"post": SCOPED},
     "api/^domains/matching/$": {"get": SCOPED},
     "api/^domains/tag/$": {"post": SCOPED},
+    "api/^domains/move/$": {"post": SCOPED},
     "api/^tags/$": {"get": SCOPED, "post": OPEN},
     "api/^tags/(?P<pk>[^/.]+)/$": {"get": OPEN, "patch": ADMIN, "delete": ADMIN},
     "api/^domains/export/$": {"get": SCOPED},
@@ -250,6 +251,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^projects/$": {"get": SCOPED, "post": SCOPED},
     "api/^projects/(?P<pk>[^/.]+)/$": {m: THEIRS for m in ("get", "patch", "delete")},
     "api/^projects/(?P<pk>[^/.]+)/share/$": {"post": THEIRS},
+    "api/^projects/(?P<pk>[^/.]+)/transfer/$": {"post": THEIRS},
     "api/^users/$": {"get": ADMIN},
     "api/^users/directory/$": {"get": SCOPED},
     "api/^users/(?P<pk>[^/.]+)/$": {"get": ADMIN, "patch": ADMIN, "delete": ADMIN},
@@ -725,3 +727,32 @@ def test_the_project_alone_decides_not_who_added_the_domain(world):
 
     domain.refresh_from_db()
     assert set(audience_of_domains([domain]).values_list("username", flat=True)) == {"alice"}
+
+
+def test_a_project_changes_hands_and_domains_move_between_projects(world):
+    """Transfer: the new owner has it all, the previous one keeps access only if asked. Move: into one's own or a
+    shared project, out of a project only by its owner."""
+    alice, bob = client(world["alice"]), client(world["bob"])
+    site, domain, project = world["site"], world["domain"], world["project"]
+    assert alice.post(f"/api/projects/{project.pk}/transfer/", {"user": world["alice"].pk},
+                      format="json").status_code == 404, "not hers to give"  # fmt: skip
+    body = {"user": world["alice"].pk, "keep_access": True}
+    r = bob.post(f"/api/projects/{project.pk}/transfer/", body, format="json")
+    assert r.status_code == 200 and r.json()["owner"] == world["alice"].pk
+    assert [m["username"] for m in r.json()["members"]] == ["bob"], "Bob stays, as a member"
+    assert {c.get(f"/api/sites/{site.pk}/").status_code for c in (alice, bob)} == {200}
+    assert bob.post(f"/api/projects/{project.pk}/transfer/", {"user": world["bob"].pk},
+                    format="json").status_code == 403, "a member cannot take it back"  # fmt: skip
+
+    bobs = Project.objects.create(name="Bob's new", owner=world["bob"])
+    r = bob.post("/api/domains/move/", {"ids": [domain.pk], "project": bobs.pk}, format="json").json()
+    assert r == {"moved": 0, "refused": [domain.name]}, "a member does not take a domain out of Alice's project"
+    r = alice.post("/api/domains/move/", {"ids": [domain.pk], "project": bobs.pk}, format="json")
+    assert r.status_code == 400, "not into a project she cannot see"
+    hers = Project.objects.create(name="Alice's", owner=world["alice"])
+    r = alice.post("/api/domains/move/", {"ids": [domain.pk], "project": hers.pk}, format="json").json()
+    assert r == {"moved": 1, "refused": []}
+    assert bob.get(f"/api/sites/{site.pk}/").status_code == 404, "out of the shared project: out of Bob's sight"
+
+    r = alice.post(f"/api/projects/{project.pk}/transfer/", {"user": world["bob"].pk}, format="json")
+    assert r.status_code == 200 and r.json()["members"] == [], "without keep_access she leaves it"

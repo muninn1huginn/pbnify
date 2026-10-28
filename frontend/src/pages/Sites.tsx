@@ -8,7 +8,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CsvLink } from "../components/Export";
 import { BulkCsvModal } from "./aigen/BulkCsv";
 import { api, filesLink, post, qs, type Domain, type DomainPick, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
-import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta } from "../components/common";
+import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta, useProjects } from "../components/common";
 import { useCurrentProject } from "../components/project";
 import { notifyError, notifyOk } from "../components/notify";
 import { BulkTagsModal, ManageTagsModal, TagBadges, TagFilter } from "../components/tags";
@@ -319,6 +319,20 @@ export default function SitesPage() {
     },
   });
 
+  const [moving, setMoving] = useState(false);
+  const [moveTo, setMoveTo] = useState<string | null>(null);
+  const projects = useProjects();
+  const move = useMutation({
+    mutationFn: () => post<{ moved: number; refused: string[] }>("/domains/move/", { ids: selected.map((d) => d.id), project: Number(moveTo) }),
+    onSuccess: (r) => {
+      notifyOk(`Moved: ${r.moved}${r.refused.length ? `; not moved (only their project's owner can): ${r.refused.join(", ")}` : ""}`);
+      setMoving(false);
+      setSelected([]);
+      refresh();
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+
   const archiveSiteIds = selected.flatMap((d) => (d.site && d.site.kind === "wayback" ? [d.site.id] : []));
   const [startingOver, setStartingOver] = useState(false);
   const [resetSettings, setResetSettings] = useState(false);
@@ -450,6 +464,9 @@ export default function SitesPage() {
             <Button size="xs" variant="light" color="gray" leftSection={<IconTag size={14} />} onClick={() => setTagging(true)}>
               Tags
             </Button>
+            <Button size="xs" variant="light" color="gray" leftSection={<IconFolder size={14} />} onClick={() => setMoving(true)}>
+              Move to project
+            </Button>
             <Button size="xs" onClick={() => bulk.mutate("launch")} disabled={!siteIds.length} loading={bulk.isPending && bulk.variables === "launch"}>
               Launch
             </Button>
@@ -481,6 +498,29 @@ export default function SitesPage() {
           </Text>
         </Card>
       )}
+      <Modal opened={moving} onClose={() => setMoving(false)} title={`Move ${selected.length} to a project`}>
+        <Stack>
+          <Text size="sm" c="dimmed">
+            The domains go with their sites, jobs and notifications: from now on the people of the new project see them, and the people of their
+            old project no longer do. Only a project's owner (or an admin) can take a domain out of it.
+          </Text>
+          <Select
+            label="Project"
+            searchable
+            data={(projects.data?.results ?? []).map((p) => ({ value: String(p.id), label: `${p.name} (${p.owner_name})` }))}
+            value={moveTo}
+            onChange={setMoveTo}
+          />
+          <Group justify="end">
+            <Button variant="default" onClick={() => setMoving(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => move.mutate()} disabled={!moveTo} loading={move.isPending}>
+              Move {selected.length}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Modal opened={startingOver} onClose={() => setStartingOver(false)} title={`Start over the archive copy of ${archiveSiteIds.length} sites?`}>
         <Stack>
           <Text size="sm">

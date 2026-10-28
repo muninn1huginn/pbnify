@@ -28,6 +28,7 @@ from apps.infra.models import Server
 from apps.pipeline.launch import approve_purchase
 from apps.pipeline.services import launch_sites
 from apps.projects.access import (
+    can_manage,
     default_project,
     domains_for,
     is_admin,
@@ -360,6 +361,30 @@ class DomainViewSet(viewsets.ModelViewSet):
         return Response(
             {"domains": len(domains), "tags": s.TagSerializer(Tag.visible_to(request.user), many=True).data}
         )
+
+    @action(detail=False, methods=["post"])
+    def move(self, request):
+        """{"ids", "project"}: the domains among ids this user may see, with their sites and jobs, into a project
+        of theirs (owned or shared). Taking a domain out of its project is that project's owner's (or an admin's),
+        as for one domain (serializers._may_move): the others are refused by name."""
+        target = projects_for(request.user).filter(pk=request.data.get("project") or 0).first()
+        if target is None:
+            return Response({"project": ["No such project"]}, status=400)
+        moved, refused = [], []
+        with transaction.atomic():
+            for domain in domains_for(request.user).filter(pk__in=_ids(request)).select_related("project"):
+                if domain.project_id == target.pk:
+                    continue
+                if domain.project is not None and not can_manage(request.user, domain.project):
+                    refused.append(domain.name)
+                    continue
+                moved.append(domain)
+            Domain.objects.filter(pk__in=[d.pk for d in moved]).update(project=target, updated_at=timezone.now())
+        if moved:
+            AuditLog.record(AuditLog.Kind.CONFIG, target, actor=request.user, action="domains_moved",
+                            domains=[d.name for d in moved][:500], count=len(moved),
+                            sources=sorted({d.project.name for d in moved if d.project}))  # fmt: skip
+        return Response({"moved": len(moved), "refused": refused})
 
     @action(detail=False, methods=["post"])
     def approve_purchase(self, request):

@@ -1,11 +1,11 @@
-import { ActionIcon, Anchor, Badge, Button, Card, Group, Modal, MultiSelect, SimpleGrid, Stack, Text, Textarea, TextInput, Title, Tooltip } from "@mantine/core";
-import { IconShare, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Anchor, Badge, Button, Card, Checkbox, Group, Modal, MultiSelect, Select, SimpleGrid, Stack, Text, Textarea, TextInput, Title, Tooltip } from "@mantine/core";
+import { IconArrowsExchange, IconShare, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { api, post, type Project } from "../api";
-import { Loading, useProjects } from "../components/common";
+import { Loading, useMe, useProjects } from "../components/common";
 import { notifyOk } from "../components/notify";
 import { useCurrentProject } from "../components/project";
 
@@ -81,11 +81,59 @@ function ShareModal({ project, onClose }: { project: Project; onClose: () => voi
   );
 }
 
+function TransferModal({ project, onClose }: { project: Project; onClose: () => void }) {
+  const qc = useQueryClient();
+  const me = useMe().data;
+  const people = useQuery({
+    queryKey: ["user-directory"],
+    queryFn: () => api<{ id: number; username: string }[]>("/users/directory/"),
+  });
+  const [heir, setHeir] = useState<string | null>(null);
+  const [keep, setKeep] = useState(true);
+  const mine = project.owner_name === me?.username;
+  const transfer = useMutation({
+    mutationFn: () => post<Project>(`/projects/${project.id}/transfer/`, { user: Number(heir), keep_access: keep }),
+    onSuccess: (p) => {
+      notifyOk(`${p.name} now belongs to ${p.owner_name}`);
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["domains"] });
+      onClose();
+    },
+  });
+  return (
+    <Modal opened onClose={onClose} title={`Transfer ${project.name}`}>
+      <Stack>
+        <Text size="sm" c="dimmed">
+          The new owner gets the project with its {project.domains} domains and {project.sites} sites, their jobs and notifications, and decides who else
+          sees it. People it is shared with keep their access.
+        </Text>
+        <Select
+          label="New owner"
+          searchable
+          data={(people.data ?? []).filter((u) => u.id !== project.owner).map((u) => ({ value: String(u.id), label: u.username }))}
+          value={heir}
+          onChange={setHeir}
+          nothingFoundMessage="Nobody else yet: an admin invites people in Settings"
+        />
+        <Checkbox
+          checked={keep}
+          onChange={(e) => setKeep(e.currentTarget.checked)}
+          label={mine ? "Keep my access as a member" : `${project.owner_name} keeps access as a member`}
+        />
+        <Button onClick={() => transfer.mutate()} disabled={!heir} loading={transfer.isPending}>
+          Transfer
+        </Button>
+      </Stack>
+    </Modal>
+  );
+}
+
 export default function ProjectsPage() {
   const qc = useQueryClient();
   const { data, isLoading } = useProjects();
   const [creating, setCreating] = useState(false);
   const [sharing, setSharing] = useState<Project | null>(null);
+  const [transferring, setTransferring] = useState<Project | null>(null);
   const current = useCurrentProject();
   const navigate = useNavigate();
   const open = (p: Project) => {
@@ -110,6 +158,7 @@ export default function ProjectsPage() {
       </Text>
       <NewProjectModal opened={creating} onClose={() => setCreating(false)} />
       {sharing && <ShareModal project={sharing} onClose={() => setSharing(null)} />}
+      {transferring && <TransferModal project={transferring} onClose={() => setTransferring(null)} />}
       {projects.length === 0 ? (
         <Card withBorder>
           <Text size="sm">No projects yet. Create one, or just add a site: it goes into your default project.</Text>
@@ -137,6 +186,11 @@ export default function ProjectsPage() {
                     <Tooltip label="Share">
                       <ActionIcon variant="subtle" onClick={() => setSharing(p)} aria-label={`Share ${p.name}`}>
                         <IconShare size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label="Transfer to another owner">
+                      <ActionIcon variant="subtle" onClick={() => setTransferring(p)} aria-label={`Transfer ${p.name}`}>
+                        <IconArrowsExchange size={16} />
                       </ActionIcon>
                     </Tooltip>
                     <Tooltip label={p.domains ? "Move or delete its domains first" : "Delete"}>

@@ -630,7 +630,7 @@ export interface Project {
   members: { id: number; username: string }[];
   sites: number;
   domains: number;
-  /** owner or admin: may rename, share and delete */
+  /** owner or admin: may rename, share, transfer and delete */
   can_manage: boolean;
   created_at: string;
 }
