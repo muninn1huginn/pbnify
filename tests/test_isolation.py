@@ -709,3 +709,19 @@ def test_a_shared_server_down_names_no_one_elses_domains(world, monkeypatch):
     assert "bobs.test" not in f"{event.title} {event.message} {event.metadata}", "the count, not the names"
     alerts = client(world["alice"]).get("/api/monitoring/").json()["alerts"]
     assert [a["affected"] for a in alerts] == [["alices.test"]], "Monitoring lists her own"
+
+
+def test_the_project_alone_decides_not_who_added_the_domain(world):
+    """Bob's domain moved to Alice's project is hers to see, not his any more; an operator cannot take a domain out
+    of every project (only admins would see it)."""
+    alice, bob = client(world["alice"]), client(world["bob"])
+    site, domain = world["site"], world["domain"]
+    hers = Project.objects.create(name="Alice's", owner=world["alice"])
+    assert bob.patch(f"/api/domains/{domain.pk}/", {"project": None}, format="json").status_code == 400
+    Domain.objects.filter(pk=domain.pk).update(project=hers)  # an admin moved it
+    assert bob.get(f"/api/sites/{site.pk}/").status_code == 404 and bob.get("/api/domains/").json()["count"] == 0
+    assert alice.get(f"/api/sites/{site.pk}/").status_code == 200
+    from apps.notifications.targets import audience_of_domains
+
+    domain.refresh_from_db()
+    assert set(audience_of_domains([domain]).values_list("username", flat=True)) == {"alice"}

@@ -114,7 +114,12 @@ class DomainSerializer(serializers.ModelSerializer):
         read_only_fields = ["status", "expires_at", "purchase_approved_at", "score", "created_at"]
 
     def validate_project(self, project):
+        from apps.projects.access import is_admin
+
         user = self.context["request"].user
+        if project is None and self.instance is not None and self.instance.project_id and not is_admin(user):
+            # the project is who sees the domain: out of every project, only admins would
+            raise serializers.ValidationError("A domain stays in a project")
         return _may_move(user, self.instance, _visible_project(user, project))
 
     def validate_source(self, source):

@@ -92,8 +92,7 @@ def audience(obj):
 def audience_of_domains(domains):
     """Everyone who may see any of these domains (and their sites), in one query."""
     projects = {d.project_id for d in domains if d.project_id}
-    creators = {d.created_by_id for d in domains if d.created_by_id}
-    who = Q(is_superuser=True) | Q(pk__in=creators)
+    who = Q(is_superuser=True)
     if projects:
         who |= Q(owned_projects__in=projects) | Q(project_memberships__project__in=projects)
     return get_user_model().objects.filter(is_active=True).filter(who).distinct()

@@ -127,7 +127,7 @@ def test_warnings_unknowns_and_a_domain_the_registry_does_not_know(domain, monke
 def test_the_hourly_run_waits_for_the_rate_limit_and_takes_the_longest_unchecked_first(domain, fakes, monkeypatch):
     from apps.core.ratelimit import RateLimited
 
-    other = Domain.objects.create(name="aaa.com", registrar=fakes["registrar"], status=Domain.Status.LIVE)
+    Domain.objects.create(name="aaa.com", registrar=fakes["registrar"], status=Domain.Status.LIVE)
     fresh = Domain.objects.create(name="fresh.com", registrar=fakes["registrar"], status=Domain.Status.LIVE,
                                   health={"checked_at": timezone.now().isoformat()})  # fmt: skip
     Domain.objects.filter(pk=domain.pk).update(health={"checked_at": "2026-01-01T00:00:00+00:00"})

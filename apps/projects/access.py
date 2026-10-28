@@ -1,6 +1,7 @@
 """Who sees what. Admins see everything; an operator sees the projects they own or that are shared with
-them, the domains in those projects (and the ones they added themselves), the sites on those domains and
-the jobs on these sites and domains. Every API queryset over these objects goes through here."""
+them, the domains in those projects, the sites on those domains and the jobs on these sites and domains. The
+project alone decides: who added a domain does not (moved to another project, it is that project's people's).
+Every API queryset over these objects goes through here."""
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
@@ -30,7 +31,7 @@ def domains_for(user):
     qs = Domain.objects.all()
     if is_admin(user):
         return qs
-    return qs.filter(Q(project__in=projects_for(user)) | Q(created_by=user))
+    return qs.filter(project__in=projects_for(user))
 
 
 def sites_for(user):
