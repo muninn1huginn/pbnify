@@ -229,7 +229,7 @@ class RestoredSource:
         if paths:
             drafts = drafts.filter(path__in=paths)
         with transaction.atomic():
-            pages = [p for p in drafts.select_for_update().select_related("current_revision") if p.has_draft]
+            pages = [p for p in drafts.select_for_update(of=("self",)).select_related("current_revision") if p.has_draft]
             if not pages:
                 raise ValidationError("Nothing to publish: no page has a draft")
             if blocked := [f"{p.path}: {m}" for p in pages if p.current_revision
