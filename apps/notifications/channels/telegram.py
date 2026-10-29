@@ -56,6 +56,11 @@ def call(config: NotificationChannelConfig, method: str, payload: dict | None = 
     raise PermanentError(f"Telegram refused ({response.status_code}): {description}")
 
 
+def keyboard(buttons) -> dict:
+    """One row of inline buttons; pressing one comes back as a callback_query (apps.notifications.buttons)."""
+    return {"inline_keyboard": [[{"text": label, "callback_data": action} for label, action in buttons]]}
+
+
 class TelegramAdapter(Adapter):
     channel = Channel.TELEGRAM
 
@@ -66,7 +71,10 @@ class TelegramAdapter(Adapter):
         return bool(token(config))
 
     def send(self, config, address: str, message: Message) -> None:
-        call(config, "sendMessage", {"chat_id": address, "text": message.text, "disable_web_page_preview": True})
+        payload = {"chat_id": address, "text": message.text, "disable_web_page_preview": True}
+        if message.buttons:
+            payload["reply_markup"] = keyboard(message.buttons)
+        call(config, "sendMessage", payload)
 
     def check(self, config) -> dict:
         me = call(config, "getMe")

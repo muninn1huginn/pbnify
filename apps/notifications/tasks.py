@@ -52,13 +52,19 @@ def sweep_task() -> dict:
     for event_id in escalated:
         for delivery_id in dispatch.escalate(event_id):
             run_now(deliver_task, delivery_id)
-    linked = telegram_link.poll()
+    linked = telegram_link.poll()  # telegram_poll_task does it more often; this one if that schedule is off
     return {"relayed": len(relayed), "due": len(due), "escalated": len(escalated), "linked": linked}
 
 
 @shared_task
-def digest_task() -> int:
-    return delivery.send_digests()
+def digest_task() -> dict:
+    return {"digests": delivery.send_digests(), "daily_reports": delivery.send_daily_reports()}
+
+
+@shared_task
+def telegram_poll_task() -> int:
+    """Every few seconds: a button pressed under a message is answered at once (and a chat being linked)."""
+    return telegram_link.poll()
 
 
 @shared_task

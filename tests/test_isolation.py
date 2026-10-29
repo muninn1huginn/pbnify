@@ -413,6 +413,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/notifications/read/": {"post": SCOPED},
     "api/notifications/<int:pk>/acknowledge/": {"post": THEIRS},
     "api/notifications/preferences/": {"get": OPEN, "put": OPEN},
+    "api/notifications/mutes/<int:pk>/": {"delete": OPEN},
     "api/notifications/telegram/link/": {"post": OPEN, "delete": OPEN},
     "api/notifications/telegram/link/check/": {"post": OPEN},
     "api/notifications/test/": {"post": OPEN},

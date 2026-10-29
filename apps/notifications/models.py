@@ -147,6 +147,8 @@ class NotificationProfile(TimeStamped):
     quiet_start = models.TimeField(null=True, blank=True, help_text="Quiet hours (TIME_ZONE): only Critical then")
     quiet_end = models.TimeField(null=True, blank=True)
     digest_hour = models.PositiveSmallIntegerField(default=9, help_text="Local hour the daily digest is sent")
+    daily_report = models.BooleanField(default=True, help_text="The last day in sum over Telegram, at digest_hour")
+    daily_report_sent_on = models.DateField(null=True, blank=True)
 
     def __str__(self):
         return f"profile of {self.user_id}"
@@ -158,6 +160,22 @@ class NotificationProfile(TimeStamped):
     @property
     def email_address(self) -> str:
         return self.email or self.user.email
+
+
+class NotificationMute(models.Model):
+    """A person silenced an event type (or a module, "deploy.*") on the external channels until a time: the 🔕
+    button under a Telegram message. The bell still shows it; Critical still comes, as through quiet hours."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="notification_mutes", on_delete=models.CASCADE)
+    event_type = models.CharField(max_length=64)
+    until = models.DateTimeField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "event_type"], name="one_mute_per_event_type")]
+
+    def __str__(self):
+        return f"{self.user_id} mutes {self.event_type} until {self.until}"
 
 
 class NotificationDelivery(TimeStamped):

@@ -1654,12 +1654,16 @@ export interface NotifyProfile {
   telegram_linked: boolean;
   telegram_username: string;
   telegram_linked_at: string | null;
+  /** a summary of the last day over Telegram, at the digest hour */
+  daily_report: boolean;
 }
 
 export interface NotifyPreferences {
   rules: NotifyRule[];
   defaults: Record<NotifyChannel, Omit<NotifyRule, "event_type" | "channel">>;
   profile: NotifyProfile;
+  /** event types silenced with the 🔕 button under a Telegram message, until a time */
+  mutes: { id: number; event_type: string; until: string }[];
 }
 
 export interface NotifyChannelConfig {

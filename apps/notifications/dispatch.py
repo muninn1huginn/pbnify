@@ -71,9 +71,12 @@ def dispatch(event_id: int) -> list[int]:
 
 
 def _fan_out(event, user, channels, forced: set | None, now) -> list[int]:
+    from .buttons import muted
+
     profile = NotificationProfile.of(user)
     prefs = rules.Preferences(user)
     critical = event.severity == Severity.CRITICAL
+    silenced = forced is None and not critical and muted(user.pk, event.event_type, now)
     if forced is not None:  # a test message: exactly the channels asked for, whatever the preferences say
         in_app = Channel.IN_APP in forced
     else:
@@ -81,7 +84,7 @@ def _fan_out(event, user, channels, forced: set | None, now) -> list[int]:
     plan = {}
     for channel in channels:
         rule = prefs.rule(event.event_type, channel)
-        wanted = channel in forced if forced is not None else rule.allows(event.severity)
+        wanted = channel in forced if forced is not None else rule.allows(event.severity) and not silenced
         if not wanted or not ADAPTERS[channel].address(profile):
             continue
         if forced is not None or critical:  # Critical skips the digest and quiet hours

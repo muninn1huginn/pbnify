@@ -128,6 +128,32 @@ def resend(delivery: NotificationDelivery, actor) -> bool:
     return True
 
 
+def send_daily_reports(now=None) -> int:
+    """The last day in sum (render.daily_report) to each person who wants it, over Telegram, once a day at their
+    digest hour (or later that day, if a run was missed)."""
+    from .models import Channel
+
+    now = now or timezone.now()
+    local = timezone.localtime(now)
+    config = NotificationChannelConfig.of(Channel.TELEGRAM)
+    adapter = ADAPTERS[Channel.TELEGRAM]
+    if not config.enabled or not adapter.configured(config):
+        return 0
+    due = (NotificationProfile.objects.select_related("user").filter(daily_report=True, user__is_active=True,
+                                                                      digest_hour__lte=local.hour)
+           .exclude(telegram_chat_id="").exclude(daily_report_sent_on=local.date()))  # fmt: skip
+    sent = 0
+    for profile in due:
+        try:
+            adapter.send(config, profile.telegram_chat_id, render.daily_report(profile.user, now))
+        except (PermanentError, TransientError) as exc:  # tried again at the next run today
+            log.warning("daily report to %s: %s", profile.user_id, exc)
+            continue
+        NotificationProfile.objects.filter(pk=profile.pk).update(daily_report_sent_on=local.date())
+        sent += 1
+    return sent
+
+
 def send_digests(now=None) -> int:
     """One message per person and channel with what waited for the digest, at their digest hour (or overdue)."""
     now = now or timezone.now()

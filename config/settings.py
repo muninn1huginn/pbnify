@@ -414,6 +414,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.notifications.tasks.sweep_task",
         "schedule": 60.0,
     },
+    "notifications-telegram-poll": {
+        "task": "apps.notifications.tasks.telegram_poll_task",
+        "schedule": 5.0,
+        "options": {"expires": 5},
+    },
     "notifications-digest": {
         "task": "apps.notifications.tasks.digest_task",
         "schedule": 900.0,

@@ -128,6 +128,14 @@ def preferences(request):
     return Response(services.preferences(request.user))
 
 
+@api_view(["DELETE"])
+def unmute(request, pk: int):
+    """Undo a 🔕 pressed under a Telegram message (one's own only)."""
+    if not services.unmute(request.user, pk):
+        return Response({"detail": "Not found"}, status=404)
+    return Response(services.preferences(request.user))
+
+
 @api_view(["POST", "DELETE"])
 def telegram_link_view(request):
     """POST: a one-time link to the bot. DELETE: stop Telegram messages to this account."""

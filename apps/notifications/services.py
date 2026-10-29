@@ -18,6 +18,7 @@ from .models import (
     Channel,
     Notification,
     NotificationChannelConfig,
+    NotificationMute,
     NotificationPreference,
     NotificationProfile,
     NotificationSettings,
@@ -69,8 +70,14 @@ def preferences(user) -> dict:
                     "quiet_start": profile.quiet_start.strftime("%H:%M") if profile.quiet_start else None,
                     "quiet_end": profile.quiet_end.strftime("%H:%M") if profile.quiet_end else None,
                     "telegram_linked": bool(profile.telegram_chat_id), "telegram_username": profile.telegram_username,
-                    "telegram_linked_at": profile.telegram_linked_at},
+                    "telegram_linked_at": profile.telegram_linked_at, "daily_report": profile.daily_report},
+        "mutes": [{"id": m.pk, "event_type": m.event_type, "until": m.until}
+                  for m in NotificationMute.objects.filter(user=user, until__gt=timezone.now()).order_by("until")],
     }  # fmt: skip
+
+
+def unmute(user, mute_id: int) -> bool:
+    return NotificationMute.objects.filter(user=user, pk=mute_id).delete()[0] > 0
 
 
 def save_preferences(user, data: dict) -> None:
@@ -105,6 +112,8 @@ def save_preferences(user, data: dict) -> None:
             profile.quiet_end = rules.parse_time(p.get("quiet_end"))
             if (profile.quiet_start is None) != (profile.quiet_end is None):
                 errors["quiet_hours"] = "Set both ends of the quiet hours, or neither"
+        if "daily_report" in p:
+            profile.daily_report = bool(p["daily_report"])
         if "digest_hour" in p:
             profile.digest_hour = int(p["digest_hour"])
             if not 0 <= profile.digest_hour <= 23:

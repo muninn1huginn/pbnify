@@ -1,5 +1,5 @@
 /** Your channels, hours and rules: what reaches you where, per module or per event type, and a test message. */
-import { ActionIcon, Alert, Anchor, Badge, Button, Card, Checkbox, Group, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Badge, Button, Card, Checkbox, Group, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title } from "@mantine/core";
 import { IconBrandTelegram, IconChevronDown, IconChevronRight, IconSend } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
@@ -236,6 +236,7 @@ function ProfileCard({ profile }: { profile: NotifyProfile }) {
     quiet_start: profile.quiet_start ?? "",
     quiet_end: profile.quiet_end ?? "",
     digest_hour: String(profile.digest_hour),
+    daily_report: profile.daily_report,
   });
   const [channels, setChannels] = useState<string[]>(["in_app"]);
   const save = useMutation({
@@ -246,6 +247,7 @@ function ProfileCard({ profile }: { profile: NotifyProfile }) {
           quiet_start: form.quiet_start || null,
           quiet_end: form.quiet_end || null,
           digest_hour: Number(form.digest_hour),
+          daily_report: form.daily_report,
         },
       }),
     onSuccess: (data) => (notifyOk("Saved"), qc.setQueryData(["notifications-prefs"], data)),
@@ -284,6 +286,13 @@ function ProfileCard({ profile }: { profile: NotifyProfile }) {
             <TextInput type="time" label="to" value={form.quiet_end} onChange={(e) => setForm({ ...form, quiet_end: e.currentTarget.value })} />
           </Group>
           <Select label="Daily digest at" data={hours} value={form.digest_hour} allowDeselect={false} onChange={(v) => setForm({ ...form, digest_hour: v ?? "9" })} />
+          <Switch
+            label="Daily report in Telegram"
+            description="At that hour: the last 24 hours in sum (what came, by severity and module) and every incident still open"
+            checked={form.daily_report}
+            disabled={!profile.telegram_linked}
+            onChange={(e) => setForm({ ...form, daily_report: e.currentTarget.checked })}
+          />
           <Text size="xs" c="dimmed">
             In quiet hours only Critical comes through; the rest waits until they end. Times are the platform's (Kyiv).
           </Text>
@@ -332,7 +341,42 @@ export default function Preferences() {
   return (
     <Stack>
       <ProfileCard profile={prefs.data.profile} />
+      <Mutes mutes={prefs.data.mutes} />
       <RulesCard prefs={prefs.data} />
     </Stack>
+  );
+}
+
+/** Event types silenced with 🔕 under a Telegram message: until when, and undo. */
+function Mutes({ mutes }: { mutes: NotifyPreferences["mutes"] }) {
+  const qc = useQueryClient();
+  const unmute = useMutation({
+    mutationFn: (id: number) => api<NotifyPreferences>(`/notifications/mutes/${id}/`, { method: "DELETE" }),
+    onSuccess: (data) => (notifyOk("Unmuted"), qc.setQueryData(["notifications-prefs"], data)),
+    onError: notifyError,
+  });
+  if (!mutes.length) return null;
+  return (
+    <Card withBorder>
+      <Title order={4}>Muted</Title>
+      <Text size="sm" c="dimmed" mb="xs">
+        Silenced with 🔕 in Telegram: no Telegram or email for them until then (the bell still shows them, Critical still comes).
+      </Text>
+      <Stack gap={4}>
+        {mutes.map((m) => (
+          <Group key={m.id} justify="space-between">
+            <Text size="sm">
+              <Badge variant="light" tt="none" mr={6}>
+                {m.event_type}
+              </Badge>
+              until {fmtDate(m.until)}
+            </Text>
+            <Button size="xs" variant="subtle" loading={unmute.isPending && unmute.variables === m.id} onClick={() => unmute.mutate(m.id)}>
+              Unmute
+            </Button>
+          </Group>
+        ))}
+      </Stack>
+    </Card>
   );
 }

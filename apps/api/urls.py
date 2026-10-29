@@ -214,6 +214,7 @@ urlpatterns = [
     path("notifications/read/", notifications.mark_read),
     path("notifications/<int:pk>/acknowledge/", notifications.acknowledge),
     path("notifications/preferences/", notifications.preferences),
+    path("notifications/mutes/<int:pk>/", notifications.unmute),
     path("notifications/telegram/link/", notifications.telegram_link_view),
     path("notifications/telegram/link/check/", notifications.telegram_link_check),
     path("notifications/test/", notifications.send_test),

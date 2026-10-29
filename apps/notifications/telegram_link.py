@@ -55,23 +55,36 @@ def pending() -> bool:
     return NotificationProfile.objects.filter(link_code_expires_at__gt=timezone.now()).exists()
 
 
+def listening() -> bool:
+    """Someone may press a button under a message: the bot is on and a chat is linked."""
+    return (NotificationChannelConfig.objects.filter(channel_type=Channel.TELEGRAM, enabled=True).exists()
+            and NotificationProfile.objects.exclude(telegram_chat_id="").exists())  # fmt: skip
+
+
 def poll() -> int:
-    """Read the bot's new updates and bind the chats that sent a valid code; returns how many were linked.
-    One poller at a time (getUpdates offsets are shared); a no-op while nobody is linking."""
-    if not pending() or not cache.add(POLL_LOCK, 1, timeout=60):
+    """Read the bot's new updates: bind the chats that sent a valid code, act on the buttons pressed
+    (apps.notifications.buttons); returns how many updates did something. One poller at a time (getUpdates
+    offsets are shared); a no-op while nobody is linking and no chat is linked."""
+    from . import buttons
+
+    if not (pending() or listening()) or not cache.add(POLL_LOCK, 1, timeout=60):
         return 0
     try:
         config = NotificationChannelConfig.of(Channel.TELEGRAM)
         offset = int((config.options or {}).get("update_offset") or 0)
         try:
-            updates = call(config, "getUpdates", {"offset": offset, "timeout": 0, "allowed_updates": ["message"]})
+            updates = call(config, "getUpdates", {"offset": offset, "timeout": 0,
+                                                  "allowed_updates": ["message", "callback_query"]})  # fmt: skip
         except DeliveryError as exc:
             log.warning("telegram link poll failed: %s", exc)
             return 0
         linked = 0
         for update in updates or []:
             offset = max(offset, int(update.get("update_id", 0)) + 1)
-            linked += _consider(config, update.get("message") or {})
+            if query := update.get("callback_query"):
+                linked += buttons.handle(config, query)
+            else:
+                linked += _consider(config, update.get("message") or {})
         NotificationChannelConfig.objects.filter(pk=config.pk).update(
             options={**(config.options or {}), "update_offset": offset})  # fmt: skip
         return linked

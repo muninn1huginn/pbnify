@@ -15,7 +15,7 @@ from apps.core.jobs import create_job, register_pipeline, run_job
 from apps.core.models import AuditLog, Job
 from apps.core.signals import job_finished
 from apps.infra.models import Server
-from apps.notifications import delivery, events, maintenance, redact, tasks
+from apps.notifications import delivery, events, maintenance, redact, tasks, telegram_link
 from apps.notifications.channels import telegram
 from apps.notifications.models import (
     Notification,
@@ -40,7 +40,7 @@ class FakeTelegram:
     errors) for messages to that chat."""
 
     def __init__(self):
-        self.sent, self.updates, self.script = [], [], {}
+        self.sent, self.updates, self.script, self.answers = [], [], {}, []
 
     def __call__(self, url, json=None, timeout=None):
         method = url.rsplit("/", 1)[1]
@@ -59,6 +59,9 @@ class FakeTelegram:
         if method == "getUpdates":
             updates = [u for u in self.updates if u["update_id"] >= (json or {}).get("offset", 0)]
             return httpx.Response(200, json={"ok": True, "result": updates}, request=request)
+        if method in ("answerCallbackQuery", "editMessageReplyMarkup"):
+            self.answers.append((method, json))
+            return httpx.Response(200, json={"ok": True, "result": True}, request=request)
         raise AssertionError(method)
 
 
@@ -725,3 +728,77 @@ def test_a_missing_or_empty_database_backup_is_a_critical_incident(admin, settin
     assert incident.resolved_at and NotificationEvent.objects.filter(event_type="system.backup_ok").exists()
     settings.BACKUP_DIR = str(tmp_path / "absent")
     assert check_backups() == {"checked": False}
+
+
+# --- Telegram: buttons, mutes, the daily report ------------------------------------------------------------------
+def press(tg, chat_id: str, data: str, update_id: int):
+    tg.updates.append({"update_id": update_id, "callback_query": {
+        "id": f"q{update_id}", "data": data, "from": {"id": int(chat_id)},
+        "message": {"message_id": 7, "chat": {"id": int(chat_id)}}}})  # fmt: skip
+    return telegram_link.poll()
+
+
+def test_a_telegram_message_carries_buttons_that_act_only_for_its_recipient(site, owner, tg, commit):
+    from apps.notifications import telegram_link  # noqa: F401 - the poller the buttons come through
+
+    with commit():
+        events.emit("deploy.failed", obj=site, message="health check failed")
+    sent = next(m for m in tg.sent if m["chat_id"] == "2002")
+    labels = [b["callback_data"] for b in sent["reply_markup"]["inline_keyboard"][0]]
+    n = mine(owner).get()
+    assert labels == [f"ack:{n.pk}", f"read:{n.pk}", f"mute:{n.pk}"], "critical: acknowledge first"
+
+    assert press(tg, "1001", f"ack:{n.pk}", 1) == 0, "the admin's chat cannot press Olga's"
+    n.refresh_from_db()
+    assert n.awaiting_ack and tg.answers[-1][1]["text"].startswith("Not your notification")
+    assert press(tg, "2002", f"ack:{n.pk}", 2) == 1
+    n.refresh_from_db()
+    assert not n.awaiting_ack and n.acknowledged_at and n.read_at
+    edit = next(a for m, a in tg.answers if m == "editMessageReplyMarkup")
+    assert [b["callback_data"] for b in edit["reply_markup"]["inline_keyboard"][0]] == [f"mute:{n.pk}"], (
+        "the pressed button leaves the row, and read goes with the acknowledgement"
+    )
+    assert AuditLog.objects.filter(details__action="notification_acknowledged").exists()
+
+
+def test_mute_silences_the_event_type_on_telegram_but_not_critical_nor_the_bell(site, owner, tg, commit):
+    with commit():
+        events.emit("redirects.loop", obj=site)  # warning: Telegram by default
+    n = mine(owner).get()
+    assert press(tg, "2002", f"mute:{n.pk}", 1) == 1
+    before = len([m for m in tg.sent if m["chat_id"] == "2002"])
+    with commit():
+        events.emit("redirects.loop", obj=site, dedup_key="another loop")
+    assert len([m for m in tg.sent if m["chat_id"] == "2002"]) == before, "muted: no Telegram"
+    assert mine(owner).count() == 2, "the bell still has it"
+    with commit():
+        events.emit("redirects.loop", obj=site, dedup_key="a third", severity="critical")
+    assert len([m for m in tg.sent if m["chat_id"] == "2002"]) == before + 1, "Critical comes through"
+    prefs = api(owner).get("/api/notifications/preferences/").json()
+    assert [m["event_type"] for m in prefs["mutes"]] == ["redirects.loop"]
+    r = api(owner).delete(f"/api/notifications/mutes/{prefs['mutes'][0]['id']}/")
+    assert r.status_code == 200 and r.json()["mutes"] == []
+
+
+def test_the_daily_report_goes_once_a_day_at_the_digest_hour(site, owner, tg, commit):
+    from datetime import datetime
+
+    from apps.notifications import delivery
+
+    with commit():
+        events.emit("deploy.failed", obj=site, message="health check failed")
+        events.emit("redirects.loop", obj=site)
+    NotificationProfile.objects.filter(user=owner).update(digest_hour=9)
+    tz = timezone.get_current_timezone()
+    early = timezone.make_aware(datetime.combine(timezone.localdate(), time(8, 0)), tz)
+    late = early + timedelta(hours=2)
+    assert delivery.send_daily_reports(early) == 0, "before the person's hour"
+    sent = len(tg.sent)
+    assert delivery.send_daily_reports(late) >= 1
+    report = [m for m in tg.sent[sent:] if m["chat_id"] == "2002"][0]["text"]
+    assert "the last 24 h" in report and "Still open: 1" in report and "Deployment failed" in report
+    assert delivery.send_daily_reports(late + timedelta(minutes=15)) == 0, "once a day"
+    NotificationProfile.objects.filter(user=owner).update(daily_report=False, daily_report_sent_on=None)
+    sent = len(tg.sent)
+    delivery.send_daily_reports(late)
+    assert not [m for m in tg.sent[sent:] if m["chat_id"] == "2002"], "switched off"
