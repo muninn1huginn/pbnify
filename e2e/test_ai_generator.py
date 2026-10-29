@@ -226,7 +226,8 @@ def test_many_sites_from_a_csv_estimate_start_and_cancel_as_a_group(admin: Page)
     page.get_by_role("button", name="Estimate 2 sites").click()
     expect(page.get_by_text(re.compile(r"chai.test: \$[\d.]+ · 10 URLs"))).to_be_visible()
     page.get_by_role("button", name="Generate drafts").click()
-    expect(page.get_by_text("2 runs started")).to_be_visible()
+    # the stand runs jobs inside the request (eager): both drafts are written before the answer comes
+    expect(page.get_by_text("2 runs started")).to_be_visible(timeout=30_000)
 
     page.keyboard.press("Escape")
 
