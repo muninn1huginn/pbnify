@@ -731,7 +731,6 @@ def test_a_missing_or_empty_database_backup_is_a_critical_incident(admin, settin
     assert check_backups() == {"checked": False}
 
 
-
 def test_the_copy_off_this_host_is_watched_unset_stale_and_unchecked(admin, settings, tmp_path, commit):
     import json
 
@@ -765,6 +764,7 @@ def test_the_copy_off_this_host_is_watched_unset_stale_and_unchecked(admin, sett
         assert check_backups()["offsite"] == {"checked": True, "ok": True, "copied": "pbnify-2026-10-29.dump"}
     incident.refresh_from_db()
     assert incident.resolved_at and NotificationEvent.objects.filter(event_type="system.offsite_backup_ok").exists()
+
 
 # --- Telegram: buttons, mutes, the daily report ------------------------------------------------------------------
 def press(tg, chat_id: str, data: str, update_id: int):
