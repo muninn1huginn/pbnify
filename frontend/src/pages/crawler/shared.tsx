@@ -3,7 +3,7 @@
 import { Badge } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, type CrawlerAction, type CrawlerOverview, type CrawlerRule, type NetworkRule, type NetworkSource, type ResponseTemplate } from "../../api";
+import { api, type AccessGate, type CrawlerAction, type CrawlerOverview, type CrawlerRule, type IpList, type NetworkRule, type NetworkSource, type ResponseTemplate } from "../../api";
 
 export const ACTION_COLORS: Record<CrawlerAction, string> = {
   allow: "teal",
@@ -75,9 +75,17 @@ export function sourceGroups(sources: NetworkSource[] | undefined) {
 export function useInvalidate() {
   const qc = useQueryClient();
   return () => {
-    for (const key of ["crawler", "crawler-rules", "crawler-network-rules", "crawler-rollouts", "crawler-experiments", "crawler-changes", "crawler-sources", "crawler-templates", "crawler-simulate"])
+    for (const key of ["crawler", "crawler-rules", "crawler-network-rules", "crawler-rollouts", "crawler-experiments", "crawler-changes", "crawler-sources", "crawler-templates", "crawler-simulate", "crawler-gates", "crawler-ip-lists"])
       qc.invalidateQueries({ queryKey: [key] });
   };
+}
+
+export function useGates() {
+  return useQuery({ queryKey: ["crawler-gates"], queryFn: () => api<AccessGate[]>("/crawler/gates/") });
+}
+
+export function useIpLists() {
+  return useQuery({ queryKey: ["crawler-ip-lists"], queryFn: () => api<IpList[]>("/crawler/ip-lists/") });
 }
 
 export function useSources() {

@@ -49,6 +49,7 @@ import {
 import { Loading, StatusBadge, fmtDate, labelOf } from "../components/common";
 import { CsvButton } from "../components/Export";
 import { notifyOk } from "../components/notify";
+import { GatesTab } from "./crawler/Gates";
 import { NetworkRules } from "./crawler/NetworkRules";
 import { SetForSites } from "./crawler/SetForSites";
 import { SitesMultiSelect } from "./crawler/SiteSelect";
@@ -954,7 +955,7 @@ function Changes() {
   );
 }
 
-const TABS = ["rules", "experiments", "sources", "templates", "rollouts", "changes"] as const;
+const TABS = ["rules", "gates", "experiments", "sources", "templates", "rollouts", "changes"] as const;
 
 export default function CrawlerAccessPage() {
   const overview = useOverview();
@@ -979,6 +980,14 @@ export default function CrawlerAccessPage() {
             <Badge size="xs" variant="light" ml={4}>
               {o.enabled}/{o.rules}
             </Badge>
+          </Tabs.Tab>
+          <Tabs.Tab value="gates">
+            Open only to{" "}
+            {o.gates > 0 && (
+              <Badge size="xs" variant="light" ml={4}>
+                {o.gates}
+              </Badge>
+            )}
           </Tabs.Tab>
           <Tabs.Tab value="experiments">
             A/B tests{" "}
@@ -1005,6 +1014,9 @@ export default function CrawlerAccessPage() {
         </Tabs.List>
         <Tabs.Panel value="rules">
           <Rules overview={o} />
+        </Tabs.Panel>
+        <Tabs.Panel value="gates">
+          <GatesTab overview={o} />
         </Tabs.Panel>
         <Tabs.Panel value="experiments">
           <Experiments overview={o} />

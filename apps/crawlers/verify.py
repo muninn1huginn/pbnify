@@ -2,7 +2,7 @@
 home page and, for a blocking answer, on a page deeper in.
 
 The expected answer is the policy's own decision (AccessPolicy.decide) for the probe's User-Agent from the
-platform's address (PLATFORM_PUBLIC_IP). In a controlled experiment the platform is usually outside the test
+platform's address (platform_ip). In a controlled experiment the platform is usually outside the test
 sources, so the probe must get the ordinary answer: that checks the scope leaks to nobody. Add the platform's
 address as a source to check the experiment's pages themselves.
 """
@@ -16,6 +16,14 @@ from django.conf import settings
 
 from .models import Action
 from .policy import AccessPolicy
+
+
+def platform_ip() -> str | None:
+    """The address the probes leave from: PLATFORM_PUBLIC_IP's first, else the one detected (apps.traffic.ranges)."""
+    from apps.traffic.ranges import own
+
+    listed = [a.strip() for a in settings.PLATFORM_PUBLIC_IP.split(",") if a.strip()]
+    return (listed or own() or [None])[0]
 
 
 def probe(domain: str, user_agent: str, path: str = "/") -> dict:
@@ -32,7 +40,7 @@ def probe(domain: str, user_agent: str, path: str = "/") -> dict:
 
 def check(domain: str, policy: AccessPolicy, user_agent: str, name: str = "") -> dict:
     """{ua, expected, got, template, template_ok, ok, ms, error?} for one probe."""
-    decision = policy.decide(user_agent, settings.PLATFORM_PUBLIC_IP or None)
+    decision = policy.decide(user_agent, platform_ip())
     expected = decision.status or 200
     page = decision.template
     result = {"name": name, "ua": user_agent, "expected": expected, "scoped": decision.scoped,

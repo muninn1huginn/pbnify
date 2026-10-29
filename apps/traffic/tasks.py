@@ -48,5 +48,10 @@ def evaluate() -> dict:
 
 @shared_task
 def refresh_ranges() -> dict:
-    """Google's and Bing's published crawler addresses: what makes a visit "verified"."""
-    return ranges.refresh()
+    """The published IP lists (what makes a visit "verified"); the sites a gate opens to a list that changed get
+    the new addresses at once, or the bot's new ones would be turned away."""
+    from apps.crawlers.services import reapply_gated
+
+    out = ranges.refresh()
+    out["gated_sites_applied"] = reapply_gated("Published IP lists changed")
+    return out

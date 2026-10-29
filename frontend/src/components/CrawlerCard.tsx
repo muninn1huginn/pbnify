@@ -72,6 +72,16 @@ export default function CrawlerCard({ siteId, isAdmin }: { siteId: number; isAdm
             Last apply {last.rolled_back ? "rolled back" : "failed"}: {last.error}
           </Alert>
         )}
+        {p.gate && (
+          <Alert color="violet" variant="light" py={6}>
+            Behind the gate{" "}
+            <Anchor component={Link} to="/crawler-access?tab=gates" size="sm">
+              {p.gate.name}
+            </Anchor>
+            : open only to {p.gate.user_agents} bot(s) by User-Agent and {p.gate.networks} network(s); everyone else gets {p.gate.status}
+            {p.gate.template ? ` (${p.gate.template})` : ""}.
+          </Alert>
+        )}
         {p.networks.length > 0 && (
           <Table verticalSpacing={4}>
             <Table.Tbody>

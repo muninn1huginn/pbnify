@@ -137,6 +137,45 @@ class SiteNetworkOverride(TimeStamped):
         return f"{self.site}: {self.rule} → {self.action}"
 
 
+class AccessGate(TimeStamped):
+    """Its sites are open only to the clients chosen here: bots by User-Agent (registry rules, any category, search
+    engines too), published IP lists (apps.traffic BotRanges: Google's groups, Bing, OpenAI, any list by URL) and
+    Network Sources groups (one's own addresses). Everyone else, people included, gets the template's answer; the
+    platform's own address and the node itself always get through (health checks, verification, monitoring).
+
+    It comes before every other rule of the site: who it lets in then meets the site's ordinary policy."""
+
+    name = models.CharField(max_length=80, unique=True)
+    enabled = models.BooleanField(default=True)
+    rules = models.ManyToManyField(CrawlerRule, related_name="gates", blank=True,
+                                   help_text="Let in by User-Agent")  # fmt: skip
+    lists = models.ManyToManyField("traffic.BotRanges", related_name="gates", blank=True,
+                                   help_text="Let in by address: published IP lists")  # fmt: skip
+    groups = models.JSONField(default=list, blank=True, help_text="Let in by address: Network Sources groups")
+    template = models.ForeignKey("ResponseTemplate", related_name="gates", on_delete=models.PROTECT,
+                                 help_text="What everyone else gets (its status and page)")  # fmt: skip
+    retry_after = models.PositiveIntegerField(default=3600, help_text="503: seconds in Retry-After")
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, related_name="+",
+                                   on_delete=models.SET_NULL)  # fmt: skip
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class GateSite(models.Model):
+    """A site behind a gate: one gate a site at most."""
+
+    gate = models.ForeignKey(AccessGate, related_name="site_links", on_delete=models.CASCADE)
+    site = models.OneToOneField("sites.Site", related_name="access_gate", on_delete=models.CASCADE)
+
+    def __str__(self):
+        return f"{self.site} behind {self.gate}"
+
+
 class SiteAccessState(TimeStamped):
     """What is on the site's server now, and the last working config before it (for a rollback)."""
 

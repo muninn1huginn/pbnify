@@ -193,6 +193,14 @@ def start_rollout(site_ids: list[int], reason: str, actor=None, batch_size: int 
     return rollout
 
 
+def reapply_gated(reason: str) -> int:
+    """Apply the sites behind a gate whose config changed (its lists or groups have new addresses)."""
+    ids = pending_site_ids(deployed_sites().filter(access_gate__gate__enabled=True))
+    if ids:
+        start_rollout(ids, reason)
+    return len(ids)
+
+
 def waves(server_ids: list[int], size: int) -> list[list[int]]:
     """A canary server alone, then waves of `size` servers."""
     return [server_ids[:1]] + [server_ids[i : i + size] for i in range(1, len(server_ids), size)] if server_ids else []

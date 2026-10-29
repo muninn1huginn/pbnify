@@ -1,11 +1,14 @@
-"""Addresses Traffic needs to tell clients apart, refreshed daily (a failed refresh keeps the last good list):
-- the ranges Google and Bing publish for their crawlers: a request from one of them is "verified" Googlebot or
-  Bingbot (the agent checks the address, on the node). A User-Agent alone is anyone's word, so no alert stands on it;
+"""Published IP lists and the platform's own address, refreshed daily (a failed refresh keeps the last good list):
+- lists in the form Google, Bing, OpenAI, Apple and others publish their crawlers' addresses in, from their URLs:
+  the ones shipped (BUILTIN) and any an admin adds. A request from a bot's own list (by the list's name, the bot's)
+  is "verified" (the agent checks the address, on the node): a User-Agent alone is anyone's word, so no alert
+  stands on it. Crawler Access can open a site to chosen lists alone (apps.crawlers AccessGate);
 - the platform's own outbound address (PLATFORM_PUBLIC_IP, else as the world sees it): its health checks and
   verification probes visit the sites as a browser and as Googlebot, and are no one's traffic."""
 
 import ipaddress
 import logging
+import re
 
 import httpx
 from django.utils import timezone
@@ -13,12 +16,32 @@ from django.utils import timezone
 from .models import BotRanges
 
 log = logging.getLogger(__name__)
-SOURCES = {
-    "googlebot": "https://developers.google.com/static/crawling/ipranges/common-crawlers.json",
-    "bingbot": "https://www.bing.com/toolbox/bingbot.json",
-}
-MIN_PREFIXES = 5  # fewer than this is a broken answer, not a list
+GOOGLE = "https://developers.google.com/static/crawling/ipranges/"
+# name (the bot's, where the list is one bot's: Traffic verifies it by that name) -> (label, URL)
+BUILTIN = {
+    "googlebot": ("Google: common crawlers (Googlebot)", GOOGLE + "common-crawlers.json"),
+    "google-special-crawlers": ("Google: special crawlers (AdsBot, …)", GOOGLE + "special-crawlers.json"),
+    "google-user-triggered-fetchers": ("Google: user-triggered fetchers", GOOGLE + "user-triggered-fetchers.json"),
+    "google-user-triggered-fetchers-google": ("Google: user-triggered fetchers (Google's own)",
+                                              GOOGLE + "user-triggered-fetchers-google.json"),
+    "google-user-triggered-agents": ("Google: user-triggered agents", GOOGLE + "user-triggered-agents.json"),
+    "bingbot": ("Bing: Bingbot", "https://www.bing.com/toolbox/bingbot.json"),
+    "applebot": ("Apple: Applebot", "https://search.developer.apple.com/applebot.json"),
+    "duckduckbot": ("DuckDuckGo: DuckDuckBot", "https://duckduckgo.com/duckduckbot.json"),
+    "gptbot": ("OpenAI: GPTBot", "https://openai.com/gptbot.json"),
+    "oai-searchbot": ("OpenAI: OAI-SearchBot", "https://openai.com/searchbot.json"),
+    "chatgpt-user": ("OpenAI: ChatGPT-User", "https://openai.com/chatgpt-user.json"),
+    "perplexitybot": ("Perplexity: PerplexityBot", "https://www.perplexity.com/perplexitybot.json"),
+    "perplexity-user": ("Perplexity: Perplexity-User", "https://www.perplexity.com/perplexity-user.json"),
+}  # fmt: skip
+VERIFIED = ("googlebot", "bingbot")  # the bots whose verified visits the Traffic page tells about
+MIN_PREFIXES = 1  # an empty answer is a broken one, not a list
 PLATFORM = "platform"  # the BotRanges row of the platform's own detected address
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,39}$")
+
+
+class InvalidList(ValueError):
+    pass
 
 
 def parse(data: dict) -> list[str]:
@@ -33,21 +56,47 @@ def parse(data: dict) -> list[str]:
     return sorted(set(out))
 
 
+def ensure_builtin() -> None:
+    """The shipped lists as rows (their label and URL as shipped); fetched by the next refresh."""
+    have = {r.name: r for r in BotRanges.objects.filter(name__in=BUILTIN)}
+    for name, (label, url) in BUILTIN.items():
+        row = have.get(name)
+        if row is None:
+            BotRanges.objects.create(name=name, label=label, url=url, builtin=True)
+        elif (row.label, row.url, row.builtin) != (label, url, True):
+            row.label, row.url, row.builtin = label, url, True
+            row.save(update_fields=["label", "url", "builtin", "updated_at"])
+
+
+def validate_new(name: str, url: str) -> None:
+    if not NAME_RE.match(name or "") or name == PLATFORM:
+        raise InvalidList("Name: 2-40 lowercase letters, digits, dots, dashes or underscores")
+    if not (url or "").startswith("https://"):
+        raise InvalidList("The list's URL must be https://")
+    if BotRanges.objects.filter(name=name).exists():
+        raise InvalidList(f"A list named “{name}” exists already")
+
+
+def fetch(row: BotRanges, client: httpx.Client | None = None) -> int | str:
+    """Read one list from its URL: its number of prefixes, or why not (the last good list stays)."""
+    client = client or httpx.Client(timeout=20, follow_redirects=True)
+    try:
+        resp = client.get(row.url)
+        resp.raise_for_status()
+        row.cidrs, row.fetched_at, row.error = parse(resp.json()), timezone.now(), ""
+        out: int | str = len(row.cidrs)
+    except Exception as exc:  # noqa: BLE001 - the last good list stays; the error is shown with it
+        row.error = f"{type(exc).__name__}: {exc}"[:500]
+        out = row.error
+        log.warning("traffic: %s ranges: %s", row.name, row.error)
+    row.save()
+    return out
+
+
 def refresh(client: httpx.Client | None = None) -> dict[str, int | str]:
     client = client or httpx.Client(timeout=20, follow_redirects=True)
-    out: dict[str, int | str] = {}
-    for name, url in SOURCES.items():
-        row, _ = BotRanges.objects.get_or_create(name=name)
-        try:
-            resp = client.get(url)
-            resp.raise_for_status()
-            row.cidrs, row.fetched_at, row.error = parse(resp.json()), timezone.now(), ""
-            out[name] = len(row.cidrs)
-        except Exception as exc:  # noqa: BLE001 - the last good list stays; the error is shown with it
-            row.error = f"{type(exc).__name__}: {exc}"[:500]
-            out[name] = row.error
-            log.warning("traffic: %s ranges: %s", name, row.error)
-        row.save()
+    ensure_builtin()
+    out = {row.name: fetch(row, client) for row in BotRanges.objects.exclude(url="").order_by("name")}
     out[PLATFORM] = _detect_own(client)
     return out
 

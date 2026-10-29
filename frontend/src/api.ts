@@ -718,6 +718,37 @@ export interface NetworkRule {
   updated_at: string;
 }
 
+/** A gate: its sites open only to these clients; everyone else gets the template's answer (apps.crawlers AccessGate). */
+export interface AccessGate {
+  id: number;
+  name: string;
+  enabled: boolean;
+  /** registry rules let in by User-Agent */
+  rules: number[];
+  /** published IP lists let in by address */
+  lists: number[];
+  /** Network Sources groups let in by address */
+  groups: string[];
+  template: number;
+  retry_after: number;
+  notes: string;
+  site_ids: number[];
+  updated_at: string;
+}
+
+/** A published IP list, read from its URL daily (Google's groups, Bing, OpenAI, or any list in that form). */
+export interface IpList {
+  id: number;
+  name: string;
+  label: string;
+  url: string;
+  builtin: boolean;
+  prefixes: number;
+  fetched_at: string | null;
+  error: string;
+  gates: number;
+}
+
 export interface CrawlerOverview {
   categories: Choice[];
   actions: Choice[];
@@ -732,6 +763,9 @@ export interface CrawlerOverview {
   running_experiments: number;
   network_rules: number;
   network_rules_enabled: number;
+  gates: number;
+  /** the statuses a gate may answer with */
+  gate_statuses: number[];
   /** what a network rule may do (no 429: that is a User-Agent rule's rate limit) */
   network_actions: Choice[];
   /** answering action → the HTTP status it responds with (in precedence order) */
@@ -935,6 +969,8 @@ export interface SiteCrawlerPolicy {
   /** network rules in force on the site, decided by client address before everything else */
   networks: { rule: number; name: string; action: CrawlerAction; source: string; networks: number; template: string | null }[];
   network_overrides: Record<string, CrawlerAction>;
+  /** the gate the site is behind: only what it lets in gets through */
+  gate: { id: number; name: string; action: CrawlerAction; status: number; user_agents: number; networks: number; template: string | null } | null;
   caddy: string;
   pending: boolean;
   applied_at: string | null;

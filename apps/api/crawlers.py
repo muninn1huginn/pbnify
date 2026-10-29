@@ -22,6 +22,7 @@ from apps.crawlers.models import (
     ACTION_STATUS,
     BLOCKING,
     NETWORK_ACTIONS,
+    AccessGate,
     Action,
     Category,
     CrawlerRule,
@@ -36,6 +37,7 @@ from apps.crawlers.models import (
     SiteNetworkOverride,
 )
 from apps.crawlers.policy import (
+    GATE_STATUSES,
     InvalidRule,
     check_network_group,
     effective_policy,
@@ -290,6 +292,8 @@ def overview(request):
         "running_experiments": Experiment.objects.filter(status=Experiment.Status.RUNNING).count(),
         "network_rules": NetworkRule.objects.count(),
         "network_rules_enabled": NetworkRule.objects.filter(enabled=True).count(),
+        "gates": AccessGate.objects.count(),
+        "gate_statuses": list(GATE_STATUSES),
         "network_actions": [a for a in _choices(Action.choices) if a["value"] in NETWORK_ACTIONS],
         "action_statuses": {a: code for a, code in ACTION_STATUS.items()},
         "environments": _choices(Experiment.Environment.choices),
@@ -323,6 +327,16 @@ def _network_entries(policy) -> list[dict]:
     return out
 
 
+def _gate_entry(policy) -> dict | None:
+    """The gate the site is behind: whom it lets in and what everyone else gets."""
+    if policy.gate is None:
+        return None
+    e, page = policy.gate.entry, policy.template_for(policy.gate.entry)
+    return {"id": e.rule_id, "name": e.name, "action": e.action, "status": ACTION_STATUS[e.action],
+            "user_agents": len(policy.gate.regexes), "networks": len(policy.gate.networks),
+            "template": f"{page.name} v{page.number}" if page else None}  # fmt: skip
+
+
 def _site_policy(site) -> dict:
     policy = effective_policy(site)
     state = SiteAccessState.objects.filter(site=site).first()
@@ -339,6 +353,7 @@ def _site_policy(site) -> dict:
         "overrides": {str(k): v for k, v in overrides.items()},
         "networks": _network_entries(policy),
         "network_overrides": {str(k): v for k, v in net_overrides.items()},
+        "gate": _gate_entry(policy),
         "caddy": policy.render(),
         "pending": (state.applied_hash if state else "") != policy.access_hash(),
         "applied_at": state.applied_at if state else None,

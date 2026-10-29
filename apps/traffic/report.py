@@ -264,7 +264,7 @@ def summary(user, *, days=7, project=None, tags: str = "") -> dict:
     return {
         "days": days, "now": now, "before": before, "series": series, "sites": sites.count(),
         "signals": asdict(signals(sites)), "stale_servers": stale_servers(sites) if is_admin(user) else [],
-        "quality": quality_counts(sites), "ranges": {r: ranges.known(r) for r in ranges.SOURCES},
+        "quality": quality_counts(sites), "ranges": {r: ranges.known(r) for r in ranges.VERIFIED},
         "collected_at": TrafficServerState.objects.filter(server__in=sites.values("server_id"))
         .aggregate(at=Max("collected_at"))["at"],
     }  # fmt: skip

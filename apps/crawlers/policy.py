@@ -10,7 +10,11 @@ the bare status, as before templates existed. A controlled experiment scopes its
 sources: the site has two policies, the ordinary one for everyone and the experiment's for those addresses,
 rendered as matchers that exclude each other by client IP. A site with neither renders exactly as it always did.
 
-Network rules come before all of that: a request from a network rule's addresses gets its answer whatever its
+A gate (AccessGate) comes before everything: a site behind one answers every client it does not let in (by
+User-Agent, or by address: published IP lists, Network Sources groups, the platform's own address and the node's
+loopback) with its template, search engines and people included; whom it lets in meets the rest of the policy.
+
+Network rules come next: a request from a network rule's addresses gets its answer whatever its
 User-Agent, whichever policy would answer it otherwise (precedence per rule as above: the site's override, then
 the rule if enabled). Only search engines' User-Agents are exempt, as from every answer. No network rule's group
 may hold the platform's own address: its health checks after each apply would be answered too.
@@ -36,10 +40,12 @@ from .models import (
     BLOCKING,
     NETWORK_ACTIONS,
     WITH_RETRY_AFTER,
+    AccessGate,
     Action,
     Category,
     CrawlerRule,
     Experiment,
+    GateSite,
     NetworkRule,
     NetworkSource,
     SiteCrawlerOverride,
@@ -192,6 +198,9 @@ def validate_rule(*, pattern: str, match: str, category: str, action: str) -> No
 
 
 NETWORK = "network"  # an Entry's category when it comes from a network rule
+GATE = "gate"  # an Entry's category when it is a gate's answer to everyone it does not let in
+GATE_STATUSES = (403, 404, 410, 500, 503)  # a gate answers flat: no 429 (a rate limit for a User-Agent rule)
+LOOPBACK = ("127.0.0.0/8", "::1/128")  # the node itself: checks run there; behind a tunnel Caddy resolves the visitor
 
 
 def validate_network_action(action: str) -> None:
@@ -246,6 +255,24 @@ class Decision:
     scoped: bool  # decided by a controlled experiment's policy (the client is in its sources)
 
 
+@dataclass(frozen=True)
+class Gate:
+    """Who a gate lets in, and its answer (an Entry of category GATE) to everyone else."""
+
+    entry: Entry
+    regexes: tuple[str, ...]  # User-Agents let in
+    networks: tuple[str, ...]  # addresses let in: its lists and groups, the platform's own, the node's loopback
+
+    def admits(self, user_agent: str, ip: str | None) -> bool:
+        if self.regexes and re.search(combined(list(self.regexes)), user_agent or ""):
+            return True
+        return contains(self.networks, ip)
+
+    def render(self, i: str) -> str:
+        ua = f"{i}\tnot header_regexp User-Agent `{combined(list(self.regexes))}`\n" if self.regexes else ""
+        return f"{i}@crawler_gate {{\n{ua}{i}\tnot client_ip {' '.join(self.networks)}\n{i}}}\n"
+
+
 @dataclass
 class AccessPolicy:
     entries: list[Entry] = field(default_factory=list)
@@ -256,6 +283,7 @@ class AccessPolicy:
     scoped: "AccessPolicy | None" = None
     # Network rules in force on the site (never Allow): decided by client address before everything else.
     networks: list[Entry] = field(default_factory=list)
+    gate: Gate | None = None  # before even the network rules: everyone it does not let in gets its answer
 
     def of(self, action: str) -> list[Entry]:
         return [e for e in self.entries if e.action == action]
@@ -268,7 +296,8 @@ class AccessPolicy:
     @property
     def logging(self) -> bool:
         """The access log is on wherever a rule acts or an experiment measures the site."""
-        return self.in_experiment or bool(self.acting or self.networks) or bool(self.scoped and self.scoped.logging)
+        return (self.in_experiment or bool(self.acting or self.networks or self.gate)
+                or bool(self.scoped and self.scoped.logging))  # fmt: skip
 
     @property
     def network_answers(self) -> list[Entry]:
@@ -284,13 +313,14 @@ class AccessPolicy:
 
     @property
     def uses_templates(self) -> bool:
-        own = any(self.template_for(e) for e in [*self.entries, *self.networks] if e.action in BLOCKING)
+        gate = [self.gate.entry] if self.gate else []
+        own = any(self.template_for(e) for e in [*gate, *self.entries, *self.networks] if e.action in BLOCKING)
         return own or bool(self.scoped and self.scope and self.scoped.uses_templates)
 
     @property
     def extended(self) -> bool:
         """Rendered as one `handle` per answer (templates, scopes, networks); otherwise the original `respond`s."""
-        return self.scope is not None or self.uses_templates or bool(self.network_answers)
+        return self.scope is not None or self.uses_templates or bool(self.network_answers) or self.gate is not None
 
     @property
     def exempt_regex(self) -> str:
@@ -313,6 +343,8 @@ class AccessPolicy:
     def _decide(self, user_agent: str, ip: str | None) -> tuple["AccessPolicy", str | None, Entry | None]:
         """(the policy that decided, its action, the entry): a network rule's answer, else the experiment's policy
         for its sources or this one, by User-Agent; a network rule that only logs counts when nothing else acts."""
+        if self.gate is not None and not self.gate.admits(user_agent, ip):
+            return self, self.gate.entry.action, self.gate.entry
         net = self.network_entry(user_agent, ip)
         if net is not None and net.action in BLOCKING:
             return self, net.action, net
@@ -390,7 +422,7 @@ class AccessPolicy:
 
     def _render_extended(self, indent: str) -> str:
         i = indent
-        body = self._network_groups(i)
+        body = self._gate(i) + self._network_groups(i)
         # a rate limiter is not a handle, so it would see the requests the network handles answer: it skips them
         answered = " ".join(sorted({n for e in self.network_answers for n in e.networks}))
         skip = f"not client_ip {answered}" if answered else ""
@@ -402,6 +434,13 @@ class AccessPolicy:
         else:
             body += self._groups(i, "crawler_", "", skip)
         return f"{i}# crawler access policy (PBNify → Crawler Access)\n{body}" if body else ""
+
+    def _gate(self, i: str) -> str:
+        if self.gate is None:
+            return ""
+        e = self.gate.entry
+        seconds = e.retry_after if e.action in WITH_RETRY_AFTER else 0
+        return self.gate.render(i) + self._handle(i, "crawler_gate", e.action, seconds, self.template_for(e))
 
     def _network_groups(self, i: str) -> str:
         """The network rules' answers, first: one matcher by client address per (action, page, Retry-After), with
@@ -551,6 +590,8 @@ def policies_for(sites) -> dict[int, AccessPolicy]:
     for site_id, exp_id, environment, action, key, template_id in assignments:
         scope = tuple(sorted(scopes[exp_id])) if environment == Experiment.Environment.CONTROLLED else None
         tested[site_id] = _Tested(exp_id, key, action, template_id, tuple(tested_rules[exp_id]), scope)
+    gate_of = dict(GateSite.objects.filter(**site_filter, gate__enabled=True).values_list("site_id", "gate_id"))
+    gates = _gates(set(gate_of.values()))
     ids = [s.pk for s in sites] if isinstance(sites, list | tuple) else list(sites.values_list("pk", flat=True))
     # Most sites have the same settings (no override, no experiment): they share one policy object, built once,
     # so its rendering and hash can be computed once too (see pending_sites). Policies are not changed afterwards.
@@ -558,12 +599,48 @@ def policies_for(sites) -> dict[int, AccessPolicy]:
     out = {}
     for site_id in ids:
         key = (tuple(sorted(overrides[site_id].items())), tested.get(site_id),
-               tuple(sorted(net_overrides[site_id].items())))  # fmt: skip
+               tuple(sorted(net_overrides[site_id].items())), gate_of.get(site_id))  # fmt: skip
         if key not in shared:
             policy = _site_policy(rules, overrides[site_id], key[1], defaults, pages)
             policy.networks = _networks(net_rules, net_overrides[site_id], group_nets)
+            policy.gate = gates.get(key[3])
             shared[key] = policy
         out[site_id] = shared[key]
+    return out
+
+
+def gate_action(status: int) -> str:
+    return next(a for a, code in ACTION_STATUS.items() if code == status)
+
+
+def _gates(gate_ids: set[int]) -> dict[int, Gate]:
+    """{gate id: Gate} with everything it lets in resolved, in a fixed number of queries."""
+    if not gate_ids:
+        return {}
+    from apps.traffic.ranges import own
+
+    rows = list(AccessGate.objects.filter(pk__in=gate_ids).select_related("template"))
+    regexes: dict[int, list[str]] = defaultdict(list)
+    for gate_id, pattern, match in AccessGate.rules.through.objects.filter(accessgate_id__in=gate_ids).values_list(
+            "accessgate_id", "crawlerrule__pattern", "crawlerrule__match"):  # fmt: skip
+        regexes[gate_id].append(rule_regex(pattern, match))
+    nets: dict[int, set[str]] = defaultdict(set)
+    for gate_id, cidrs in AccessGate.lists.through.objects.filter(accessgate_id__in=gate_ids).values_list(
+            "accessgate_id", "botranges__cidrs"):  # fmt: skip
+        nets[gate_id].update(cidrs or [])
+    groups = {g for r in rows for g in r.groups}
+    group_nets: dict[str, list[str]] = defaultdict(list)
+    for group, cidr in NetworkSource.objects.filter(group__in=groups, enabled=True).values_list("group", "cidr"):
+        group_nets[group].append(cidr)
+    pages = tpl.current_refs({r.template_id for r in rows})
+    always = [*own(), *LOOPBACK]
+    out = {}
+    for r in rows:
+        allowed = nets[r.pk] | {c for g in r.groups for c in group_nets[g]} | set(always)
+        action = gate_action(r.template.status)
+        entry = Entry(r.pk, r.name, GATE, "", action, "gate", r.retry_after, template=pages.get(r.template_id),
+                      networks=tuple(sorted(allowed)))  # fmt: skip
+        out[r.pk] = Gate(entry, tuple(sorted(set(regexes[r.pk]))), entry.networks)
     return out
 
 

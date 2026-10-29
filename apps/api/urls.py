@@ -7,6 +7,7 @@ from . import (
     aigen,
     content,
     costs,
+    crawler_gates,
     crawler_library,
     crawlers,
     files,
@@ -41,6 +42,8 @@ router.register("crawler/rollouts", crawlers.RolloutViewSet, basename="crawler-r
 router.register("crawler/experiments", crawlers.ExperimentViewSet, basename="crawler-experiment")
 router.register("crawler/sources", crawler_library.SourceViewSet, basename="crawler-source")
 router.register("crawler/templates", crawler_library.TemplateViewSet, basename="crawler-template")
+router.register("crawler/gates", crawler_gates.GateViewSet, basename="crawler-gate")
+router.register("crawler/ip-lists", crawler_gates.IpListViewSet, basename="crawler-ip-list")
 router.register("link-placement/acceptors", link_placement.AcceptorViewSet, basename="lp-acceptor")
 router.register("link-placement/plans", link_placement.PlanViewSet, basename="lp-plan")
 router.register("link-placement/placements", link_placement.PlacementViewSet, basename="lp-placement")

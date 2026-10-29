@@ -718,8 +718,10 @@ def test_the_bot_ranges_and_the_platforms_address_are_refreshed_and_kept_when_a_
         return httpx.Response(200, json=google if "google" in str(request.url) else bing)
 
     out = ranges.refresh(httpx.Client(transport=httpx.MockTransport(answer)))
-    assert out == {"googlebot": 7, "bingbot": 6, "platform": "195.114.97.109"}
-    assert set(ranges.current()) == {"googlebot", "bingbot"}, "the platform's address is not a bot's"
+    assert (out["googlebot"], out["bingbot"], out["platform"]) == (7, 6, "195.114.97.109")
+    assert "platform" not in ranges.current() and {"googlebot", "bingbot"} <= set(ranges.current()), (
+        "the platform's address is not a bot's"
+    )
     settings.PLATFORM_PUBLIC_IP = "203.0.113.1, 195.114.97.109"
     assert ranges.own() == ["195.114.97.109", "203.0.113.1"]
 

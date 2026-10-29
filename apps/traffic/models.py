@@ -82,10 +82,15 @@ class TrafficPage(models.Model):
 
 
 class BotRanges(TimeStamped):
-    """The address ranges a bot's owner publishes (Google, Bing): what makes a request "verified". Refreshed
-    daily (apps.traffic.ranges); the last good list stays when a refresh fails."""
+    """A published IP list: the addresses a bot's owner publishes (Google's groups, Bing, OpenAI…) or any other
+    list in that form, from its URL. A request from a bot's own list is "verified" (by the list's name, the bot's);
+    Crawler Access can open a site to the lists alone (apps.crawlers AccessGate). Refreshed daily
+    (apps.traffic.ranges); the last good list stays when a refresh fails."""
 
     name = models.CharField(max_length=40, unique=True)
+    label = models.CharField(max_length=120, blank=True)
+    url = models.URLField(max_length=300, blank=True, help_text='JSON {"prefixes": [{"ipv4Prefix"|"ipv6Prefix"}]}')
+    builtin = models.BooleanField(default=False, help_text="Shipped with the platform")
     cidrs = models.JSONField(default=list, blank=True)
     fetched_at = models.DateTimeField(null=True, blank=True)
     error = models.TextField(blank=True)
