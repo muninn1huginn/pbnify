@@ -41,10 +41,17 @@ OVERFLOW = "(other)"
 CHECK_EVERY = 2000  # lines between looks at the clock
 
 OTHER_BOTS = "other"
+# A bot not in the registry goes by the name it gives: the token after "compatible;", its "…Bot/…Crawler/…Spider"
+# token, or the program at the head of its User-Agent (python-httpx/0.28, curl/8.4); at most this many names
+# a collection, the rest under OTHER_BOTS (a scanner making up a name a request cannot grow it without end)
+BOT_NAMES_MAX, BOT_NAME_MAX = 100, 40
+BOT_TOKEN_RE = re.compile(r"(?i)\b([a-z][\w.-]*?(?:bot|crawler|spider|fetcher|indexer|scraper|agent)|headlesschrome)\b")
+COMPATIBLE_RE = re.compile(r"(?i)\bcompatible;\s*([a-z][\w.-]*)")
+PROGRAM_RE = re.compile(r"(?i)^([a-z][\w.-]*)/")
 # Clients that say they are a program without being in the registry: bots, not people
 GENERIC_BOT_RE = re.compile(
     r"(?i)bot\b|bot/|crawl|spider|slurp|scrap|curl/|wget/|python|httpclient|http-client|java/|go-http|okhttp|"
-    r"headless|phantomjs|libwww|axios/|node-fetch|monitor|uptime|preview|fetcher|feed"
+    r"headless|phantomjs|libwww|axios/|node-fetch|monitor|uptime|preview|fetcher|indexer|feed"
 )
 # What a browser sends: anything else that is not a known bot is "unknown", not a person
 BROWSER_RE = re.compile(
@@ -310,6 +317,20 @@ class Classifier:
         self.bots = [(name, re.compile(rx)) for name, rx in bots]
         self.ranges = {name: [ipaddress.ip_network(c, strict=False) for c in cidrs] for name, cidrs in ranges.items()}
         self.memo: dict[tuple, bool] = {}
+        self.names: dict[str, str] = {}  # User-Agent -> the name of a bot not in the registry
+        self.kept: set[str] = set()
+
+    def other_name(self, ua: str) -> str:
+        name = self.names.get(ua)
+        if name is None:
+            m = COMPATIBLE_RE.search(ua) or BOT_TOKEN_RE.search(ua) or PROGRAM_RE.match(ua)
+            name = m.group(1).lower()[:BOT_NAME_MAX] if m else OTHER_BOTS
+            if name == "mozilla" or name not in self.kept and len(self.kept) >= BOT_NAMES_MAX:
+                name = OTHER_BOTS
+            self.kept.add(name)
+            if len(self.names) < 10 * BOT_NAMES_MAX:
+                self.names[ua] = name
+        return name
 
     def kind(self, ua: str) -> tuple[str, str | None]:
         """("bot", name) | ("human", None) | ("unknown", None)."""
@@ -319,7 +340,7 @@ class Classifier:
             if rx.search(ua):
                 return "bot", name
         if GENERIC_BOT_RE.search(ua):
-            return "bot", OTHER_BOTS
+            return "bot", self.other_name(ua)
         return ("human", None) if BROWSER_RE.search(ua) else ("unknown", None)
 
     def verified(self, name: str, ip: str) -> bool:

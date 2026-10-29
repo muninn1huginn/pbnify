@@ -86,12 +86,44 @@ def test_known_bots_estimated_people_and_unknown_clients_apart(tmp_path):
     assert first["pageviews"] == 3, "/, /blog/post/ and / again; not the CSS, the 404, the bots, unknown or HEAD"
     assert first["human_requests"] == 6 and first["unknown_requests"] == 2
     assert first["pages"] == {"/": 2, "/blog/post/": 1} and first["referrers"] == {"google.com": 1}
-    assert first["bots"] == {"googlebot": 1, "ahrefsbot": 1, "other": 1}
+    assert first["bots"] == {"googlebot": 1, "ahrefsbot": 1, "curl": 1}, "a bot not in the registry by its own name"
     assert first["status"] == {"2xx": 10, "404": 1} and first["not_found"] == {"/old/": 1}
     assert first["verified"] == {} and first["verified_last"] == {}, "no ranges: nobody is verified"
     assert first["bot_last"]["googlebot"] == T0 + 5
     assert agent.hll_count(agent.hll_decode(first["visitors_hll"])) == 2, "two addresses with one browser"
     assert total(r, "pageviews") == 4 and r["gap"] is False and r["complete"] is True
+
+
+@pytest.mark.parametrize(
+    "ua, name",
+    [
+        ("Mozilla/5.0 (compatible; MoonshotBot/1.0; +https://kimi.ai/)", "moonshotbot"),
+        (
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +claudebot@anthropic.com)",
+            "claude-user",
+        ),  # fmt: skip
+        ("Mozilla/5.0 (compatible; cohere-ai; +https://cohere.com/crawler)", "cohere-ai"),
+        ("SiteLockSpider [en] (WinNT; I ;Nav)", "sitelockspider"),
+        (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/130.0 Safari/537.36",
+            "headlesschrome",
+        ),  # fmt: skip
+        (
+            "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/145.0 Safari/537.36 (compatible; meta-webindexer/1.1)",
+            "meta-webindexer",
+        ),  # fmt: skip
+        ("python-httpx/0.28.1", "python-httpx"),
+        ("Mozilla/5.0 uptime monitor", "other"),
+    ],
+)
+def test_a_bot_not_in_the_registry_goes_by_the_name_it_gives(ua, name):
+    assert agent.Classifier([], {}).kind(ua) == ("bot", name)
+
+
+def test_made_up_bot_names_cannot_grow_without_end():
+    who = agent.Classifier([], {})
+    names = {who.kind(f"Scan{i}Bot/1.0")[1] for i in range(agent.BOT_NAMES_MAX + 50)}
+    assert len(names) == agent.BOT_NAMES_MAX + 1 and "other" in names
 
 
 def test_googlebot_is_verified_by_its_address_not_its_name(tmp_path):
