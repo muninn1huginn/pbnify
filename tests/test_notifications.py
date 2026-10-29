@@ -300,8 +300,8 @@ def test_quiet_hours_hold_all_but_critical_and_the_digest_collects(site, owner, 
         notification__recipient=owner, notification__event__event_type="wayback.needs_review"
     )
     assert held.status == D.SCHEDULED and held.next_attempt_at > timezone.now()
-    assert [m["text"].split("\n")[0] for m in tg.sent if m["chat_id"] == "2002"] == [
-        "🔴 [CRITICAL] Deployment failed: glow.test"
+    assert [m["text"].split("\n")[:2] for m in tg.sent if m["chat_id"] == "2002"] == [
+        ["🔴 <b>CRITICAL</b> · Deployment Pipeline", "<b>Deployment failed: glow.test</b>"]
     ]
     # the end of the quiet hours: the sweep sends what was held
     NotificationDelivery.objects.filter(pk=held.pk).update(next_attempt_at=timezone.now() - timedelta(seconds=5))
@@ -441,7 +441,7 @@ def test_unacknowledged_critical_incidents_escalate_to_admins_once(site, admin, 
     NotificationEvent.objects.update(created_at=timezone.now() - timedelta(minutes=31))
     assert tasks.sweep_task()["escalated"] == 1
     escalation = [m for m in tg.sent if m["chat_id"] == "1001"]
-    assert len(escalation) == 1 and "Escalation" in escalation[0]["text"]
+    assert len(escalation) == 1 and "ESCALATION" in escalation[0]["text"]
     assert tasks.sweep_task()["escalated"] == 0, "once"
 
 
@@ -745,9 +745,12 @@ def test_a_telegram_message_carries_buttons_that_act_only_for_its_recipient(site
     with commit():
         events.emit("deploy.failed", obj=site, message="health check failed")
     sent = next(m for m in tg.sent if m["chat_id"] == "2002")
-    labels = [b["callback_data"] for b in sent["reply_markup"]["inline_keyboard"][0]]
+    opens, actions = sent["reply_markup"]["inline_keyboard"]
     n = mine(owner).get()
+    assert opens == [{"text": "🔗 Open in PBNify", "url": f"https://pbnify.test/sites/{site.pk}"}]
+    labels = [b["callback_data"] for b in actions]
     assert labels == [f"ack:{n.pk}", f"read:{n.pk}", f"mute:{n.pk}"], "critical: acknowledge first"
+    assert sent["parse_mode"] == "HTML" and "<blockquote>health check failed</blockquote>" in sent["text"]
 
     assert press(tg, "1001", f"ack:{n.pk}", 1) == 0, "the admin's chat cannot press Olga's"
     n.refresh_from_db()
@@ -756,8 +759,8 @@ def test_a_telegram_message_carries_buttons_that_act_only_for_its_recipient(site
     n.refresh_from_db()
     assert not n.awaiting_ack and n.acknowledged_at and n.read_at
     edit = next(a for m, a in tg.answers if m == "editMessageReplyMarkup")
-    assert [b["callback_data"] for b in edit["reply_markup"]["inline_keyboard"][0]] == [f"mute:{n.pk}"], (
-        "the pressed button leaves the row, and read goes with the acknowledgement"
+    assert [b["callback_data"] for b in edit["reply_markup"]["inline_keyboard"][1]] == [f"mute:{n.pk}"], (
+        "the pressed button leaves the row, and read goes with the acknowledgement; the link stays"
     )
     assert AuditLog.objects.filter(details__action="notification_acknowledged").exists()
 
@@ -817,8 +820,21 @@ def test_samples_of_every_type_go_to_ones_chat_and_nothing_is_stored(owner, tg, 
     call_command("notification_samples", "olga", stdout=io.StringIO())
     texts = [m["text"] for m in tg.sent if m["chat_id"] == "2002"]
     assert len(texts) == len(catalog.EVENT_TYPES) + 3, "every type, an escalation, a digest, the daily report"
-    assert any("[CRITICAL]" in t for t in texts) and "Escalation" in texts[-3] and "the last 24 h" in texts[-1]
+    assert any("<b>CRITICAL</b>" in t for t in texts) and "ESCALATION" in texts[-3] and "the last 24 h" in texts[-1]
     assert not NotificationEvent.objects.exists(), "made up: no incident opens"
     tg.sent.clear()
     call_command("notification_samples", "olga", only="traffic", stdout=io.StringIO())
     assert len(tg.sent) == len([k for k in catalog.EVENT_TYPES if k.startswith("traffic.")])
+
+
+def test_a_message_escapes_what_the_event_says_and_survives_a_refused_link_button(site, owner, tg, commit):
+    tg.script["2002"] = [(400, {"ok": False, "description": "Bad Request: BUTTON_URL_INVALID"})]
+    with commit():
+        events.emit("deploy.failed", obj=site, message="<b>boom</b> & <a href='x'>")
+    sent = [m for m in tg.sent if m["chat_id"] == "2002"]
+    assert len(sent) == 1 and [r[0].get("url") for r in sent[0]["reply_markup"]["inline_keyboard"]] == [None]
+    assert "&lt;b&gt;boom&lt;/b&gt; &amp; &lt;a href='x'&gt;" in sent[0]["text"], "escaped, not markup"
+    assert f'<a href="https://pbnify.test/sites/{site.pk}">' in sent[0]["text"], "the link stays in the text"
+    email = next(m for m in mail.outbox if "olga" in m.to[0])
+    assert "<b>boom</b> & <a href='x'>" in email.body and "Open in PBNify → https://pbnify.test" in email.body
+    assert "&lt;b&gt;boom" in email.alternatives[0][0] and "#deploy #failed" in email.body

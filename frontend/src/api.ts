@@ -1710,7 +1710,10 @@ export interface NotifySettings {
   escalation_minutes: number;
   max_attempts: number;
   max_per_user_hour: number;
+  /** empty: links follow console_url */
   public_url: string;
+  /** read-only: the console's own address (SITE_ADDRESS, set by deploy.sh --domain / --ip) */
+  console_url?: string;
 }
 
 // --- traffic (apps.traffic, docs/TRAFFIC.md) -------------------------------------------------------------

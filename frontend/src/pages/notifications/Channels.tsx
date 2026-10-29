@@ -199,7 +199,17 @@ function SettingsCard() {
           />
           <NumberInput label="Attempts before a dead letter" min={1} max={20} value={f.max_attempts} onChange={(v) => set("max_attempts", Number(v))} />
           <NumberInput label="Keep events and logs, days" min={1} max={3650} value={f.retention_days} onChange={(v) => set("retention_days", Number(v))} />
-          <TextInput label="Console address for links" placeholder="Empty: PLATFORM_URL" value={f.public_url} onChange={(e) => set("public_url", e.currentTarget.value)} />
+          <TextInput
+            label="Console address for links"
+            description={
+              f.public_url
+                ? "Fixed here: links keep it even when the console moves to a domain"
+                : `Empty: the console's own address, now ${f.console_url || "unknown"} (a domain set with deploy.sh --domain takes over by itself)`
+            }
+            placeholder={f.console_url || "https://pbnify.example"}
+            value={f.public_url}
+            onChange={(e) => set("public_url", e.currentTarget.value)}
+          />
         </SimpleGrid>
         <Button w="fit-content" onClick={() => save.mutate(f)} loading={save.isPending} disabled={!form}>
           Save

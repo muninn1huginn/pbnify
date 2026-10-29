@@ -3,6 +3,7 @@ The API views stay thin; every admin change is written to the AuditLog."""
 
 from email.utils import parseaddr
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.utils import timezone
@@ -221,7 +222,8 @@ def send_test(user, channels: list[str]) -> int | None:
 # --- settings (admin) ----------------------------------------------------------------------------------------------
 def settings_view() -> dict:
     cfg = NotificationSettings.current()
-    return {f: getattr(cfg, f) for f in SETTINGS_FIELDS}
+    # the console's own address (deploy.sh --domain / --ip sets SITE_ADDRESS): links follow it unless overridden
+    return {**{f: getattr(cfg, f) for f in SETTINGS_FIELDS}, "console_url": settings.PLATFORM_URL}
 
 
 def save_settings(data: dict, actor) -> dict:
