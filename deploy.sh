@@ -178,8 +178,18 @@ fi
 
 # --- build and start -------------------------------------------------------------------------------------
 started=$(date +%s)
-say "Building the images"
-docker compose build
+if [ -n "${PBNIFY_IMAGE:-}" ]; then
+	# the image CI built, scanned and signed (deploy/ci/server-deploy.sh pulls and verifies it): not rebuilt here,
+	# which would put a different image under its name; only the renderer's own images are built
+	say "Using $PBNIFY_IMAGE"
+	docker image inspect "$PBNIFY_IMAGE" >/dev/null 2>&1 || docker pull -q "$PBNIFY_IMAGE" >/dev/null ||
+		die "$PBNIFY_IMAGE: not here and not pulled"
+	# shellcheck disable=SC2046 # one service a word
+	docker compose build $(docker compose config --services | grep -vx migrate)
+else
+	say "Building the images"
+	docker compose build
+fi
 built=$(date +%s)
 # The web app is swapped blue-green: the new container starts beside the old one and gets traffic once its
 # /healthz answers (the proxy balances over every web container: deploy/Caddyfile), then the old one stops,

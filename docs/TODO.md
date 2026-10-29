@@ -3,17 +3,16 @@
 Стан на 2026-10-28. Усе, що вже зроблено, — у `main` і на https://10.0.60.11; що й як працює — у [`../README.md`](../README.md).
 Тут лише відкрите, від найважливішого; як працює кожен модуль — [`README.md`](README.md) у цій теці. Кожен пункт написано так, щоб за нього можна було взятися без попередньої історії.
 
-## 0. CI/CD: деплоїти образ, який пройшов перевірки
+## 0. CI/CD: деплоїти образ, який пройшов перевірки — увімкнути
 
-Зараз CI збирає образ, сканує (Trivy), підписує (cosign) і пушить у реєстр, а сервер **збирає свій** (`deploy.sh` →
-`docker compose build`): перевірено одне, працює інше. Зробити:
-1. переконатися, що в Forgejo задано `REGISTRY_TOKEN` (+ `COSIGN_PRIVATE_KEY`), інакше джоба `image` лише попереджає;
-2. `docker-compose.yml`: `x-app` → `image: ${PBNIFY_IMAGE:-pbnify-app}` поруч із `build: .` (один образ для всіх
-   сервісів замість образу на сервіс);
-3. `deploy/ci/server-deploy.sh <sha>`: якщо в `.env` є `PBNIFY_IMAGE_REPO`, то `docker pull $repo:$sha`,
-   `cosign verify --key deploy/cosign.pub` (провал перевірки — зупинка, без збірки), `PBNIFY_IMAGE=$repo:$sha`,
-   `deploy.sh` без `build`; немає змінної — збірка, як зараз;
-4. деплой тоді триває секунди (без збірки на сервері), а відкат — `docker pull` попереднього `<sha>`.
+Код готовий: усі сервіси на одному образі (`image: ${PBNIFY_IMAGE:-pbnify-app}`, збирається раз, у `migrate`);
+`deploy/ci/server-deploy.sh` з `PBNIFY_IMAGE_REPO` у `.env` бере `<repo>:<sha>` з реєстру, перевіряє підпис
+`deploy/cosign.pub` (не сходиться — деплой зупиняється) і запускає саме цей образ за дайджестом; образу немає (коміт
+з `[skip ci]`) — збирає тут, з попередженням. Відкат так само бере образ попереднього коміту. Лишилось власнику:
+1. у Forgejo: secret `REGISTRY_TOKEN` (write:package), за бажання `REGISTRY_USER`; для підпису — `cosign
+   generate-key-pair`, `COSIGN_PRIVATE_KEY` і `COSIGN_PASSWORD` у secrets, `cosign.pub` закомітити в `deploy/`;
+2. на хості: `docker login git.infrapoint.dev` (токен з read:package), cosign (`/usr/local/bin/cosign`, та сама
+   версія, що в CI), `PBNIFY_IMAGE_REPO=git.infrapoint.dev/kly/pbnify` у `.env`.
 
 ## S. Масштаб 20 000 сайтів: що лишилось після стрес-тесту (2026-10-28)
 

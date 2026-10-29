@@ -4,8 +4,11 @@
 #
 # The checkout must be clean and on main (or detached after a rollback): nothing local is ever overwritten.
 # main moves forward to <sha> only (fast-forward), and <sha> must be on origin/main. Then:
+#   0. with PBNIFY_IMAGE_REPO in .env: the image CI built, scanned and signed for <sha> is pulled and its signature
+#      checked with deploy/cosign.pub (a bad one stops the deploy); one CI did not publish (a [skip ci] commit) is
+#      built here instead, and says so;
 #   1. a database dump next to the daily ones, before the new code migrates anything;
-#   2. ./deploy.sh: builds, migrates, restarts, checks the app and HTTPS itself;
+#   2. ./deploy.sh: builds (or takes that image), migrates, restarts, checks the app and HTTPS itself;
 #   3. a check of its own: the console's sign-in page and API answer through the proxy;
 #   4. on a failure of 2 or 3, the commit that ran before is deployed again (code only: the dump is kept for
 #      a manual restore, since a restore would also undo what was written since).
@@ -46,6 +49,34 @@ if [ "$(git rev-parse HEAD)" != "$sha" ]; then
 	sha=$(git rev-parse HEAD)
 fi
 
+repo=$(sed -n 's/^PBNIFY_IMAGE_REPO=//p' .env | tail -n 1)
+image_for() { # <sha>: PBNIFY_IMAGE becomes CI's image of it, by digest and verified; none published: built here
+	unset PBNIFY_IMAGE
+	[ -n "$repo" ] || return 0
+	local image="$repo:$1" pinned
+	if ! docker pull -q "$image" >/dev/null 2>&1; then
+		echo "WARNING: $image is not in the registry (a [skip ci] commit, or not logged in): built here, not CI's image" >&2
+		return 0
+	fi
+	pinned=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -m1 "^$repo@" || true)
+	[ -n "$pinned" ] || { echo "$image: pulled, but it has no digest from $repo" >&2 && return 1; }
+	if [ -f deploy/cosign.pub ]; then
+		command -v cosign >/dev/null || { echo "cosign is not installed: $pinned cannot be verified" >&2 && return 1; }
+		# signed with the CI's key and no transparency log (.forgejo/workflows/ci.yml)
+		cosign verify --key deploy/cosign.pub --insecure-ignore-tlog=true "$pinned" >/dev/null 2>&1 ||
+			{ echo "$pinned: its signature does not verify with deploy/cosign.pub" >&2 && return 1; }
+		echo "    $pinned: signature verified"
+	else
+		echo "WARNING: no deploy/cosign.pub: $pinned is CI's image, but its signature is not checked" >&2
+	fi
+	export PBNIFY_IMAGE="$pinned"
+}
+
+if ! image_for "$sha"; then
+	git merge --quiet --ff-only "$previous" 2>/dev/null || git reset --quiet --keep "$previous"
+	result failed 1
+fi
+
 say "Dumping the database"
 mkdir -p "$DUMPS"
 dump="$DUMPS/pbnify-$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}.dump"
@@ -77,7 +108,7 @@ fi
 
 say "Rolling back to $previous"
 git switch --quiet --detach "$previous"
-if ./deploy.sh && check; then
+if image_for "$previous" && ./deploy.sh && check; then
 	result rolled_back 1
 fi
 result failed 1

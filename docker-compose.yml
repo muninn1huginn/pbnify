@@ -6,7 +6,9 @@ x-public-keys: &public-keys
   - { source: admin_key_pub, target: admin_key.pub }
 
 x-app: &app
-  build: .
+  # One image for every service: the one CI checked and signed (PBNIFY_IMAGE=<repo>:<sha>, set by
+  # deploy/ci/server-deploy.sh), or else the one built here once, for migrate (deploy.sh builds before it starts).
+  image: ${PBNIFY_IMAGE:-pbnify-app}
   restart: unless-stopped
   env_file: .env
   # Names outside the stack through public resolvers, as the world sees them: the LAN's resolver kept a new domain's
@@ -26,6 +28,7 @@ x-app: &app
 services:
   migrate:
     <<: *app
+    build: .
     restart: "no"
     command: python manage.py migrate --noinput
     depends_on:
