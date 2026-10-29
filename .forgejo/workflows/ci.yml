@@ -323,7 +323,16 @@ jobs:
       - name: Trivy security gate (fixable HIGH and CRITICAL vulnerabilities) and SBOM
         run: |
           set -eu
-          trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$IMAGE"
+          # the database first, apart from the scan: its mirrors fail now and then (an unknown blob on mirror.gcr.io,
+          # ghcr.io refusing the token), and a failed download is not a finding; the cached one does after 5 tries
+          for i in 1 2 3 4 5; do
+            trivy image --download-db-only --no-progress \
+              --db-repository mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2 \
+              && break
+            [ "$i" = 5 ] && { ls /root/.cache/trivy/db/trivy.db >/dev/null 2>&1 || exit 1; echo "::warning::Trivy DB download failed: the cached one is used"; break; }
+            sleep $((i * 20))
+          done
+          trivy image --skip-db-update --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$IMAGE"
           trivy image --skip-db-update --format cyclonedx --output "${RUNNER_TEMP:-/tmp}/sbom.json" --no-progress "$IMAGE"
           echo "SBOM: $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("components", [])))' \
             "${RUNNER_TEMP:-/tmp}/sbom.json") components" >> "$GITHUB_STEP_SUMMARY"
