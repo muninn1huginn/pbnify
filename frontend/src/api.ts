@@ -1752,6 +1752,8 @@ export interface TrafficSummary {
     googlebot_gone: (SiteRef & { last_seen: string | null })[];
     traffic_zero: (SiteRef & { before_per_day: number })[];
     not_found_spike: (SiteRef & { not_found: number; usual: number; cause: "links" | "scan"; paths: string[] })[];
+    /** verified search engines answered 403/410/429/503 yesterday: a gate or rule cuts the indexing */
+    search_engine_refused: (SiteRef & { refused: Record<string, number> })[];
     /** sites whose data cannot carry a signal now (not current, not complete, an error, lost log) */
     unsure: number;
     googlebot_verified: boolean;
@@ -1788,6 +1790,9 @@ export interface SiteTraffic {
   not_found_paths: Record<string, number>;
   bots: Record<string, number>;
   verified: Record<string, number>;
+  /** turned away by a policy (403/410/429/503): by human / bot / unknown, and verified bots by name */
+  refused: Record<string, number>;
+  verified_refused: Record<string, number>;
   googlebot_last: string | null;
   first_googlebot_at: string | null;
   timeline: { bot: string; last: string; verified_last: string | null }[];

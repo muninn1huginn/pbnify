@@ -30,6 +30,7 @@ PERIODS = (7, 30, 90)
 GOOGLEBOT_WINDOW, GOOGLEBOT_GONE_DAYS, LIVE_DAYS = 14, 3, 14
 ZERO_DAYS, ZERO_BEFORE_DAYS, ZERO_MIN_AVG = 2, 14, 10
 NOT_FOUND_FACTOR, NOT_FOUND_MIN = 5, 100
+REFUSED_MIN = 3  # verified search-engine requests turned away in a day: a gate or rule is cutting the site's indexing
 # What scanners ask a static site for: server code, dotfiles, configs and secrets, admin and API ends it never had
 PROBE_RE = re.compile(r"(?i)(/\.|\.(php\d?|aspx?|jsp|cgi|pl|env|ini|ya?ml|sql|bak|old|conf|config|log|sh|json|toml|"
                       r"pem|key|zip|tar|gz|rar|7z)$|^/(wp-|wordpress|admin|administrator|api|cgi-bin|phpmyadmin|pma|"
@@ -156,10 +157,11 @@ class Signals:
     googlebot_gone: list[dict] = field(default_factory=list)
     traffic_zero: list[dict] = field(default_factory=list)
     not_found_spike: list[dict] = field(default_factory=list)
+    search_engine_refused: list[dict] = field(default_factory=list)
     unsure: int = 0
     googlebot_verified: bool = False
 
-    KINDS = ("googlebot_gone", "traffic_zero", "not_found_spike")
+    KINDS = ("googlebot_gone", "traffic_zero", "not_found_spike", "search_engine_refused")
 
     def of(self, kind: str) -> list[dict]:
         return getattr(self, kind)
@@ -205,6 +207,11 @@ def signals(sites, today: date | None = None) -> Signals:
         usual = (r["nf_before"] or 0) / ZERO_BEFORE_DAYS
         if (r["nf_last"] or 0) >= NOT_FOUND_MIN and r["nf_last"] > NOT_FOUND_FACTOR * max(usual, 1):
             out.not_found_spike.append({**site, "not_found": r["nf_last"], "usual": round(usual)})
+    for site_id, domain, refused in (TrafficDay.objects.filter(site__in=sure, day=last).exclude(verified_refused={})
+                                     .values_list("site_id", "site__domain__name", "verified_refused")):  # fmt: skip
+        engines = {name: n for name, n in refused.items() if name in ranges.VERIFIED and n >= REFUSED_MIN}
+        if engines:
+            out.search_engine_refused.append({"id": site_id, "domain": domain, "refused": engines})
     if out.not_found_spike:
         paths = dict(TrafficDay.objects.filter(site__in=[s["id"] for s in out.not_found_spike], day=last)
                      .values_list("site_id", "not_found_paths"))  # fmt: skip
@@ -362,6 +369,8 @@ def site_report(site: Site, days=30) -> dict:
         "pages": _merge_tops(r.pages for r in rows), "referrers": _merge_tops(r.referrers for r in rows),
         "not_found_paths": _merge_tops(r.not_found_paths for r in rows),
         "bots": dict(bots.most_common()), "verified": dict(verified.most_common()),
+        "refused": dict(sum((Counter(r.refused or {}) for r in rows), Counter())),
+        "verified_refused": dict(sum((Counter(r.verified_refused or {}) for r in rows), Counter())),
         "googlebot_last": max((r.googlebot_last for r in rows if r.googlebot_last), default=None),
         "first_googlebot_at": state.first_googlebot_at if state else None,
         "timeline": [{**b, "last": datetime.fromtimestamp(b["last"], UTC),

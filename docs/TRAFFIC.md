@@ -42,7 +42,7 @@
             │
             ▼
  traffic.evaluate (раз на добу, після закриття дня)
-   └─► сповіщення: googlebot_gone, traffic_zero, not_found_spike, collection_stale
+   └─► сповіщення: googlebot_gone, traffic_zero, not_found_spike, search_engine_refused, collection_stale
 ```
 
 ## 3. Нода: агент
@@ -89,7 +89,8 @@ Tunnel (`trust_cf`) і лише коли запит прийшов з loopback (
 **Вихід** на сайт і UTC-годину: `requests`, `bytes`, `pageviews`, `human_requests`, `unknown_requests`, `status`,
 `bots` (за назвою), `verified` (за назвою), `visitors_hll` (стиснутий, розріджений поки мало відвідувачів),
 `pages` / `referrers` / `not_found` (топ-20), `gb_pages` (шляхи, які взяв verified Googlebot), `bot_last` і
-`verified_last` (останній візит кожного бота). На сайт: `cursor`, `complete`, `gap`, `truncated`, `bytes`. На
+`verified_last` (останній візит кожного бота), `refused` (відповіді 403/410/429/503 — їх дає лише політика: gate чи
+правило Crawler Access — за human / bot / unknown) і `verified_refused` (так само, verified боти за назвою). На сайт: `cursor`, `complete`, `gap`, `truncated`, `bytes`. На
 сервер: `disk` — обсяг логів сайтів.
 
 ## 4. Дані на платформі (`apps/traffic`)
@@ -175,6 +176,7 @@ Tunnel (`trust_cf`) і лише коли запит прийшов з loopback (
 | `traffic.googlebot_gone` | сайт live ≥ 14 днів, **verified** Googlebot був за попередні 14 днів, і 3 дні його немає; без діапазонів Google — мовчить | verified Googlebot знову зайшов |
 | `traffic.zero` | середнє ≥ 10 переглядів/день за 14 днів, а 2 дні — 0 | перегляди повернулись |
 | `traffic.not_found_spike` | 404 за вчора ≥ 100 і > 5× середнього за 14 днів до того | не інцидент: одне сповіщення на сайт і день |
+| `traffic.search_engine_refused` | вчора verified Googlebot чи Bingbot отримав 403/410/429/503 ≥ 3 рази: gate чи правило ріже індексацію | пошуковик знову отримує сайт (`search_engine_served`) |
 | `traffic.collection_stale` | останній збір сервера пропустив сайти, або повного збору не було > 6 год | повний збір пройшов |
 
 Перевірка — щодня о 06:30 UTC (`traffic.tasks.evaluate`, `apps/traffic/alerts.py`) по цілих днях; пороги —

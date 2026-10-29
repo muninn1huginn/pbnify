@@ -116,6 +116,19 @@ function Signals({ data, isAdmin }: { data: TrafficSummary; isAdmin: boolean }) 
         note: `${x.not_found} (usually ${x.usual})${x.cause === "scan" ? ", a scanner" : ""}`,
       })),
     },
+    {
+      key: "refused",
+      title: "Search engines turned away",
+      hint: "Yesterday: Googlebot or Bingbot, verified by address, answered 403/410/429/503 — a gate or a rule cuts the indexing",
+      color: "red",
+      items: s.search_engine_refused.map((x) => ({
+        id: x.id,
+        domain: x.domain,
+        note: Object.entries(x.refused)
+          .map(([bot, n]) => `${bot} ${n}×`)
+          .join(", "),
+      })),
+    },
   ].filter((g) => g.items.length);
   if (!groups.length && !(isAdmin && data.stale_servers.length)) return null;
   return (

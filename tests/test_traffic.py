@@ -136,6 +136,17 @@ def test_googlebot_is_verified_by_its_address_not_its_name(tmp_path):
     assert h["gb_pages"] == {"/new/": 1, "/x.css": 1}
 
 
+def test_what_a_policy_turns_away_is_counted_by_kind_and_verified_bot(tmp_path):
+    log = tmp_path / "glow.test.access.log"
+    log.write_text(line(status=403) + line(ua=GOOGLEBOT, ip=GOOGLE_IP, status=403)
+                   + line(ua=GOOGLEBOT, ip=GOOGLE_IP, status=503) + line(ua=GOOGLEBOT, ip=FAKE_IP, status=410)
+                   + line(ua="", status=429) + line(ua=GOOGLEBOT, ip=GOOGLE_IP, status=404)
+                   + line(status=200))  # fmt: skip
+    h = run(log, ranges=RANGES)["hours"][HOUR]
+    assert h["refused"] == {"human": 1, "bot": 3, "unknown": 1}, "a 404 or a 200 is no refusal"
+    assert h["verified_refused"] == {"googlebot": 2}, "one only says it is Googlebot"
+
+
 def test_cloudflares_visitor_header_is_believed_only_behind_this_servers_tunnel(tmp_path):
     log = tmp_path / "glow.test.access.log"
     log.write_text("".join(line(ts=T0 + i, ip="127.0.0.1", Cf_Connecting_Ip=f"203.0.113.{i}") for i in range(5)))
@@ -551,6 +562,31 @@ def test_the_daily_look_tells_once_and_closes_when_fine_again(live, google_range
     assert alerts.evaluate()["closed"] == 2
     assert gone.get().resolved_at is not None
     assert NotificationEvent.objects.filter(event_type="traffic.googlebot_back").exists()
+
+
+def test_a_search_engine_turned_away_is_told_and_closes_when_served_again(live, admin_api):
+    from apps.notifications.models import NotificationEvent
+    from apps.sites.models import Site
+    from apps.traffic import alerts
+
+    collected(live)
+    days_of(live, {1: {"refused": {"bot": 9, "human": 1}, "verified_refused": {"googlebot": 5, "bingbot": 2,
+                                                                              "gptbot": 40}}})  # fmt: skip
+    s = report.signals(Site.objects.filter(pk=live.pk))
+    assert s.search_engine_refused == [{"id": live.pk, "domain": live.domain.name, "refused": {"googlebot": 5}}], (
+        "a search engine only, and more than a stray few"
+    )
+    assert alerts.evaluate()["search_engine_refused"] == 1
+    refused = NotificationEvent.objects.get(event_type="traffic.search_engine_refused")
+    assert "googlebot 5×" in refused.message and refused.resolved_at is None
+    d = admin_api.get(f"/api/traffic/site/{live.pk}/?days=7").json()
+    assert d["refused"] == {"bot": 9, "human": 1} and d["verified_refused"]["googlebot"] == 5
+
+    TrafficDay.objects.filter(site=live).update(verified_refused={})
+    assert alerts.evaluate()["closed"] == 1
+    refused.refresh_from_db()
+    assert refused.resolved_at is not None
+    assert NotificationEvent.objects.filter(event_type="traffic.search_engine_served").exists()
 
 
 def test_a_burst_of_404s_says_whether_a_link_is_broken_or_a_scanner_probed(live):

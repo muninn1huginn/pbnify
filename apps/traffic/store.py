@@ -55,6 +55,8 @@ def _add_hour(day: TrafficDay, hour: dict) -> None:
     day.googlebot_claimed += bots.get("googlebot", 0)
     day.not_found += status.get("404", 0)
     day.status = dict(Counter(day.status) + Counter(status))
+    day.refused = dict(Counter(day.refused) + Counter(hour.get("refused") or {}))
+    day.verified_refused = dict(Counter(day.verified_refused) + Counter(hour.get("verified_refused") or {}))
     day.bots = dict(Counter(day.bots) + Counter(bots))
     day.verified = dict(Counter(day.verified) + Counter(verified))
     day.pages = _top(day.pages, hour.get("pages") or {})

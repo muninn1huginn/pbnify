@@ -58,6 +58,8 @@ BROWSER_RE = re.compile(
     r"^Mozilla/5\.0 \((?:Windows|Macintosh|X11|Linux|iPhone|iPad|iPod|Android|CrOS)[^)]*\)"
     r".*\b(?:Chrome|CriOS|Firefox|FxiOS|Safari|Edg|EdgiOS|OPR|SamsungBrowser)/\d"
 )
+# Answers only an access policy gives (a gate, a Crawler Access rule): a static site never answers these itself
+REFUSED = (403, 410, 429, 503)
 PAGE_EXT_RE = re.compile(r"\.(?:html?|php|aspx?)$", re.I)
 LOOPBACK = ("127.", "::1", "::ffff:127.")
 # A rotated file cut short or not gzip at all (BadGzipFile is an OSError from 3.8; EOFError before)
@@ -294,6 +296,7 @@ class Hour:
         self.own_requests = 0
         self.status = Counter()
         self.bots, self.verified = Counter(), Counter()
+        self.refused, self.verified_refused = Counter(), Counter()  # by kind (human/bot/unknown); by verified bot
         self.pages, self.referrers, self.not_found, self.gb_pages = Bounded(), Bounded(), Bounded(), Bounded()
         self.sketch = hll_new()
         self.bot_last: dict[str, float] = {}
@@ -309,6 +312,7 @@ class Hour:
             "pages": dict(self.pages.most_common(top)), "referrers": dict(self.referrers.most_common(top)),
             "not_found": dict(self.not_found.most_common(top)), "gb_pages": dict(self.gb_pages.most_common(top)),
             "bot_last": self.bot_last, "verified_last": self.verified_last,
+            "refused": dict(self.refused), "verified_refused": dict(self.verified_refused),
         }  # fmt: skip
 
 
@@ -390,11 +394,15 @@ def count(log: SiteLog, site: str, who: Classifier, salt: bytes, trust_cf: bool,
         if code == 404:
             h.not_found.hit(path)
         kind, name = who.kind(ua)
+        if code in REFUSED:
+            h.refused[kind] += 1
         if kind == "bot":
             h.bots[name] += 1
             h.bot_last[name] = max(h.bot_last.get(name, 0), ts)
             if who.verified(name, client_of(req, trust_cf)):
                 h.verified[name] += 1
+                if code in REFUSED:
+                    h.verified_refused[name] += 1
                 h.verified_last[name] = max(h.verified_last.get(name, 0), ts)
                 if name == "googlebot" and 200 <= code < 300:
                     h.gb_pages.hit(path)

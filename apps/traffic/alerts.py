@@ -10,7 +10,8 @@ from apps.sites.models import Site
 
 from . import report
 
-INCIDENTS = {"googlebot_gone": "traffic.googlebot_gone", "traffic_zero": "traffic.zero"}
+INCIDENTS = {"googlebot_gone": "traffic.googlebot_gone", "traffic_zero": "traffic.zero",
+             "search_engine_refused": "traffic.search_engine_refused"}  # fmt: skip
 
 
 def _close_the_rest(event_type: str, still: set[int], message: str) -> int:
@@ -36,6 +37,11 @@ def evaluate(today=None) -> dict:
         emit("traffic.zero", obj=by_id[s["id"]], title=f"No visitors on {s['domain']}",
              message=f"No page views for {report.ZERO_DAYS} days; it had {s['before_per_day']} a day before.",
              target_url=f"/sites/{s['id']}?tab=traffic")  # fmt: skip
+    for s in found.search_engine_refused:
+        who = ", ".join(f"{name} {n}×" for name, n in sorted(s["refused"].items()))
+        emit("traffic.search_engine_refused", obj=by_id[s["id"]], title=f"Search engines turned away on {s['domain']}",
+             message=f"Verified by address, answered 403/410/429/503 yesterday: {who}. A gate or a Crawler Access "
+                     "rule is cutting the site's indexing.", target_url=f"/sites/{s['id']}?tab=traffic")  # fmt: skip
     day = (today or timezone.localdate()).isoformat()
     for s in found.not_found_spike:
         site = by_id[s["id"]]

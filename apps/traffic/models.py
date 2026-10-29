@@ -27,6 +27,12 @@ class TrafficDay(models.Model):
     googlebot_claimed = models.PositiveIntegerField(default=0, help_text="Requests that said they were Googlebot")
     not_found = models.PositiveIntegerField(default=0, help_text="404 answers")
     status = models.JSONField(default=dict, blank=True, help_text="Requests by status class: 2xx, 3xx, 404, 4xx, 5xx")
+    refused = models.JSONField(
+        default=dict, blank=True, help_text="Turned away (403/410/429/503, a policy's answers) by human/bot/unknown"
+    )
+    verified_refused = models.JSONField(
+        default=dict, blank=True, help_text="Verified bots turned away, by name: a search engine here hurts"
+    )
     bots = models.JSONField(default=dict, blank=True, help_text="Requests by known bot name (as they say)")
     verified = models.JSONField(default=dict, blank=True, help_text="Requests by bot name, address verified")
     pages = models.JSONField(default=dict, blank=True, help_text="Top pages: path -> views")

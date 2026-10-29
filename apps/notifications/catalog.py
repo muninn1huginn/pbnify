@@ -87,6 +87,13 @@ _TYPES = [
     EventType("traffic.recovered", "The site has visitors again", S.SUCCESS),
     EventType("traffic.not_found_spike", "Many 404s on a site", S.WARNING),
     EventType(
+        "traffic.search_engine_refused",
+        "A verified search engine is turned away",
+        S.WARNING,
+        recovery="traffic.search_engine_served",
+    ),  # fmt: skip
+    EventType("traffic.search_engine_served", "The search engine gets the site again", S.SUCCESS),
+    EventType(
         "traffic.collection_stale",
         "A server's traffic is not being collected",
         S.WARNING,

@@ -67,7 +67,7 @@ export function SiteTraffic({ siteId, domain }: { siteId: number; domain: string
           Part of the log was lost before it was read on {d.incomplete_days.join(", ")}: those days count too low.
         </Alert>
       )}
-      <SimpleGrid cols={{ base: 2, sm: 3, lg: 6 }} spacing="sm">
+      <SimpleGrid cols={{ base: 2, sm: 3, lg: 7 }} spacing="sm">
         <Tile label="Page views" value={d.totals.pageviews} hint="Pages opened by estimated people: a browser's User-Agent, not a known bot" />
         <Tile label="Visitors a day" value={d.totals.visitors_per_day} hint="Distinct estimated people each day, averaged (±3 %)" />
         <Tile label="Googlebot ✓" value={d.verified.googlebot ?? 0} hint="Requests from Google's published addresses">
@@ -87,6 +87,25 @@ export function SiteTraffic({ siteId, domain }: { siteId: number; domain: string
         />
         <Tile label="Unknown clients" value={d.totals.unknown_requests} hint="Neither a browser nor a known bot: not counted as people" />
         <Tile label="404s" value={d.totals.not_found} />
+        <Tile
+          label="Turned away"
+          value={Object.values(d.refused).reduce((a, b) => a + b, 0)}
+          hint="Answered 403/410/429/503 by a gate or a Crawler Access rule (a static site never answers these itself)"
+        >
+          <Text size="xs" c="dimmed">
+            {(["human", "bot", "unknown"] as const)
+              .filter((k) => d.refused[k])
+              .map((k) => `${k === "human" ? "people" : k === "bot" ? "bots" : "unknown"} ${d.refused[k]}`)
+              .join(" · ") || "nobody"}
+          </Text>
+          {Object.keys(d.verified_refused).length > 0 && (
+            <Text size="xs" c="red">
+              verified: {Object.entries(d.verified_refused)
+                .map(([bot, n]) => `${bot} ${n}`)
+                .join(", ")}
+            </Text>
+          )}
+        </Tile>
       </SimpleGrid>
       {!d.googlebot_verified && (
         <Text size="xs" c="orange">
