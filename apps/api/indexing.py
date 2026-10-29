@@ -7,7 +7,6 @@ The schedule and a run of every due site are the admins'.
 
 from django.conf import settings
 from django.db.models import Count, OuterRef, Subquery
-from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -20,6 +19,7 @@ from apps.projects.access import is_admin, sites_for
 from apps.seo.models import DataForSeoAccount
 from apps.sites.models import Site
 
+from .common import visible_site
 from .permissions import Heavy, IsAdmin
 
 PAGE_SIZE = 50
@@ -96,14 +96,10 @@ def indexing_sites(request):
     )
 
 
-def _site(request, pk) -> Site:
-    return get_object_or_404(sites_for(request.user).select_related("domain"), pk=pk)
-
-
 @api_view(["GET"])
 def indexing_site(request, pk):
     """A site's checks (newest first), its pages with Google's view of each, and what Google has that it has not."""
-    site = _site(request, pk)
+    site = visible_site(request, pk)
     history = list(site.index_checks.all()[:HISTORY])
     pages = [
         {"path": p.path, "on_site": p.on_site, "indexed": p.indexed,
@@ -126,7 +122,7 @@ def indexing_site(request, pk):
 @throttle_classes([Heavy])
 def indexing_check(request, pk):
     """Check the site now (one DataForSEO call)."""
-    site = _site(request, pk)
+    site = visible_site(request, pk)
     row = check(site)
     return Response(check_json(row), status=200 if row.state != IndexCheck.State.FAILED else 502)
 

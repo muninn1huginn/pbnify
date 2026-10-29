@@ -28,7 +28,8 @@ from apps.aieditor import services
 from apps.aieditor.models import EditRun
 from apps.cms.sources import NoContent
 
-from .aigen import _bad, _guarded, _site
+from .aigen import _guarded
+from .common import bad, visible_site
 from .content import _path
 
 RUNS_SHOWN = 20
@@ -51,7 +52,7 @@ def run_json(run: EditRun, *, current: bool | None = None) -> dict:
 
 
 def _run(request, site_id, run_id) -> EditRun:
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     qs = EditRun.objects.select_related("site__domain", "created_by", "applied_by", "prompt_version")
     return get_object_or_404(qs, pk=run_id, site=site)
 
@@ -62,7 +63,7 @@ def _key(request) -> str:
 
 @api_view(["GET"])
 def editor(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     path = request.query_params.get("path")
     runs = EditRun.objects.filter(site=site, engine="content").select_related("created_by", "applied_by",
                                                                              "prompt_version")  # fmt: skip
@@ -79,14 +80,14 @@ def editor(request, site_id: int):
 
 @api_view(["POST"])
 def start(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
 
     def run():
         try:
             r = services.start(site, _path(request), str(request.data.get("prompt") or ""), request.user,
                                key=_key(request))  # fmt: skip
         except NoContent as exc:
-            return _bad(exc, 409)
+            return bad(exc, 409)
         return Response(run_json(r), status=status.HTTP_202_ACCEPTED)
 
     return _guarded(run)
@@ -150,7 +151,7 @@ def preview(request, site_id: int, run_id: int):
 def _batch(request, site_id: int, batch_id: int):
     from apps.aieditor.models import EditBatch
 
-    return get_object_or_404(EditBatch, pk=batch_id, site=_site(request, site_id), engine="content")
+    return get_object_or_404(EditBatch, pk=batch_id, site=visible_site(request, site_id), engine="content")
 
 
 def _content(fn):
@@ -160,7 +161,7 @@ def _content(fn):
         try:
             return fn()
         except NoContent as exc:
-            return _bad(exc, 409)
+            return bad(exc, 409)
 
     return _guarded(run)
 
@@ -169,7 +170,7 @@ def _content(fn):
 def batch_estimate(request, site_id: int):
     from apps.aieditor import batch
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _content(lambda: Response(batch.estimate(site, request.data.get("paths"), "content")))
 
 
@@ -177,7 +178,7 @@ def batch_estimate(request, site_id: int):
 def batches(request, site_id: int):
     from apps.aieditor import batch
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _content(lambda: Response(batch.as_json(batch.start(site, request.data.get("paths"),
                                                                str(request.data.get("prompt") or ""), request.user,
                                                                engine="content", key=_key(request)), run_json),

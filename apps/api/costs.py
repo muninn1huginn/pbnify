@@ -23,6 +23,7 @@ from apps.costs.usage import month_usage
 from apps.domains import renewal
 from apps.domains.models import Domain
 
+from .common import guarded
 from .export import csv_response
 from .permissions import Heavy, IsAdmin
 
@@ -184,13 +185,7 @@ def domains_export(request):
 
 
 def _guarded(fn):
-    try:
-        return fn()
-    except PermissionDenied as exc:
-        return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
-    except (ValidationError, PaidOperationBlocked) as exc:
-        detail = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
-        return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+    return guarded(fn, refused=(PaidOperationBlocked,))
 
 
 def _years(request) -> int:

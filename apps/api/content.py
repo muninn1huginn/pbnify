@@ -29,13 +29,14 @@ from rest_framework.response import Response
 from apps.cms import sitecss
 from apps.cms.sources import NoContent, source_for
 
-from .aigen import _bad, _guarded, _site
+from .aigen import _guarded
+from .common import bad, visible_site
 
 PAGE_SIZE = 50
 
 
 def _source(request, site_id):
-    return source_for(_site(request, site_id))
+    return source_for(visible_site(request, site_id))
 
 
 def _path(request) -> str:
@@ -48,7 +49,7 @@ def _call(request, site_id, fn):
     try:
         source = _source(request, site_id)
     except NoContent as exc:
-        return _bad(exc, 409)
+        return bad(exc, 409)
     return _guarded(lambda: Response(fn(source)))
 
 
@@ -165,7 +166,7 @@ def css_ai(request, site_id: int):
 
     from .aieditor import run_json
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _guarded(lambda: Response(run_json(sitecss_ai.start(site, str(request.data.get("prompt") or ""),
                                                                request.user, key=str(request.data.get("key") or ""))),
                                      status=202))  # fmt: skip
@@ -201,4 +202,4 @@ def _css_run(request, site_id: int, run_id: int):
     from apps.cms.sitecss_ai import ENGINE
 
     qs = EditRun.objects.select_related("site__domain", "created_by", "applied_by", "prompt_version")
-    return get_object_or_404(qs, pk=run_id, site=_site(request, site_id), engine=ENGINE)
+    return get_object_or_404(qs, pk=run_id, site=visible_site(request, site_id), engine=ENGINE)

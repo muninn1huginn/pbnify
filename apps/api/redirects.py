@@ -16,6 +16,7 @@ from apps.projects.access import is_admin, sites_for
 from apps.redirects import auto, importer, services, tester
 from apps.redirects.models import RedirectCheck, RedirectImportBatch, RedirectRevision, RedirectRule, RedirectSettings
 
+from .common import visible_site
 from .export import csv_response
 from .permissions import Heavy, IsAdmin
 
@@ -69,10 +70,6 @@ def _invalid(exc: ValidationError) -> Response:
     return Response({"detail": "; ".join(m for ms in errors.values() for m in ms), "errors": errors}, status=400)
 
 
-def _site(request, pk):
-    return get_object_or_404(sites_for(request.user).select_related("domain", "server__provider"), pk=pk)
-
-
 def _rules(request):
     return R.objects.filter(site__in=sites_for(request.user)).select_related(
         "site__domain", "site__server__provider", "created_by"
@@ -106,7 +103,7 @@ def redirects(request):
         if "site" not in data or "source" not in data or "destination_url" not in data:
             return Response({"detail": "site, source and destination_url are required"}, status=400)
         try:
-            rule = services.save_rule(_site(request, data.pop("site")), data, request.user)
+            rule = services.save_rule(visible_site(request, data.pop("site"), "server__provider"), data, request.user)
         except ValidationError as exc:
             return _invalid(exc)
         return Response(rule_json(rule), status=201)
@@ -186,14 +183,14 @@ def redirects_export(request):
 
 @api_view(["POST"])
 def redirects_validate(request):
-    site = _site(request, request.data.get("site"))
+    site = visible_site(request, request.data.get("site"), "server__provider")
     issues = services.validate(site, request.user)
     return Response({"issues": [i.as_dict() for i in issues]})
 
 
 @api_view(["POST"])
 def redirects_deploy(request):
-    site = _site(request, request.data.get("site"))
+    site = visible_site(request, request.data.get("site"), "server__provider")
     try:
         job = services.request_deploy(site, request.user)
     except ValidationError as exc:
@@ -245,7 +242,7 @@ def redirects_shorten(request):
 @api_view(["GET"])
 def redirects_history(request):
     """A site's deploys (revisions and jobs) and its imports."""
-    site = _site(request, request.query_params.get("site"))
+    site = visible_site(request, request.query_params.get("site"), "server__provider")
     revisions = RedirectRevision.objects.filter(site=site).select_related("created_by")[:50]
     jobs = Job.objects.filter(job_type=services.DEPLOY_JOB, content_type__model="site", object_id=str(site.pk))
     imports = RedirectImportBatch.objects.filter(site=site).order_by("-created_at")[:20]
@@ -275,7 +272,7 @@ def redirects_rollback(request):
 @throttle_classes([Heavy])
 def redirects_import(request):
     """A CSV read and checked (multipart "file", or "csv" as text) for ?site: the preview, nothing applied."""
-    site = _site(request, request.data.get("site"))
+    site = visible_site(request, request.data.get("site"), "server__provider")
     upload = request.FILES.get("file")
     try:
         text = upload.read().decode("utf-8") if upload else request.data.get("csv", "")
@@ -322,7 +319,7 @@ def redirects_import_report(request, pk):
 @api_view(["POST"])
 def redirects_suggest(request):
     """Drafts from the site's own history: the archive's addresses with a query (a restored site)."""
-    site = _site(request, request.data.get("site"))
+    site = visible_site(request, request.data.get("site"), "server__provider")
     return Response({"created": auto.wayback_addresses(site, request.user)})
 
 

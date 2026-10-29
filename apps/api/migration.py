@@ -12,20 +12,16 @@ from apps.core.models import Job
 from apps.migration import render, services
 from apps.migration import translate as translation
 from apps.migration.models import MigrationJob, MigrationPage
-from apps.projects.access import sites_for
 
+from .common import visible_site
 from .permissions import IsAdmin
 from .preview import preview_url
 
 PAGE_SIZE = 100
 
 
-def _site(request, pk):
-    return get_object_or_404(sites_for(request.user).select_related("domain"), pk=pk)
-
-
 def _job(request, pk) -> MigrationJob:
-    return get_object_or_404(MigrationJob.objects.select_related("site__domain"), site=_site(request, pk))
+    return get_object_or_404(MigrationJob.objects.select_related("site__domain"), site=visible_site(request, pk))
 
 
 def _bad(exc: ValidationError) -> Response:
@@ -64,7 +60,7 @@ def job_json(job: MigrationJob) -> dict:
 def migration(request, pk: int):
     """The site's migration, or {"migration": null} before one starts; "renderer": whether pages written by
     JavaScript can be rendered."""
-    site = _site(request, pk)
+    site = visible_site(request, pk)
     job = MigrationJob.objects.filter(site=site).select_related("site__domain", "attested_by", "approved_by").first()
     return Response({"migration": job_json(job) if job else None, "renderer": render.enabled()})
 
@@ -73,7 +69,7 @@ def migration(request, pk: int):
 def migration_start(request, pk: int):
     """{"source_url", "mode": "full"|"selected", "max_pages", "render_js", "strip_scripts"}: a new
     migration."""
-    site = _site(request, pk)
+    site = visible_site(request, pk)
     d = request.data
     try:
         job = services.start(site, request.user, source_url=str(d.get("source_url") or ""),

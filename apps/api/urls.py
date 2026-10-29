@@ -5,15 +5,19 @@ from . import (
     accounts,
     aieditor,
     aigen,
+    auth,
     content,
     costs,
     crawler_gates,
     crawler_library,
     crawlers,
+    domains,
     files,
     indexing,
     interlinking,
+    jobs,
     link_placement,
+    meta,
     migration,
     monitoring,
     notifications,
@@ -21,17 +25,18 @@ from . import (
     publishing,
     redirects,
     seo,
+    servers,
+    sites,
     traffic,
-    views,
     visualeditor,
 )
 
 router = DefaultRouter(trailing_slash=True)
-router.register("domains", views.DomainViewSet, basename="domain")
-router.register("tags", views.TagViewSet, basename="tag")
-router.register("sites", views.SiteViewSet, basename="site")
-router.register("jobs", views.JobViewSet, basename="job")
-router.register("servers", views.ServerViewSet, basename="server")
+router.register("domains", domains.DomainViewSet, basename="domain")
+router.register("tags", domains.TagViewSet, basename="tag")
+router.register("sites", sites.SiteViewSet, basename="site")
+router.register("jobs", jobs.JobViewSet, basename="job")
+router.register("servers", servers.ServerViewSet, basename="server")
 router.register(r"servers/(?P<server_pk>\d+)/files", files.ServerFilesViewSet, basename="server-files")
 router.register("projects", accounts.ProjectViewSet, basename="project")
 router.register("users", accounts.UserViewSet, basename="user")
@@ -49,12 +54,12 @@ router.register("link-placement/plans", link_placement.PlanViewSet, basename="lp
 router.register("link-placement/placements", link_placement.PlacementViewSet, basename="lp-placement")
 
 urlpatterns = [
-    path("auth/me/", views.me),
-    path("auth/login/", views.login_view),
-    path("auth/logout/", views.logout_view),
-    path("auth/2fa/setup/", views.twofactor_setup),
-    path("auth/2fa/confirm/", views.twofactor_confirm),
-    path("auth/2fa/disable/", views.twofactor_disable),
+    path("auth/me/", auth.me),
+    path("auth/login/", auth.login_view),
+    path("auth/logout/", auth.logout_view),
+    path("auth/2fa/setup/", auth.twofactor_setup),
+    path("auth/2fa/confirm/", auth.twofactor_confirm),
+    path("auth/2fa/disable/", auth.twofactor_disable),
     path("auth/invite/<str:token>/", accounts.accept_invite),
     path("auth/password/", accounts.change_password),
     path("auth/reset/<str:token>/", accounts.accept_reset),
@@ -62,8 +67,8 @@ urlpatterns = [
     path("settings/claude/check/", accounts.claude_check),
     path("settings/dataforseo/", seo.dataforseo_settings),
     path("settings/dataforseo/check/", seo.dataforseo_check),
-    path("meta/", views.meta),
-    path("dashboard/", views.dashboard),
+    path("meta/", meta.meta),
+    path("dashboard/", meta.dashboard),
     path("monitoring/", monitoring.monitoring),
     path("monitoring/sites/", monitoring.monitoring_sites),
     path("monitoring/sites/export/", monitoring.monitoring_sites_export),

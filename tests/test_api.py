@@ -448,7 +448,7 @@ def test_a_dismissed_failure_leaves_the_dashboard_until_it_fails_again(api, make
     assert api.post(f"/api/jobs/{job.pk}/dismiss/").json()["dismissed_at"]
     assert failed() == []
     assert [j["id"] for j in api.get("/api/jobs/?status=failed").json()["results"]] == [job.pk]  # still a failure
-    with patch("apps.api.views.enqueue_job"):
+    with patch("apps.api.jobs.enqueue_job"):
         api.post(f"/api/jobs/{job.pk}/retry/")
     Job.objects.filter(pk=job.pk).update(status="failed", finished_at=timezone.now())
     assert failed() == [job.pk]  # retried and failed again: news again

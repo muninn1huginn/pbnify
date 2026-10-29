@@ -5,7 +5,7 @@ own plans on their own sites); the workflow goes through its functions, which ch
 it in the audit log. Service errors come back as 400/403 with the reason.
 """
 
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
@@ -31,30 +31,13 @@ from apps.linkplacement.safety import UnsafeUrl, check_acceptor_url, reachable
 from apps.projects.access import is_admin, sites_for
 from apps.sites.models import Site
 
+from .common import bad, guarded
 from .permissions import AdminWrites, IsAdmin, SecondFactorDone
 from .preview import link_preview_url
 
 
-def _bad(errors, code=status.HTTP_400_BAD_REQUEST) -> Response:
-    if isinstance(errors, ValidationError):
-        errors = errors.message_dict if hasattr(errors, "error_dict") else errors.messages
-    if isinstance(errors, dict):
-        detail = "; ".join(f"{k}: {' '.join(v) if isinstance(v, list) else v}" for k, v in errors.items())
-        return Response({"detail": detail, "errors": errors}, status=code)
-    if isinstance(errors, list):
-        return Response({"detail": " ".join(errors), "errors": errors}, status=code)
-    return Response({"detail": str(errors)}, status=code)
-
-
 def _guarded(fn):
-    try:
-        return fn()
-    except PermissionDenied as exc:
-        return _bad(str(exc) or "Not allowed", status.HTTP_403_FORBIDDEN)
-    except ValidationError as exc:
-        return _bad(exc)
-    except (ProviderError, RateLimited, RemoteFailed) as exc:
-        return _bad(f"Unavailable: {exc}", status.HTTP_503_SERVICE_UNAVAILABLE)
+    return guarded(fn, unavailable=(ProviderError, RateLimited, RemoteFailed))
 
 
 def _choices(choices):
@@ -132,7 +115,7 @@ class AcceptorViewSet(viewsets.ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         acceptor = self.get_object()
         if acceptor.placements.exists():
-            return _bad("It has placements: deactivate it instead (they keep their history)")
+            return bad("It has placements: deactivate it instead (they keep their history)")
         services.audit("acceptor_deleted", None, actor=request.user, name=acceptor.name, url=acceptor.target_url)
         acceptor.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -143,7 +126,7 @@ class AcceptorViewSet(viewsets.ModelViewSet):
         try:
             return Response(reachable(self.get_object().target_url))
         except UnsafeUrl as exc:
-            return _bad(str(exc))
+            return bad(str(exc))
 
 
 # --- placements -----------------------------------------------------------------------------------------
@@ -269,7 +252,7 @@ class PlacementViewSet(viewsets.ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         placement = self.get_object()
         if placement.in_site or placement.status in Placement.WORKING:
-            return _bad("It is in the site or being worked on: take it out of the site first")
+            return bad("It is in the site or being worked on: take it out of the site first")
         services.audit("deleted", None, actor=request.user, placement=placement.pk, anchor=placement.anchor_text)
         plan = placement.plan
         placement.delete()
@@ -440,7 +423,7 @@ class PlanViewSet(viewsets.ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         plan = self.get_object()
         if plan.placements.filter(Q(in_site=True) | Q(status__in=Placement.WORKING)).exists():
-            return _bad("Some of its placements are in sites or being worked on")
+            return bad("Some of its placements are in sites or being worked on")
         services.audit("plan_deleted", None, actor=request.user, name=plan.name)
         plan.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -485,11 +468,11 @@ def check_page(request):
     """{donor_site, url}: is there a page at this address of the donor, and what to do (edit it or make it)."""
     site = sites_for(request.user).filter(pk=request.data.get("donor_site") or 0).select_related("domain").first()
     if site is None:
-        return _bad("donor_site: not a site of yours", status.HTTP_404_NOT_FOUND)
+        return bad("donor_site: not a site of yours", status.HTTP_404_NOT_FOUND)
     try:
         return Response(page_check(site, str(request.data.get("url", ""))))
     except UnsafeUrl as exc:
-        return _bad(str(exc))
+        return bad(str(exc))
 
 
 @api_view(["GET"])
@@ -527,9 +510,9 @@ def module_settings(request):
         try:
             cfg.full_clean()
         except ValidationError as exc:
-            return _bad(exc)
+            return bad(exc)
         if not 0 < cfg.max_parallel <= 20 or not 0 < cfg.max_per_site <= cfg.max_parallel:
-            return _bad("max_parallel: 1–20; max_per_site: 1 to max_parallel")
+            return bad("max_parallel: 1–20; max_per_site: 1 to max_parallel")
         cfg.save()
         services.audit("settings", cfg, actor=request.user, **{f: getattr(cfg, f) for f in SETTINGS_FIELDS})
     return Response({f: getattr(cfg, f) for f in SETTINGS_FIELDS})

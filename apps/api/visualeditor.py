@@ -68,7 +68,8 @@ from apps.visualeditor import services
 from apps.visualeditor.assistant import services as assistant
 
 from .aieditor import run_json
-from .aigen import _bad, _guarded, _site
+from .aigen import _guarded
+from .common import bad, visible_site
 from .content import _path
 
 PAGE_SIZE = 500
@@ -81,14 +82,14 @@ def _call(fn):
         try:
             return fn()
         except NoContent as exc:
-            return _bad(exc, 409)
+            return bad(exc, 409)
 
     return _guarded(run)
 
 
 @api_view(["GET"])
 def editor(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     out = {"support": services.support(site), "schema": services.schema(), "pages": [], "can_publish": False}
     if out["support"]["level"] == "native":
         src = services.source(site)
@@ -99,7 +100,7 @@ def editor(request, site_id: int):
 
 @api_view(["GET", "PUT"])
 def page(request, site_id: int):
-    site, path = _site(request, site_id), _path(request)
+    site, path = visible_site(request, site_id), _path(request)
     if request.method == "GET":
         return _call(lambda: Response(services.open_page(site, path)))
     base = request.data.get("base")
@@ -109,14 +110,14 @@ def page(request, site_id: int):
 
 @api_view(["POST"])
 def render(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response(services.render(site, request.data.get("blocks"))))
 
 
 @api_view(["GET", "PUT"])
 def design(request, site_id: int):
     """The site's design tokens; PUT {changes: {token: value | null}, base: revision} for the whole site."""
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     if request.method == "GET":
         return _call(lambda: Response(services.design(site)))
     base = request.data.get("base")
@@ -127,7 +128,7 @@ def design(request, site_id: int):
 @api_view(["POST"])
 def design_restore(request, site_id: int):
     """{revision, base}: an earlier design back, as the next revision."""
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     revision, base = request.data.get("revision"), request.data.get("base")
     revision = revision if isinstance(revision, int) else -1
     base = base if isinstance(base, int) else -1
@@ -139,7 +140,7 @@ def design_ai(request, site_id: int):
     """{prompt, key}: the assistant on the design system, an AI Editor run proposing token changes (202)."""
     from apps.visualeditor import design_ai as ai
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response(run_json(ai.start(site, str(request.data.get("prompt") or ""), request.user,
                                                     key=str(request.data.get("key") or ""))), status=202))  # fmt: skip
 
@@ -168,7 +169,7 @@ def _design_run(request, site_id: int, run_id: int):
     from apps.visualeditor.design_ai import ENGINE
 
     qs = EditRun.objects.select_related("site__domain", "created_by", "applied_by", "prompt_version")
-    return get_object_or_404(qs, pk=run_id, site=_site(request, site_id), engine=ENGINE)
+    return get_object_or_404(qs, pk=run_id, site=visible_site(request, site_id), engine=ENGINE)
 
 
 def _base(request):
@@ -178,7 +179,7 @@ def _base(request):
 
 @api_view(["GET", "POST"])
 def components(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     if request.method == "GET":
         return _call(lambda: Response(services.component_list(site)))
     path = _path(request)
@@ -189,7 +190,7 @@ def components(request, site_id: int):
 
 @api_view(["PATCH", "DELETE"])
 def component(request, site_id: int, ref: str):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     if request.method == "DELETE":
         return _call(lambda: (services.component_delete(site, ref, request.user), Response(status=204))[1])
     fields = {k: request.data[k] for k in ("name", "description", "properties") if k in request.data}
@@ -198,7 +199,7 @@ def component(request, site_id: int, ref: str):
 
 @api_view(["POST"])
 def component_variant(request, site_id: int, ref: str):
-    site, path = _site(request, site_id), _path(request)
+    site, path = visible_site(request, site_id), _path(request)
     return _call(lambda: Response(services.component_variant(site, ref, path, str(request.data.get("block") or ""),
                                                              request.data.get("name"), request.user,
                                                              base=_base(request))))  # fmt: skip
@@ -206,13 +207,13 @@ def component_variant(request, site_id: int, ref: str):
 
 @api_view(["DELETE"])
 def component_variant_remove(request, site_id: int, ref: str, name: str):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response(services.component_variant_remove(site, ref, name, request.user)))
 
 
 @api_view(["POST"])
 def component_push(request, site_id: int, ref: str):
-    site, path = _site(request, site_id), _path(request)
+    site, path = visible_site(request, site_id), _path(request)
     return _call(lambda: Response(services.component_push(site, ref, path, str(request.data.get("block") or ""),
                                                           request.user, base=_base(request),
                                                           dry_run=request.data.get("dry_run") is True)))  # fmt: skip
@@ -220,7 +221,7 @@ def component_push(request, site_id: int, ref: str):
 
 @api_view(["POST"])
 def component_revert(request, site_id: int, ref: str):
-    site, version = _site(request, site_id), request.data.get("version")
+    site, version = visible_site(request, site_id), request.data.get("version")
     version = version if isinstance(version, int) else -1
     return _call(lambda: Response(services.component_revert(site, ref, version, request.user,
                                                             dry_run=request.data.get("dry_run") is True)))  # fmt: skip
@@ -228,13 +229,13 @@ def component_revert(request, site_id: int, ref: str):
 
 @api_view(["POST"])
 def component_sync(request, site_id: int, ref: str):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response(services.component_sync(site, ref, request.user)))
 
 
 @api_view(["POST"])
 def canvas(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response({"url": services.canvas_url(site)}))
 
 
@@ -247,7 +248,7 @@ def _assistant_json(run: EditRun) -> dict:
 
 
 def _assistant_run(request, site_id: int, run_id: int) -> EditRun:
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     qs = EditRun.objects.select_related("site__domain", "created_by", "applied_by", "prompt_version")
     return get_object_or_404(qs, pk=run_id, site=site, engine=assistant.ENGINE)
 
@@ -258,7 +259,7 @@ def _key(request) -> str:
 
 @api_view(["GET", "POST"])
 def assistant_runs(request, site_id: int):
-    site, path = _site(request, site_id), _path(request)
+    site, path = visible_site(request, site_id), _path(request)
     if request.method == "GET":
         runs = EditRun.objects.filter(site=site, path=path, engine=assistant.ENGINE).select_related(
             "created_by", "applied_by", "prompt_version")  # fmt: skip
@@ -271,7 +272,7 @@ def assistant_runs(request, site_id: int):
 
 @api_view(["POST"])
 def assistant_variants(request, site_id: int):
-    site, path = _site(request, site_id), _path(request)
+    site, path = visible_site(request, site_id), _path(request)
     return _call(lambda: Response({"runs": [_assistant_json(r) for r in assistant.variants(
         site, path, request.data.get("document") or {}, _base(request), request.data.get("scope"),
         str(request.data.get("prompt") or ""), request.user, key=_key(request))]},
@@ -303,7 +304,7 @@ PAGE_ACTIONS = ("duplicate", "slug", "menu", "archive", "restore", "translate")
 
 @api_view(["GET", "POST"])
 def pages(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     if request.method == "GET":
         return _call(lambda: Response(services.page_list(site)))
     return _call(lambda: Response(services.page_create(site, request.user, request.data),
@@ -314,7 +315,7 @@ def pages(request, site_id: int):
 def page_action(request, site_id: int, action: str):
     if action not in PAGE_ACTIONS:
         raise Http404("No such action")
-    site, path = _site(request, site_id), _path(request)
+    site, path = visible_site(request, site_id), _path(request)
     return _call(lambda: Response(services.page_action(site, path, action, request.user, request.data)))
 
 
@@ -322,7 +323,7 @@ def page_action(request, site_id: int, action: str):
 def page_templates(request, site_id: int):
     from apps.visualeditor import templates
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     if request.method == "GET":
         return _call(lambda: Response(templates.listing(site)))
     return _call(lambda: Response(templates.save(site, _path(request), request.data.get("name"), request.user,
@@ -335,7 +336,7 @@ def page_templates(request, site_id: int):
 def page_template(request, site_id: int, template_id: int):
     from apps.visualeditor import templates
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: (templates.delete(site, template_id, request.user), Response(status=204))[1])
 
 
@@ -343,14 +344,14 @@ def page_template(request, site_id: int, template_id: int):
 def page_template_apply(request, site_id: int, template_id: int):
     from apps.visualeditor import templates
 
-    site, path = _site(request, site_id), _path(request)
+    site, path = visible_site(request, site_id), _path(request)
     return _call(lambda: Response(templates.apply(site, path, template_id, request.user, base=_base(request),
                                                   dry_run=request.data.get("dry_run") is True)))  # fmt: skip
 
 
 @api_view(["GET"])
 def assets(request, site_id: int):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response(services.assets(site)))
 
 
@@ -358,14 +359,14 @@ def assets(request, site_id: int):
 def _batch(request, site_id: int, batch_id: int):
     from apps.aieditor.models import EditBatch
 
-    return get_object_or_404(EditBatch, pk=batch_id, site=_site(request, site_id), engine=assistant.ENGINE)
+    return get_object_or_404(EditBatch, pk=batch_id, site=visible_site(request, site_id), engine=assistant.ENGINE)
 
 
 @api_view(["POST"])
 def batch_estimate(request, site_id: int):
     from apps.aieditor import batch
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response(batch.estimate(site, request.data.get("paths"), assistant.ENGINE)))
 
 
@@ -373,7 +374,7 @@ def batch_estimate(request, site_id: int):
 def batches(request, site_id: int):
     from apps.aieditor import batch
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     return _call(lambda: Response(batch.as_json(batch.start(site, request.data.get("paths"),
                                                             str(request.data.get("prompt") or ""), request.user,
                                                             engine=assistant.ENGINE, key=_key(request)),

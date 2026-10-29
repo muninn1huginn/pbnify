@@ -17,6 +17,8 @@ from apps.interlinking.models import ANCHOR_TYPES, DEFAULT_WEIGHTS, InterlinkSet
 from apps.interlinking.models import LinkSuggestion as Suggestion
 from apps.projects.access import is_admin, sites_for
 
+from .common import visible_site
+
 PAGE_SIZE = 100
 GRAPH_NODES = 400  # the graph view: the most linked pages; the tables have every one
 AI_FIELDS = ("ai_enabled", "ai_max_calls_per_run", "ai_max_cost_per_run", "ai_max_tokens_per_call", "ai_batch_size",
@@ -28,13 +30,9 @@ def _invalid(exc: ValidationError) -> Response:
     return Response({"detail": "; ".join(m for ms in errors.values() for m in ms), "errors": errors}, status=400)
 
 
-def _site(request, pk):
-    return get_object_or_404(sites_for(request.user).select_related("domain"), pk=pk)
-
-
 def _site_param(request):
     value = request.query_params.get("site", "")
-    return _site(request, int(value)) if value.isdigit() else None
+    return visible_site(request, int(value)) if value.isdigit() else None
 
 
 def _suggestions(request):
@@ -131,7 +129,7 @@ def runs(request):
         if not form.is_valid():
             return Response({"detail": "Invalid run", "errors": form.errors}, status=400)
         data = form.validated_data
-        site = _site(request, data["site"])
+        site = visible_site(request, data["site"])
         undo = get_object_or_404(LinkRun, pk=data["undo"], site=site) if data.get("undo") else None
         try:
             run = services.start(site, data["kind"], request.user, dry_run=data["dry_run"], full=data["full"],
@@ -345,7 +343,7 @@ class SettingsSerializer(serializers.ModelSerializer):
 
 @api_view(["GET", "PATCH"])
 def site_settings(request, pk):
-    site = _site(request, pk)
+    site = visible_site(request, pk)
     cfg = InterlinkSettings.of(site)
     if request.method == "PATCH":
         if any(f in request.data for f in AI_FIELDS) and not is_admin(request.user):

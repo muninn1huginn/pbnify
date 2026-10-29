@@ -15,7 +15,8 @@ from apps.seo import keywords as kw
 from apps.seo.models import DataForSeoAccount, PageSeo, SiteResearch
 from apps.seo.text import lang_of
 
-from .aigen import _bad, _guarded, _site
+from .aigen import _guarded
+from .common import bad, visible_site
 from .permissions import Heavy, IsAdmin
 
 # --- Settings → DataForSEO -----------------------------------------------------------------------------
@@ -42,7 +43,7 @@ def dataforseo_settings(request):
         password = str(request.data.get("password") or "").strip()
         if login or password:
             if not (login and password):
-                return _bad({"password": ["Both the API login and the API password"]})
+                return bad({"password": ["Both the API login and the API password"]})
             account.credentials, account.last_check = {"login": login, "password": password}, {}
             changed.append("credentials")
         if request.data.get("remove_key"):
@@ -186,11 +187,11 @@ def parse_keywords(request):
     The wizard (the site's list) and a page's SEO tab both use it."""
     upload = request.FILES.get("file")
     if upload is not None and upload.size > 1_000_000:
-        return _bad("The file is over 1 MB")
+        return bad("The file is over 1 MB")
     try:
         text = upload.read().decode("utf-8-sig") if upload else str(request.data.get("text") or "")
     except UnicodeDecodeError:
-        return _bad("The file must be UTF-8 CSV")
+        return bad("The file must be UTF-8 CSV")
     return Response(kw.parse(text)[: kw.MAX_SITE_KEYWORDS])
 
 
@@ -224,7 +225,7 @@ def research_json(research: SiteResearch) -> dict:
 
 
 def _research(request, site_id) -> SiteResearch:
-    spec = get_object_or_404(GenerationSpec, site=_site(request, site_id))
+    spec = get_object_or_404(GenerationSpec, site=visible_site(request, site_id))
     return services.research_of(spec)
 
 
@@ -258,4 +259,4 @@ def locations(request):
     try:
         return Response(dataforseo.search_locations(q[:100]))
     except dataforseo.SeoProviderError as exc:
-        return _bad(str(exc), 503)
+        return bad(str(exc), 503)

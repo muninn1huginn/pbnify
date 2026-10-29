@@ -9,7 +9,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.shortcuts import get_object_or_404
@@ -41,6 +41,7 @@ from apps.core.ratelimit import RateLimited
 from apps.projects.access import sites_for
 from apps.sites.models import Site
 
+from .common import bad, guarded, visible_site
 from .permissions import IsAdmin, SecondFactorDone
 from .preview import aigen_preview_url
 
@@ -74,23 +75,6 @@ SPEC_FIELDS = (
 MAX_BODY = 200_000  # characters of JSON in one page edit
 
 
-def _bad(errors, status=400):
-    """{"detail": one readable line, "errors": the same, structured (per field when there are fields)}."""
-    if isinstance(errors, ValidationError):
-        errors = errors.message_dict if hasattr(errors, "error_dict") else errors.messages
-    if isinstance(errors, dict):
-        detail = "; ".join(f"{k}: {' '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in errors.items())
-    elif isinstance(errors, list):
-        detail = " ".join(map(str, errors))
-    else:
-        detail = str(errors)
-    return Response({"detail": detail, "errors": errors}, status=status)
-
-
-def _site(request, site_id) -> Site:
-    return get_object_or_404(sites_for(request.user).select_related("domain"), pk=site_id)
-
-
 def _run(request, pk) -> GenerationRun:
     return get_object_or_404(
         GenerationRun.objects.filter(site__in=sites_for(request.user)).select_related("site__domain"), pk=pk
@@ -110,15 +94,7 @@ def _release(request, pk) -> SiteRelease:
 
 
 def _guarded(fn):
-    """Service errors → 400/403 with the message, never 500."""
-    try:
-        return fn()
-    except PermissionDenied as exc:
-        return _bad(str(exc) or "Not allowed", 403)
-    except ValidationError as exc:
-        return _bad(exc)
-    except (ProviderError, RateLimited) as exc:
-        return _bad(f"The AI provider is unavailable: {exc}", 503)
+    return guarded(fn, unavailable=(ProviderError, RateLimited), unavailable_as="The AI provider is unavailable")
 
 
 # --- serialization --------------------------------------------------------------------------------------
@@ -308,7 +284,7 @@ def meta(request):
 
 @api_view(["GET", "PUT"])
 def site_spec(request, site_id):
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     spec = GenerationSpec.objects.filter(site=site).first()
     if request.method == "GET":
         mix = default_mix(spec.page_target if spec else 10, bool(spec and spec.contacts))
@@ -325,13 +301,13 @@ def site_spec(request, site_id):
             }
         )
     if site.kind != Site.Kind.GENERATED:
-        return _bad("The AI Generator makes generated sites; this one is an archive site")
+        return bad("The AI Generator makes generated sites; this one is an archive site")
     data = {k: v for k, v in (request.data or {}).items() if k in SPEC_FIELDS}
     if "budget_cap_usd" in data:
         try:
             data["budget_cap_usd"] = Decimal(str(data["budget_cap_usd"]))
         except InvalidOperation:
-            return _bad({"budget_cap_usd": ["A number"]})
+            return bad({"budget_cap_usd": ["A number"]})
     created = spec is None
     spec = spec or GenerationSpec(site=site, owner=request.user)
     for k, v in data.items():
@@ -339,7 +315,7 @@ def site_spec(request, site_id):
     try:
         spec.full_clean()
     except ValidationError as exc:
-        return _bad(exc)
+        return bad(exc)
     spec.save()
     AuditLog.record(
         AuditLog.Kind.CONFIG,
@@ -353,13 +329,13 @@ def site_spec(request, site_id):
 
 @api_view(["POST"])
 def site_estimate(request, site_id):
-    spec = get_object_or_404(GenerationSpec, site=_site(request, site_id))
+    spec = get_object_or_404(GenerationSpec, site=visible_site(request, site_id))
     return _guarded(lambda: Response(services.estimate(spec)))
 
 
 @api_view(["POST"])
 def site_runs(request, site_id):
-    spec = get_object_or_404(GenerationSpec, site=_site(request, site_id))
+    spec = get_object_or_404(GenerationSpec, site=visible_site(request, site_id))
     key = str(request.data.get("idempotency_key") or request.headers.get("Idempotency-Key") or "")[:80]
     if not key:
         key = f"auto-{uuid.uuid4()}"
@@ -417,7 +393,7 @@ def run_action(request, pk, action):
                 raise ValidationError(f"Not current revisions of this run's pages: {missing[:20]}")
             services.approve_pages([(pages[i], i) for i in ids], user, str(request.data.get("notes", ""))[:2000])
         else:
-            return _bad("Unknown action", 404)
+            return bad("Unknown action", 404)
         run.refresh_from_db()
         return Response(run_json(run, full=True))
 
@@ -429,7 +405,7 @@ def run_blueprint(request, pk):
     run = _run(request, pk)
     data = request.data.get("data")
     if not isinstance(data, dict):
-        return _bad("data: the blueprint object")
+        return bad("data: the blueprint object")
     return _guarded(lambda: Response({"version": services.save_blueprint(run, data, request.user).version}))
 
 
@@ -468,7 +444,7 @@ def page_detail(request, pk):
         return Response(page_json(page, full=True))
     content = request.data.get("content")
     if not isinstance(content, dict) or len(str(content)) > MAX_BODY:
-        return _bad("content: the page object (title, summary, meta_description, slug, blocks, claims)")
+        return bad("content: the page object (title, summary, meta_description, slug, blocks, claims)")
     content = {
         **{k: content.get(k, [] if k in ("blocks", "claims") else "") for k in CONTENT_SCHEMA["properties"]},
         "media": content.get("media") or [],
@@ -501,7 +477,7 @@ def page_action(request, pk, action):
         elif action == "reject":
             services.reject_page(page, user, str(request.data.get("notes", ""))[:2000])
         else:
-            return _bad("Unknown action", 404)
+            return bad("Unknown action", 404)
         page.refresh_from_db()
         return Response(page_json(page, full=True))
 
@@ -570,7 +546,7 @@ def prompt_save(request, pk):
     system = str(request.data.get("system", "")).strip()
     template = str(request.data.get("template", "")).strip()
     if not system or not template:
-        return _bad("Both texts are required")
+        return bad("Both texts are required")
     current = preset.published()
     if current and current.system == system and current.template == template:
         return Response(prompt_json(preset))
@@ -657,11 +633,11 @@ def bulk_import(request):
 
     upload = request.FILES.get("file")
     if upload is not None and upload.size > bulk.MAX_BYTES:
-        return _bad(f"The file is over {bulk.MAX_BYTES // 1024} KiB")
+        return bad(f"The file is over {bulk.MAX_BYTES // 1024} KiB")
     try:
         text = upload.read().decode("utf-8") if upload else str(request.data.get("csv") or "")
     except UnicodeDecodeError:
-        return _bad("The file must be UTF-8 CSV")
+        return bad("The file must be UTF-8 CSV")
     dry_run = str(request.data.get("dry_run", "true")).lower() not in ("false", "0", "no")
     return _guarded(lambda: Response(bulk.import_specs(text, sites_for(request.user), request.user, dry_run=dry_run)))
 
@@ -673,7 +649,7 @@ def bulk_start(request):
 
     ids = request.data.get("site_ids")
     if not isinstance(ids, list) or not ids or len(ids) > 500 or not all(isinstance(i, int) for i in ids):
-        return _bad("site_ids: a list of up to 500 site ids")
+        return bad("site_ids: a list of up to 500 site ids")
     specs = list(GenerationSpec.objects.filter(site__in=sites_for(request.user), site_id__in=ids)
                  .select_related("site__domain"))  # fmt: skip
     missing = sorted(set(ids) - {s.site_id for s in specs})
@@ -681,7 +657,7 @@ def bulk_start(request):
         return _guarded(lambda: Response({**bulk.estimate_group(specs), "without_spec": missing}))
     key = str(request.data.get("idempotency_key") or "")[:60]
     if not key:
-        return _bad("idempotency_key: required to start a group")
+        return bad("idempotency_key: required to start a group")
     return _guarded(lambda: Response({**bulk.start_group(specs, request.user, key), "without_spec": missing}))
 
 
@@ -770,15 +746,15 @@ def site_media(request, site_id):
     from apps.aigen import media
     from apps.aigen.models import MediaAsset
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     if request.method == "GET":
         assets = MediaAsset.objects.filter(site=site).select_related("site__domain", "rights_confirmed_by")
         return Response([media_json(a) for a in assets])
     upload = request.FILES.get("file")
     if upload is None:
-        return _bad("file: an image")
+        return bad("file: an image")
     if upload.size > media.MAX_BYTES:
-        return _bad(f"Images up to {media.MAX_BYTES // 1024 // 1024} MB")
+        return bad(f"Images up to {media.MAX_BYTES // 1024 // 1024} MB")
 
     def do():
         fields = _media_fields(request.data)
@@ -825,7 +801,7 @@ def media_review(request, pk, decision):
 
     asset = _media(request, pk)
     if not services.can_approve(request.user):
-        return _bad("Confirming image rights needs the approve permission", 403)
+        return bad("Confirming image rights needs the approve permission", 403)
     return _guarded(
         lambda: Response(
             media_json(
@@ -855,10 +831,10 @@ def media_stock(request, site_id):
     from apps.aigen import media
     from apps.aigen.models import MediaAsset
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     adapter = media.stock_adapter()
     if adapter is None:
-        return _bad("No stock provider is configured (AIGEN_STOCK_PROVIDER)", 503)
+        return bad("No stock provider is configured (AIGEN_STOCK_PROVIDER)", 503)
     if request.data.get("candidate"):
 
         def do():
@@ -880,7 +856,7 @@ def media_stock(request, site_id):
         return _guarded(do)
     query = str(request.data.get("query") or "").strip()[:100]
     if not query:
-        return _bad("query: what to look for")
+        return bad("query: what to look for")
     return Response([c.__dict__ for c in adapter.search(query)])
 
 
@@ -890,13 +866,13 @@ def media_generate(request, site_id):
     from apps.aigen import media
     from apps.aigen.models import MediaAsset
 
-    site = _site(request, site_id)
+    site = visible_site(request, site_id)
     generator = media.image_generator()
     if generator is None:
-        return _bad("No image generation provider is configured (AIGEN_IMAGE_PROVIDER)", 503)
+        return bad("No image generation provider is configured (AIGEN_IMAGE_PROVIDER)", 503)
     prompt = str(request.data.get("prompt") or "").strip()[:1000]
     if not prompt:
-        return _bad("prompt: what the image shows")
+        return bad("prompt: what the image shows")
 
     def do():
         asset = media.ingest(

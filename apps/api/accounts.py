@@ -232,7 +232,7 @@ def accept_invite(request, token: str):
         invite.save(update_fields=["accepted_at", "accepted_by", "updated_at"])
     AuditLog.record(AuditLog.Kind.CONFIG, invite, actor=user, action="invite_accepted", role=invite.role)
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-    from .views import _me
+    from .auth import _me
 
     return Response(_me(user), status=201)
 

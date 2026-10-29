@@ -23,6 +23,7 @@ from apps.publishing.schedule import at_risk, next_posts
 from apps.seo.dataforseo import SeoProviderError
 from apps.sites.models import Site
 
+from .common import visible_site
 from .permissions import Heavy, IsAdmin
 
 PAGE_SIZE = 50
@@ -130,14 +131,10 @@ def _summary(plan: PublishingPlan | None) -> dict | None:
             "research": plan.research}  # fmt: skip
 
 
-def _site(request, pk) -> Site:
-    return get_object_or_404(sites_for(request.user).select_related("domain"), pk=pk)
-
-
 @api_view(["GET"])
 def publishing_site(request, pk):
     """A site's plan and its posts (newest first; the skipped ones of the last three months)."""
-    site = _site(request, pk)
+    site = visible_site(request, pk)
     plan = PublishingPlan.objects.filter(site=site).first()
     since = timezone.now() - timedelta(days=90)
     posts = Post.objects.filter(site=site).exclude(status=S.SKIPPED, updated_at__lt=since).order_by("-publish_at")
@@ -186,7 +183,7 @@ def _invalid(errors) -> Response:
 @api_view(["PUT"])
 @permission_classes([IsAdmin])
 def publishing_plan(request, pk):
-    site = _site(request, pk)
+    site = visible_site(request, pk)
     plan = services.plan_for(site)
     form = PlanSerializer(plan, data=request.data or {}, partial=True)
     if not form.is_valid():
