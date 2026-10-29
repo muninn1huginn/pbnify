@@ -31,6 +31,7 @@ import subprocess
 import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from django.conf import settings
 
@@ -259,12 +260,19 @@ class Decision:
 class Gate:
     """Who a gate lets in, and its answer (an Entry of category GATE) to everyone else."""
 
-    entry: Entry
+    entry: Entry  # its networks: the addresses let in (its lists and groups, the platform's own, the node's loopback)
     regexes: tuple[str, ...]  # User-Agents let in
-    networks: tuple[str, ...]  # addresses let in: its lists and groups, the platform's own, the node's loopback
+
+    @property
+    def networks(self) -> tuple[str, ...]:
+        return self.entry.networks
+
+    @cached_property
+    def _user_agents(self) -> re.Pattern | None:
+        return re.compile(combined(list(self.regexes))) if self.regexes else None
 
     def admits(self, user_agent: str, ip: str | None) -> bool:
-        if self.regexes and re.search(combined(list(self.regexes)), user_agent or ""):
+        if self._user_agents is not None and self._user_agents.search(user_agent or ""):
             return True
         return contains(self.networks, ip)
 
@@ -640,7 +648,7 @@ def _gates(gate_ids: set[int]) -> dict[int, Gate]:
         action = gate_action(r.template.status)
         entry = Entry(r.pk, r.name, GATE, "", action, "gate", r.retry_after, template=pages.get(r.template_id),
                       networks=tuple(sorted(allowed)))  # fmt: skip
-        out[r.pk] = Gate(entry, tuple(sorted(set(regexes[r.pk]))), entry.networks)
+        out[r.pk] = Gate(entry, tuple(sorted(set(regexes[r.pk]))))
     return out
 
 

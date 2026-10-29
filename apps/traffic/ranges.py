@@ -125,13 +125,17 @@ def _detect_own(client: httpx.Client) -> str:
     return row.error or row.cidrs[0]
 
 
-def own() -> list[str]:
-    """The platform's own addresses: PLATFORM_PUBLIC_IP (comma-separated) if set, and the one detected."""
+def listed() -> list[str]:
+    """PLATFORM_PUBLIC_IP's addresses (comma-separated), in its order."""
     from django.conf import settings
 
-    listed = [a.strip() for a in settings.PLATFORM_PUBLIC_IP.split(",") if a.strip()]
+    return [a.strip() for a in settings.PLATFORM_PUBLIC_IP.split(",") if a.strip()]
+
+
+def own() -> list[str]:
+    """The platform's own addresses: PLATFORM_PUBLIC_IP's, and the one detected."""
     detected = BotRanges.objects.filter(name=PLATFORM).values_list("cidrs", flat=True).first() or []
-    return sorted(set(listed) | set(detected))
+    return sorted(set(listed()) | set(detected))
 
 
 def current() -> dict[str, list[str]]:

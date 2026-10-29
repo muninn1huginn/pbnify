@@ -2,8 +2,6 @@
 everyone else, people and search engines included, gets the template's answer, and the platform always gets
 through. The same decision in Python and in a real Caddy; published lists read from their URLs; the API."""
 
-import subprocess
-
 import httpx
 import pytest
 from django.utils import timezone
@@ -16,8 +14,8 @@ from apps.deploy.caddy import caddy_site_config
 from apps.traffic import ranges
 from apps.traffic.models import BotRanges
 
-from .test_crawler_library import _site_root, template
-from .test_crawlers import AHREFS, CADDY, _free_port, admin_client, launch, needs_caddy, rule, snippet
+from .test_crawler_library import _serve, _site_root, template
+from .test_crawlers import AHREFS, admin_client, launch, needs_caddy, rule, snippet
 
 pytestmark = pytest.mark.django_db
 
@@ -117,12 +115,37 @@ def test_a_gate_reaches_the_servers_and_a_changed_list_is_applied_by_itself(make
     assert site in pending_sites() and other not in pending_sites()
     assert apply_site(site)["ok"]
     assert "@crawler_gate" in snippet(site).read_text() and site not in pending_sites()
-    assert reapply_gated("lists") == 0, "nothing changed: nothing applied"
+    assert reapply_gated({"googlebot"}) == 0, "nothing new for the servers: nothing applied"
 
     google.cidrs = [*google.cidrs, "66.249.70.0/27"]
     google.save()
-    assert reapply_gated("lists") == 1
+    assert reapply_gated({"bingbot"}) == 0, "a list no gate uses"
+    assert reapply_gated({"googlebot"}) == 1
     assert "66.249.70.0/27" in snippet(site).read_text() and not pending_sites()
+
+    BotRanges.objects.update_or_create(name="platform", defaults={"cidrs": ["198.51.100.99"]})
+    assert reapply_gated({"platform"}) == 1, "a new platform address reaches every gated site"
+    assert "198.51.100.99" in snippet(site).read_text()
+
+
+def test_the_daily_refresh_applies_only_what_a_changed_list_changes(make_site, monkeypatch):
+    from apps.traffic import tasks
+
+    site = launch(make_site())
+    google = ip_list()
+    gate([site], lists=[google])
+    rule("AhrefsBot", Action.FORBID)  # an admin's change, not applied yet
+    monkeypatch.setattr(ranges, "refresh", lambda: {})
+    assert tasks.refresh_ranges()["gated_sites_applied"] == 0, "no list changed: the admin applies it"
+    assert site in pending_sites()
+
+    def new_google():
+        BotRanges.objects.filter(name="googlebot").update(cidrs=[*google.cidrs, "66.249.70.0/27"])
+        return {}
+
+    monkeypatch.setattr(ranges, "refresh", new_google)
+    assert tasks.refresh_ranges()["gated_sites_applied"] == 1
+    assert "66.249.70.0/27" in snippet(site).read_text()
 
 
 def test_published_lists_are_read_from_their_urls_shipped_ones_and_added_ones(db):
@@ -147,32 +170,6 @@ def test_published_lists_are_read_from_their_urls_shipped_ones_and_added_ones(db
 
 
 # --- a real Caddy -----------------------------------------------------------------------------------------
-def _serve_as_node(tmp_path, conf: str):
-    """Caddy as the nodes run it: the visitor's address from Cf-Connecting-Ip when cloudflared (loopback) passes it."""
-    port = _free_port()
-    (tmp_path / "site.caddy").write_text(conf)
-    main = tmp_path / "Caddyfile"
-    main.write_text(f"{{\n\tadmin off\n\thttp_port {port}\n\tservers {{\n"
-                    "\t\ttrusted_proxies static 127.0.0.1/32 ::1/128\n"
-                    "\t\tclient_ip_headers Cf-Connecting-Ip X-Forwarded-For\n\t}\n}\n"
-                    f"import {tmp_path / 'site.caddy'}\n")  # fmt: skip
-    check = subprocess.run([CADDY, "validate", "--config", str(main), "--adapter", "caddyfile"],
-                           capture_output=True, text=True)  # fmt: skip
-    assert check.returncode == 0, check.stderr
-    proc = subprocess.Popen([CADDY, "run", "--config", str(main), "--adapter", "caddyfile"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
-    url = f"http://127.0.0.1:{port}/"
-    for _ in range(50):
-        try:
-            httpx.get(url, headers={"Host": "glow.test"})
-            break
-        except httpx.HTTPError:
-            import time
-
-            time.sleep(0.1)
-    return proc, url
-
-
 @needs_caddy
 def test_caddy_lets_in_and_turns_away_exactly_as_the_policy_decides(make_site, tmp_path):
     site = make_site()
@@ -182,7 +179,7 @@ def test_caddy_lets_in_and_turns_away_exactly_as_the_policy_decides(make_site, t
     policy = effective_policy(site)
     conf = caddy_site_config("glow.test", str(_site_root(tmp_path)), behind_tunnel=True, access=policy,
                              access_log=str(tmp_path / "access.log"))  # fmt: skip
-    proc, url = _serve_as_node(tmp_path, conf)
+    proc, url = _serve(tmp_path, conf, as_node=True)
     try:
         cases = [(ua, ip) for ip in (OUTSIDE, GOOGLE_IP, OFFICE_IP, PLATFORM_IP, "2001:4860:4801:10::5", None)
                  for ua in (BROWSER, GOOGLEBOT, BING, AHREFS, "Mozilla/5.0+(compatible; UptimeRobot/2.0)")]  # fmt: skip
@@ -258,6 +255,8 @@ def test_api_gates_and_published_lists(make_site, monkeypatch):
     assert c.delete(f"/api/crawler/ip-lists/{shipped}/").status_code == 400, "a shipped one stays"
     assert c.delete(f"/api/crawler/ip-lists/{r.json()['id']}/").status_code == 204
 
+    r = c.delete(f"/api/crawler/templates/{page.pk}/")
+    assert r.status_code == 400 and "Googlebot only" in str(r.json()), "a gate answers with it"
     assert c.delete(f"/api/crawler/gates/{gate_id}/").status_code == 204
     actions = {row["action"] for row in c.get("/api/crawler/changes/").json()}
     assert {"crawler_gate_created", "crawler_gate_updated", "crawler_gate_deleted", "crawler_ip_list_added",

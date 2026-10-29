@@ -193,11 +193,21 @@ def start_rollout(site_ids: list[int], reason: str, actor=None, batch_size: int 
     return rollout
 
 
-def reapply_gated(reason: str) -> int:
-    """Apply the sites behind a gate whose config changed (its lists or groups have new addresses)."""
-    ids = pending_site_ids(deployed_sites().filter(access_gate__gate__enabled=True))
+def reapply_gated(changed_lists: set[str]) -> int:
+    """After a refresh of the published IP lists: apply the sites behind a gate that lets in a list that changed, or
+    all of them when the platform's own address did (its checks would be turned away). Those sites have nothing
+    else to wait for an admin's apply: only sites whose config is due get it (whatever else is pending on them
+    goes too, as with any apply)."""
+    from apps.traffic.ranges import PLATFORM
+
+    if not changed_lists:
+        return 0
+    sites = deployed_sites().filter(access_gate__gate__enabled=True)
+    if PLATFORM not in changed_lists:
+        sites = sites.filter(access_gate__gate__lists__name__in=changed_lists).distinct()
+    ids = pending_site_ids(sites)
     if ids:
-        start_rollout(ids, reason)
+        start_rollout(ids, f"Published IP lists changed: {', '.join(sorted(changed_lists))}")
     return len(ids)
 
 

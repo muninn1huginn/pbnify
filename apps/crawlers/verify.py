@@ -20,10 +20,9 @@ from .policy import AccessPolicy
 
 def platform_ip() -> str | None:
     """The address the probes leave from: PLATFORM_PUBLIC_IP's first, else the one detected (apps.traffic.ranges)."""
-    from apps.traffic.ranges import own
+    from apps.traffic import ranges
 
-    listed = [a.strip() for a in settings.PLATFORM_PUBLIC_IP.split(",") if a.strip()]
-    return (listed or own() or [None])[0]
+    return (ranges.listed() or ranges.own() or [None])[0]
 
 
 def probe(domain: str, user_agent: str, path: str = "/") -> dict:

@@ -74,10 +74,17 @@ class GateSerializer(serializers.ModelSerializer):
         return ids
 
     def validate(self, attrs):
-        merged = {f: attrs[f] if f in attrs else (list(getattr(self.instance, f).all()) if f != "groups"
-                                                  else self.instance.groups) if self.instance else []
-                  for f in ("rules", "lists", "groups")}  # fmt: skip
-        if not any(merged.values()):
+        """It lets someone in, counting what this change leaves as it was."""
+        gate = self.instance
+
+        def kept(field):
+            if field in attrs:
+                return attrs[field]
+            if gate is None:
+                return []
+            return gate.groups if field == "groups" else list(getattr(gate, field).all())
+
+        if not any(kept(f) for f in ("rules", "lists", "groups")):
             raise serializers.ValidationError("Choose whom the sites stay open to: bots, IP lists or groups")
         return attrs
 

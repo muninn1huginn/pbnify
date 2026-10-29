@@ -52,6 +52,10 @@ def refresh_ranges() -> dict:
     the new addresses at once, or the bot's new ones would be turned away."""
     from apps.crawlers.services import reapply_gated
 
+    from .models import BotRanges
+
+    before = dict(BotRanges.objects.values_list("name", "cidrs"))
     out = ranges.refresh()
-    out["gated_sites_applied"] = reapply_gated("Published IP lists changed")
+    changed = {name for name, cidrs in BotRanges.objects.values_list("name", "cidrs") if cidrs != before.get(name)}
+    out["gated_sites_applied"] = reapply_gated(changed)
     return out

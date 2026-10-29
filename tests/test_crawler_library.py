@@ -307,11 +307,20 @@ def test_checks_compare_status_and_page_and_catch_a_scope_leak(make_site, monkey
 
 
 # --- a real Caddy: the full cycle ---------------------------------------------------------------------------
-def _serve(tmp_path, conf: str):
+# What the nodes' Caddyfile adds (ansible site_node): the visitor's address from cloudflared's header
+AS_NODE = (
+    "\tservers {\n\t\ttrusted_proxies static 127.0.0.1/32 ::1/128\n"
+    "\t\tclient_ip_headers Cf-Connecting-Ip X-Forwarded-For\n\t}\n"
+)
+
+
+def _serve(tmp_path, conf: str, as_node: bool = False):
+    """A real Caddy serving the site snippet; as_node: with the nodes' trusted proxies (Cf-Connecting-Ip)."""
     port = _free_port()
     (tmp_path / "site.caddy").write_text(conf)
     main = tmp_path / "Caddyfile"
-    main.write_text(f"{{\n\tadmin off\n\thttp_port {port}\n}}\nimport {tmp_path / 'site.caddy'}\n")
+    servers = AS_NODE if as_node else ""
+    main.write_text(f"{{\n\tadmin off\n\thttp_port {port}\n{servers}}}\nimport {tmp_path / 'site.caddy'}\n")
     check = subprocess.run([CADDY, "validate", "--config", str(main), "--adapter", "caddyfile"],
                            capture_output=True, text=True)  # fmt: skip
     assert check.returncode == 0, check.stderr

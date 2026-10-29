@@ -310,6 +310,8 @@ class TemplateViewSet(viewsets.ModelViewSet):
             raise serializers.ValidationError({"detail": "It is the default for its status: choose another first"})
         if instance.variants.exists():
             raise serializers.ValidationError({"detail": "An experiment's variant answers with it"})
+        if gates := list(instance.gates.values_list("name", flat=True)):
+            raise serializers.ValidationError({"detail": f"Gates answer with it: {', '.join(gates)}"})
         audit("template_deleted", None, actor=self.request.user, **_template_fields(instance))
         instance.delete()
 
