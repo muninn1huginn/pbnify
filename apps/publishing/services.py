@@ -8,11 +8,12 @@ from apps.core.jobs import create_job
 from apps.core.models import AuditLog
 from apps.core.tasks import enqueue_job
 from apps.linkplacement import donors
+from apps.notifications.events import resolve
 
 from . import answers
 from .linking import varied
 from .models import Post, PublishingPlan
-from .schedule import ensure_upcoming, write, writing_jobs
+from .schedule import ensure_upcoming, failure_key, stall_key, write, writing_jobs
 
 S = Post.Status
 EDITABLE = (S.REVIEW, S.SCHEDULED, S.PUBLISHED)  # not while publishing: its deploy carries the text as it was
@@ -32,8 +33,11 @@ def save_plan(plan: PublishingPlan, fields: dict, user) -> PublishingPlan:
     again: the admin has looked."""
     for k, v in fields.items():
         setattr(plan, k, v)
+    was_stalled = plan.stalled
     plan.failures, plan.stalled = 0, ""
     plan.save()
+    if was_stalled:
+        resolve("publishing.failed", obj=plan.site, dedup_key=stall_key(plan), message=f"Started again by {user}")
     audit("plan", plan.site, user, fields=sorted(fields))
     if plan.enabled:
         ensure_upcoming(plan)
@@ -127,6 +131,8 @@ def skip(post: Post, user):
     if was_live:
         _not_busy(post.site)
     Post.objects.filter(pk=post.pk).update(status=S.SKIPPED)
+    if post.status == S.FAILED:  # out of the plan: nothing left to fix
+        resolve("publishing.failed", obj=post.site, dedup_key=failure_key(post), message=f"Skipped by {user}")
     audit("skipped", post.site, user, post=post.pk, was_live=was_live)
     job = _redeploy(post.site, user) if was_live else None
     if post.plan.enabled:

@@ -192,6 +192,26 @@ def test_a_failing_job_is_one_incident_and_its_success_recovers_it(site, admin, 
     assert NotificationEvent.objects.filter(event_type="deploy.failed").count() == 2
 
 
+def test_a_failure_its_module_reported_is_not_told_again_as_a_failed_job(site, commit):
+    from apps.interlinking.models import LinkRun
+
+    run = LinkRun.objects.create(site=site, kind=LinkRun.Kind.ANALYZE, status=LinkRun.Status.FAILED)
+    linking = create_job("internal_linking", run)
+    redirects = create_job("redirects_deploy", site)
+    with commit():
+        events.emit("redirects.deploy_failed", obj=site, dedup_key=f"redirects.deploy:site:{site.pk}")
+    for job in (linking, redirects):
+        job.status = Job.Status.FAILED
+        with commit():
+            job_finished.send(sender=Job, job=job)
+    assert not NotificationEvent.objects.filter(event_type="jobs.failed").exists()
+    waited = create_job("internal_linking", LinkRun.objects.create(site=site, kind=LinkRun.Kind.APPLY))
+    waited.status = Job.Status.FAILED  # its wait ran out of retries: the run never got to say it
+    with commit():
+        job_finished.send(sender=Job, job=waited)
+    assert NotificationEvent.objects.filter(event_type="jobs.failed").count() == 1
+
+
 def test_repeats_inside_the_window_are_grouped_and_surface_again(site, owner, commit):
     with commit():
         events.emit("ai_generator.draft_ready", obj=site, dedup_key="draft:1")

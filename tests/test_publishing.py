@@ -181,7 +181,9 @@ def test_a_post_for_review_waits_for_an_admin(plan, admin):
     assert schedule.confirm() == 1 and Post.objects.get(pk=post.pk).status == S.PUBLISHED
 
 
-def test_an_article_that_fails_its_checks_is_asked_for_again_then_the_post_fails(plan):
+def test_an_article_that_fails_its_checks_is_asked_for_again_then_the_post_fails(
+    plan, django_capture_on_commit_callbacks
+):
     def good(request):
         return answers.fake_article(request.context)
 
@@ -199,12 +201,14 @@ def test_an_article_that_fails_its_checks_is_asked_for_again_then_the_post_fails
     assert post.status == S.SCHEDULED, post.error
     FakeProvider.script = [bad, bad]
     post2 = Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now())
-    schedule.write(post2)
+    with django_capture_on_commit_callbacks(execute=True):  # the job's outcome is told on commit
+        schedule.write(post2)
     post2.refresh_from_db()
     assert post2.status == S.FAILED and "did not pass the checks" in post2.error and post2.cost_usd > 0
     plan.refresh_from_db()
     assert plan.failures == 1 and not plan.stalled
     assert NotificationEvent.objects.filter(event_type="publishing.failed").exists()
+    assert not NotificationEvent.objects.filter(event_type="jobs.failed").exists(), "said once, by publishing"
 
 
 @pytest.mark.parametrize(
@@ -333,9 +337,13 @@ def test_writing_failures_in_a_row_stop_the_plan_and_saving_it_starts_it_again(p
     assert plan.failures == 3 and plan.stalled and schedule.at_risk(plan).startswith("Stopped")
     Post.objects.create(plan=plan, site=plan.site, publish_at=timezone.now())
     assert schedule.start_writing() == 0, "a stopped plan writes nothing (each attempt costs)"
+    stopped = NotificationEvent.objects.get(deduplication_key=schedule.stall_key(plan))
+    assert stopped.is_open
     services.save_plan(plan, {}, admin)
     plan.refresh_from_db()
     assert not plan.stalled and plan.failures == 0
+    stopped.refresh_from_db()
+    assert not stopped.is_open, "started again: the incident is closed"
 
 
 def test_a_plan_is_at_risk_when_its_next_post_is_not_ready_in_time(plan):
@@ -524,3 +532,12 @@ def test_a_skipped_posts_failed_write_is_off_the_dashboard(plan):
     assert [j["id"] for j in build(30)["attention"]["failed_jobs"]] == [job.pk]
     Post.objects.filter(pk=post.pk).update(status=S.SKIPPED)
     assert build(30)["attention"]["failed_jobs"] == []
+
+
+def test_skipping_a_failed_post_closes_its_incident(plan, admin):
+    post = written(plan, status=S.FAILED)
+    schedule.fail(post, "build: broken")
+    incident = NotificationEvent.objects.get(deduplication_key=schedule.failure_key(post))
+    services.skip(post, admin)
+    incident.refresh_from_db()
+    assert not incident.is_open, "out of the plan: nothing left to fix"

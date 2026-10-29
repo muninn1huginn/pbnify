@@ -237,9 +237,13 @@ def _gone(post: Post, error: str) -> None:
     fail(post, error)
 
 
+def stall_key(plan: PublishingPlan) -> str:
+    return f"publishing.stalled:plan:{plan.pk}"
+
+
 def stall(plan: PublishingPlan) -> None:
     emit("publishing.failed", obj=plan.site, title=f"{plan.site}: publishing stopped", message=plan.stalled,
-         dedup_key=f"publishing.stalled:plan:{plan.pk}", target_url="/publishing")  # fmt: skip
+         dedup_key=stall_key(plan), target_url="/publishing")  # fmt: skip
 
 
 PENDING = [S.PLANNED, S.WRITING, S.REVIEW, S.SCHEDULED]
