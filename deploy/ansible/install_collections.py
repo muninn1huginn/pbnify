@@ -1,4 +1,4 @@
-"""Install the collections ansible/requirements.yml pins into ansible/collections (the Dockerfile and CI run it).
+"""Install the collections requirements.yml pins into collections/ beside it (the Dockerfile and CI run it).
 
 Galaxy first, three tries. When Galaxy still cannot hand out the tarballs (it answers 500 for hours at times), the
 same versions are installed from their tagged sources on GitHub, which needs no git: a source tree with galaxy.yml

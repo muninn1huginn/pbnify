@@ -98,17 +98,17 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
-            ansible/collections
+            deploy/ansible/collections
             /opt/caddy
-          key: tools-${{ hashFiles('ansible/requirements.yml') }}-caddy-2.11.7
+          key: tools-${{ hashFiles('deploy/ansible/requirements.yml') }}-caddy-2.11.7
       - name: install
         run: |
           apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip
           pip install -q --break-system-packages "uv==$UV_VERSION"
           uv sync --frozen --python 3.12 --all-groups # ops too: the Ansible and compose tests use it
-          # the collections are not in git (ansible/requirements.yml pins them), as in the Dockerfile; cached by
+          # the collections are not in git (deploy/ansible/requirements.yml pins them), as in the Dockerfile; cached by
           # their pins below, so Galaxy (slow, sometimes down) is asked only when they change
-          [ -d ansible/collections/ansible_collections ] || uv run python ansible/install_collections.py
+          [ -d deploy/ansible/collections/ansible_collections ] || uv run python deploy/ansible/install_collections.py
       - name: Caddy (the redirect and crawler tests validate and serve real configs with it)
         env:
           CADDY_VERSION: 2.11.7

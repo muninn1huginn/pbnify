@@ -30,10 +30,10 @@ on() { # area, then the path patterns (extended regex) that belong to it
 }
 
 {
-	on python 'apps/' 'config/' 'tests/' 'site_templates/' 'manage\.py' 'pyproject\.toml' 'uv\.lock' 'ansible/' 'e2e/'
+	on python 'apps/' 'config/' 'tests/' 'manage\.py' 'pyproject\.toml' 'uv\.lock' 'deploy/ansible/' 'e2e/'
 	on frontend 'frontend/'
 	on shell '.*\.sh$' 'deploy\.sh'
 	on workflow '\.forgejo/'
 	on docker 'Dockerfile' 'docker-compose\.yml' '\.dockerignore' 'deploy/' 'apps/' 'config/' 'frontend/' \
-		'site_templates/' 'pyproject\.toml' 'uv\.lock' 'ansible/'
+		'pyproject\.toml' 'uv\.lock'
 } | tee -a "${GITHUB_OUTPUT:-/dev/null}"

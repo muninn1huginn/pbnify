@@ -237,4 +237,4 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-ansible/collections/
+deploy/ansible/collections/

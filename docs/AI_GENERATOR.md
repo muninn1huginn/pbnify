@@ -23,7 +23,7 @@ Spec → Run → Blueprint (план) → рев'ю → SEO (ключі, кон�
 
 Claude **ніколи не повертає HTML чи shell**. Відповідь — JSON за схемою (`validation.py`: structured output плюс
 бізнес-правила: кількість сторінок, унікальні адреси, токени з allowlist). HTML збирає платформа з шаблонів
-`site_templates/ai-editorial/`, з екрануванням (`builder.py`).
+`apps/builder/site_templates/ai-editorial/`, з екрануванням (`builder.py`).
 
 **QA** (`qa.py`) кожної ревізії:
 - блокери зупиняють approve, доки сторінку не виправлять;

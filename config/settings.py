@@ -158,8 +158,8 @@ DNS_CHECK_DOH_URL = os.environ.get("DNS_CHECK_DOH_URL", "https://cloudflare-dns.
 BUILD_ROOT = DATA_DIR / "builds"
 # Deploy target for the "local" deployer (fake mode): sites are written here instead of remote nodes.
 LOCAL_DEPLOY_ROOT = DATA_DIR / "local_nodes"
-SITE_TEMPLATES_DIR = BASE_DIR / "site_templates"
-ANSIBLE_DIR = BASE_DIR / "ansible"
+SITE_TEMPLATES_DIR = BASE_DIR / "apps" / "builder" / "site_templates"
+ANSIBLE_DIR = BASE_DIR / "deploy" / "ansible"
 
 # --- Deploy ------------------------------------------------------------------
 DEPLOY_SSH_USER = os.environ.get("DEPLOY_SSH_USER", "deploy")

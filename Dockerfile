@@ -27,10 +27,10 @@ COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --group ops
-# The collections are not in git (ansible/requirements.yml pins them): fetched before the tree is copied, so the
+# The collections are not in git (deploy/ansible/requirements.yml pins them): fetched before the tree is copied, so the
 # layer stays cached until the pins change (Galaxy, or the same versions from GitHub when Galaxy is down).
-COPY ansible/requirements.yml ansible/install_collections.py ansible/
-RUN python ansible/install_collections.py
+COPY deploy/ansible/requirements.yml deploy/ansible/install_collections.py deploy/ansible/
+RUN python deploy/ansible/install_collections.py
 COPY . .
 COPY --from=frontend /frontend/dist /app/frontend/dist
 # Static files belong to the image (/app is not writable at run time); the key only lets settings load.

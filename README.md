@@ -402,13 +402,12 @@ cd frontend && npx tsc --noEmit && npm run build
 | `apps/notifications` · `apps/costs` | Сповіщення; витрати й бюджети |
 
 ```
-apps/            Django-застосунки
+apps/            Django-застосунки (apps/builder/site_templates/ — шаблони сайтів)
 config/          налаштування, Celery, URL
 frontend/        React SPA (Vite, Mantine)
-ansible/         роль site_node для нод сайтів
-site_templates/  шаблони сайтів
 tests/  e2e/     pytest і Playwright
-deploy/          Caddyfile, renderer, CI-скрипти
+deploy/          Caddyfile, renderer, CI-скрипти, ansible/ (роль site_node для нод сайтів)
+docs/            документація модулів; docs/brand/ — обої й інша графіка
 deploy.sh        розгортання одним скриптом
 ```
 

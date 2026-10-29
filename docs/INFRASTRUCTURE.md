@@ -73,7 +73,7 @@
 
 - **VPS у провайдера** (Vultr, DigitalOcean) або **власна машина** з SSH. «Test connection» перевіряє доступ і один
   раз ставить ключ за одноразовим паролем (`connect.py`). Пароль не зберігається.
-- **Налаштування** — роль `ansible/roles/site_node`:
+- **Налаштування** — роль `deploy/ansible/roles/site_node`:
   - nftables, fail2ban;
   - SSH лише за ключами;
   - автооновлення з нічним перезавантаженням;
