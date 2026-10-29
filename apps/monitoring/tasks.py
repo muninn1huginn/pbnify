@@ -217,7 +217,8 @@ def check_backups() -> dict:
     age_h = (timezone.now().timestamp() - newest[0]) / 3600 if newest else None
     if newest and age_h <= settings.BACKUP_MAX_AGE_HOURS:
         resolve("system.backup_missing", dedup_key="backups")
-        return {"checked": True, "ok": True, "newest": newest[2], "age_hours": round(age_h, 1)}
+        return {"checked": True, "ok": True, "newest": newest[2], "age_hours": round(age_h, 1),
+                "offsite": _check_offsite(folder)}  # fmt: skip
     if newest:
         why = f"the newest good dump, {newest[2]}, is {age_h:.0f} h old"
     else:
@@ -225,4 +226,46 @@ def check_backups() -> dict:
     emit("system.backup_missing", dedup_key="backups", target_url="/monitoring",
          title="No fresh database backup", message=f"The daily pg_dump is missing: {why}. See the backup service's "
          "log (docker compose logs backup).")  # fmt: skip
+    return {"checked": True, "ok": False, "why": why, "offsite": _check_offsite(folder)}
+
+
+def _check_offsite(folder) -> dict:
+    """The copy off this host, as deploy/backup-offsite.sh last told it: fresh, and its restore checked lately.
+    Not set up is a warning (every backup is on this one host); stale or failing a critical incident."""
+    import json
+    from datetime import datetime
+
+    from apps.notifications.events import emit, resolve
+    from apps.notifications.models import Severity
+
+    try:
+        state = json.loads((folder / "offsite.json").read_text())
+    except (OSError, ValueError):
+        return {"checked": False}  # the service is not running here
+    now = timezone.now()
+
+    def age(field: str):
+        try:
+            return now - datetime.fromisoformat(state.get(field, "").replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    copied, verified = age("last_ok"), age("verified_at")
+    why, severity = "", Severity.CRITICAL
+    if not state.get("configured"):
+        why, severity = ("not set up: every backup is on this one host. Set RESTIC_REPOSITORY and RESTIC_PASSWORD "
+                         "(docs/BACKUPS.md)"), Severity.WARNING  # fmt: skip
+    elif copied is None or copied.total_seconds() > settings.BACKUP_MAX_AGE_HOURS * 3600:
+        when = f"the last copy is {copied.total_seconds() / 3600:.0f} h old" if copied else "no copy made yet"
+        why = f"{when}{': ' + state['error'] if state.get('error') else ''}"
+    elif verified is None or verified.days >= settings.BACKUP_VERIFY_MAX_AGE_DAYS:
+        why = f"its restore has not been checked for {verified.days} days" if verified else "its restore is unchecked"
+        why += f": {state['error']}" if state.get("error") else ""
+        severity = Severity.WARNING
+    if not why:
+        resolve("system.offsite_backup_missing", dedup_key="offsite-backups")
+        return {"checked": True, "ok": True, "copied": state.get("dump", "")}
+    emit("system.offsite_backup_missing", dedup_key="offsite-backups", target_url="/monitoring", severity=severity,
+         title="No fresh backup off this host", message=f"The copy of the database dumps off this host: {why}. "
+         "See docker compose logs backup-offsite.")  # fmt: skip
     return {"checked": True, "ok": False, "why": why}

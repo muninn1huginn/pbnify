@@ -324,6 +324,8 @@ JOB_STALE_AFTER = int(os.environ.get("JOB_STALE_AFTER", "900"))
 # The daily pg_dump (the backup service), mounted read-only into worker-monitoring; empty = not checked (dev).
 BACKUP_DIR = os.environ.get("BACKUP_DIR", "/backups")
 BACKUP_MAX_AGE_HOURS = int(os.environ.get("BACKUP_MAX_AGE_HOURS", "26"))
+# the copies off this host (deploy/backup-offsite.sh writes offsite.json): their restore is checked weekly
+BACKUP_VERIFY_MAX_AGE_DAYS = int(os.environ.get("BACKUP_VERIFY_MAX_AGE_DAYS", "8"))
 # Finished jobs (steps, logs) are deleted after this many days, the newest of each kind per object kept; 0 = never.
 JOB_RETENTION_DAYS = int(os.environ.get("JOB_RETENTION_DAYS", "180"))
 # The Dashboard's answer is reused this long (it polls every 30 s); 0 = always fresh (tests).

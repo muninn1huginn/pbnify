@@ -731,6 +731,41 @@ def test_a_missing_or_empty_database_backup_is_a_critical_incident(admin, settin
     assert check_backups() == {"checked": False}
 
 
+
+def test_the_copy_off_this_host_is_watched_unset_stale_and_unchecked(admin, settings, tmp_path, commit):
+    import json
+
+    from apps.monitoring.tasks import check_backups
+
+    settings.BACKUP_DIR = str(tmp_path)
+    (tmp_path / "pbnify-2026-10-29.dump").write_bytes(b"PGDMP")
+    assert check_backups()["offsite"] == {"checked": False}, "no backup-offsite service here: nothing said"
+
+    def state(**fields):
+        (tmp_path / "offsite.json").write_text(json.dumps({"configured": True, "error": "", **fields}))
+
+    def iso(hours_ago):
+        return (timezone.now() - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    (tmp_path / "offsite.json").write_text(json.dumps({"configured": False}))
+    with commit():
+        assert "not set up" in check_backups()["offsite"]["why"]
+    incident = NotificationEvent.objects.get(event_type="system.offsite_backup_missing")
+    assert incident.severity == "warning"
+    state(last_ok=iso(40), verified_at=iso(40), error="repository: connection refused")
+    with commit():
+        why = check_backups()["offsite"]["why"]
+    incident.refresh_from_db()
+    assert "40 h old: repository: connection refused" in why and incident.severity == "critical", "worse: raised"
+    state(last_ok=iso(2), verified_at=iso(24 * 9))
+    with commit():
+        assert "not been checked for 9 days" in check_backups()["offsite"]["why"]
+    state(last_ok=iso(2), verified_at=iso(30), dump="pbnify-2026-10-29.dump")
+    with commit():
+        assert check_backups()["offsite"] == {"checked": True, "ok": True, "copied": "pbnify-2026-10-29.dump"}
+    incident.refresh_from_db()
+    assert incident.resolved_at and NotificationEvent.objects.filter(event_type="system.offsite_backup_ok").exists()
+
 # --- Telegram: buttons, mutes, the daily report ------------------------------------------------------------------
 def press(tg, chat_id: str, data: str, update_id: int):
     tg.updates.append({"update_id": update_id, "callback_query": {
