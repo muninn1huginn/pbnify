@@ -238,7 +238,12 @@ function ProfileCard({ profile }: { profile: NotifyProfile }) {
     digest_hour: String(profile.digest_hour),
     daily_report: profile.daily_report,
   });
-  const [channels, setChannels] = useState<string[]>(["in_app"]);
+  // what the person has connected: a test only to the bell said nothing about Telegram or email
+  const [channels, setChannels] = useState<string[]>(() => [
+    "in_app",
+    ...(profile.telegram_linked ? ["telegram"] : []),
+    ...(profile.email || profile.account_email ? ["email"] : []),
+  ]);
   const save = useMutation({
     mutationFn: () =>
       put<NotifyPreferences>("/notifications/preferences/", {

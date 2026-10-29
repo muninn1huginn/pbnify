@@ -466,7 +466,8 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "INFO")},
     # Django logs every 4xx as a warning: under a flood of unauthenticated requests that was thousands of lines a
     # second, each a write to the container's log. Server errors (5xx) are still logged.
-    "loggers": {"django.request": {"level": "ERROR"}},
+    # httpx logs every request's URL at INFO, and a Telegram bot's token is part of its URL
+    "loggers": {"django.request": {"level": "ERROR"}, "httpx": {"level": "WARNING"}},
 }
 
 # --- Wayback (stage 2) ---------------------------------------------------------

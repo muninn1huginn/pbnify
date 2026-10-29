@@ -1,6 +1,7 @@
 """Notification Center: events from the modules, recipients, preferences, channels, retries, deduplication,
 recovery, digest, escalation, security and the API."""
 
+import io
 from datetime import time, timedelta
 
 import httpx
@@ -802,3 +803,22 @@ def test_the_daily_report_goes_once_a_day_at_the_digest_hour(site, owner, tg, co
     sent = len(tg.sent)
     delivery.send_daily_reports(late)
     assert not [m for m in tg.sent[sent:] if m["chat_id"] == "2002"], "switched off"
+
+
+def test_samples_of_every_type_go_to_ones_chat_and_nothing_is_stored(owner, tg, monkeypatch):
+    from django.core.management import call_command
+
+    from apps.notifications import catalog
+    from apps.notifications.management.commands import notification_samples
+    from apps.notifications.models import NotificationEvent
+
+    monkeypatch.setattr(notification_samples.time, "sleep", lambda s: None)
+    monkeypatch.setattr(notification_samples, "PAUSE", 0)
+    call_command("notification_samples", "olga", stdout=io.StringIO())
+    texts = [m["text"] for m in tg.sent if m["chat_id"] == "2002"]
+    assert len(texts) == len(catalog.EVENT_TYPES) + 3, "every type, an escalation, a digest, the daily report"
+    assert any("[CRITICAL]" in t for t in texts) and "Escalation" in texts[-3] and "the last 24 h" in texts[-1]
+    assert not NotificationEvent.objects.exists(), "made up: no incident opens"
+    tg.sent.clear()
+    call_command("notification_samples", "olga", only="traffic", stdout=io.StringIO())
+    assert len(tg.sent) == len([k for k in catalog.EVENT_TYPES if k.startswith("traffic.")])
