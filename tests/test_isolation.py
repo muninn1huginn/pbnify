@@ -285,6 +285,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^crawler/gates/$": {"get": ADMIN, "post": ADMIN},
     "api/^crawler/gates/(?P<pk>[^/.]+)/$": {m: ADMIN for m in ("get", "put", "patch", "delete")},
     "api/^crawler/ip-lists/$": {"get": ADMIN, "post": ADMIN},
+    "api/^crawler/ip-lists/catalogue/$": {"get": ADMIN},
     "api/^crawler/ip-lists/(?P<pk>[^/.]+)/$": {"delete": ADMIN},
     "api/^crawler/ip-lists/(?P<pk>[^/.]+)/refresh/$": {"post": ADMIN},
     "api/^crawler/sources/$": {"get": ADMIN, "post": ADMIN},

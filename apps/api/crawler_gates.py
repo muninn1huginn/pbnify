@@ -187,6 +187,13 @@ class IpListViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Destr
         row.delete()
         return Response(status=204)
 
+    @action(detail=False, methods=["get"])
+    def catalogue(self, request):
+        """Known lists in the same form, not added yet: [{name, label, url, note}]."""
+        have = set(BotRanges.objects.values_list("url", flat=True))
+        return Response([{"name": n, "label": label, "url": url, "note": note}
+                         for n, (label, url, note) in ranges.CATALOGUE.items() if url not in have])  # fmt: skip
+
     @action(detail=True, methods=["post"])
     def refresh(self, request, pk=None):
         row = self.get_object()

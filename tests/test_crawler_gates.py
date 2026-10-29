@@ -243,6 +243,16 @@ def test_api_gates_and_published_lists(make_site, monkeypatch):
     r = c.post("/api/crawler/ip-lists/", {"name": "partner", "label": "Partner", "url": "https://p.test/x.json"},
                format="json")  # fmt: skip
     assert r.status_code == 201 and r.json()["prefixes"] == 1, "read at once"
+    offered = {x["name"] for x in c.get("/api/crawler/ip-lists/catalogue/").json()}
+    assert "ccbot" in offered and not any(
+        "cloud.json" in x["url"] for x in c.get("/api/crawler/ip-lists/catalogue/").json()
+    )
+    c.post(
+        "/api/crawler/ip-lists/",
+        {"name": "ccbot", "label": "CCBot", "url": ranges.CATALOGUE["ccbot"][1]},
+        format="json",
+    )
+    assert "ccbot" not in {x["name"] for x in c.get("/api/crawler/ip-lists/catalogue/").json()}, "added: not offered"
     assert c.delete(f"/api/crawler/ip-lists/{google.pk}/").status_code == 400, "a gate uses it"
     shipped = BotRanges.objects.get(name="gptbot").pk
     assert c.delete(f"/api/crawler/ip-lists/{shipped}/").status_code == 400, "a shipped one stays"

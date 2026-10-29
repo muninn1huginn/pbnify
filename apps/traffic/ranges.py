@@ -35,6 +35,15 @@ BUILTIN = {
     "perplexity-user": ("Perplexity: Perplexity-User", "https://www.perplexity.com/perplexity-user.json"),
 }  # fmt: skip
 VERIFIED = ("googlebot", "bingbot")  # the bots whose verified visits the Traffic page tells about
+# More lists in the same form, offered when one adds a list (not read until added): name -> (label, URL, note).
+# Not Google Cloud's (cloud.json): those are anyone's servers there, not Google's crawlers.
+CATALOGUE = {
+    "ccbot": ("Common Crawl: CCBot", "https://index.commoncrawl.org/ccbot.json", ""),
+    "mistralai-user": ("Mistral: MistralAI-User", "https://mistral.ai/mistralai-user-ips.json", ""),
+    "ahrefsbot": ("Ahrefs: AhrefsBot", "https://api.ahrefs.com/v3/public/crawler-ip-ranges", ""),
+    "google-all": ("Google: all its services", "https://www.gstatic.com/ipranges/goog.json",
+                   "Every Google service's addresses, wider than its crawlers"),
+}  # fmt: skip
 MIN_PREFIXES = 1  # an empty answer is a broken one, not a list
 PLATFORM = "platform"  # the BotRanges row of the platform's own detected address
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,39}$")

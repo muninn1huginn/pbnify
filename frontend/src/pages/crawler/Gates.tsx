@@ -28,7 +28,7 @@ import {
   IconRefresh,
   IconTrash,
 } from "@tabler/icons-react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -232,45 +232,104 @@ function GateModal({
   );
 }
 
+type CatalogueEntry = {
+  name: string;
+  label: string;
+  url: string;
+  note: string;
+};
+const OWN = "__own__";
+
 function IpListModal({ onClose }: { onClose: () => void }) {
   const invalidate = useInvalidate();
+  const catalogue = useQuery({
+    queryKey: ["crawler-ip-lists", "catalogue"],
+    queryFn: () => api<CatalogueEntry[]>("/crawler/ip-lists/catalogue/"),
+  });
+  const [picked, setPicked] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", label: "", url: "" });
+  const own = picked === OWN;
+  const entry = catalogue.data?.find((c) => c.name === picked);
+  const body = own
+    ? form
+    : entry
+      ? { name: entry.name, label: entry.label, url: entry.url }
+      : null;
   const save = useMutation({
-    mutationFn: () => post<IpList>("/crawler/ip-lists/", form),
+    mutationFn: () => post<IpList>("/crawler/ip-lists/", body),
     onSuccess: (l) => (
       l.error
         ? notifyError(new Error(`Added, but not read: ${l.error}`))
-        : notifyOk(`Added: ${l.prefixes} networks`),
+        : notifyOk(`${l.label || l.name}: ${l.prefixes} networks`),
       invalidate(),
       onClose()
     ),
     onError: notifyError,
   });
   return (
-    <Modal opened onClose={onClose} title="Add a published IP list">
+    <Modal opened onClose={onClose} title="Add an IP list">
       <Stack>
-        <TextInput
-          label="Name"
-          description="Lowercase, e.g. the bot's name: Traffic then counts that bot's visits from it as verified"
-          placeholder="e.g. claudebot"
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.currentTarget.value })}
-          required
+        <Text size="sm" c="dimmed">
+          Big bots publish the addresses they crawl from. Add such a list here,
+          then pick it in a gate: the sites open to those addresses. It is read
+          again every day.
+        </Text>
+        <Select
+          label="Which list"
+          placeholder={
+            catalogue.data?.length === 0
+              ? "Every known list is added: use your own link"
+              : "Pick a list"
+          }
+          data={[
+            ...(catalogue.data ?? []).map((c) => ({
+              value: c.name,
+              label: c.label,
+            })),
+            { value: OWN, label: "Other: my own link…" },
+          ]}
+          value={picked}
+          onChange={setPicked}
+          allowDeselect={false}
         />
-        <TextInput
-          label="Label"
-          placeholder="e.g. Anthropic: ClaudeBot"
-          value={form.label}
-          onChange={(e) => setForm({ ...form, label: e.currentTarget.value })}
-        />
-        <TextInput
-          label="URL"
-          description='https, JSON as Google publishes it: {"prefixes": [{"ipv4Prefix": "…"}, {"ipv6Prefix": "…"}]}'
-          placeholder="https://…/ranges.json"
-          value={form.url}
-          onChange={(e) => setForm({ ...form, url: e.currentTarget.value })}
-          required
-        />
+        {entry && (
+          <Alert variant="light" color={entry.note ? "orange" : "blue"} py={6}>
+            <Text size="xs">{entry.note || "Ready to add."}</Text>
+            <Text size="xs" c="dimmed">
+              {entry.url}
+            </Text>
+          </Alert>
+        )}
+        {own && (
+          <>
+            <TextInput
+              label="Link to the list"
+              description='A JSON file the bot&#39;s owner publishes, like Google&#39;s: {"prefixes": [{"ipv4Prefix": "66.249.64.0/27"}, …]}'
+              placeholder="https://example.com/bot-ips.json"
+              value={form.url}
+              onChange={(e) => setForm({ ...form, url: e.currentTarget.value })}
+              required
+            />
+            <TextInput
+              label="Short name"
+              description="Lowercase. Use the bot's name (e.g. claudebot): Traffic then counts its visits from these addresses as verified"
+              placeholder="e.g. claudebot"
+              value={form.name}
+              onChange={(e) =>
+                setForm({ ...form, name: e.currentTarget.value.toLowerCase() })
+              }
+              required
+            />
+            <TextInput
+              label="Label"
+              placeholder="e.g. Anthropic: ClaudeBot"
+              value={form.label}
+              onChange={(e) =>
+                setForm({ ...form, label: e.currentTarget.value })
+              }
+            />
+          </>
+        )}
         <Group justify="end">
           <Button variant="default" onClick={onClose}>
             Cancel
@@ -278,7 +337,7 @@ function IpListModal({ onClose }: { onClose: () => void }) {
           <Button
             onClick={() => save.mutate()}
             loading={save.isPending}
-            disabled={!form.name.trim() || !form.url.trim()}
+            disabled={!body || !body.name.trim() || !body.url.trim()}
           >
             Add and read
           </Button>
