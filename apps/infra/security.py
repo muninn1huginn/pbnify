@@ -46,6 +46,15 @@ echo "sysctl=$(sysctl -n net.ipv4.tcp_syncookies net.ipv4.conf.all.rp_filter net
   net.ipv4.conf.all.send_redirects net.ipv4.conf.all.accept_source_route net.ipv6.conf.all.accept_redirects \
   net.ipv4.icmp_echo_ignore_broadcasts 2>/dev/null | paste -sd, -)"
 echo "caddy_admin=$(ss -Hltn 'sport = :2019' 2>/dev/null | awk '{print $4}' | paste -sd, -)"
+# behind only when the nightly upgrade ran after apt learned of the newer Caddy and still left the old one
+caddy=$(apt-cache policy caddy 2>/dev/null | awk '/Installed:/{i=$2} /Candidate:/{c=$2} END{print i, c}')
+set -- $caddy
+list=$(ls -t /var/lib/apt/lists/*cloudsmith*caddy*Packages 2>/dev/null | head -1)
+stamp=/var/lib/apt/periodic/unattended-upgrades-stamp
+behind=""
+[ -n "${1:-}" ] && [ "$1" != "(none)" ] && [ "$1" != "${2:-}" ] && [ -n "$list" ] && [ "$stamp" -nt "$list" ] \
+  && behind="$1 < $2"
+echo "caddy_behind=$behind"
 echo "cloudflared=$(systemctl is-active cloudflared 2>/dev/null)"
 keys=$(cat /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys 2>/dev/null)
 echo "key_unrestricted=$(echo "$keys" | grep -E 'pbnify-(deploy|admin)|pbonica-deploy' | grep -vc '^from=')"
@@ -98,6 +107,9 @@ CHECKS = {
     "time_synced": ("Clock synchronised", lambda v: v == "yes", "the clock is not synchronised over NTP"),
     "journal_capped": ("Journal limited in size", lambda v: v not in ("", "0"), "journald has no SystemMaxUse"),
     "caddy_admin": ("Caddy's admin API on localhost only", _loopback, "Caddy's admin API listens beyond localhost"),
+    "caddy_behind": ("Caddy is the latest release", lambda v: v == "",
+                     "the nightly upgrade left an older Caddy (it serves the sites: its fixes matter): "
+                     "apt-get install caddy, and see why unattended-upgrades did not"),
     "key_unrestricted": ("Platform key works only from the platform", lambda v: v == "0",
                          "authorized_keys has the platform key without from=: re-apply the setup"),
 }  # fmt: skip

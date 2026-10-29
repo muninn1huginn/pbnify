@@ -85,6 +85,7 @@ time_synced=yes
 journal_capped=1
 sysctl=1,0,1,1,1,1,0
 caddy_admin=127.0.0.1:2019
+caddy_behind=
 key_unrestricted=0
 foreign_keys=root ssh-ed25519 hetzner-console;admin ssh-rsa -
 listening=22,80,443,2019
@@ -123,6 +124,7 @@ def test_audit_parses_the_probe():
         (("time_synced=yes", "time_synced=no"), "time_synced"),
         (("journal_capped=1", "journal_capped=0"), "journal_capped"),
         (("caddy_admin=127.0.0.1:2019", "caddy_admin=127.0.0.1:2019,*:2019"), "caddy_admin"),
+        (("caddy_behind=", "caddy_behind=2.10.2 < 2.11.7"), "caddy_behind"),
         (("container=lxc", "container=none"), "sysctl"),  # a VM's own kernel: its values are checked
     ],
 )
