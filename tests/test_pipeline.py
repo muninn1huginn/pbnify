@@ -149,9 +149,25 @@ def test_a_redeploy_keeps_the_time_of_files_that_did_not_change(make_site, setti
     assert (live / page.relative_to(live)).stat().st_mtime == 1_600_000_000
 
 
-def test_stale_running_job_is_reaped_and_resumable(make_site):
+def _cut_short(job, step: str, *, ago_s: float = 3600, queue: str = "provisioning"):
+    """A worker killed in the middle of `step`."""
     from datetime import timedelta
 
+    from django.utils import timezone
+
+    from apps.core.models import JobStep
+
+    Job.objects.filter(pk=job.pk).update(status=Job.Status.RUNNING, queue=queue,
+                                         heartbeat_at=timezone.now() - timedelta(seconds=ago_s))  # fmt: skip
+    for s in job.steps.order_by("order"):
+        if s.name == step:
+            break
+        s.status = JobStep.Status.DONE
+        s.save(update_fields=["status"])
+    job.steps.filter(name=step).update(status=JobStep.Status.RUNNING)
+
+
+def test_a_job_its_worker_lost_resumes_from_the_step_it_was_on(make_site, django_capture_on_commit_callbacks):
     from django.utils import timezone
 
     from apps.core.jobs import reap_stale_jobs
@@ -159,20 +175,63 @@ def test_stale_running_job_is_reaped_and_resumable(make_site):
 
     site = make_site()
     job = create_job("launch_site", site)
-    # Simulate a worker killed in the middle of a step.
-    Job.objects.filter(pk=job.pk).update(status=Job.Status.RUNNING, heartbeat_at=timezone.now() - timedelta(hours=1))
-    job.steps.filter(name="validate").update(status=JobStep.Status.RUNNING)
+    _cut_short(job, "validate")
     fresh = create_job("redeploy_site", make_site("fresh.test"))
     Job.objects.filter(pk=fresh.pk).update(status=Job.Status.RUNNING, heartbeat_at=timezone.now())
 
+    with django_capture_on_commit_callbacks(execute=False) as sent:
+        assert reap_stale_jobs(stale_after=900) == [], "resumed, not failed"
+    job.refresh_from_db()
+    assert job.status == Job.Status.PENDING and job.params["resumes"] == 1
+    assert job.steps.get(name="validate").status == JobStep.Status.PENDING
+    assert "resumed from validate (1/3)" in job.log
+    assert Job.objects.get(pk=fresh.pk).status == Job.Status.RUNNING, "live job untouched"
+    for callback in sent:
+        callback()  # eager: the resumed job runs to the end
+    job.refresh_from_db()
+    assert job.status == Job.Status.SUCCEEDED and job.queue == "provisioning"
+
+
+def test_a_step_that_may_have_spent_money_is_left_to_a_person_and_resumes_have_an_end(make_site):
+    from apps.core.jobs import MAX_RESUMES, reap_stale_jobs
+
+    job = create_job("launch_site", make_site())
+    _cut_short(job, "assign_server")  # it may have ordered a VPS
     assert reap_stale_jobs(stale_after=900) == [job.pk]
     job.refresh_from_db()
-    assert job.status == Job.Status.FAILED and "interrupted" in job.error
-    assert job.steps.get(name="validate").status == JobStep.Status.FAILED
-    assert Job.objects.get(pk=fresh.pk).status == Job.Status.RUNNING, "live job untouched"
+    assert job.status == Job.Status.FAILED and "assign_server is not repeated by itself" in job.error
 
-    reset_step(job)
-    assert run_job(job.pk).status == Job.Status.SUCCEEDED
+    again = create_job("redeploy_site", make_site("again.test"), params={"resumes": MAX_RESUMES})
+    _cut_short(again, "build_and_upload")
+    assert reap_stale_jobs(stale_after=900) == [again.pk]
+    assert f"resumed {MAX_RESUMES} times already" in Job.objects.get(pk=again.pk).error
+
+
+def test_a_starting_worker_takes_back_the_jobs_of_its_queues_at_once(make_site, django_capture_on_commit_callbacks):
+    from types import SimpleNamespace
+
+    from apps.core.tasks import take_back_interrupted_jobs
+
+    mine = create_job("redeploy_site", make_site())
+    other = create_job("redeploy_site", make_site("other.test"))
+    _cut_short(mine, "build_and_upload", ago_s=5, queue="deploy")  # a heartbeat seconds old: the deploy just now
+    _cut_short(other, "build_and_upload", ago_s=5, queue="wayback")
+    worker = SimpleNamespace(task_consumer=SimpleNamespace(queues=[SimpleNamespace(name="deploy")]))
+    with django_capture_on_commit_callbacks(execute=False):
+        take_back_interrupted_jobs(worker)
+    assert Job.objects.get(pk=mine.pk).status == Job.Status.PENDING
+    assert Job.objects.get(pk=other.pk).status == Job.Status.RUNNING, "another queue's worker may be running it"
+
+
+def test_a_job_keeps_its_queue_and_a_retry_goes_there_again(make_site, monkeypatch, settings):
+    from apps.core import tasks
+
+    job = create_job("aigen_run", make_site())
+    sent = []
+    settings.CELERY_TASK_ALWAYS_EAGER = False
+    monkeypatch.setattr(tasks.run_job_task, "apply_async", lambda args, queue: sent.append((args[0], queue)))
+    tasks.enqueue_job(job, queue="generation")
+    assert Job.objects.get(pk=job.pk).queue == "generation" and sent == [(job.pk, "generation")]
 
 
 def test_second_delivery_waits_for_the_running_worker(make_site, settings):

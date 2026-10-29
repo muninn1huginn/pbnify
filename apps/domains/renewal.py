@@ -75,7 +75,7 @@ def renew_step(ctx: StepContext) -> dict:
     return {"expires_at": str(domain.expires_at), "price": str(price)}
 
 
-@register_pipeline("renew_domain")
+@register_pipeline("renew_domain", not_resumed=("renew",))  # a second run pays again
 def renew_steps():
     return [("renew", renew_step)]
 

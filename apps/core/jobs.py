@@ -52,11 +52,15 @@ class StepContext:
 
 Step = tuple[str, Callable[[StepContext], dict | None]]
 PIPELINES: dict[str, Callable[[], list[Step]]] = {}
+# Steps a lost worker leaves to a person: cut short, they may have spent money that a second run spends again
+NOT_RESUMED: dict[str, frozenset[str]] = {}
+MAX_RESUMES = 3  # a job that keeps taking its worker down stops being resumed
 
 
-def register_pipeline(job_type: str):
+def register_pipeline(job_type: str, *, not_resumed: tuple[str, ...] = ()):
     def deco(fn):
         PIPELINES[job_type] = fn
+        NOT_RESUMED[job_type] = frozenset(not_resumed)
         return fn
 
     return deco
@@ -193,23 +197,55 @@ def reset_step(job: Job, step_name: str | None = None) -> None:
     job.save(update_fields=["status", "error", "finished_at", "updated_at"])
 
 
-def reap_stale_jobs(stale_after: float) -> list[int]:
-    """Mark RUNNING jobs whose worker went silent as FAILED ("interrupted") so they can be retried.
+def guess_queue(job: Job) -> str:
+    """Where a job sent before the queue was recorded goes (the Jobs page's old guess)."""
+    return "wayback" if job.job_type.startswith("wayback") else "provisioning"
 
-    Under Celery a lost worker's task is redelivered (acks_late) and simply resumes; this covers the
-    cases where nothing will ever pick it up again (killed process, purged queue, eager/dev runs).
+
+def reap_stale_jobs(stale_after: float, queues: tuple[str, ...] | None = None) -> list[int]:
+    """Resume RUNNING jobs whose worker went silent (a deploy restarted it, it was killed) from the step it was on,
+    or mark them FAILED ("interrupted") for a person to retry when that step must not run twice or they were
+    resumed MAX_RESUMES times already. Returns the jobs that failed.
+
+    `queues`: a worker starting on those queues takes back their running jobs at once, whatever their heartbeat:
+    nothing else consumes them (one worker per queue). Otherwise the jobs silent for `stale_after` seconds.
+    Under Celery a lost worker's message comes back too (acks_late, after the visibility timeout); run_job then
+    finds the job finished or running and leaves it.
     """
-    cutoff = timezone.now() - timedelta(seconds=stale_after)
+    running = Job.objects.filter(status=Job.Status.RUNNING)
+    if queues is not None:
+        running = running.filter(queue__in=queues)
+    else:
+        cutoff = timezone.now() - timedelta(seconds=stale_after)
+        running = running.filter(
+            models.Q(heartbeat_at__lt=cutoff) | models.Q(heartbeat_at__isnull=True, updated_at__lt=cutoff)
+        )
     reaped = []
-    for job in Job.objects.filter(status=Job.Status.RUNNING).filter(
-        models.Q(heartbeat_at__lt=cutoff) | models.Q(heartbeat_at__isnull=True, updated_at__lt=cutoff)
-    ):
+    for pk in running.values_list("pk", flat=True):
         with transaction.atomic():
-            job = Job.objects.select_for_update().get(pk=job.pk)
+            job = Job.objects.select_for_update().get(pk=pk)
             if job.status != Job.Status.RUNNING:
                 continue
             last = job.heartbeat_at or job.updated_at
+            step = job.steps.filter(status=JobStep.Status.RUNNING).first()
+            resumes = int((job.params or {}).get("resumes", 0))
+            once = step is not None and step.name in NOT_RESUMED.get(job.job_type, ())
+            if not once and resumes < MAX_RESUMES:
+                job.steps.filter(status=JobStep.Status.RUNNING).update(status=JobStep.Status.PENDING)
+                job.status = Job.Status.PENDING
+                job.heartbeat_at = None
+                job.params = {**(job.params or {}), "resumes": resumes + 1}
+                job.save(update_fields=["status", "heartbeat_at", "params", "updated_at"])
+                where = f"from {step.name}" if step else "where it stopped"
+                job.append_log(f"worker lost at {last:%Y-%m-%d %H:%M:%S} (a restart?): resumed {where} "
+                               f"({resumes + 1}/{MAX_RESUMES})")  # fmt: skip
+                transaction.on_commit(lambda job=job: _send(job))
+                continue
             msg = f"interrupted: no heartbeat since {last:%Y-%m-%d %H:%M:%S} (worker lost)"
+            if once:
+                msg += f"; {step.name} is not repeated by itself: check what it did, then retry"
+            elif resumes:
+                msg += f"; resumed {resumes} times already"
             job.steps.filter(status=JobStep.Status.RUNNING).update(
                 status=JobStep.Status.FAILED, error=msg, finished_at=timezone.now()
             )
@@ -221,6 +257,12 @@ def reap_stale_jobs(stale_after: float) -> list[int]:
             reaped.append(job.pk)
             _finished(job)
     return reaped
+
+
+def _send(job: Job) -> None:
+    from .tasks import enqueue_job
+
+    enqueue_job(job, queue=job.queue or guess_queue(job))
 
 
 PURGE_BATCH = 1000

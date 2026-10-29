@@ -294,7 +294,7 @@ def health(ctx):
     return result
 
 
-@register_pipeline("launch_site")
+@register_pipeline("launch_site", not_resumed=("assign_server",))  # cut short, it may have ordered a VPS
 def launch_site_steps():
     return [
         ("validate", validate),

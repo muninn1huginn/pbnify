@@ -83,6 +83,9 @@ class Job(TimeStamped):
     object_repr = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
     params = models.JSONField(default=dict, blank=True)
+    queue = models.CharField(
+        max_length=32, blank=True, help_text="The Celery queue it was sent to: a retry or a resume goes there again"
+    )
     error = models.TextField(blank=True)
     log = models.TextField(blank=True)
     started_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)

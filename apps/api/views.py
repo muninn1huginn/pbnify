@@ -16,7 +16,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core import remote, twofactor
-from apps.core.jobs import create_job, reset_step
+from apps.core.jobs import create_job, guess_queue, reset_step
 from apps.core.middleware import client_ip
 from apps.core.models import AuditLog, Job
 from apps.core.tasks import enqueue_job
@@ -817,8 +817,7 @@ class JobViewSet(viewsets.ReadOnlyModelViewSet):
         reset_step(job, request.data.get("step"))
         if job.dismissed_at:  # failing again shows again
             Job.objects.filter(pk=job.pk).update(dismissed_at=None)
-        queue = "wayback" if job.job_type.startswith("wayback") else "provisioning"
-        enqueue_job(job, queue=queue)
+        enqueue_job(job, queue=job.queue or guess_queue(job))
         job.refresh_from_db()
         return Response(s.JobDetailSerializer(job).data)
 
