@@ -1,4 +1,4 @@
-"""The buttons under a Telegram message (render.buttons): acknowledge, read, mute for a day.
+"""The buttons under older Telegram messages (render.buttons: new ones carry none): acknowledge, read, mute for a day.
 
 A press comes back with the bot's updates (telegram_link.poll) as a callback_query. It acts only for the person
 the notification is for, and only from the private chat linked to their account: Telegram tells who pressed, and a
@@ -15,7 +15,6 @@ from . import render, services
 from .channels import DeliveryError
 from .channels.telegram import call, keyboard
 from .models import Notification, NotificationMute
-from .targets import absolute
 
 log = logging.getLogger(__name__)
 
@@ -67,8 +66,7 @@ def handle(config, query: dict) -> bool:
         if mine and message.get("message_id"):
             notification.refresh_from_db()
             left = tuple(b for b in render.buttons(notification) if b[1] != f"{action}:{pk}")
-            link = absolute(notification.target_url or notification.event.target_url)
-            markup = keyboard(left, link) if left or link else {"inline_keyboard": []}
+            markup = keyboard(left) if left else {"inline_keyboard": []}
             where = {"chat_id": message["chat"]["id"], "message_id": message["message_id"]}
             call(config, "editMessageReplyMarkup", {**where, "reply_markup": markup})
     except DeliveryError as exc:  # the action stands; only the answer did not get through

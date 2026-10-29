@@ -41,8 +41,8 @@ STYLE_KEYS = (*KEYS, HOVER)  # what a block's style may have: the breakpoints an
 
 _LENGTH = r"(?:0|-?\d{1,4}(?:\.\d{1,2})?(?:px|rem|em|%|vw|vh))"
 _PX_EM = r"(?:0|-?\d{1,3}(?:\.\d{1,2})?(?:px|rem|em))"
-# a colour, or one of the site's colour tokens every site defines (apps/builder/site_templates/*/style.css: the background's
-# variable is named differently from site to site, so it is not offered)
+# a colour, or one of the site's colour tokens every site defines (site_templates/*/style.css beside this module: the
+# background's variable is named differently from site to site, so it is not offered)
 _COLOR = r"(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|var\(--(?:primary|accent)\))"
 # a step of the site's spacing scale (its design token "spacing", SPACE_STEPS), written as the length it is there
 _STEP = r"s[1-8]"

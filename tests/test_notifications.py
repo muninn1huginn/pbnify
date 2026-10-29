@@ -739,18 +739,16 @@ def press(tg, chat_id: str, data: str, update_id: int):
     return telegram_link.poll()
 
 
-def test_a_telegram_message_carries_buttons_that_act_only_for_its_recipient(site, owner, tg, commit):
+def test_an_older_messages_buttons_act_only_for_its_recipient_and_new_ones_have_none(site, owner, tg, commit):
     from apps.notifications import telegram_link  # noqa: F401 - the poller the buttons come through
 
     with commit():
         events.emit("deploy.failed", obj=site, message="health check failed")
     sent = next(m for m in tg.sent if m["chat_id"] == "2002")
-    opens, actions = sent["reply_markup"]["inline_keyboard"]
     n = mine(owner).get()
-    assert opens == [{"text": "🔗 Open in PBNify", "url": f"https://pbnify.test/sites/{site.pk}"}]
-    labels = [b["callback_data"] for b in actions]
-    assert labels == [f"ack:{n.pk}", f"read:{n.pk}", f"mute:{n.pk}"], "critical: acknowledge first"
+    assert "reply_markup" not in sent, "no buttons: the link is in the text"
     assert sent["parse_mode"] == "HTML" and "<blockquote>health check failed</blockquote>" in sent["text"]
+    assert f'<a href="https://pbnify.test/sites/{site.pk}">' in sent["text"]
 
     assert press(tg, "1001", f"ack:{n.pk}", 1) == 0, "the admin's chat cannot press Olga's"
     n.refresh_from_db()
@@ -759,8 +757,8 @@ def test_a_telegram_message_carries_buttons_that_act_only_for_its_recipient(site
     n.refresh_from_db()
     assert not n.awaiting_ack and n.acknowledged_at and n.read_at
     edit = next(a for m, a in tg.answers if m == "editMessageReplyMarkup")
-    assert [b["callback_data"] for b in edit["reply_markup"]["inline_keyboard"][1]] == [f"mute:{n.pk}"], (
-        "the pressed button leaves the row, and read goes with the acknowledgement; the link stays"
+    assert [b["callback_data"] for b in edit["reply_markup"]["inline_keyboard"][0]] == [f"mute:{n.pk}"], (
+        "the pressed button leaves the row, and read goes with the acknowledgement"
     )
     assert AuditLog.objects.filter(details__action="notification_acknowledged").exists()
 
@@ -827,14 +825,13 @@ def test_samples_of_every_type_go_to_ones_chat_and_nothing_is_stored(owner, tg, 
     assert len(tg.sent) == len([k for k in catalog.EVENT_TYPES if k.startswith("traffic.")])
 
 
-def test_a_message_escapes_what_the_event_says_and_survives_a_refused_link_button(site, owner, tg, commit):
-    tg.script["2002"] = [(400, {"ok": False, "description": "Bad Request: BUTTON_URL_INVALID"})]
+def test_a_message_escapes_what_the_event_says_and_the_email_says_the_same(site, owner, tg, commit):
     with commit():
         events.emit("deploy.failed", obj=site, message="<b>boom</b> & <a href='x'>")
     sent = [m for m in tg.sent if m["chat_id"] == "2002"]
-    assert len(sent) == 1 and [r[0].get("url") for r in sent[0]["reply_markup"]["inline_keyboard"]] == [None]
+    assert len(sent) == 1
     assert "&lt;b&gt;boom&lt;/b&gt; &amp; &lt;a href='x'&gt;" in sent[0]["text"], "escaped, not markup"
-    assert f'<a href="https://pbnify.test/sites/{site.pk}">' in sent[0]["text"], "the link stays in the text"
+    assert f'<a href="https://pbnify.test/sites/{site.pk}">' in sent[0]["text"]
     email = next(m for m in mail.outbox if "olga" in m.to[0])
     assert "<b>boom</b> & <a href='x'>" in email.body and "Open in PBNify → https://pbnify.test" in email.body
     assert "&lt;b&gt;boom" in email.alternatives[0][0] and "#deploy #failed" in email.body

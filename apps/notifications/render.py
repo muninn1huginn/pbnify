@@ -5,7 +5,7 @@ escaped, so nothing in an event can turn into markup."""
 import html
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import timedelta
 
 from django.utils import timezone
@@ -29,10 +29,7 @@ class Message:
     subject: str
     text: str
     html: str
-    # (label, action) a channel may offer under the message: Telegram's buttons (apps.notifications.buttons)
-    buttons: tuple[tuple[str, str], ...] = field(default=())
     telegram: str = ""  # the same message in Telegram's HTML
-    link: str = ""  # the console page it leads to, for an "Open" button
 
 
 ACK, READ, MUTE = "ack", "read", "mute"
@@ -40,8 +37,8 @@ MUTE_HOURS = 24
 
 
 def buttons(n: Notification) -> tuple[tuple[str, str], ...]:
-    """What the person can do from the message: acknowledge a critical one still waiting, mark it read, silence
-    its event type for a day (the action carries the notification: whose it is is checked when pressed)."""
+    """The buttons messages sent before 2026-10-29 carry (new ones have none): acknowledge, read, mute for a day.
+    A press on one is still answered (apps.notifications.buttons), and the row left after it drawn from here."""
     out = []
     if n.awaiting_ack:
         out.append(("✅ Acknowledge", f"{ACK}:{n.pk}"))
@@ -79,7 +76,7 @@ def _link(url: str, label: str = "Open in PBNify →") -> str:
     return f'<a href="{html.escape(url, quote=True)}">{label}</a>' if url else ""
 
 
-def message(subject: str, telegram: str, link: str = "", severity: str = "", buttons=()) -> Message:
+def message(subject: str, telegram: str, severity: str = "") -> Message:
     """The Telegram HTML is the source: the email gets it as HTML, the plain text has its tags taken out."""
     plain = re.sub(r'<a href="([^"]*)">([^<]*)</a>', lambda m: f"{m[2]} {html.unescape(m[1])}", telegram)
     plain = html.unescape(re.sub(r"<[^>]+>", "", plain))
@@ -87,8 +84,7 @@ def message(subject: str, telegram: str, link: str = "", severity: str = "", but
                   f'{COLOR.get(severity, "#999")};background:#f6f7f6">', telegram).replace("\n", "<br>")  # fmt: skip
     page = (f'<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:14px;line-height:1.5;'
             f'border-top:4px solid {COLOR.get(severity, "#2f9b68")};padding:12px 4px">{body}</div>')  # fmt: skip
-    return Message(subject=subject[:200], text=plain.strip()[:4000], html=page, buttons=tuple(buttons),
-                   telegram=telegram.strip()[:4000], link=link)  # fmt: skip
+    return Message(subject=subject[:200], text=plain.strip()[:4000], html=page, telegram=telegram.strip()[:4000])
 
 
 def notification(n: Notification, purpose: str = NotificationDelivery.Purpose.NOTIFY) -> Message:
@@ -115,7 +111,7 @@ def notification(n: Notification, purpose: str = NotificationDelivery.Purpose.NO
     elif e.is_incident and e.resolved_at is None:
         facts.append("📍 Incident open: it closes by itself when fixed")
     if n.awaiting_ack:
-        facts.append("⏳ Waiting for your acknowledgment, or it escalates to the admins")
+        facts.append("⏳ Acknowledge it in PBNify, or it escalates to the admins")
     if facts:
         lines += ["", *facts]
     link = absolute(n.target_url or e.target_url)
@@ -123,7 +119,7 @@ def notification(n: Notification, purpose: str = NotificationDelivery.Purpose.NO
     if link:
         lines.append(_link(link))
     subject = f"[PBNify] {'ESCALATION: ' if escalation else ''}{e.title}"
-    return message(subject, "\n".join(lines), link, e.severity, buttons(n))
+    return message(subject, "\n".join(lines), e.severity)
 
 
 def _counts(severities: Counter) -> str:
@@ -151,7 +147,7 @@ def digest(notifications: list[Notification]) -> Message:
     link = absolute("/notifications")
     lines += ["", _link(link, "Open all in PBNify →")] if link else []
     worst = max((n.event.severity for n in notifications), key=lambda s: RANK.get(s, 0), default=Severity.INFO)
-    return message(f"[PBNify] Daily digest: {count} notification(s)", "\n".join(lines), link, worst)
+    return message(f"[PBNify] Daily digest: {count} notification(s)", "\n".join(lines), worst)
 
 
 def daily_report(user, now) -> Message:
@@ -185,4 +181,4 @@ def daily_report(user, now) -> Message:
     link = absolute("/notifications")
     lines += ["", _link(link)] if link else []
     worst = max((e.severity for e in still_open), key=lambda s: RANK[s], default=Severity.SUCCESS)
-    return message("[PBNify] The last 24 h", "\n".join(lines), link, worst)
+    return message("[PBNify] The last 24 h", "\n".join(lines), worst)
