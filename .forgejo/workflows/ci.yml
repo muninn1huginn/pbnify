@@ -454,3 +454,37 @@ jobs:
           esac
           bash deploy/ci/notify.sh "$icon PBNify ${SHA:0:12}: ${RESULT:-no result ($JOB_STATUS)}
           $RUN_URL"
+
+  # A push to main that fails a check is never deployed, and the deploy job (which tells Telegram) never runs:
+  # without this the team learns of it only by noticing production did not change. The nightly run too (new CVEs).
+  failed:
+    name: Tell Telegram what failed (nothing deployed)
+    needs: [changes, python, frontend, e2e, secrets, shell, image]
+    if: >-
+      ${{ failure() && (github.event_name == 'schedule'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    runs-on: docker
+    container:
+      image: node:24.21.0-bookworm
+    env:
+      SHA: ${{ github.sha }}
+      EVENT: ${{ github.event_name }}
+      NEEDS: ${{ toJSON(needs) }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Telegram
+        run: |
+          git config --global --add safe.directory "$PWD"
+          failed=$(node -e 'const n = JSON.parse(process.env.NEEDS);
+            console.log(Object.keys(n).filter((k) => n[k].result === "failure").join(", ") || "a check")')
+          if [ "$EVENT" = schedule ]; then
+            what="🌙 PBNify nightly check failed: $failed"
+          else
+            what="❌ PBNify ${SHA:0:12} not deployed: $failed failed
+          $(git log -1 --format=%s "$SHA" | cut -c1-200)"
+          fi
+          bash deploy/ci/notify.sh "$what
+          $RUN_URL"
