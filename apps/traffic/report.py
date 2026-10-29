@@ -8,6 +8,7 @@ Everything is sums over (site, day) rows in SQL, so filtering, sorting and pagin
 the number of sites (the Monitoring page's approach, apps.api.monitoring).
 """
 
+import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -21,7 +22,7 @@ from apps.domains.models import Tag
 from apps.projects.access import is_admin, sites_for
 from apps.sites.models import Site
 
-from . import ranges
+from . import agent, ranges
 from .models import TrafficDay, TrafficPage, TrafficServerState, TrafficSite
 
 PERIODS = (7, 30, 90)
@@ -29,6 +30,11 @@ PERIODS = (7, 30, 90)
 GOOGLEBOT_WINDOW, GOOGLEBOT_GONE_DAYS, LIVE_DAYS = 14, 3, 14
 ZERO_DAYS, ZERO_BEFORE_DAYS, ZERO_MIN_AVG = 2, 14, 10
 NOT_FOUND_FACTOR, NOT_FOUND_MIN = 5, 100
+# What scanners ask a static site for: server code, dotfiles, configs and secrets, admin and API ends it never had
+PROBE_RE = re.compile(r"(?i)(/\.|\.(php\d?|aspx?|jsp|cgi|pl|env|ini|ya?ml|sql|bak|old|conf|config|log|sh|json|toml|"
+                      r"pem|key|zip|tar|gz|rar|7z)$|^/(wp-|wordpress|admin|administrator|api|cgi-bin|phpmyadmin|pma|"
+                      r"vendor|actuator|_profiler|debug|console|server-status|login|register|soap|xml|owa|ecp|"
+                      r"remote|boaform|hnap1|telescope|solr|druid|geoserver|manager)(/|$))")  # fmt: skip
 STALE_HOURS = 6
 DEPLOY_WINDOW = 7  # days before and after a deploy compared on a site's page
 SERIES = ("pageviews", "visitors", "googlebot", "bot_requests", "not_found")  # per day, on every chart
@@ -199,10 +205,27 @@ def signals(sites, today: date | None = None) -> Signals:
         usual = (r["nf_before"] or 0) / ZERO_BEFORE_DAYS
         if (r["nf_last"] or 0) >= NOT_FOUND_MIN and r["nf_last"] > NOT_FOUND_FACTOR * max(usual, 1):
             out.not_found_spike.append({**site, "not_found": r["nf_last"], "usual": round(usual)})
+    if out.not_found_spike:
+        paths = dict(TrafficDay.objects.filter(site__in=[s["id"] for s in out.not_found_spike], day=last)
+                     .values_list("site_id", "not_found_paths"))  # fmt: skip
+        for s in out.not_found_spike:
+            s.update(not_found_cause(s["not_found"], paths.get(s["id"]) or {}))
     for items in map(out.of, Signals.KINDS):
         items.sort(key=lambda s: s["domain"])
     out.unsure = sites.count() - sure.count() + gapped
     return out
+
+
+def not_found_cause(total: int, paths: dict) -> dict:
+    """Who made a day's 404s: a broken link sends many to a few of the site's own addresses; a scanner sends them
+    to hundreds of addresses once each, or to what a static site never has (PROBE_RE). Scanned: nothing to fix.
+    paths: the day's top 404 addresses (TrafficDay.not_found_paths)."""
+    pages = sorted(((n, p) for p, n in paths.items() if p != agent.OVERFLOW and not PROBE_RE.search(p)), reverse=True)
+    top = pages[:3]
+    if sum(n for n, _ in top) * 2 >= total:
+        return {"cause": "links", "paths": [p for _, p in top]}
+    probes = sorted(((n, p) for p, n in paths.items() if p != agent.OVERFLOW and PROBE_RE.search(p)), reverse=True)
+    return {"cause": "scan", "paths": [p for _, p in probes[:3]]}
 
 
 def stale_servers(sites) -> list[dict]:

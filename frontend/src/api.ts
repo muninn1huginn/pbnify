@@ -1711,7 +1711,7 @@ export interface TrafficSummary {
   signals: {
     googlebot_gone: (SiteRef & { last_seen: string | null })[];
     traffic_zero: (SiteRef & { before_per_day: number })[];
-    not_found_spike: (SiteRef & { not_found: number; usual: number })[];
+    not_found_spike: (SiteRef & { not_found: number; usual: number; cause: "links" | "scan"; paths: string[] })[];
     /** sites whose data cannot carry a signal now (not current, not complete, an error, lost log) */
     unsure: number;
     googlebot_verified: boolean;

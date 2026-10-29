@@ -431,7 +431,8 @@ def test_signals_googlebot_gone_traffic_zero_and_a_burst_of_404s(live, google_ra
     s = report.signals(Site.objects.filter(pk=live.pk))
     assert [x["domain"] for x in s.googlebot_gone] == [live.domain.name]
     assert s.traffic_zero[0]["before_per_day"] == 50
-    assert s.not_found_spike[0] == {"id": live.pk, "domain": live.domain.name, "not_found": 400, "usual": 2}
+    assert s.not_found_spike[0] == {"id": live.pk, "domain": live.domain.name, "not_found": 400, "usual": 2,
+                                    "cause": "scan", "paths": []}  # fmt: skip
 
 
 def test_a_young_or_quiet_site_raises_no_signal(live):
@@ -518,6 +519,28 @@ def test_the_daily_look_tells_once_and_closes_when_fine_again(live, google_range
     assert alerts.evaluate()["closed"] == 2
     assert gone.get().resolved_at is not None
     assert NotificationEvent.objects.filter(event_type="traffic.googlebot_back").exists()
+
+
+def test_a_burst_of_404s_says_whether_a_link_is_broken_or_a_scanner_probed(live):
+    from apps.notifications.models import NotificationEvent
+    from apps.traffic import alerts
+
+    collected(live)
+    scanned = {"/.git/HEAD": 6, "/credentials.json": 4, "/api/v1/secrets": 4, "/wp-login.php": 3, "/old-1/": 1}
+    days_of(live, {ago: {"not_found": 1213 if ago == 1 else 2, "not_found_paths": scanned if ago == 1 else {}}
+                   for ago in range(1, 18)})  # fmt: skip
+    alerts.evaluate()
+    scan = NotificationEvent.objects.get(event_type="traffic.not_found_spike")
+    assert scan.title.endswith(": a scanner") and scan.severity == "info", "nothing to fix: below Telegram"
+    assert "/.git/HEAD" in scan.message and "nothing to fix" in scan.message
+
+    TrafficDay.objects.filter(site=live, day=timezone.localdate() - timedelta(days=1)).update(
+        not_found=300, not_found_paths={"/blog/old-post/": 240, "/.env": 30, "/menu/": 20})  # fmt: skip
+    scan.delete()
+    alerts.evaluate()
+    broken = NotificationEvent.objects.get(event_type="traffic.not_found_spike")
+    assert broken.title.endswith("a broken link?") and broken.severity == "warning"
+    assert "/blog/old-post/, /menu/" in broken.message
 
 
 def test_the_sites_list_and_the_dashboard_show_it(live, admin_api):

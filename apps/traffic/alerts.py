@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from apps.infra.models import Server
 from apps.notifications.events import default_key, emit, open_incidents, resolve
+from apps.notifications.models import Severity
 from apps.sites.models import Site
 
 from . import report
@@ -38,8 +39,18 @@ def evaluate(today=None) -> dict:
     day = (today or timezone.localdate()).isoformat()
     for s in found.not_found_spike:
         site = by_id[s["id"]]
-        emit("traffic.not_found_spike", obj=site, title=f"{s['not_found']} 404s on {s['domain']}",
-             message=f"Usually {s['usual']} a day: a broken link or bots probing (the site's Traffic tab lists them).",
+        listed = ", ".join(s["paths"])
+        if s["cause"] == "links":
+            title = f"{s['not_found']} 404s on {s['domain']}: a broken link?"
+            message = f"Usually {s['usual']} a day; most went to {listed} (the site's Traffic tab lists them)."
+        else:  # below the Telegram default: there is nothing to fix
+            title = f"{s['not_found']} 404s on {s['domain']}: a scanner"
+            message = (
+                f"Usually {s['usual']} a day. Bots probing for files a static site does not have"
+                f"{f' ({listed}, …)' if listed else ''}, each address a few times: nothing to fix on the site."
+            )
+        emit("traffic.not_found_spike", obj=site, title=title, message=message,
+             severity=Severity.WARNING if s["cause"] == "links" else Severity.INFO,
              target_url=f"/sites/{s['id']}?tab=traffic",
              dedup_key=f"{default_key('traffic.not_found_spike', site)}:{day}")  # fmt: skip
     # an incident closes when its site is fine again on sure data; a site whose data is unsure keeps it open

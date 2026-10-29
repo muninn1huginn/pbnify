@@ -113,7 +113,7 @@ function Signals({ data, isAdmin }: { data: TrafficSummary; isAdmin: boolean }) 
       items: s.not_found_spike.map((x) => ({
         id: x.id,
         domain: x.domain,
-        note: `${x.not_found} (usually ${x.usual})`,
+        note: `${x.not_found} (usually ${x.usual})${x.cause === "scan" ? ", a scanner" : ""}`,
       })),
     },
   ].filter((g) => g.items.length);
