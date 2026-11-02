@@ -173,6 +173,27 @@ def _check_certificate(site, result: dict, resolve) -> None:
         resolve(key, "ssl.expiring")
 
 
+def _tell_projects_of_expiring(domains, days: int, severity: str, today) -> None:
+    """The operators of each project (owner, members) about their own expiring domains only: one notification a
+    project, naming none of another project's (admins have the alert's)."""
+    from collections import defaultdict
+
+    from apps.notifications.events import emit
+
+    by_project = defaultdict(list)
+    for domain in domains.exclude(project__isnull=True).only("name", "project_id"):
+        by_project[domain.project_id].append(domain)
+    for project_id, own in by_project.items():
+        people = list(audience_of_domains(own).filter(is_superuser=False).values_list("pk", flat=True))
+        if not people:
+            continue
+        names = sorted(d.name for d in own)
+        shown = ", ".join(names[:10]) + (f" … (+{len(names) - 10})" if len(names) > 10 else "")
+        emit("domains.expiring", dedup_key=f"domains:expiring:{days}d:{today}:project:{project_id}",
+             title=f"{len(names)} of your domains expire in ≤{days} days", message=shown, severity=severity,
+             target_url="/monitoring", recipients=people, metadata={"affected": names[:50]})  # fmt: skip
+
+
 @shared_task
 def check_domain_expiry():
     """Domains that will be lost unless someone renews them (Domain.lapsing: auto-renew off). One with auto-renew
@@ -187,6 +208,7 @@ def check_domain_expiry():
         )
         names = list(soon.values_list("name", flat=True))
         if names:
+            # The alert (Monitoring shows each person their own names) and its notification: admins
             open_alert(
                 f"domains:expiring:{days}d:{today}",
                 f"{len(names)} domains expire in ≤{days} days",
@@ -194,6 +216,7 @@ def check_domain_expiry():
                 severity,
                 event_type="domains.expiring",
             )
+            _tell_projects_of_expiring(soon, days, severity, today)
     SiteCheck.objects.filter(
         checked_at__lt=timezone.now() - timedelta(days=settings.MONITOR_CHECK_RETENTION_DAYS)
     ).delete()

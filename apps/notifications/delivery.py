@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.core.models import AuditLog
 
-from . import render, rules
+from . import render, rules, targets
 from .channels import ADAPTERS, PermanentError, TransientError
 from .models import (
     NotificationChannelConfig,
@@ -64,6 +64,8 @@ def _claim(delivery_id: int, now) -> tuple[NotificationDelivery | None, Outcome 
             d.status, d.last_error = D.SKIPPED, "The channel is switched off or not set up"
         elif not adapter.address(profile):
             d.status, d.last_error = D.SKIPPED, "The recipient has no address on this channel"
+        elif not targets.may_see(d.notification.recipient, d.notification.event):
+            d.status, d.last_error = D.SKIPPED, "The recipient may no longer see this (access changed meanwhile)"
         elif (d.purpose == NotificationDelivery.Purpose.NOTIFY and not critical
               and rules.over_hourly_cap(d.notification.recipient_id, d.channel, cap, now)):  # fmt: skip
             d.status, d.last_error = D.DIGEST, f"Over {cap} messages an hour: moved to the daily digest"
@@ -172,6 +174,14 @@ def send_digests(now=None) -> int:
             profile = NotificationProfile.of(rows[0].notification.recipient)
             if hour != profile.digest_hour and rows[0].created_at > now - DIGEST_OVERDUE:
                 continue
+            gone = [r.pk for r in rows if not targets.may_see(r.notification.recipient, r.notification.event)]
+            if gone:
+                NotificationDelivery.objects.filter(pk__in=gone).update(
+                    status=D.SKIPPED, last_error="The recipient may no longer see this (access changed meanwhile)",
+                    updated_at=now)  # fmt: skip
+                rows = [r for r in rows if r.pk not in gone]
+                if not rows:
+                    continue
             config = NotificationChannelConfig.of(channel)
             adapter = ADAPTERS[channel]
             ids = [r.pk for r in rows]

@@ -83,10 +83,26 @@ def admins():
 
 
 def audience(obj):
-    """Everyone who may see the object: admins, and for a project's object its owner, members and the person who
-    added the domain."""
+    """Everyone who may see the object: admins, and for a project's object its owner and members (as the API: who
+    added the domain does not count, apps.projects.access)."""
     domain = _domain_of(obj) if obj is not None else None
     return admins() if domain is None else audience_of_domains([domain])
+
+
+def may_see(user, event) -> bool:
+    """May the person still get this event now (a delivery waits: quiet hours, the digest, a retry)? An object of a
+    project: only while they are in its audience (removed from the project meanwhile: no). Otherwise the people the
+    event was addressed to, or admins."""
+    if not user.is_active:
+        return False
+    if user.is_superuser:
+        return True
+    from .dispatch import related_object
+
+    obj = related_object(event)
+    if obj is not None and _domain_of(obj) is not None:
+        return audience(obj).filter(pk=user.pk).exists()
+    return event.audience is not None and user.pk in event.audience
 
 
 def audience_of_domains(domains):

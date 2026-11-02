@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from . import catalog
 from .models import RANK, Notification, NotificationDelivery, Severity
-from .targets import absolute
+from .targets import absolute, may_see
 
 MARK = {Severity.CRITICAL: "🔴", Severity.WARNING: "🟠", Severity.SUCCESS: "🟢", Severity.INFO: "🔵"}
 LABEL = {Severity.CRITICAL: "CRITICAL", Severity.WARNING: "WARNING", Severity.SUCCESS: "RESOLVED",
@@ -156,9 +156,9 @@ def daily_report(user, now) -> Message:
     rows = list(Notification.objects.filter(recipient=user, bumped_at__gte=since).select_related("event"))
     severities = Counter(n.event.severity for n in rows)
     modules = Counter(catalog.MODULES.get(n.event.source_module, n.event.source_module) for n in rows)
-    still_open = sorted((n.event for n in Notification.objects.filter(
-        recipient=user, event__is_incident=True, event__resolved_at__isnull=True).select_related("event")),
-        key=lambda e: (-RANK[e.severity], e.created_at))  # fmt: skip
+    opened = Notification.objects.filter(recipient=user, event__is_incident=True, event__resolved_at__isnull=True)
+    still_open = sorted((n.event for n in opened.select_related("event") if may_see(user, n.event)),
+                        key=lambda e: (-RANK[e.severity], e.created_at))  # fmt: skip
     recovered = sum(1 for n in rows if n.event.recovers_id)
     lines = ["☀️ <b>PBNify, the last 24 h</b>", f"<i>{_when(now)}</i>", ""]
     if rows:

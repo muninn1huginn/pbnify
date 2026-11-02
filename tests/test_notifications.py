@@ -870,3 +870,86 @@ def test_a_message_escapes_what_the_event_says_and_the_email_says_the_same(site,
     email = next(m for m in mail.outbox if "olga" in m.to[0])
     assert "<b>boom</b> & <a href='x'>" in email.body and "Open in PBNify → https://pbnify.test" in email.body
     assert "&lt;b&gt;boom" in email.alternatives[0][0] and "#deploy #failed" in email.body
+
+
+# --- who gets what over Telegram: projects and rights -----------------------------------------------------------------
+@pytest.fixture
+def rival(make_site):
+    """Another operator with a project and a site of their own, and Telegram linked."""
+    user = User.objects.create_user("rita", "rita@pbnify.test", "pw-12345", is_staff=True)
+    profile = NotificationProfile.of(user)
+    profile.telegram_chat_id = "4004"
+    profile.save()
+    site = make_site("other.test")
+    site.domain.project = Project.objects.create(name="Rita's", owner=user)
+    site.domain.save()
+    return user
+
+
+def _member(project, name="mia", chat="3003"):
+    user = User.objects.create_user(name, f"{name}@pbnify.test", "pw", is_staff=True)
+    ProjectMember.objects.create(project=project, user=user)
+    profile = NotificationProfile.of(user)
+    profile.telegram_chat_id = chat
+    profile.save()
+    return user
+
+
+def test_every_kind_of_project_object_reaches_its_project_over_telegram_and_no_other(site, admin, owner, rival, tg,
+                                                                                    commit):  # fmt: skip
+    from apps.linkplacement.models import Acceptor, AnchorPlan, Placement
+
+    _member(site.domain.project)
+    plan = AnchorPlan.objects.create(name="P", created_by=owner)
+    placement = Placement.objects.create(plan=plan, acceptor=Acceptor.objects.create(
+        name="Shop", target_url="https://shop.example/"), donor_site=site, anchor_text="shop",
+        placement_type="homepage", created_by=owner)  # fmt: skip
+    objects = {
+        "site": site,
+        "domain": site.domain,
+        "job on the site": create_job("redeploy_site", site),
+        "placement": placement,
+        "job on the placement": create_job("link_placement_verify", placement),
+    }
+    for what, obj in objects.items():
+        tg.sent.clear()
+        with commit():
+            events.emit("deploy.failed", obj=obj, severity="warning", dedup_key=f"matrix:{what}")
+        assert sorted(m["chat_id"] for m in tg.sent) == ["1001", "2002", "3003"], what  # not Rita's 4004
+
+
+def test_access_lost_before_a_waiting_message_goes_out_stops_it(site, admin, owner, tg):
+    from apps.notifications.dispatch import dispatch
+
+    member = _member(site.domain.project)
+    NotificationPreference.objects.create(user=member, event_type="*", channel="telegram", enabled=True,
+                                          minimum_severity="info", mode="digest")  # fmt: skip
+    event = events.emit("deploy.failed", obj=site, severity="warning")
+    ready = dispatch(event.pk)  # admin and owner now, the member's waits for the digest
+    ProjectMember.objects.filter(user=member).delete()  # taken off the project meanwhile
+    User.objects.filter(pk=owner.pk).update(is_active=False)  # and the owner's account switched off
+    outcomes = {NotificationDelivery.objects.get(pk=d).notification.recipient.username: delivery.deliver(d).status
+                for d in ready}  # fmt: skip
+    assert outcomes == {"root": "sent", "olga": "skipped"}
+    delivery.send_digests(now=timezone.now() + timedelta(hours=26))
+    assert [m["chat_id"] for m in tg.sent] == ["1001"]
+    waiting = NotificationDelivery.objects.get(notification__recipient=member)
+    assert waiting.status == "skipped" and "no longer" in waiting.last_error
+
+
+def test_operators_hear_of_their_own_expiring_domains_only(site, admin, owner, rival, tg, commit):
+    from apps.domains.models import Domain
+    from apps.monitoring.tasks import check_domain_expiry
+
+    soon = timezone.localdate() + timedelta(days=5)
+    Domain.objects.filter(name__in=["glow.test", "other.test"]).update(status=Domain.Status.LIVE, expires_at=soon,
+                                                                       auto_renew=False)  # fmt: skip
+    with commit():
+        check_domain_expiry()
+    got = {}
+    for m in tg.sent:
+        got.setdefault(m["chat_id"], []).append(m["text"])
+    olga, rita = " ".join(got["2002"]), " ".join(got["4004"])
+    assert "glow.test" in olga and "other.test" not in olga
+    assert "other.test" in rita and "glow.test" not in rita
+    assert "glow.test" in " ".join(got["1001"]) and "other.test" in " ".join(got["1001"]), "admins: all of them"
