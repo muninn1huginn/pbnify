@@ -18,6 +18,20 @@ export class ApiError extends Error {
   }
 }
 
+/** The answer's JSON; an error page that is not JSON (a proxy's 502, a crash's 500) is told by its status. */
+async function answer<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    if (res.ok) throw new ApiError(res.status, { detail: "The server's answer is not JSON" });
+    data = { detail: `HTTP ${res.status}: ${res.statusText || "server error"}` };
+  }
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as T;
+}
+
 function csrfToken(): string {
   return document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1] ?? "";
 }
@@ -34,10 +48,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     },
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, data);
-  return data as T;
+  return answer<T>(res);
 }
 
 /** multipart/form-data (file uploads): the browser sets the boundary, errors read like api()'s. */
@@ -48,10 +59,7 @@ export async function postForm<T>(path: string, form: FormData): Promise<T> {
     headers: { Accept: "application/json", "X-CSRFToken": csrfToken() },
     body: form,
   });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, data);
-  return data as T;
+  return answer<T>(res);
 }
 
 export const post = <T>(path: string, body: unknown = {}) => api<T>(path, { method: "POST", body });

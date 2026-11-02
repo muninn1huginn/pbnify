@@ -4,17 +4,18 @@
  * put into the page as a Content revision (a draft, unless the site's settings publish), and a run can be rolled
  * back. No AI is called. The same tabs, for one site, on its page.
  */
-import { Alert, Badge, Button, Card, Group, SimpleGrid, Stack, Switch, Table, Tabs, Text, Title } from "@mantine/core";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Alert, Badge, Button, Card, Group, SimpleGrid, Stack, Switch, Tabs, Text, Title } from "@mantine/core";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, qs } from "../../api";
-import { Pager, ago, fmtDate } from "../../components/common";
+import { ago, fmtDate } from "../../components/common";
 import { SiteSearchSelect } from "../redirects/shared";
 import HistoryPanel from "./History";
 import { GraphPanel, PagesPanel } from "./Pages";
 import SettingsPanel from "./Settings";
 import { KIND_LABEL, SEVERITY, key, useRun, type Overview, type Settings } from "./shared";
+import SitesList from "./Sites";
 import SuggestionsPanel from "./Suggestions";
 
 function RunBar({ siteId, settings }: { siteId: number; settings: Settings }) {
@@ -144,13 +145,6 @@ export function SiteInterlinking({ siteId }: { siteId: number }) {
 
 export default function InterlinkingPage() {
   const [site, setSite] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
-  const { data } = useQuery({
-    queryKey: ["interlinking", "sites", page],
-    queryFn: () => api<{ sites: { site: number; domain: string; pages: number; orphans: number }[]; count: number; page: number; page_size: number }>(`/interlinking/overview/${qs({ page })}`),
-    enabled: !site,
-    placeholderData: keepPreviousData,
-  });
   return (
     <Stack>
       <Group justify="space-between" align="flex-end" wrap="nowrap">
@@ -162,39 +156,7 @@ export default function InterlinkingPage() {
         </div>
         <SiteSearchSelect value={site} onChange={setSite} label="Site" w={280} />
       </Group>
-      {site ? (
-        <SiteInterlinking siteId={Number(site)} />
-      ) : (
-        <Stack gap="sm">
-          <Alert variant="light">The sites scanned so far. Choose one, here or above, to analyze it, see its proposals or change its settings.</Alert>
-          <Table striped highlightOnHover verticalSpacing="xs">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Site</Table.Th>
-                <Table.Th>Pages</Table.Th>
-                <Table.Th>Without inbound links</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {(data?.sites ?? []).map((s) => (
-                <Table.Tr key={s.site} style={{ cursor: "pointer" }} onClick={() => setSite(String(s.site))}>
-                  <Table.Td>{s.domain}</Table.Td>
-                  <Table.Td>{s.pages}</Table.Td>
-                  <Table.Td c={s.orphans ? "orange" : undefined}>{s.orphans}</Table.Td>
-                </Table.Tr>
-              ))}
-              {data && !data.sites.length && (
-                <Table.Tr>
-                  <Table.Td colSpan={3} c="dimmed">
-                    No site scanned yet: choose a live site above and Analyze it.
-                  </Table.Td>
-                </Table.Tr>
-              )}
-            </Table.Tbody>
-          </Table>
-          {data && data.count > data.page_size && <Pager count={data.count} page={data.page} onChange={setPage} size={data.page_size} />}
-        </Stack>
-      )}
+      {site ? <SiteInterlinking siteId={Number(site)} /> : <SitesList onOpen={(id) => setSite(String(id))} />}
     </Stack>
   );
 }
