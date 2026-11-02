@@ -1,8 +1,9 @@
 /** What every Link Placement screen shares: the queries, how to refresh them, the status colours and labels. */
 import { Badge } from "@mantine/core";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, qs, type Acceptor, type AnchorPlan, type LpDonor, type LpMeta, type LpStatus, type LpType } from "../../api";
+import { api, post, qs, type Acceptor, type AnchorPlan, type LpDonor, type LpMeta, type LpStatus, type LpType, type Placement } from "../../api";
+import { notifyBulk } from "../../components/notify";
 
 export const STATUS_COLORS: Record<LpStatus, string> = {
   draft: "gray",
@@ -58,4 +59,50 @@ export function useInvalidate() {
   return () => {
     for (const key of ["lp-acceptors", "lp-plans", "lp-placements", "lp-placement", "lp-jobs", "lp-donors", "lp-diff"]) qc.invalidateQueries({ queryKey: [key] });
   };
+}
+
+/** What a delete of these placements does, to confirm: the live ones are taken out of their sites first. */
+export function deleteQuestion(placements: Placement[]): string {
+  const live = placements.filter((p) => p.in_site);
+  const what = placements.length === 1 ? `placement #${placements[0].id}` : `${placements.length} placements`;
+  if (!live.length) return `Delete ${what}?`;
+  const sites = [...new Set(live.map((p) => p.donor_domain))].join(", ");
+  const which = placements.length === 1 ? "It is live" : live.length === 1 ? "One of them is live" : `${live.length} of them are live`;
+  return `Delete ${what}? ${which}: the link comes out of ${sites}, which is rebuilt and redeployed without it.`;
+}
+
+export type BulkAction = "delete" | "unpublish" | "prepare" | "submit" | "deploy" | "verify";
+export type BulkResult = { done: number[]; skipped: { id: number; reason: string }[]; redeploys: number[] };
+
+const BULK_DONE: Record<BulkAction, string> = {
+  delete: "Deleted",
+  unpublish: "Taken out of their sites",
+  prepare: "Queued for Claude",
+  submit: "Sent for approval",
+  deploy: "Deploying",
+  verify: "Checking live",
+};
+
+/** One action on several placements (or one). A delete takes the rows off every list at once, before the server
+ * answers; those it could not delete come back with the refresh, and the reasons are shown. */
+export function usePlacementBulk(onDone?: (r: BulkResult) => void) {
+  const qc = useQueryClient();
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ action, ids }: { action: BulkAction; ids: number[] }) => post<BulkResult>("/link-placement/placements/bulk/", { action, ids }),
+    onMutate: async ({ action, ids }): Promise<{ before: [readonly unknown[], Placement[] | undefined][] }> => {
+      if (action !== "delete") return { before: [] };
+      await qc.cancelQueries({ queryKey: ["lp-placements"] });
+      const before = qc.getQueriesData<Placement[]>({ queryKey: ["lp-placements"] });
+      qc.setQueriesData<Placement[]>({ queryKey: ["lp-placements"] }, (rows) => rows?.filter((p) => !ids.includes(p.id)));
+      return { before };
+    },
+    onSuccess: (r, { action }) => {
+      const redeploys = r.redeploys.length ? ` (${r.redeploys.length} site(s) redeploying without them)` : "";
+      notifyBulk(BULK_DONE[action] + redeploys, r.done.length, r.skipped);
+      onDone?.(r);
+    },
+    onError: (_e, _v, ctx) => ctx?.before.forEach(([key, data]) => qc.setQueryData<Placement[]>(key, data)),
+    onSettled: invalidate,
+  });
 }

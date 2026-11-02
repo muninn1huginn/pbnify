@@ -495,6 +495,41 @@ def test_rollback_puts_the_page_back(restored, operator):
         services.start(restored, "rollback", operator, undo=applied)
 
 
+def test_deleting_links_takes_the_applied_ones_out_of_their_pages_and_hides_them_at_once(restored, operator):
+    r = run(restored, "suggest", operator)
+    chosen = list(r.suggestions.all())
+    applied_one, *others = chosen
+    services.decide([applied_one], "approve", operator)
+    applied = run(restored, "apply", operator, ids=[applied_one.pk])
+    assert 'href="' + applied_one.target_path in body_of(restored, applied_one.source_path)
+    c = APIClient()
+    c.force_authenticate(operator)
+    r = c.post("/api/interlinking/suggestions/bulk/", {"ids": [s.pk for s in chosen], "action": "delete"},
+               format="json")  # fmt: skip
+    assert r.status_code == 200 and r.json()["deleted"] == len(others) and len(r.json()["runs"]) == 1, r.json()
+    assert not LinkSuggestion.objects.filter(pk__in=[s.pk for s in chosen]).exists(), "gone, the applied one too"
+    assert 'href="' + applied_one.target_path not in (body_of(restored, applied_one.source_path) or "")
+    listed = c.get(f"/api/interlinking/suggestions/?site={restored.pk}").json()
+    assert listed["count"] == 0
+    assert LinkRun.objects.get(pk=r.json()["runs"][0]).result["deleted"] == 1
+    assert applied.applied.count() == 0
+
+
+def test_taking_links_out_keeps_them_rolled_back_and_works_with_linking_off(restored, operator):
+    r = run(restored, "suggest", operator)
+    s = r.suggestions.first()
+    services.decide([s], "approve", operator)
+    run(restored, "apply", operator, ids=[s.pk])
+    cfg = InterlinkSettings.of(restored)
+    cfg.enabled = False
+    cfg.save()
+    out = services.remove([LinkSuggestion.objects.get(pk=s.pk)], operator, delete=False)
+    assert len(out["runs"]) == 1 and not out["skipped"]
+    s.refresh_from_db()
+    assert s.status == S.ROLLED_BACK and "deleting" not in s.change
+    assert services.remove([s], operator, delete=False)["skipped"][0]["reason"] == "It is not in its page"
+
+
 def test_rollback_after_someone_else_edited_takes_out_only_the_links(restored, operator):
     from apps.cms.sources import source_for
 

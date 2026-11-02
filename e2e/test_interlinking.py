@@ -29,7 +29,7 @@ def test_an_orphan_gets_a_link_from_the_text_and_the_run_rolls_back(page: Page):
     dialog.get_by_role("button").first.click()  # close
 
     row.get_by_role("button", name="Approve").click()
-    expect(page.get_by_text("1 changed")).to_be_visible()
+    expect(page.get_by_text("Approved: 1")).to_be_visible()
     page.get_by_text("approved", exact=True).first.click()
     page.get_by_role("button", name="Apply approved").click()
     expect(page.get_by_text("Apply run #")).to_be_visible()
@@ -43,3 +43,11 @@ def test_an_orphan_gets_a_link_from_the_text_and_the_run_rolls_back(page: Page):
     page.get_by_role("tab", name="Suggestions").click()
     page.get_by_text("rolled back", exact=True).first.click()
     expect(page.get_by_role("row").filter(has_text="→ /night-cream/")).to_be_visible()
+
+    # chosen with its checkbox and deleted: gone from the list at once
+    row = page.get_by_role("row").filter(has_text="→ /night-cream/")
+    row.get_by_role("checkbox").check()
+    page.once("dialog", lambda d: d.accept())  # "Delete this proposal? …"
+    page.get_by_role("button", name="Delete (1)").click()
+    expect(page.get_by_text("Deleted: 1")).to_be_visible()
+    expect(page.get_by_role("row").filter(has_text="→ /night-cream/")).to_have_count(0)

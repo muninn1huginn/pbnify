@@ -36,7 +36,9 @@ def _site_param(request):
 
 
 def _suggestions(request):
-    return Suggestion.objects.filter(site__in=sites_for(request.user)).select_related("site__domain", "decided_by")
+    """The proposals of the user's sites, but those being deleted (services.remove: gone from the lists at once)."""
+    return (Suggestion.objects.filter(site__in=sites_for(request.user)).exclude(change__has_key=services.DELETING)
+            .select_related("site__domain", "decided_by"))  # fmt: skip
 
 
 def run_json(r: LinkRun, *, full: bool = False) -> dict:
@@ -95,7 +97,8 @@ def overview(request):
     last = LinkRun.objects.filter(site=site).exclude(kind=LinkRun.Kind.ROLLBACK).first()
     scanned = (LinkRun.objects.filter(site=site, kind__in=["analyze", "suggest", "auto"], status="done")
                .exclude(release="").first())  # fmt: skip
-    by_status = dict(Suggestion.objects.filter(site=site).values_list("status").annotate(n=Count("id")))
+    by_status = dict(Suggestion.objects.filter(site=site).exclude(change__has_key=services.DELETING)
+                     .values_list("status").annotate(n=Count("id")))  # fmt: skip
     runs = LinkRun.objects.filter(site=site)
     return Response({
         "site": site.pk, "domain": site.domain.name,
@@ -217,10 +220,15 @@ def suggestion_page_preview(request, pk):
 
 @api_view(["POST"])
 def suggestions_bulk(request):
-    """{"ids": [...], "action": approve | reject | reopen}."""
+    """{"ids": [...], "action": approve | reject | reopen | take_out | delete}. take_out: the applied ones out of
+    their pages (a rollback run a site); delete: the same, and every one chosen deleted (services.remove)."""
     chosen = list(_suggestions(request).filter(pk__in=request.data.get("ids") or []))
+    action = request.data.get("action", "")
+    if action in ("take_out", "delete"):
+        out = services.remove(chosen, request.user, delete=action == "delete")
+        return Response({**out, "changed": len(chosen) - len(out["skipped"]), "asked": len(chosen)})
     try:
-        changed = services.decide(chosen, request.data.get("action", ""), request.user)
+        changed = services.decide(chosen, action, request.user)
     except ValidationError as exc:
         return _invalid(exc)
     return Response({"changed": changed, "asked": len(chosen)})

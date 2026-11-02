@@ -5,7 +5,7 @@ own plans on their own sites); the workflow goes through its functions, which ch
 it in the audit log. Service errors come back as 400/403 with the reason.
 """
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count, Q
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
@@ -31,7 +31,7 @@ from apps.linkplacement.safety import UnsafeUrl, check_acceptor_url, reachable
 from apps.projects.access import is_admin, sites_for
 from apps.sites.models import Site
 
-from .common import bad, guarded
+from .common import bad, guarded, request_ids
 from .permissions import AdminWrites, IsAdmin, SecondFactorDone
 from .preview import link_preview_url
 
@@ -250,14 +250,36 @@ class PlacementViewSet(viewsets.ModelViewSet):
         services.refresh_plan(placement.plan)
 
     def destroy(self, request, *args, **kwargs):
-        placement = self.get_object()
-        if placement.in_site or placement.status in Placement.WORKING:
-            return bad("It is in the site or being worked on: take it out of the site first")
-        services.audit("deleted", None, actor=request.user, placement=placement.pk, anchor=placement.anchor_text)
-        plan = placement.plan
-        placement.delete()
-        services.refresh_plan(plan)
+        """Deleted; one in its site is taken out of it first (the site is redeployed without it)."""
+        done = services.delete([self.get_object()], request.user)
+        if done["skipped"]:
+            reason = done["skipped"][0]["reason"]
+            return bad(reason, status.HTTP_403_FORBIDDEN if reason == services.ADMINS_TAKE_OUT else 400)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    BULK = {"prepare": services.prepare, "submit": services.submit, "deploy": services.deploy,
+            "verify": services.verify_now}  # fmt: skip
+
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        """{"ids": [...], "action": delete | unpublish | prepare | submit | deploy | verify}: each placement the
+        user may see, one by one; those that cannot are skipped with the reason.
+        {"done": [ids], "skipped": [{"id", "reason"}], "redeploys": [job ids]}"""
+        name = str(request.data.get("action", ""))
+        if name not in (*self.BULK, "delete", "unpublish"):
+            return bad(f"action: delete, unpublish or {', '.join(self.BULK)}")
+        chosen = list(self.get_queryset().filter(pk__in=request_ids(request)))
+        if name in ("delete", "unpublish"):
+            return Response(services.take_out(chosen, request.user, delete=name == "delete"))
+        out = {"done": [], "skipped": [], "redeploys": []}
+        for placement in chosen:
+            try:
+                self.BULK[name](placement, request.user)
+                out["done"].append(placement.pk)
+            except (ValidationError, PermissionDenied, ProviderError, RateLimited, RemoteFailed) as exc:
+                reason = "; ".join(getattr(exc, "messages", None) or [str(exc) or "Not allowed"])
+                out["skipped"].append({"id": placement.pk, "reason": reason})
+        return Response(out)
 
     def retrieve(self, request, *args, **kwargs):
         placement = self.get_object()
@@ -303,6 +325,7 @@ class PlacementViewSet(viewsets.ModelViewSet):
             "rollback": is_admin(user) and placement.in_site and bool(placement.deployed_release),
             "unpublish": is_admin(user) and placement.in_site,
             "verify": placement.in_site,
+            "delete": placement.status not in Placement.WORKING and (not placement.in_site or is_admin(user)),
         }
         return out
 
@@ -421,9 +444,15 @@ class PlanViewSet(viewsets.ModelViewSet):
         services.audit("plan_created", plan, actor=self.request.user)
 
     def destroy(self, request, *args, **kwargs):
+        """Deleted with its placements; those in sites are taken out of them first (services.delete). Refused
+        whole, before anything changes, if one of them cannot be."""
         plan = self.get_object()
-        if plan.placements.filter(Q(in_site=True) | Q(status__in=Placement.WORKING)).exists():
-            return bad("Some of its placements are in sites or being worked on")
+        placements = list(plan.placements.select_related("donor_site__domain"))
+        if blocked := [f"#{p.pk}: {why}" for p in placements if (why := services.why_not_removed(p, request.user))]:
+            return bad("Some of its placements cannot be deleted now: " + "; ".join(blocked))
+        done = services.delete(placements, request.user)
+        if done["skipped"]:
+            return bad("; ".join(f"#{s['id']}: {s['reason']}" for s in done["skipped"]))
         services.audit("plan_deleted", None, actor=request.user, name=plan.name)
         plan.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

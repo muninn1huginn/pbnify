@@ -19,6 +19,7 @@ JOB = "internal_linking"
 QUEUE = "generation"
 K = LinkRun.Kind
 S = LinkSuggestion.Status
+DELETING = "deleting"  # in a link's `change`: the run that takes it out and deletes it (hidden from the lists)
 MODES = {K.ANALYZE: ("analyze", "suggest", "auto"), K.SUGGEST: ("suggest", "auto"), K.AUTO: ("auto",)}
 
 
@@ -28,19 +29,25 @@ def active_run(site) -> LinkRun | None:
 
 
 def start(site, kind: str, user, *, dry_run: bool = False, full: bool = False, ids: list[int] | None = None,
-          undo: LinkRun | None = None) -> LinkRun:  # fmt: skip
+          undo: LinkRun | None = None, delete: bool = False) -> LinkRun:  # fmt: skip
     """A run of the engine on the site, queued. `ids`: the approved proposals an apply puts in (all approved when
-    empty); `undo`: the run a rollback takes back."""
+    empty), or the applied links a rollback takes out; `undo`: the run a rollback takes back (instead of ids);
+    `delete`: a rollback deletes the links it took out (they are hidden from the lists meanwhile).
+
+    Taking links out is allowed whatever the site's settings say."""
     cfg = InterlinkSettings.of(site)
-    if not cfg.enabled:
+    if not cfg.enabled and kind != K.ROLLBACK:
         raise ValidationError("Internal linking is switched off for this site (its settings)")
     if kind in MODES and cfg.mode not in MODES[kind]:
         raise ValidationError(f"The site's mode is {cfg.mode}: a {kind} run is not allowed (its settings)")
-    if kind == K.ROLLBACK:
-        if undo is None or undo.site_id != site.pk or undo.kind not in (K.APPLY, K.AUTO):
+    if kind == K.ROLLBACK and undo is not None:
+        if undo.site_id != site.pk or undo.kind not in (K.APPLY, K.AUTO):
             raise ValidationError("Only an apply or auto run of this site can be rolled back")
         if undo.dry_run or not undo.applied.filter(status=S.APPLIED).exists():
             raise ValidationError("That run has no applied links left to take back")
+    elif kind == K.ROLLBACK:
+        if not ids or not LinkSuggestion.objects.filter(site=site, status=S.APPLIED, pk__in=ids).exists():
+            raise ValidationError("Say which run to roll back, or which applied links to take out")
     if kind == K.APPLY:
         chosen = LinkSuggestion.objects.filter(site=site, status=S.APPROVED)
         if ids:
@@ -55,9 +62,13 @@ def start(site, kind: str, user, *, dry_run: bool = False, full: bool = False, i
             raise ValidationError(f"Run #{busy.pk} ({busy.kind}) is going on this site: wait for it")
         run = LinkRun.objects.create(site=site, kind=kind, dry_run=dry_run, started_by=user if getattr(
             user, "pk", None) else None, rolled_back=undo)  # fmt: skip
-        job = create_job(JOB, run, user=user, params={"full": full, "ids": ids or []})
+        job = create_job(JOB, run, user=user, params={"full": full, "ids": ids or [], "delete": delete})
         run.job = job
         run.save(update_fields=["job", "updated_at"])
+        if delete and kind == K.ROLLBACK:
+            for s in LinkSuggestion.objects.filter(site=site, status=S.APPLIED, pk__in=ids or []):
+                s.change = {**s.change, DELETING: run.pk}
+                s.save(update_fields=["change", "updated_at"])
     AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="internal_linking_run", run_kind=kind, run=run.pk,
                     dry_run=dry_run)  # fmt: skip
     enqueue_job(job, queue=QUEUE)
@@ -95,3 +106,36 @@ def decide(suggestions, action: str, user) -> int:
         s.save(update_fields=["status", "decided_by", "decided_at", "error", "updated_at"])
         n += 1
     return n
+
+
+def unmark(run: LinkRun) -> None:
+    """The links the run was to delete and did not (it failed, or a page could not be changed): shown again."""
+    for s in LinkSuggestion.objects.filter(site=run.site_id, **{f"change__{DELETING}": run.pk}):
+        s.change = {k: v for k, v in s.change.items() if k != DELETING}
+        s.save(update_fields=["change", "updated_at"])
+
+
+def remove(suggestions, user, *, delete: bool) -> dict:
+    """Links out of their pages and, with `delete`, gone: an applied one is taken out by a rollback run (one a
+    site) and then deleted; any other is deleted now. Without `delete` only applied ones are taken out (and
+    kept, rolled back). {"deleted": n, "runs": [run ids], "skipped": [{"id", "reason"}]}"""
+    out = {"deleted": 0, "runs": [], "skipped": []}
+    applied: dict[int, list[LinkSuggestion]] = {}
+    for s in suggestions:
+        if s.status == S.APPLIED:
+            applied.setdefault(s.site_id, []).append(s)
+        elif delete:
+            s.delete()
+            out["deleted"] += 1
+        else:
+            out["skipped"].append({"id": s.pk, "reason": "It is not in its page"})
+    for items in applied.values():
+        try:
+            run = start(items[0].site, K.ROLLBACK, user, ids=[s.pk for s in items], delete=delete)
+        except ValidationError as exc:
+            out["skipped"] += [{"id": s.pk, "reason": " ".join(exc.messages)} for s in items]
+            continue
+        out["runs"].append(run.pk)
+    if out["deleted"]:
+        AuditLog.record(AuditLog.Kind.CONFIG, None, actor=user, action="internal_links_deleted", links=out["deleted"])
+    return out

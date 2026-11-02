@@ -86,7 +86,7 @@ def run_step(ctx: StepContext):
                 chosen = chosen.filter(pk__in=ids)
             result.update(engine.apply(site, run, list(chosen), user, dry_run=run.dry_run))
         elif run.kind == K.ROLLBACK:
-            result.update(engine.rollback(site, run, run.rolled_back, user))
+            result.update(_rollback(site, run, ctx.job.params, user))
         if run.kind in CHANGES and not run.dry_run:
             beat()
             result["publish"] = engine.publish(site, _changed(result), user)
@@ -96,6 +96,7 @@ def run_step(ctx: StepContext):
         run.save(update_fields=["result", "status", "finished_at", "updated_at"])
         return {"run": run.pk, **{k: v for k, v in result.items() if k != "pages"}}
     except Exception as exc:
+        services.unmark(run)
         status = LinkRun.Status.CANCELLED if isinstance(exc, Cancelled) else LinkRun.Status.FAILED
         LinkRun.objects.filter(pk=run.pk).update(status=status, error=str(exc)[:2000],
                                                  finished_at=timezone.now())  # fmt: skip
@@ -104,6 +105,26 @@ def run_step(ctx: StepContext):
                  message=f"{run.get_kind_display()} #{run.pk}: {exc}"[:1000],
                  dedup_key=f"interlinking.run:site:{site.pk}", target_url="/internal-linking")  # fmt: skip
         raise
+
+
+def _rollback(site, run: LinkRun, params: dict, user) -> dict:
+    """A run's links out (`rolled_back`), or the ones asked (params ids); with params delete, those taken out are
+    deleted after."""
+    if run.rolled_back_id:
+        chosen, why = (
+            LinkSuggestion.objects.filter(applied_run=run.rolled_back_id),
+            f"internal links of run #{run.rolled_back_id} taken out",
+        )
+    else:
+        chosen, why = (
+            LinkSuggestion.objects.filter(site=site, pk__in=params.get("ids") or []),
+            "internal links taken out",
+        )
+    result = engine.rollback(site, run, list(chosen.filter(status=S.APPLIED)), user, why=why)
+    if params.get("delete"):
+        result["deleted"] = LinkSuggestion.objects.filter(pk__in=result["rolled_back_ids"]).delete()[0]
+    services.unmark(run)  # what could not be taken out shows again
+    return result
 
 
 @register_pipeline(services.JOB)

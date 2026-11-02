@@ -359,6 +359,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^link-placement/plans/(?P<pk>[^/.]+)/run/$": {"post": THEIRS},
     "api/^link-placement/plans/(?P<pk>[^/.]+)/import/$": {"post": THEIRS},
     "api/^link-placement/placements/$": {"get": SCOPED, "post": SCOPED},
+    "api/^link-placement/placements/bulk/$": {"post": SCOPED},
     "api/^link-placement/placements/(?P<pk>[^/.]+)/$": {m: THEIRS for m in ("get", "put", "patch", "delete")},
     **{
         f"api/^link-placement/placements/(?P<pk>[^/.]+)/{a}/$": {"post": THEIRS}
@@ -641,8 +642,16 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
                       format="json").status_code == 404  # fmt: skip
     assert alice.post("/api/interlinking/suggestions/bulk/", {"ids": [links["suggestion"].pk], "action": "reject"},
                       format="json").json()["changed"] == 0  # fmt: skip
+    assert alice.post("/api/interlinking/suggestions/bulk/", {"ids": [links["suggestion"].pk], "action": "delete"},
+                      format="json").json()["changed"] == 0  # fmt: skip
     links["suggestion"].refresh_from_db()
     assert links["suggestion"].status == "proposed"
+    lp = world["lp"]["placements"]
+    for action in ("delete", "prepare"):
+        r = alice.post("/api/link-placement/placements/bulk/", {"ids": [lp.pk], "action": action}, format="json")
+        assert r.status_code == 200 and r.json()["done"] == [] and r.json()["skipped"] == [], action
+    lp.refresh_from_db()
+    assert lp.status == "draft"
     Site.objects.filter(pk=site.pk).update(status=Site.Status.LIVE)  # Publishing lists live sites only
     assert alice.get("/api/publishing/").json()["count"] == 0 and bob.get("/api/publishing/").json()["count"] == 1
     assert alice.get("/api/jobs/summary/").json()["total"] == 0 and bob.get("/api/jobs/summary/").json()["total"] >= 1

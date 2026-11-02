@@ -5,7 +5,7 @@
  * A list too long for the browser is the server's to filter, sort and page (`remote`): the table then shows the page
  * it is given, asks for another page or order, and its CSV link downloads every match from the server.
  */
-import { Group, Table, Text, UnstyledButton } from "@mantine/core";
+import { Checkbox, Group, Table, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
 import { useMemo, useState, type ReactNode } from "react";
 
@@ -60,6 +60,13 @@ export function csvColumns<T>(columns: Column<T>[]): CsvColumn<T>[] {
     .flatMap((c) => [{ label: typeof c.csv === "string" ? c.csv : c.label, value: c.value }, ...(c.extraCsv ?? [])]);
 }
 
+/** Checkboxes before the rows: the keys chosen, kept by the page (its bulk actions use them). The header box takes
+ * every row given (all pages, as filtered), or none. */
+export interface Selection {
+  selected: (string | number)[];
+  onChange: (keys: (string | number)[]) => void;
+}
+
 export default function DataTable<T>({
   rows,
   columns,
@@ -72,6 +79,7 @@ export default function DataTable<T>({
   footer,
   empty = "Nothing to show",
   remote,
+  selection,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -86,6 +94,7 @@ export default function DataTable<T>({
   footer?: (rows: T[]) => Partial<Record<string, ReactNode>>;
   empty?: string;
   remote?: Remote;
+  selection?: Selection;
 }) {
   const [localSort, setLocalSort] = useState<Sort | undefined>(initialSort);
   const [localPage, setPage] = useState(1);
@@ -101,6 +110,11 @@ export default function DataTable<T>({
   const current = remote ? remote.page : Math.min(localPage, Math.max(1, Math.ceil(sorted.length / pageSize)));
   const shown = remote ? rows : sorted.slice((current - 1) * pageSize, current * pageSize);
   const totals = remote ? remote.footer : footer?.(sorted);
+  const chosen = new Set(selection?.selected ?? []);
+  const keys = rows.map(rowKey);
+  const allChosen = keys.length > 0 && keys.every((k) => chosen.has(k));
+  const toggle = (k: string | number) => selection?.onChange(chosen.has(k) ? selection.selected.filter((x) => x !== k) : [...selection.selected, k]);
+  const span = columns.length + (selection ? 1 : 0);
   const changeSort = (next: Sort) => (remote ? remote.onSort(next) : (setLocalSort(next), setPage(1)));
 
   const head = (c: Column<T>) => {
@@ -137,6 +151,16 @@ export default function DataTable<T>({
         <Table highlightOnHover verticalSpacing={6} horizontalSpacing="sm" striped>
           <Table.Thead>
             <Table.Tr>
+              {selection && (
+                <Table.Th w={36}>
+                  <Checkbox
+                    aria-label="Select all"
+                    checked={allChosen}
+                    indeterminate={!allChosen && keys.some((k) => chosen.has(k))}
+                    onChange={() => selection.onChange(allChosen ? [] : keys)}
+                  />
+                </Table.Th>
+              )}
               {columns.map((c) => (
                 <Table.Th key={c.key} w={c.width} ta={c.align}>
                   {head(c)}
@@ -146,7 +170,12 @@ export default function DataTable<T>({
           </Table.Thead>
           <Table.Tbody>
             {shown.map((r) => (
-              <Table.Tr key={rowKey(r)}>
+              <Table.Tr key={rowKey(r)} bg={chosen.has(rowKey(r)) ? "var(--mantine-primary-color-light)" : undefined}>
+                {selection && (
+                  <Table.Td>
+                    <Checkbox aria-label="Select" checked={chosen.has(rowKey(r))} onChange={() => toggle(rowKey(r))} />
+                  </Table.Td>
+                )}
                 {columns.map((c) => (
                   <Table.Td key={c.key} ta={c.align}>
                     {c.render ? c.render(r) : <Text size="sm">{c.value(r) == null || c.value(r) === "" ? "—" : String(c.value(r))}</Text>}
@@ -156,7 +185,7 @@ export default function DataTable<T>({
             ))}
             {shown.length === 0 && (
               <Table.Tr>
-                <Table.Td colSpan={columns.length}>
+                <Table.Td colSpan={span}>
                   <Text size="sm" c="dimmed" ta="center" py="md">
                     {empty}
                   </Text>
@@ -167,6 +196,7 @@ export default function DataTable<T>({
           {totals && count > 0 && (
             <Table.Tfoot>
               <Table.Tr>
+                {selection && <Table.Th />}
                 {columns.map((c) => (
                   <Table.Th key={c.key} ta={c.align}>
                     {totals[c.key] ?? null}

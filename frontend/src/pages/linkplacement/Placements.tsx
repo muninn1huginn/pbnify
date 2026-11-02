@@ -1,14 +1,14 @@
 /** Every placement the user may see (or one plan's), with filters; a row opens the placement. */
-import { ActionIcon, Badge, Group, Select, Stack, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Badge, Button, Group, Select, Stack, TextInput, Tooltip } from "@mantine/core";
 import { IconPencil, IconTrash } from "@tabler/icons-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { api, qs, type Placement } from "../../api";
-import { QueryState, ago } from "../../components/common";
+import BulkBar from "../../components/BulkBar";
+import { QueryState, ago, useMe } from "../../components/common";
 import DataTable, { type Column } from "../../components/DataTable";
-import { notifyOk } from "../../components/notify";
-import { LpStatusBadge, TYPE_LABELS, WORKING, useInvalidate, useLpMeta } from "./shared";
+import { LpStatusBadge, TYPE_LABELS, WORKING, deleteQuestion, useLpMeta, usePlacementBulk, type BulkAction } from "./shared";
 
 export function usePlacements(plan?: number) {
   return useQuery({
@@ -31,14 +31,13 @@ export function PlacementsTable({
 }) {
   const placements = usePlacements(plan);
   const meta = useLpMeta();
-  const invalidate = useInvalidate();
+  const isAdmin = useMe().data?.role === "admin";
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [type, setType] = useState<string | null>(null);
-  const remove = useMutation({
-    mutationFn: (id: number) => api(`/link-placement/placements/${id}/`, { method: "DELETE" }),
-    onSuccess: () => (notifyOk("Placement deleted"), invalidate()),
-  });
+  const [selected, setSelected] = useState<number[]>([]);
+  // what was done leaves the selection; what was skipped stays chosen, to see why or try again
+  const bulk = usePlacementBulk((r) => setSelected((s) => s.filter((id) => !r.done.includes(id))));
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (placements.data ?? []).filter(
@@ -49,7 +48,17 @@ export function PlacementsTable({
     );
   }, [placements.data, q, status, type]);
   if (!placements.data) return <QueryState query={placements} what="the placements" />;
+  const byId = new Map(placements.data.map((p) => [p.id, p]));
+  const chosen = selected.flatMap((id) => byId.get(id) ?? []); // a placement gone from the list is no longer chosen
   const editable = (p: Placement) => ["draft", "failed", "rolled_back"].includes(p.status) && !p.in_site;
+  const deletable = (p: Placement) => !WORKING.includes(p.status) && (!p.in_site || isAdmin);
+  const remove = (list: Placement[]) => confirm(deleteQuestion(list)) && bulk.mutate({ action: "delete", ids: list.map((p) => p.id) });
+  const act = (action: BulkAction, label: string, count: number, color?: string) => (
+    <Button size="xs" variant="light" color={color} disabled={!count} loading={bulk.isPending && bulk.variables?.action === action} onClick={() => bulk.mutate({ action, ids: chosen.map((p) => p.id) })}>
+      {label} {count ? `(${count})` : ""}
+    </Button>
+  );
+  const count = (test: (p: Placement) => boolean) => chosen.filter(test).length;
   const columns: Column<Placement>[] = [
     { key: "id", label: "#", value: (p) => p.id, sortable: true, width: 60 },
     { key: "donor", label: "Donor", value: (p) => p.donor_domain, sortable: true },
@@ -102,9 +111,9 @@ export function PlacementsTable({
               <IconPencil size={16} />
             </ActionIcon>
           )}
-          {editable(p) && (
-            <Tooltip label="Delete">
-              <ActionIcon variant="subtle" color="red" onClick={() => confirm(`Delete placement #${p.id}?`) && remove.mutate(p.id)} aria-label="Delete">
+          {deletable(p) && (
+            <Tooltip label={p.in_site ? "Delete: taken out of the site first" : "Delete"}>
+              <ActionIcon variant="subtle" color="red" onClick={() => remove([p])} aria-label="Delete">
                 <IconTrash size={16} />
               </ActionIcon>
             </Tooltip>
@@ -118,7 +127,18 @@ export function PlacementsTable({
   ];
   return (
     <Stack>
+      <BulkBar count={chosen.length} onClear={() => setSelected([])} note="Each placement is done on its own; those that cannot be (being worked on, not allowed) are skipped with the reason.">
+        {act("prepare", "Prepare", count((p) => !WORKING.includes(p.status) && !p.in_site))}
+        {act("submit", "Send for approval", count((p) => p.status === "ready_for_review" && !p.submitted_at))}
+        {isAdmin && act("deploy", "Deploy", count((p) => p.status === "approved"), "violet")}
+        {act("verify", "Check live", count((p) => p.in_site))}
+        {isAdmin && act("unpublish", "Take out of the site", count((p) => p.in_site && !WORKING.includes(p.status)), "orange")}
+        <Button size="xs" variant="light" color="red" leftSection={<IconTrash size={14} />} disabled={!count(deletable)} loading={bulk.isPending && bulk.variables?.action === "delete"} onClick={() => remove(chosen.filter(deletable))}>
+          Delete ({count(deletable)})
+        </Button>
+      </BulkBar>
       <DataTable
+        selection={{ selected, onChange: (keys) => setSelected(keys as number[]) }}
         rows={rows}
         columns={columns}
         rowKey={(p) => p.id}

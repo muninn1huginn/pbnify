@@ -375,6 +375,42 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     assert blocks_in(node_file(settings, site)) == 0
 
 
+def test_deleting_live_placements_takes_them_out_of_the_site_in_one_redeploy(live_site, acceptor, operator, admin,
+                                                                             settings):  # fmt: skip
+    site = live_site
+    live = new_placement(operator, site, acceptor)
+    prepare(operator, live)
+    publish(admin, live)
+    other = Acceptor.objects.create(name="Kettles", target_url="https://kettle.example/", topic="kettles")
+    draft = new_placement(operator, site, other, anchor_text="Kettles")
+    assert blocks_in(node_file(settings, site)) == 1
+
+    r = api(operator).post("/api/link-placement/placements/bulk/", {"ids": [live.pk, draft.pk], "action": "delete"},
+                           format="json")  # fmt: skip
+    assert r.status_code == 200 and r.json()["done"] == [draft.pk], r.json()
+    assert r.json()["skipped"] == [{"id": live.pk, "reason": "Only admins take placements out of sites"}]
+    assert api(operator).delete(f"/api/link-placement/placements/{live.pk}/").status_code == 403
+
+    r = api(admin).post("/api/link-placement/placements/bulk/", {"ids": [live.pk], "action": "delete"}, format="json")
+    assert r.status_code == 200 and r.json()["done"] == [live.pk] and len(r.json()["redeploys"]) == 1, r.json()
+    assert not Placement.objects.filter(pk__in=[live.pk, draft.pk]).exists()
+    assert Job.objects.get(pk=r.json()["redeploys"][0]).status == Job.Status.SUCCEEDED
+    assert blocks_in(node_file(settings, site)) == 0, "the link is gone from the live site"
+    assert api(admin).post("/api/link-placement/placements/bulk/", {"ids": [1], "action": "nope"},
+                           format="json").status_code == 400  # fmt: skip
+
+
+def test_deleting_a_plan_takes_its_live_placements_out_first(live_site, acceptor, operator, admin, settings):
+    placement = new_placement(operator, live_site, acceptor)
+    prepare(operator, placement)
+    publish(admin, placement)
+    plan = placement.plan
+    assert api(operator).delete(f"/api/link-placement/plans/{plan.pk}/").status_code == 400, "operators may not"
+    assert api(admin).delete(f"/api/link-placement/plans/{plan.pk}/").status_code == 204
+    assert not Placement.objects.filter(pk=placement.pk).exists()
+    assert blocks_in(node_file(settings, live_site)) == 0
+
+
 def test_rollback_puts_back_the_release_before_the_deploy(live_site, acceptor, operator, admin, settings):
     site = live_site
     before_release = site.current_release

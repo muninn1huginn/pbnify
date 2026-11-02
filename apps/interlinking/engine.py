@@ -450,12 +450,13 @@ def publish(site, paths: list[str], user) -> dict:
 # --- rollback --------------------------------------------------------------------------------------------------
 
 
-def rollback(site, run: LinkRun, undone: LinkRun, user) -> dict:
-    """The links a run applied, out again. A page still at the revision the run made goes back to the one before
-    it; a page changed since keeps the change and loses only the links (a new revision)."""
+def rollback(site, run: LinkRun, applied: list[LinkSuggestion], user, *, why: str) -> dict:
+    """The applied links, out again (`why`: the revision's note). A page still at the revision that put them in
+    goes back to the one before it; a page changed since keeps the change and loses only the links (a new
+    revision)."""
     adapter = adapter_for(site)
-    applied = list(LinkSuggestion.objects.filter(applied_run=undone, status=S.APPLIED).order_by("source_path"))
-    out = {"pages": [], "rolled_back": 0}
+    applied = sorted((s for s in applied if s.status == S.APPLIED), key=lambda s: s.source_path)
+    out = {"pages": [], "rolled_back": 0, "rolled_back_ids": []}
     groups = defaultdict(list)
     for s in applied:
         groups[s.source_path].append(s)
@@ -478,8 +479,7 @@ def rollback(site, run: LinkRun, undone: LinkRun, user) -> dict:
                         if new is not None:
                             pieces[piece] = changed[piece] = new
                     if changed:
-                        row["revision"] = adapter.write(text, changed, user, f"internal links of run #{undone.pk} "
-                                                                             "taken out")  # fmt: skip
+                        row["revision"] = adapter.write(text, changed, user, why)
                     row["how"] = "the links taken out of the page as it is now"
         except (ValidationError, insert.Unsafe) as exc:
             row["error"] = "; ".join(getattr(exc, "messages", [str(exc)]))
@@ -489,8 +489,9 @@ def rollback(site, run: LinkRun, undone: LinkRun, user) -> dict:
             s.change = {**s.change, "rolled_back_by": run.pk}
             s.save(update_fields=["status", "change", "updated_at"])
         out["rolled_back"] += len(items)
-    AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="internal_links_rolled_back", run=undone.pk,
-                    links=out["rolled_back"])  # fmt: skip
+        out["rolled_back_ids"] += [s.pk for s in items]
+    AuditLog.record(AuditLog.Kind.CONFIG, site, actor=user, action="internal_links_rolled_back",
+                    run=run.rolled_back_id, links=out["rolled_back"])  # fmt: skip
     return out
 
 

@@ -179,7 +179,7 @@ export interface PlacementDetail extends Placement {
   revisions: { id: number; number: number; author_kind: string; author: string | null; note: string; created_at: string; content_hash: string }[];
   verifications: { id: number; ok: boolean; http_status: number | null; release: string; url: string; checks: LpCheck[]; checked_at: string }[];
   job: LpJobInfo | null;
-  can: { edit: boolean; prepare: boolean; submit: boolean; approve: boolean; deploy: boolean; rollback: boolean; unpublish: boolean; verify: boolean };
+  can: { edit: boolean; prepare: boolean; submit: boolean; approve: boolean; deploy: boolean; rollback: boolean; unpublish: boolean; verify: boolean; delete: boolean };
 }
 
 export interface LpDiff {

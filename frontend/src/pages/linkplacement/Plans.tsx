@@ -10,7 +10,7 @@ import { QueryState, fmtDate } from "../../components/common";
 import { notifyOk } from "../../components/notify";
 import { ImportCsv } from "./ImportCsv";
 import { PlacementForm } from "./PlacementForm";
-import { PlacementsTable } from "./Placements";
+import { PlacementsTable, usePlacements } from "./Placements";
 import { LpStatusBadge, STATUS_COLORS, useInvalidate, usePlans } from "./shared";
 
 function NewPlan({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
@@ -65,7 +65,9 @@ function PlanView({ plan, onBack, onOpen }: { plan: AnchorPlan; onBack: () => vo
     mutationFn: () => api(`/link-placement/plans/${plan.id}/`, { method: "DELETE" }),
     onSuccess: () => (notifyOk("Plan deleted"), invalidate(), onBack()),
   });
+  const live = (usePlacements(plan.id).data ?? []).filter((p) => p.in_site);
   const waiting = (plan.counts.draft ?? 0) + (plan.counts.failed ?? 0);
+  const question = `Delete the plan ${plan.name} and its placements?${live.length ? ` ${live.length} of them are live: their links come out of ${[...new Set(live.map((p) => p.donor_domain))].join(", ")}, rebuilt and redeployed without them.` : ""}`;
   return (
     <Stack>
       <Group justify="space-between">
@@ -92,7 +94,7 @@ function PlanView({ plan, onBack, onOpen }: { plan: AnchorPlan; onBack: () => vo
           <Button leftSection={<IconPlayerPlay size={16} />} onClick={() => run.mutate()} loading={run.isPending} disabled={!waiting}>
             Run {waiting ? `(${waiting})` : ""}
           </Button>
-          <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={() => confirm(`Delete the plan ${plan.name}?`) && remove.mutate()}>
+          <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={() => confirm(question) && remove.mutate()}>
             Delete
           </Button>
         </Group>

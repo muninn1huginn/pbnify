@@ -391,22 +391,72 @@ def rollback(placement: Placement, user) -> str:
 
 def unpublish(placement: Placement, user) -> Job:
     """Take the placement out of the site: the site is rebuilt and redeployed without it."""
-    if not is_admin(user):
-        raise PermissionDenied("Only admins take placements out of sites")
     if not placement.in_site:
         raise ValidationError("The placement is not in the site")
-    site = placement.donor_site
-    if busy := donors.busy_job(site):
-        raise ValidationError(f"Job #{busy.pk} ({busy.job_type}) is changing the site: wait for it")
-    with transaction.atomic():
-        row = Placement.locked(placement.pk)
-        row.set_status(S.ROLLED_BACK, error="Taken out of the site", in_site=False, deployed_release="")
-    job = create_job("redeploy_site", site, user=user)
-    enqueue_job(job, queue="deploy")
-    audit("unpublished", placement, actor=user, job=job.pk)
-    refresh_plan(placement.plan)
-    job.refresh_from_db()
-    return job
+    done = take_out([placement], user)
+    if done["skipped"]:
+        reason = done["skipped"][0]["reason"]
+        raise (PermissionDenied if reason == ADMINS_TAKE_OUT else ValidationError)(reason)
+    return Job.objects.get(pk=done["redeploys"][0])
+
+
+ADMINS_TAKE_OUT = "Only admins take placements out of sites"
+
+
+def why_not_removed(placement: Placement, user) -> str:
+    """Why the placement cannot be taken out of its site (or deleted) now; "" when it can."""
+    if placement.status in Placement.WORKING:
+        return f"It is {placement.get_status_display().lower()}: wait for it to finish"
+    if placement.in_site:
+        if not is_admin(user):
+            return ADMINS_TAKE_OUT
+        if busy := donors.busy_job(placement.donor_site):
+            return f"Job #{busy.pk} ({busy.job_type}) is changing {placement.donor_site}: wait for it"
+    return ""
+
+
+def take_out(placements, user, *, delete: bool = False) -> dict:
+    """Take the placements out of their sites, and with `delete` delete them too (those not in a site are only
+    deleted). Each site they were in is rebuilt and redeployed without them, once however many of its placements
+    go. Those that cannot (why_not_removed) are skipped with the reason.
+    {"done": [ids], "skipped": [{"id", "reason"}], "redeploys": [job ids]}"""
+    out = {"done": [], "skipped": [], "redeploys": []}
+    sites, plans = {}, {}
+    for placement in placements:
+        if not delete and not placement.in_site:
+            out["skipped"].append({"id": placement.pk, "reason": "It is not in the site"})
+            continue
+        if reason := why_not_removed(placement, user):
+            out["skipped"].append({"id": placement.pk, "reason": reason})
+            continue
+        with transaction.atomic():
+            row = Placement.locked(placement.pk)
+            if row.status in Placement.WORKING:  # started meanwhile
+                out["skipped"].append({"id": row.pk, "reason": why_not_removed(row, user)})
+                continue
+            if row.in_site:
+                sites[row.donor_site_id] = row.donor_site
+            plans[row.plan_id] = row.plan
+            if delete:
+                audit("deleted", None, actor=user, placement=row.pk, anchor=row.anchor_text, in_site=row.in_site,
+                      site=row.donor_site_id)  # fmt: skip
+                row.delete()
+            else:
+                row.set_status(S.ROLLED_BACK, error="Taken out of the site", in_site=False, deployed_release="")
+                audit("unpublished", row, actor=user)
+        out["done"].append(placement.pk)
+    for site in sites.values():
+        job = create_job("redeploy_site", site, user=user)
+        enqueue_job(job, queue="deploy")
+        out["redeploys"].append(job.pk)
+    for plan in plans.values():
+        refresh_plan(plan)
+    return out
+
+
+def delete(placements, user) -> dict:
+    """Delete the placements; one in a site is taken out of it first (take_out)."""
+    return take_out(placements, user, delete=True)
 
 
 # --- what the reviewer sees ------------------------------------------------------------------------------

@@ -30,7 +30,7 @@ import { Link } from "react-router-dom";
 import { api, post, type LpBlock, type LpCheck, type LpDiff, type LpNav, type PlacementDetail } from "../../api";
 import { QueryState, fmtDate } from "../../components/common";
 import { notifyOk } from "../../components/notify";
-import { LpStatusBadge, TYPE_LABELS, WORKING, useInvalidate, useLpMeta } from "./shared";
+import { LpStatusBadge, TYPE_LABELS, WORKING, deleteQuestion, useInvalidate, useLpMeta, usePlacementBulk } from "./shared";
 
 /** The body of a new page as the operator edits it: "## Heading" (### / ####), "- item" lines, paragraphs
  * separated by a blank line. */
@@ -306,6 +306,7 @@ export default function PlacementDrawer({ id, onClose }: { id: number | null; on
       invalidate();
     },
   });
+  const remove = usePlacementBulk((r) => r.done.includes(id ?? -1) && onClose());
   const p = detail.data;
   const run = (action: string, body?: unknown) => act.mutate({ action, body });
   const busy = act.isPending;
@@ -411,6 +412,11 @@ export default function PlacementDrawer({ id, onClose }: { id: number | null; on
           {p.can.unpublish && (
             <Button size="xs" variant="subtle" color="red" onClick={() => confirm(`Take the placement out of ${p.donor_domain}? The site is rebuilt and redeployed without it.`) && run("unpublish")} loading={busy}>
               Take out of the site
+            </Button>
+          )}
+          {p.can.delete && (
+            <Button size="xs" variant="subtle" color="red" onClick={() => confirm(deleteQuestion([p])) && remove.mutate({ action: "delete", ids: [p.id] })} loading={remove.isPending}>
+              Delete
             </Button>
           )}
         </Group>
