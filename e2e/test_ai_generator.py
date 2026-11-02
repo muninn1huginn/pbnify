@@ -125,9 +125,10 @@ def test_create_an_ai_site_write_review_approve_preview_and_deploy(admin: Page):
     expect(page.get_by_text("6 pages", exact=True)).to_be_visible()
     expect(page.get_by_text(re.compile(r"12 URLs · uk-UA, en-US"))).to_be_visible()
     page.get_by_role("button", name=re.compile("^Generate (the site|a new draft)$")).click()
-    expect(page.get_by_text(re.compile(r"^Draft #\d+$"))).to_be_visible()
+    # the stand writes the whole draft inside the request (eager tasks): seconds on a slower runner
+    expect(page.get_by_text(re.compile(r"^Draft #\d+$"))).to_be_visible(timeout=30_000)
     expect(page.get_by_text("draft ready", exact=True).first).to_be_visible(timeout=30_000)
-    expect(page.get_by_text("12 / 12").first).to_be_visible()
+    expect(page.get_by_text("12 / 12").first).to_be_visible(timeout=30_000)
 
     # open the about page in Ukrainian, edit it, see the diff
     page.get_by_role("tab", name=re.compile("Content")).click()  # the pages table
