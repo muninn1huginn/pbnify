@@ -99,6 +99,10 @@ export interface Placement {
   /** the page the link is on, from the current revision */
   page_path: string;
   link: { kind: LpLinkKind; type: LpType; target_url: string; anchor: string; page: string; rel: string; label: string; paid: boolean };
+  /** the donor's page the link is on (live) or goes on, as an address; "" while a new page has none yet */
+  page_url: string;
+  /** that page in the preview of the current revision, while one is built */
+  preview_url: string;
   duplicate_confirmed_at: string | null;
   status: LpStatus;
   error: string;

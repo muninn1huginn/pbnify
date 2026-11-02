@@ -145,13 +145,16 @@ class PlacementSerializer(serializers.ModelSerializer):
     approved_by_name = serializers.CharField(source="approved_by.username", read_only=True, default=None)
     job_info = serializers.SerializerMethodField()
     link = serializers.SerializerMethodField()
+    page_url = serializers.SerializerMethodField()
+    preview_url = serializers.SerializerMethodField()
     confirm_duplicate = serializers.BooleanField(write_only=True, required=False, default=False)
 
     class Meta:
         model = Placement
         fields = ["id", "plan", "plan_name", "acceptor", "acceptor_name", "target_url", "donor_site", "donor_domain",
                   "anchor_text", "placement_type", "source_page_url", "new_page_topic", "new_page_path",
-                  "nav_placement", "link_kind", "disclosure_type", "page_path", "link", "duplicate_confirmed_at",
+                  "nav_placement", "link_kind", "disclosure_type", "page_path", "link", "page_url", "preview_url",
+                  "duplicate_confirmed_at",
                   "confirm_duplicate", "status", "error", "suggestion", "in_site", "revision",
                   "approved_revision_number", "published_revision_number", "submitted_at", "approved_by_name",
                   "approved_at", "deployed_release", "published_at", "last_verified_at", "cost_usd", "job_info",
@@ -175,6 +178,22 @@ class PlacementSerializer(serializers.ModelSerializer):
             rel, label, page = (cfg.link_rel if obj.paid else ""), "", target_path(obj) or ""
         return {"kind": obj.link_kind, "type": obj.placement_type, "target_url": obj.acceptor.target_url,
                 "anchor": obj.anchor_text, "page": page, "rel": rel, "label": label, "paid": obj.paid}  # fmt: skip
+
+    def _page(self, obj) -> str:
+        revision = obj.published_revision or obj.current_revision
+        return (revision.page if revision is not None else target_path(obj)) or ""
+
+    def get_page_url(self, obj):
+        """The page of the donor the link is on (live) or goes on; "" while a new page has no address yet."""
+        page = self._page(obj)
+        return obj.donor_site.base_url.rstrip("/") + page if page.startswith("/") else ""
+
+    def get_preview_url(self, obj):
+        """That page in the preview of the current revision, while there is one built for it."""
+        page = self._page(obj)
+        if not obj.current_revision_id or (obj.preview or {}).get("revision") != obj.current_revision_id:
+            return ""
+        return link_preview_url(obj.pk) + page.lstrip("/")
 
     def validate(self, attrs):
         user = self.context["request"].user

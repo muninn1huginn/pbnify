@@ -1,6 +1,6 @@
 /** Every placement the user may see (or one plan's), with filters; a row opens the placement. */
-import { ActionIcon, Badge, Button, Group, Select, Stack, TextInput, Tooltip } from "@mantine/core";
-import { IconPencil, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Anchor, Badge, Button, Group, Select, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { IconExternalLink, IconEye, IconPencil, IconTrash } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
@@ -16,6 +16,44 @@ export function usePlacements(plan?: number) {
     queryFn: () => api<{ results: Placement[] }>(`/link-placement/placements/${qs({ plan, page_size: 500 })}`).then((r) => r.results),
     refetchInterval: (q) => ((q.state.data ?? []).some((p) => WORKING.includes(p.status)) ? 3000 : false),
   });
+}
+
+/** The page the link is on: its address (live) or where it goes, with the live page and the preview a click away. */
+function Where({ p }: { p: Placement }) {
+  const shown = p.page_url.replace(/^https?:\/\//, "");
+  return (
+    <Stack gap={0} maw={340}>
+      <Text size="xs" c="dimmed">
+        {TYPE_LABELS[p.placement_type]}
+        {p.placement_type === "new_page" && p.new_page_topic ? `: ${p.new_page_topic}` : ""}
+      </Text>
+      <Group gap={4} wrap="nowrap">
+        {p.page_url ? (
+          <Anchor href={p.page_url} target="_blank" rel="noreferrer noopener" size="sm" truncate="end" title={p.page_url} c={p.in_site ? undefined : "dimmed"}>
+            {shown}
+          </Anchor>
+        ) : (
+          <Text size="sm" c="dimmed">
+            address after preparing
+          </Text>
+        )}
+        {p.in_site && p.page_url && (
+          <Tooltip label="Open the live page">
+            <ActionIcon component="a" href={p.page_url} target="_blank" rel="noreferrer noopener" size="sm" variant="subtle" aria-label="Open the live page">
+              <IconExternalLink size={14} />
+            </ActionIcon>
+          </Tooltip>
+        )}
+        {p.preview_url && (
+          <Tooltip label={p.in_site ? "Preview of the current revision" : "Preview of the page with the link"}>
+            <ActionIcon component="a" href={p.preview_url} target="_blank" rel="noreferrer noopener" size="sm" variant="subtle" color="gray" aria-label="Preview">
+              <IconEye size={14} />
+            </ActionIcon>
+          </Tooltip>
+        )}
+      </Group>
+    </Stack>
+  );
 }
 
 export function PlacementsTable({
@@ -67,12 +105,13 @@ export function PlacementsTable({
     {
       key: "type",
       label: "Where",
-      value: (p) => TYPE_LABELS[p.placement_type],
+      value: (p) => p.page_url || TYPE_LABELS[p.placement_type],
       sortable: true,
-      render: (p) => (p.placement_type === "existing_page" ? `${TYPE_LABELS[p.placement_type]}: ${p.source_page_url}` : p.placement_type === "new_page" ? `New page: ${p.new_page_topic}` : "Homepage"),
+      render: (p) => <Where p={p} />,
+      csv: "Page URL",
       extraCsv: [
+        { label: "Type", value: (p) => TYPE_LABELS[p.placement_type] },
         { label: "Target URL", value: (p) => p.link.target_url },
-        { label: "Page", value: (p) => p.link.page },
       ],
     },
     {

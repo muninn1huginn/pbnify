@@ -354,6 +354,9 @@ def test_homepage_placement_end_to_end(live_site, acceptor, operator, admin, set
     out = publish(admin, placement)
     assert out["status"] == "published" and out["in_site"], out["error"]
     assert out["live_url"] == site.base_url.rstrip("/") + "/", "Open: the page itself on the donor's site"
+    listed = api(operator).get("/api/link-placement/placements/").json()["results"][0]
+    assert listed["page_url"] == "https://tea.test/", "Where: the address of the page the link is on"
+    assert listed["preview_url"].startswith("/preview/") and api(operator).get(listed["preview_url"]).status_code == 200
     live = node_file(settings, site)
     assert '<a href="https://leaf.example/shop/">Leaf shop</a>' in live and blocks_in(live) == 1
     assert "data-lp" not in live and "pbnify" not in live.lower(), "no marker of the platform on a public page"
