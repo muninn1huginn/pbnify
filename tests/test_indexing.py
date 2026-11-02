@@ -275,3 +275,31 @@ def test_a_failure_on_dataforseos_side_is_tried_again_one_of_the_request_is_not(
     failures = iter([40501])  # the request's own fault: not repeated
     row = checks.check(live)
     assert row.state == S.FAILED and len(google.sent) == 1
+
+
+def test_chosen_sites_are_checked_now_whatever_their_last_check_within_the_budget(live, google, make_site, settings):
+    second = make_site("second.test")
+    run_job(create_job("launch_site", second).pk)
+    admin = User.objects.create_superuser("boss", password="x")
+    api = APIClient()
+    api.force_authenticate(admin)
+    google.urls = ["https://glow.test/"]
+    # the budget first: room for one check, the other skipped with the reason
+    settings.INDEXING_COST_PER_100 = Decimal("0.006")
+    quota = ApiQuota.objects.create(bucket="dataforseo", monthly_limit=Decimal("0.01"))
+    r = api.post("/api/indexing/check/", {"ids": [live.pk, second.pk], "dry_run": True}, format="json").json()
+    assert len(r["queued"]) == 1 and r["skipped"][0]["reason"].startswith("Over the DataForSEO budget")
+    assert r["estimate_usd"] == "0.006" and IndexCheck.objects.count() == 0, "a dry run checks nothing"
+    quota.delete()
+    checks.check(live)  # checked a moment ago: not due, checked again when asked for
+    r = api.post("/api/indexing/check/", {"ids": [live.pk, second.pk]}, format="json").json()
+    assert sorted(r["queued"]) == sorted([live.pk, second.pk]) and r["skipped"] == []
+    assert IndexCheck.objects.filter(site=live).count() == 2 and IndexCheck.objects.filter(site=second).count() == 1
+    # every site the list shows with its filters, without naming them
+    r = api.post("/api/indexing/check/", {"matching": {"q": "second"}, "dry_run": True}, format="json").json()
+    assert r["queued"] == [second.pk]
+    # an operator: only the sites they may see
+    operator = User.objects.create_user("op", password="x", is_staff=True)
+    api.force_authenticate(operator)
+    r = api.post("/api/indexing/check/", {"ids": [live.pk]}, format="json").json()
+    assert r["queued"] == [] and r["skipped"] == []

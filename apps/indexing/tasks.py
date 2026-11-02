@@ -10,13 +10,14 @@ def check_indexing() -> dict:
 
 
 @shared_task
-def check_site(site_id: int) -> str:
-    """One site's index check, unless another run checked it since it was queued."""
+def check_site(site_id: int, force: bool = False) -> str:
+    """One site's index check, unless another run checked it since it was queued (`force`: asked for by hand, checked
+    whatever its last check)."""
     from apps.sites.models import Site
 
     from .checks import check, is_due
 
     site = Site.objects.select_related("domain").filter(pk=site_id, status=Site.Status.LIVE).first()
-    if site is None or not is_due(site):
+    if site is None or (not force and not is_due(site)):
         return "skipped"
     return check(site).state

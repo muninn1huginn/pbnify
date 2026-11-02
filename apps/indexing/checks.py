@@ -256,6 +256,45 @@ def dispatch(config: IndexingSettings | None = None) -> dict:
     return {"queued": queued, "share": share, "budget_room": str(room) if room is not None else None}
 
 
+def last_page_counts(sites) -> dict[int, int | None]:
+    """Each site's page count as its last check saw it (what a cost estimate reads)."""
+    last_pages = (IndexCheck.objects.filter(site=OuterRef("pk")).exclude(pages_total=None).order_by("-checked_at")
+                  .values("pages_total")[:1])  # fmt: skip
+    return dict(sites.annotate(last_pages=Subquery(last_pages)).values_list("pk", "last_pages"))
+
+
+def queue_checks(sites, *, dry_run: bool = False) -> dict:
+    """The sites chosen by hand, checked now whatever their last check (one task each, queue "monitoring"), as many
+    as the DataForSEO budget allows: the rest are skipped with the reason. dry_run: what it would queue and cost."""
+    from .tasks import check_site
+
+    account = DataForSeoAccount.current()
+    if not (account.has_key and account.is_active):
+        return {"queued": [], "skipped": [{"id": s.pk, "reason": "DataForSEO is not set up"} for s in sites],
+                "estimate_usd": "0"}  # fmt: skip
+    pages = last_page_counts(Site.objects.filter(pk__in=[s.pk for s in sites]))
+    cap = charges.limit("dataforseo")
+    left = None if cap is None else cap - charges.spent("dataforseo")
+    out = {"queued": [], "skipped": [], "estimate_usd": Decimal(0)}
+    for site in sites:
+        cost = cost_estimate(depth_for(pages.get(site.pk)))
+        if left is not None:
+            if left < cost:
+                out["skipped"].append({"id": site.pk, "reason": "Over the DataForSEO budget (Costs)"})
+                continue
+            left -= cost
+        out["estimate_usd"] += cost
+        out["queued"].append(site.pk)
+        if dry_run:
+            continue
+        if settings.CELERY_TASK_ALWAYS_EAGER:
+            check_site(site.pk, force=True)
+        else:
+            check_site.apply_async(args=[site.pk], kwargs={"force": True}, queue="monitoring")
+    out["estimate_usd"] = str(out["estimate_usd"])
+    return out
+
+
 def slot_start(day: date, hour: int) -> datetime:
     """The schedule's hour on that day, local time, in UTC (aware datetimes in one zone compare by the wall clock).
     make_aware reads a wall time the clock skips with the offset before the change (03:00 on the spring day is

@@ -2,7 +2,7 @@
  * Indexing: is each live site in Google's index. The pages the live release has against the ones Google returns
  * for site:<domain> (DataForSEO), each site's history and pages, and the admins' schedule of the runs.
  */
-import { Alert, Anchor, Badge, Button, Card, Chip, Drawer, Group, NumberInput, Progress, SegmentedControl, Select, Stack, Switch, Table, Tabs, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Chip, Drawer, Group, NumberInput, Progress, SegmentedControl, Select, Stack, Switch, Table, Tabs, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconRefresh, IconSearch } from "@tabler/icons-react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,8 +10,9 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, post, put, qs } from "../api";
+import BulkBar from "../components/BulkBar";
 import { Loading, Pager, ago, fmtDate } from "../components/common";
-import { notifyError, notifyOk } from "../components/notify";
+import { notifyBulk, notifyError, notifyOk } from "../components/notify";
 import { useCurrentProject } from "../components/project";
 
 type State = "indexed" | "partial" | "not_indexed" | "failed";
@@ -90,6 +91,31 @@ function useCheckNow(site: number) {
       notifyError(e);
       qc.invalidateQueries({ queryKey: ["indexing"] });
     },
+  });
+}
+
+type Many = { queued: number[]; skipped: { id: number; reason: string }[]; estimate_usd: string };
+type Chosen = { ids: number[] } | { matching: Record<string, string | number | null> };
+
+/** Checks of the chosen sites now (all of them, or every one the filters show): what it would cost first, then the
+ * checks queued; the list fills in as they finish. */
+function useCheckMany(onDone: () => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (chosen: Chosen) => {
+      const plan = await post<Many>("/indexing/check/", { ...chosen, dry_run: true });
+      if (!plan.queued.length) return { ...plan, asked: false };
+      const over = plan.skipped.length ? `\n${plan.skipped.length} more are over the DataForSEO budget and are left out.` : "";
+      if (!confirm(`Check ${plan.queued.length} site(s) in Google now? Up to $${plan.estimate_usd} of DataForSEO.${over}`)) return null;
+      return { ...(await post<Many>("/indexing/check/", chosen)), asked: true };
+    },
+    onSuccess: (r) => {
+      if (!r) return;
+      notifyBulk(r.asked ? "Checks queued: the list fills in as they finish" : "Checks queued", r.queued.length, r.skipped);
+      if (r.asked) onDone();
+      for (const delay of [3000, 10000, 30000]) setTimeout(() => qc.invalidateQueries({ queryKey: ["indexing"] }), delay);
+    },
+    onError: notifyError,
   });
 }
 
@@ -294,7 +320,11 @@ export default function IndexingPage() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [allMatching, setAllMatching] = useState(false); // every site the filters show, on every page
   const [debouncedQ] = useDebouncedValue(q, 300);
+  const clear = () => (setSelected([]), setAllMatching(false));
+  const checkMany = useCheckMany(clear);
   const filters = { project, q: debouncedQ, state: state === "all" ? "" : state };
   const { data } = useQuery({
     queryKey: ["indexing", "list", filters, page],
@@ -303,6 +333,16 @@ export default function IndexingPage() {
   });
   if (!data) return <Loading />;
   const c = data.counts;
+  const ids = data.results.map((r) => r.site);
+  const pageChosen = allMatching || (ids.length > 0 && ids.every((id) => selected.includes(id)));
+  const someChosen = !pageChosen && ids.some((id) => selected.includes(id));
+  const chosenCount = allMatching ? data.count : selected.length;
+  const toggle = (id: number) =>
+    allMatching
+      ? (setAllMatching(false), setSelected(ids.filter((x) => x !== id))) // out of "all matching": this page, less it
+      : setSelected((sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
+  const togglePage = () => (pageChosen ? clear() : setSelected((sel) => [...new Set([...sel, ...ids])]));
+  const refilter = () => (setPage(1), clear()); // a new filter: what was chosen under the old one is let go
   return (
     <Stack>
       <div>
@@ -320,7 +360,7 @@ export default function IndexingPage() {
       <Group justify="space-between">
         <SegmentedControl
           value={state}
-          onChange={(v) => (setState(v), setPage(1))}
+          onChange={(v) => (setState(v), refilter())}
           data={[
             { value: "all", label: `All ${c.total}` },
             { value: "indexed", label: `Indexed ${c.indexed}` },
@@ -330,13 +370,26 @@ export default function IndexingPage() {
             { value: "unchecked", label: `Not checked ${c.unchecked}` },
           ]}
         />
-        <TextInput placeholder="Domain" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => (setQ(e.currentTarget.value), setPage(1))} w={220} />
+        <TextInput placeholder="Domain" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => (setQ(e.currentTarget.value), refilter())} w={220} />
       </Group>
+      <BulkBar count={chosenCount} onClear={clear} note={data.configured ? "Each check is one DataForSEO call: you see the cost before anything is checked; over the budget, the rest are left out." : "DataForSEO is not set up: nothing can be checked."}>
+        {pageChosen && !allMatching && data.count > selected.length && (
+          <Button size="xs" variant="subtle" onClick={() => setAllMatching(true)}>
+            Select all {data.count} matching
+          </Button>
+        )}
+        <Button size="xs" leftSection={<IconRefresh size={14} />} disabled={!data.configured} loading={checkMany.isPending} onClick={() => checkMany.mutate(allMatching ? { matching: filters } : { ids: selected })}>
+          Check now ({chosenCount})
+        </Button>
+      </BulkBar>
       <Card withBorder padding={0}>
         <Table.ScrollContainer minWidth={760}>
           <Table highlightOnHover verticalSpacing="sm">
             <Table.Thead>
               <Table.Tr>
+                <Table.Th w={36}>
+                  <Checkbox aria-label="Select all on this page" checked={pageChosen} indeterminate={someChosen} onChange={togglePage} />
+                </Table.Th>
                 <Table.Th>Site</Table.Th>
                 <Table.Th>State</Table.Th>
                 <Table.Th>Pages on the site</Table.Th>
@@ -349,7 +402,10 @@ export default function IndexingPage() {
             </Table.Thead>
             <Table.Tbody>
               {data.results.map((r) => (
-                <Table.Tr key={r.site} onClick={() => r.check && setOpen(r.site)} style={{ cursor: r.check ? "pointer" : undefined }}>
+                <Table.Tr key={r.site} onClick={() => r.check && setOpen(r.site)} style={{ cursor: r.check ? "pointer" : undefined }} bg={allMatching || selected.includes(r.site) ? "var(--mantine-primary-color-light)" : undefined}>
+                  <Table.Td onClick={(e) => e.stopPropagation()}>
+                    <Checkbox aria-label={`Select ${r.domain}`} checked={allMatching || selected.includes(r.site)} onChange={() => toggle(r.site)} />
+                  </Table.Td>
                   <Table.Td>
                     <Anchor component={Link} to={`/sites/${r.site}`} onClick={(e) => e.stopPropagation()}>
                       {r.domain}

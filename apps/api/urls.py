@@ -101,6 +101,7 @@ urlpatterns = [
     path("indexing/", indexing.indexing_sites),
     path("indexing/schedule/", indexing.indexing_schedule),
     path("indexing/run/", indexing.indexing_run),
+    path("indexing/check/", indexing.indexing_check_many),
     path("indexing/sites/<int:pk>/", indexing.indexing_site),
     path("indexing/sites/<int:pk>/check/", indexing.indexing_check),
     path("redirects/", redirects.redirects),

@@ -73,6 +73,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/indexing/": {"get": SCOPED},
     "api/indexing/schedule/": {"put": ADMIN},
     "api/indexing/run/": {"post": ADMIN},
+    "api/indexing/check/": {"post": SCOPED},
     "api/indexing/sites/<int:pk>/": {"get": THEIRS},
     "api/indexing/sites/<int:pk>/check/": {"post": THEIRS},
     "api/redirects/": {"get": SCOPED, "post": SCOPED},
@@ -655,6 +656,8 @@ def test_scoped_routes_answer_only_about_what_the_operator_sees(world):
                       format="json").json()["changed"] == 0  # fmt: skip
     links["suggestion"].refresh_from_db()
     assert links["suggestion"].status == "proposed"
+    r = alice.post("/api/indexing/check/", {"ids": [site.pk]}, format="json")
+    assert r.status_code == 200 and r.json()["queued"] == [] and r.json()["skipped"] == [], "Bob's site: not hers"
     lp = world["lp"]["placements"]
     for action in ("delete", "prepare"):
         r = alice.post("/api/link-placement/placements/bulk/", {"ids": [lp.pk], "action": action}, format="json")

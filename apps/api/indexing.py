@@ -13,7 +13,7 @@ from rest_framework.decorators import api_view, permission_classes, throttle_cla
 from rest_framework.response import Response
 
 from apps.core.models import AuditLog
-from apps.indexing.checks import check, next_slot, run_now
+from apps.indexing.checks import check, next_slot, queue_checks, run_now
 from apps.indexing.models import IndexCheck, IndexingSettings
 from apps.projects.access import is_admin, sites_for
 from apps.seo.models import DataForSeoAccount
@@ -45,28 +45,35 @@ def check_json(row: IndexCheck | None) -> dict | None:
     }
 
 
-@api_view(["GET"])
-def indexing_sites(request):
-    """Live sites with their latest check, filtered, counted and paged in the database: ?q= (domain), ?state=
-    (a check state or "unchecked"), ?project=, ?page=."""
+def _listed(user, params):
+    """The live sites the user may see, each with its latest check, as the list filters them (?q, ?project), and
+    their counts by state; then ?state (a check state or "unchecked")."""
     latest = IndexCheck.objects.filter(site=OuterRef("pk")).order_by("-checked_at")
     sites = (
-        sites_for(request.user)
+        sites_for(user)
         .filter(status=Site.Status.LIVE)
         .annotate(latest_id=Subquery(latest.values("pk")[:1]), latest_state=Subquery(latest.values("state")[:1]))
     )
-    if (project := request.query_params.get("project", "")).isdigit():
+    if (project := str(params.get("project", "") or "")).isdigit():
         sites = sites.filter(domain__project_id=int(project))
-    if q := request.query_params.get("q", "").strip().lower():
+    if q := str(params.get("q", "") or "").strip().lower():
         sites = sites.filter(domain__name__icontains=q)
     by_state = dict(sites.order_by().values_list("latest_state").annotate(n=Count("pk")))
     counts = {"total": sum(by_state.values()), "unchecked": by_state.get(None, 0)}
     counts |= {state: by_state.get(state, 0) for state in IndexCheck.State.values}
-    state = request.query_params.get("state", "")
+    state = params.get("state", "")
     if state == "unchecked":
         sites = sites.filter(latest_state=None)
     elif state in IndexCheck.State.values:
         sites = sites.filter(latest_state=state)
+    return sites, counts
+
+
+@api_view(["GET"])
+def indexing_sites(request):
+    """Live sites with their latest check, filtered, counted and paged in the database: ?q= (domain), ?state=
+    (a check state or "unchecked"), ?project=, ?page=."""
+    sites, counts = _listed(request.user, request.query_params)
     try:
         page = max(1, int(request.query_params.get("page", "1")))
     except ValueError:
@@ -125,6 +132,33 @@ def indexing_check(request, pk):
     site = visible_site(request, pk)
     row = check(site)
     return Response(check_json(row), status=200 if row.state != IndexCheck.State.FAILED else 502)
+
+
+CHECK_MAX = 1000  # sites one bulk check queues at most
+
+
+@api_view(["POST"])
+@throttle_classes([Heavy])
+def indexing_check_many(request):
+    """{"ids": [...]} or {"matching": {q, state, project}} (every site the list shows with these filters), and
+    "dry_run": the sites checked now whatever their last check, as many as the DataForSEO budget allows; those the
+    user may not see are not counted. {"queued": [ids], "skipped": [{"id", "reason"}], "estimate_usd"}."""
+    if isinstance(request.data.get("matching"), dict):
+        sites, _ = _listed(request.user, request.data["matching"])
+    else:
+        ids = [i for i in request.data.get("ids") or [] if isinstance(i, int)]
+        sites, _ = _listed(request.user, {})
+        sites = sites.filter(pk__in=ids)
+    chosen = list(sites.select_related("domain").order_by("domain__name")[: CHECK_MAX + 1])
+    if len(chosen) > CHECK_MAX:
+        return Response({"detail": f"At most {CHECK_MAX} sites at once: narrow the list"}, status=400)
+    dry = bool(request.data.get("dry_run"))
+    out = queue_checks(chosen, dry_run=dry)
+    if not dry and out["queued"]:
+        AuditLog.record(AuditLog.Kind.CONFIG, IndexingSettings.current(), actor=request.user,
+                        action="indexing_check_many", sites=len(out["queued"]),
+                        estimate_usd=out["estimate_usd"])  # fmt: skip
+    return Response(out)
 
 
 SCHEDULE_FIELDS = ("enabled", "weekdays", "hour", "interval_days", "max_per_run")
