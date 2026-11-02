@@ -1,6 +1,7 @@
 import { Alert, Badge, Button, Card, Group, Stack, Tabs, Text, Textarea, Title } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { api, put, type AiPrompt } from "../../api";
 import { Loading, fmtDate } from "../../components/common";
@@ -13,10 +14,31 @@ const LABELS: Record<string, string> = {
   design: "Design",
   structure: "Page headings (SEO)",
   seo_brief: "SEO brief",
-  link_homepage: "Link placement: home page",
-  link_existing_page: "Link placement: page",
-  link_new_page: "Link placement: new page",
+  site_edit: "Site edit",
+  site_css_edit: "Site CSS edit",
+  design_edit: "Design edit",
+  visual_edit: "Visual editor",
+  link_homepage: "Home page",
+  link_existing_page: "Existing page",
+  link_new_page: "New page",
+  migration_rewrite: "Rewrite",
+  migration_translate: "Translate",
+  publishing_ideas: "Ideas",
+  publishing_article: "Article",
 };
+
+/** The modules the prompts belong to, a tab each; a prompt not listed goes to Other. */
+const MODULES: { value: string; label: string; purposes: string[] }[] = [
+  { value: "generator", label: "AI Generator", purposes: ["blueprint", "structure", "content", "seo_brief", "design", "translation"] },
+  { value: "editors", label: "AI editors", purposes: ["site_edit", "site_css_edit", "design_edit", "visual_edit"] },
+  { value: "publishing", label: "Publishing", purposes: ["publishing_ideas", "publishing_article"] },
+  { value: "link_placement", label: "Link Placement", purposes: ["link_homepage", "link_existing_page", "link_new_page"] },
+  { value: "migration", label: "Migration", purposes: ["migration_rewrite", "migration_translate"] },
+];
+
+function moduleOf(purpose: string): string {
+  return MODULES.find((m) => m.purposes.includes(purpose))?.value ?? "other";
+}
 
 /** What each of the two texts is, per prompt; the SEO brief uses them for its two kinds of page. */
 const FIELDS: Record<string, [string, string, string, string]> = {
@@ -37,29 +59,43 @@ const DEFAULT_FIELDS: [string, string, string, string] = [
 /** Admin: the prompts Claude gets, edited in place. A run keeps the text it started with. */
 export default function PromptsPage() {
   const prompts = useQuery({ queryKey: ["ai-prompts"], queryFn: () => api<AiPrompt[]>("/ai-generator/prompts/") });
-  const [current, setCurrent] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
   if (!prompts.data) return <Loading />;
-  const selected = current ?? prompts.data[0]?.purpose ?? null;
+  // the module tabs that have prompts, in MODULES' order, then Other; the prompts of each in the order listed there
+  const groups = [...MODULES, { value: "other", label: "Other", purposes: [] as string[] }]
+    .map((m) => ({ ...m, prompts: prompts.data.filter((p) => moduleOf(p.purpose) === m.value).sort((a, b) => m.purposes.indexOf(a.purpose) - m.purposes.indexOf(b.purpose)) }))
+    .filter((m) => m.prompts.length);
+  const asked = prompts.data.find((p) => p.purpose === params.get("prompt"));
+  const group = groups.find((g) => g.value === params.get("module")) ?? groups.find((g) => asked && g.value === moduleOf(asked.purpose)) ?? groups[0];
+  const selected = (asked && moduleOf(asked.purpose) === group?.value ? asked : group?.prompts[0]) ?? null;
+  const go = (module: string, prompt?: string) => setParams(prompt ? { module, prompt } : { module }, { replace: true });
   return (
     <Stack>
       <Title order={2}>AI prompts</Title>
       <Text size="sm" c="dimmed">
         What Claude is told at each step. A saved change is used from the next generation on; a draft already being written keeps the text it started with.
       </Text>
-      <Tabs value={selected} onChange={setCurrent}>
+      <Tabs value={group?.value ?? null} onChange={(v) => v && go(v)}>
         <Tabs.List>
-          {prompts.data.map((p) => (
-            <Tabs.Tab key={p.id} value={p.purpose}>
-              {LABELS[p.purpose] ?? p.slug}
+          {groups.map((g) => (
+            <Tabs.Tab key={g.value} value={g.value} rightSection={<Badge size="xs" variant="light" color="gray">{g.prompts.length}</Badge>}>
+              {g.label}
             </Tabs.Tab>
           ))}
         </Tabs.List>
-        {prompts.data.map((p) => (
-          <Tabs.Panel key={p.id} value={p.purpose} pt="md">
-            {selected === p.purpose && <PromptEditor key={`${p.id}-${p.updated_at}`} prompt={p} />}
-          </Tabs.Panel>
-        ))}
       </Tabs>
+      {group && group.prompts.length > 1 && (
+        <Tabs variant="pills" value={selected?.purpose ?? null} onChange={(v) => v && go(group.value, v)}>
+          <Tabs.List>
+            {group.prompts.map((p) => (
+              <Tabs.Tab key={p.id} value={p.purpose}>
+                {LABELS[p.purpose] ?? p.slug}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Tabs>
+      )}
+      {selected && <PromptEditor key={`${selected.id}-${selected.updated_at}`} prompt={selected} />}
     </Stack>
   );
 }
