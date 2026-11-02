@@ -196,6 +196,24 @@ def test_a_failing_job_is_one_incident_and_its_success_recovers_it(site, admin, 
     assert NotificationEvent.objects.filter(event_type="deploy.failed").count() == 2
 
 
+def test_a_launch_that_works_ends_a_failed_redeploy_of_the_same_site(site, admin, owner, commit):
+    failed = create_job("redeploy_site", site)
+    failed.status, failed.error = Job.Status.FAILED, "The migrated site has no approved build"
+    with commit():
+        job_finished.send(sender=Job, job=failed)
+    dns = create_job("change_dns", site)
+    dns.status = Job.Status.SUCCEEDED
+    with commit():
+        job_finished.send(sender=Job, job=dns)
+    assert NotificationEvent.objects.get(event_type="deploy.failed").is_open, "DNS alone does not put the site out"
+    launch = create_job("launch_site", site)
+    launch.status = Job.Status.SUCCEEDED
+    with commit():
+        job_finished.send(sender=Job, job=launch)
+    assert not NotificationEvent.objects.get(event_type="deploy.failed").is_open
+    assert NotificationEvent.objects.filter(event_type="deploy.recovered").count() == 1
+
+
 def test_a_failure_its_module_reported_is_not_told_again_as_a_failed_job(site, commit):
     from apps.interlinking.models import LinkRun
 
@@ -746,16 +764,18 @@ def test_the_copy_off_this_host_is_watched_unset_stale_and_unchecked(admin, sett
     def iso(hours_ago):
         return (timezone.now() - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    events.emit("system.offsite_backup_missing", dedup_key="offsite-backups", title="from before")
     (tmp_path / "offsite.json").write_text(json.dumps({"configured": False}))
     with commit():
         assert "not set up" in check_backups()["offsite"]["why"]
-    incident = NotificationEvent.objects.get(event_type="system.offsite_backup_missing")
-    assert incident.severity == "warning"
+    still_open = NotificationEvent.objects.filter(event_type="system.offsite_backup_missing", resolved_at__isnull=True)
+    assert not still_open.exists(), "not set up: never notified"
+    assert not NotificationEvent.objects.filter(event_type="system.offsite_backup_ok").exists(), "closed quietly"
     state(last_ok=iso(40), verified_at=iso(40), error="repository: connection refused")
     with commit():
         why = check_backups()["offsite"]["why"]
-    incident.refresh_from_db()
-    assert "40 h old: repository: connection refused" in why and incident.severity == "critical", "worse: raised"
+    incident = NotificationEvent.objects.get(event_type="system.offsite_backup_missing", resolved_at__isnull=True)
+    assert "40 h old: repository: connection refused" in why and incident.severity == "critical", "set up, failing"
     state(last_ok=iso(2), verified_at=iso(24 * 9))
     with commit():
         assert "not been checked for 9 days" in check_backups()["offsite"]["why"]

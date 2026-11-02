@@ -284,7 +284,9 @@ def failure_key(post: Post) -> str:
 
 def fail(post: Post, error: str) -> None:
     """A post that went wrong: an incident on its site (the project's people hear of it) until it is fixed."""
-    emit("publishing.failed", obj=post.site, title=f"{post.site}: a post went wrong", message=error[:1000],
+    name = f"«{post.title[:80]}»" if post.title else f"#{post.pk}"
+    emit("publishing.failed", obj=post.site, title=f"{post.site}: post {name} failed (retry or skip it)",
+         message=error[:1000],
          dedup_key=failure_key(post), target_url="/publishing")  # fmt: skip
 
 

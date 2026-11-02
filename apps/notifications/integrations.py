@@ -16,6 +16,8 @@ from .events import emit, resolve
 from .models import NotificationEvent
 
 DEPLOY_JOBS = {"launch_site", "redeploy_site", "move_site", "change_dns", "prepare_server"}
+# Each puts the whole site out: one that works ends a failure of any of them on the same site.
+SITE_DEPLOYS = {"launch_site", "redeploy_site", "move_site"}
 # Modules that report their runs' outcomes themselves (GenerationRun.transition, Placement.set_status).
 OWN_EVENTS = ("aigen_", "link_placement_")
 # Outcome events per job type: (on failure, on success or "")
@@ -72,6 +74,10 @@ def on_job_finished(sender, job: Job, **kwargs):
              message=job.error[:1500])  # fmt: skip
     elif job.status == Job.Status.SUCCEEDED:
         recovered = resolve(failed, dedup_key=key, metadata=meta)
+        if job.job_type in SITE_DEPLOYS:  # a launch after a failed redeploy: the site is out, the failure is over
+            for other in sorted(SITE_DEPLOYS - {job.job_type}):
+                other_key = f"job:{other}:{job.content_type_id}:{job.object_id}"
+                recovered = resolve(failed, dedup_key=other_key, metadata=meta) or recovered
         if succeeded and recovered is None:  # a recovery already says it worked
             emit(succeeded, obj=job, metadata=meta,
                  title=f"{catalog.get(succeeded).label}: {job.job_type} · {job.object_repr}")  # fmt: skip

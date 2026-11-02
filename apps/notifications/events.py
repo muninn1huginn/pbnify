@@ -81,6 +81,22 @@ def resolve(event_type: str, *, obj=None, dedup_key: str = "", message: str = ""
         return None
 
 
+def withdraw(event_type: str, *, obj=None, dedup_key: str = "") -> bool:
+    """Close the open incident without a recovery message: it was not worth telling (a condition no longer
+    notified), not mended. Returns whether one was open."""
+    key = dedup_key or default_key(event_type, obj)
+    with transaction.atomic():
+        incident = (NotificationEvent.objects.select_for_update()
+                    .filter(event_type=event_type, deduplication_key=key, is_incident=True,
+                            resolved_at__isnull=True).first())  # fmt: skip
+        if incident is None:
+            return False
+        incident.resolved_at = timezone.now()
+        incident.save(update_fields=["resolved_at"])
+        incident.notifications.update(awaiting_ack=False)
+    return True
+
+
 def _record(kind, *, obj, title, message, severity, metadata, key, target_url, recipients) -> NotificationEvent:
     now = timezone.now()
     existing = NotificationEvent.objects.select_for_update().filter(deduplication_key=key, is_incident=kind.incident)

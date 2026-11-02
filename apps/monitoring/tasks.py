@@ -254,11 +254,12 @@ def check_backups() -> dict:
 
 def _check_offsite(folder) -> dict:
     """The copy off this host, as deploy/backup-offsite.sh last told it: fresh, and its restore checked lately.
-    Not set up is a warning (every backup is on this one host); stale or failing a critical incident."""
+    Not set up is said on Monitoring only, never notified (the owner's choice, not a fault); stale or failing is a
+    critical incident, an unchecked restore a warning."""
     import json
     from datetime import datetime
 
-    from apps.notifications.events import emit, resolve
+    from apps.notifications.events import emit, resolve, withdraw
     from apps.notifications.models import Severity
 
     try:
@@ -276,9 +277,11 @@ def _check_offsite(folder) -> dict:
     copied, verified = age("last_ok"), age("verified_at")
     why, severity = "", Severity.CRITICAL
     if not state.get("configured"):
-        why, severity = ("not set up: every backup is on this one host. Set RESTIC_REPOSITORY and RESTIC_PASSWORD "
-                         "(docs/BACKUPS.md)"), Severity.WARNING  # fmt: skip
-    elif copied is None or copied.total_seconds() > settings.BACKUP_MAX_AGE_HOURS * 3600:
+        withdraw("system.offsite_backup_missing", dedup_key="offsite-backups")  # one from before: closed quietly
+        return {"checked": True, "ok": False, "configured": False,
+                "why": "not set up: every backup is on this one host. Set RESTIC_REPOSITORY and RESTIC_PASSWORD "
+                       "(docs/BACKUPS.md)"}  # fmt: skip
+    if copied is None or copied.total_seconds() > settings.BACKUP_MAX_AGE_HOURS * 3600:
         when = f"the last copy is {copied.total_seconds() / 3600:.0f} h old" if copied else "no copy made yet"
         why = f"{when}{': ' + state['error'] if state.get('error') else ''}"
     elif verified is None or verified.days >= settings.BACKUP_VERIFY_MAX_AGE_DAYS:
