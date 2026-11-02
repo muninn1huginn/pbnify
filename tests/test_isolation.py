@@ -441,6 +441,15 @@ def client(user):
     return c
 
 
+@pytest.fixture(autouse=True)
+def unthrottled(monkeypatch):
+    """Access, not rate limits, is tested here: Alice calls every route, a few of them throttled (Heavy, a few a
+    minute), and a run that took its time elsewhere could see a 429 instead of the 404 it checks for."""
+    from apps.api.permissions import Heavy
+
+    monkeypatch.setattr(Heavy, "allow_request", lambda self, request, view: True)
+
+
 @pytest.fixture
 def world(fakes):
     """Bob's project, domain, archive site and job; Alice is another operator with nothing of his."""
