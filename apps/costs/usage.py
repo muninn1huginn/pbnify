@@ -3,7 +3,8 @@
 from datetime import date
 from decimal import Decimal
 
-from django.db.models import Count, Min, Sum
+from django.db.models import Count, Min, Q, Sum
+from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
 from .charges import BUCKETS
@@ -23,9 +24,15 @@ def _next(month: date) -> date:
     return date(month.year + month.month // 12, month.month % 12 + 1, 1)
 
 
-def month_usage(month: date | None = None) -> dict:
-    month = (month or timezone.localdate()).replace(day=1)
-    rows = Charge.objects.filter(at__date__gte=month, at__date__lt=_next(month))
+def month_usage(month: date | None = None, *, months: list[date] | None = None) -> dict:
+    """The charges of one month, or of several together (`months`: summed, per site and per kind)."""
+    chosen = sorted({m.replace(day=1) for m in months or []}, reverse=True) or [
+        (month or timezone.localdate()).replace(day=1)]  # fmt: skip
+    month = chosen[0]
+    within = Q()
+    for m in chosen:
+        within |= Q(at__date__gte=m, at__date__lt=_next(m))
+    rows = Charge.objects.filter(within)
     sites: dict[int | None, dict] = {}
     for r in rows.values("site_id", "label", "project_id", "project__name", "bucket").annotate(
         s=Sum("amount"), n=Count("id")
@@ -49,9 +56,14 @@ def month_usage(month: date | None = None) -> dict:
     while first and m >= first.date().replace(day=1) and len(months) < 36:
         months.append(m)
         m = date(m.year - (m.month == 1), (m.month - 2) % 12 + 1, 1)
+    by_month = Charge.objects.annotate(m=TruncMonth("at")).values("m").annotate(s=Sum("amount"))
+    per_month = {r["m"].date() if hasattr(r["m"], "date") else r["m"]: r["s"] for r in by_month}
     return {
         "month": month,
+        "selected": chosen,
         "months": months or [month],
+        # what each month charged in all: the picker shows it, and an empty month points at the last that was not
+        "month_totals": {m.isoformat(): money(per_month.get(m, ZERO)) for m in months or [month]},
         "buckets": [{"value": b.value, "label": b.label} for b in Charge.Bucket],
         "rows": out,
         "kinds": by_kind(rows),

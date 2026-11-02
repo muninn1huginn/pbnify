@@ -45,14 +45,16 @@ def costs(request):
 @api_view(["GET"])
 @permission_classes([IsAdmin])
 def usage(request):
-    """?month=2026-10: that month's charges per site and per kind of work (default: this month)."""
-    month = None
-    if request.query_params.get("month"):
-        try:
-            month = date.fromisoformat(f"{request.query_params['month'][:7]}-01")
-        except ValueError:
-            return Response({"detail": "month is YYYY-MM"}, status=status.HTTP_400_BAD_REQUEST)
-    return Response(month_usage(month))
+    """?month=2026-10 (or several: ?month=2026-09,2026-10): the charges of those months together, per site and per
+    kind of work (default: this month)."""
+    raw = ",".join(request.query_params.getlist("month"))
+    try:
+        months = [date.fromisoformat(f"{m.strip()[:7]}-01") for m in raw.split(",") if m.strip()]
+    except ValueError:
+        return Response({"detail": "month is YYYY-MM (several: comma separated)"}, status=status.HTTP_400_BAD_REQUEST)
+    if len(months) > 36:
+        return Response({"detail": "At most 36 months at once"}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(month_usage(months=months))
 
 
 @api_view(["GET"])

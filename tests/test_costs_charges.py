@@ -147,8 +147,13 @@ def test_usage_tab_lists_a_month_per_site(api, site):
         "paid.test", "1.50", "10.00", "11.50", 3)  # fmt: skip
     assert r["totals"]["total"] == "11.50" and r["kinds"][0]["kind"] == "purchase"
     assert len(r["months"]) == 3
+    assert list(r["month_totals"].values()) == ["11.50", "0.00", "9.00"], "each month's total, for the picker"
     old = (timezone.localdate() - timedelta(days=62)).strftime("%Y-%m")
     assert api.get(f"/api/costs/usage/?month={old}").json()["totals"]["claude"] == "9.00"
+    now = timezone.localdate().strftime("%Y-%m")
+    both = api.get(f"/api/costs/usage/?month={now},{old}").json()
+    assert both["totals"]["claude"] == "10.50" and both["totals"]["total"] == "20.50", "several months: summed"
+    assert len(both["selected"]) == 2 and both["rows"][0]["calls"] == 4
     assert api.get("/api/costs/usage/?month=soon").status_code == 400
 
 

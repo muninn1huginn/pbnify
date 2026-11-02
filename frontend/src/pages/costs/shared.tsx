@@ -143,6 +143,10 @@ export type UsageRow = {
 export type Usage = {
   month: string;
   months: string[];
+  /** the months shown (yyyy-mm-01), newest first: their charges summed */
+  selected: string[];
+  /** month (yyyy-mm-01) → what it charged in all */
+  month_totals: Record<string, string>;
   buckets: { value: Bucket; label: string }[];
   rows: UsageRow[];
   kinds: KindRow[];
