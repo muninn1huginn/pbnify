@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CsvLink } from "../components/Export";
-import { RegistrarDomainInput } from "../components/RegistrarDomainInput";
+import { RegistrarDomainInput, RegistrarDomainsPicker } from "../components/RegistrarDomainInput";
 import { BulkCsvModal } from "./aigen/BulkCsv";
 import { api, filesLink, post, qs, type Domain, type DomainPick, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta, useProjects } from "../components/common";
@@ -192,40 +192,45 @@ function AddDomainsModal({ opened, onClose }: { opened: boolean; onClose: () => 
   const meta = useMeta();
   const qc = useQueryClient();
   const [text, setText] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const [registrar, setRegistrar] = useState<string | null>(null);
   const current = useCurrentProject().id;
   const [project, setProject] = useState<string | null>(current);
   useEffect(() => {
     if (opened) setProject(current);
   }, [opened, current]);
-  const names = text.split(/[\s,;]+/).map((n) => n.trim()).filter(Boolean);
+  const typed = text.split(/[\s,;]+/).map((n) => n.trim()).filter(Boolean);
+  const names = [...new Set([...picked, ...typed.map((n) => n.toLowerCase())])];
   const create = useMutation({
     mutationFn: () => post<{ created: number; skipped_existing: string[] }>("/domains/bulk_create/", { names, registrar, ...(project ? { project: Number(project) } : {}) }),
     onSuccess: (r) => {
       notifyOk(`Added ${r.created} domains${r.skipped_existing.length ? `, ${r.skipped_existing.length} already existed` : ""}`);
       qc.invalidateQueries({ queryKey: ["domains"] });
       setText("");
+      setPicked([]);
       onClose();
     },
   });
   return (
     <Modal opened={opened} onClose={onClose} title="Add domains" size="lg">
       <Stack>
-        <Textarea
-          label="Domains"
-          description="One per line, or separated by commas/spaces. Paste a CSV column straight in. Sites can be created on them afterwards."
-          autosize
-          minRows={6}
-          maxRows={16}
-          value={text}
-          onChange={(e) => setText(e.currentTarget.value)}
-        />
         <Select
           label="Registrar"
+          description="The account the domains are in"
           clearable
           data={meta.data?.registrars.map((r) => ({ value: String(r.id), label: r.name })) ?? []}
           value={registrar}
-          onChange={setRegistrar}
+          onChange={(v) => (setRegistrar(v), setPicked([]))}
+        />
+        <RegistrarDomainsPicker registrar={registrar} value={picked} onChange={setPicked} />
+        <Textarea
+          label="Other domains"
+          description="One per line, or separated by commas/spaces. Paste a CSV column straight in. Sites can be created on them afterwards."
+          autosize
+          minRows={3}
+          maxRows={12}
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
         />
         <ProjectSelect value={project} onChange={setProject} />
         <Group justify="space-between">

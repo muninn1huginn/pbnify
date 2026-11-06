@@ -14,7 +14,7 @@ from apps.projects.access import domains_for
 from .models import Domain, Registrar
 
 ACCOUNT_CACHE = 300
-LIMIT = 500
+LIMIT = 5000  # a whole account, for Add domains
 
 
 def _key(registrar: Registrar) -> str:
