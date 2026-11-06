@@ -1,6 +1,6 @@
 /** A restored site's Wayback tab: the snapshot, what to restore, the restore and its report. */
 import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Grid, Group, List, Modal, Progress, ScrollArea, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
-import { IconAlertTriangle, IconCheck, IconRefresh } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArchive, IconCheck, IconExternalLink, IconRefresh } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -572,11 +572,40 @@ function ProgressPanel({ plan, running }: { plan: WaybackPlan; running: boolean 
   );
 }
 
+/** The host in the Web Archive itself, a click away: the chosen snapshot as the archive shows it, every capture on
+ * its calendar, and the list of the URLs it holds. */
+function ArchiveLinks({ plan }: { plan: WaybackPlan }) {
+  const host = plan.source_host;
+  const link = (href: string, label: string) => (
+    <Button component="a" href={href} target="_blank" rel="noopener noreferrer" size="xs" variant="light" rightSection={<IconExternalLink size={14} />}>
+      {label}
+    </Button>
+  );
+  return (
+    <Card withBorder py="xs">
+      <Group justify="space-between" gap="xs">
+        <Group gap="xs">
+          <IconArchive size={18} />
+          <Text size="sm">
+            Web Archive: <Code>{host}</Code>
+          </Text>
+        </Group>
+        <Group gap="xs">
+          {plan.target_timestamp && link(`https://web.archive.org/web/${plan.target_timestamp}/http://${host}/`, `Chosen snapshot · ${fmtTs(plan.target_timestamp)}`)}
+          {link(`https://web.archive.org/web/*/${host}`, "All captures")}
+          {link(`https://web.archive.org/web/*/${host}/*`, "Archived URLs")}
+        </Group>
+      </Group>
+    </Card>
+  );
+}
+
 export function WaybackTab({ site, running }: { site: SiteDetail; running: boolean }) {
   const plan = site.wayback_plan;
   if (!plan) return <Loading />;
   return (
     <Stack>
+    <ArchiveLinks plan={plan} />
     <ProgressPanel plan={plan} running={running} />
     <Grid>
       <Grid.Col span={{ base: 12, lg: 6 }}>
