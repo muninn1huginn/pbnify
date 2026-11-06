@@ -34,6 +34,13 @@ if not DEBUG and not TESTING and SECRET_KEY in (DEV_SECRET_KEY, "change-me", "")
     raise ImproperlyConfigured("Set DJANGO_SECRET_KEY: the default key would let anyone forge sessions")
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
+# The console's public name when it is reached through Cloudflare Tunnel (docs/CONSOLE_TUNNEL.md), besides its own
+# address (DJANGO_ALLOWED_HOSTS, the one deploy.sh sets): https://<this> is allowed, trusted for CSRF, and the
+# address links in messages use.
+PUBLIC_HOST = os.environ.get("PBNIFY_PUBLIC_HOST", "").strip().lower()
+if PUBLIC_HOST:
+    ALLOWED_HOSTS = [*ALLOWED_HOSTS, PUBLIC_HOST]
+    CSRF_TRUSTED_ORIGINS = [*CSRF_TRUSTED_ORIGINS, f"https://{PUBLIC_HOST}"]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -78,11 +85,13 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "apps.core.middleware.SecurityHeadersMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    # before the session and the CSRF check: a request from outside the allowlist (or through the tunnel without
+    # Cloudflare Access) is turned away before anything reads the database
+    "apps.core.middleware.IPAllowlistMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "apps.core.middleware.IPAllowlistMiddleware",
     "apps.core.middleware.SecondFactorMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -141,6 +150,16 @@ ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
 # Reverse proxies in front of the app (CIDRs). A request from one of them is attributed to the client it names in
 # X-Forwarded-For, and its X-Forwarded-Proto says whether the client used HTTPS. Empty = clients connect directly.
 TRUSTED_PROXIES = env_list("TRUSTED_PROXIES")
+# The console through Cloudflare Tunnel: the cloudflared container's fixed address (docker-compose.yml, profile
+# "tunnel"). Requests the proxy took from it are the tunnel's: its X-Forwarded-For names the client Cloudflare saw,
+# and each must carry a valid Cloudflare Access token (CF_ACCESS_*); without them configured the tunnel is shut.
+TUNNEL_IP = os.environ.get("PBNIFY_TUNNEL_IP", "").strip()
+if TUNNEL_IP and TRUSTED_PROXIES:
+    TRUSTED_PROXIES = [*TRUSTED_PROXIES, f"{TUNNEL_IP}/32"]
+CF_ACCESS_TEAM_DOMAIN = os.environ.get("CF_ACCESS_TEAM_DOMAIN", "").strip().lower()  # <team>.cloudflareaccess.com
+CF_ACCESS_AUD = os.environ.get("CF_ACCESS_AUD", "").strip()  # the Access application's Audience (AUD) tag
+# Networks that may use the tunnel, after Access (empty: any, Access decides); ADMIN_IP_ALLOWLIST is for the LAN.
+TUNNEL_IP_ALLOWLIST = env_list("TUNNEL_IP_ALLOWLIST")
 if TRUSTED_PROXIES:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
@@ -455,7 +474,9 @@ RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "redis")  # redis | me
 # only a fallback until an admin saves one there.
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 # The console's own address, for links in Telegram messages and emails (deploy.sh's SITE_ADDRESS by default).
-_platform = os.environ.get("PLATFORM_URL") or os.environ.get("SITE_ADDRESS", "")
+_platform = (
+    os.environ.get("PLATFORM_URL") or (PUBLIC_HOST and f"https://{PUBLIC_HOST}") or os.environ.get("SITE_ADDRESS", "")
+)
 PLATFORM_URL = _platform if not _platform or "://" in _platform else f"https://{_platform}"
 NOTIFICATIONS_EMAIL_BACKEND = os.environ.get(
     "NOTIFICATIONS_EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"

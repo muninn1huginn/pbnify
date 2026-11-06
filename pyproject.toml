@@ -17,6 +17,7 @@ dependencies = [
     "paramiko>=3.5",
     "pillow>=11",
     "psycopg[binary]>=3.2",
+    "pyjwt>=2.10",
     "pyotp>=2.9",
     "qrcode>=8.0",
     "redis>=6.4.0",

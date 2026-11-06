@@ -5,13 +5,17 @@
 	{$CADDY_GLOBAL}
 	# Browsers send no server name (SNI) when they connect to an IP: without this Caddy has no certificate to pick.
 	default_sni {$DEFAULT_SNI}
+	# The tunnel's listener (below) believes X-Forwarded-For and X-Forwarded-Proto from the tunnel's container
+	# only: there cloudflared names the client Cloudflare saw. Every other listener ignores what clients send.
+	servers :8080 {
+		trusted_proxies static {$PBNIFY_TUNNEL_IP}/32
+	}
 }
 
-{$SITE_ADDRESS} {
-	{$TLS_MODE}
+# To the Django app. Caddy sets X-Forwarded-For itself (from a client that is not a trusted proxy it ignores the
+# one sent); Django trusts it from this proxy and the tunnel only (TRUSTED_PROXIES).
+(app) {
 	encode zstd gzip
-	# Caddy sets X-Forwarded-For itself (it ignores one sent by the client); Django trusts it from this
-	# network only (TRUSTED_PROXIES).
 	reverse_proxy {
 		# Every running web container: one, or two while a deploy swaps them (deploy.sh, "blue-green"). Looked up
 		# in Docker's DNS every second, so a new container gets traffic and a stopped one none, without a reload.
@@ -30,4 +34,22 @@
 		fail_duration 5s
 		header_down -Server # which server runs behind the proxy is nobody else's business
 	}
+}
+
+{$SITE_ADDRESS} {
+	{$TLS_MODE}
+	import app
+}
+
+# The console through Cloudflare Tunnel (docs/CONSOLE_TUNNEL.md): cloudflared, on the stack's network with a fixed
+# address, brings the requests for the public name here. No port is published for it, and anything else that
+# reaches it inside Docker's network is refused; Cloudflare holds the HTTPS (the hop from cloudflared to here is
+# on this host's bridge). The app then requires a valid Cloudflare Access token on every request from here
+# (apps.core.tunnel), so the tunnel is shut until Access is set up.
+http://:8080 {
+	@not_tunnel not remote_ip {$PBNIFY_TUNNEL_IP}/32
+	respond @not_tunnel 403 {
+		close
+	}
+	import app
 }

@@ -158,6 +158,8 @@ SUBNET="$(get_env PBNIFY_SUBNET)"
 SUBNET="${SUBNET:-172.31.250.0/24}"
 PROXY_IP="$(get_env PBNIFY_PROXY_IP)"
 PROXY_IP="${PROXY_IP:-${SUBNET%.*/*}.250}"  # Docker hands out addresses from .2 up
+TUNNEL_IP="$(get_env PBNIFY_TUNNEL_IP)"
+TUNNEL_IP="${TUNNEL_IP:-${SUBNET%.*/*}.249}" # the console's Cloudflare Tunnel (docs/CONSOLE_TUNNEL.md), when on
 for kv in "${SETTINGS[@]}"; do set_env "${kv%%=*}" "${kv#*=}"; done
 set_env DJANGO_DEBUG false
 set_env DJANGO_ALLOWED_HOSTS "$NAME"
@@ -165,6 +167,7 @@ set_env DJANGO_CSRF_TRUSTED_ORIGINS "https://$NAME"
 set_env ADMIN_IP_ALLOWLIST "$ALLOW"
 set_env PBNIFY_SUBNET "$SUBNET"
 set_env PBNIFY_PROXY_IP "$PROXY_IP"
+set_env PBNIFY_TUNNEL_IP "$TUNNEL_IP"
 set_env TRUSTED_PROXIES "$PROXY_IP/32"
 set_env SITE_ADDRESS "$SITE_ADDRESS"
 set_env DEFAULT_SNI "$NAME"

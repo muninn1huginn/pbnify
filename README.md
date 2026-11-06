@@ -798,6 +798,9 @@ provider accounts.
 | Optional | DataForSEO (SEO and indexing), a Telegram bot (notifications), S3/B2/SFTP (off-host backups) | |
 
 Without a domain, the console opens on the server's IP with its own certificate; the browser asks once to trust it.
+A server behind NAT, or one whose ports 80/443 are taken, can serve the console on a public name through
+**Cloudflare Tunnel** with **Cloudflare Access** in front, no port opened:
+[`docs/CONSOLE_TUNNEL.md`](docs/CONSOLE_TUNNEL.md).
 
 ### 1. Install
 
@@ -951,6 +954,7 @@ The full list is in [`.env.example`](.env.example).
 | `DJANGO_SECRET_KEY`, `DATABASE_URL`, `REDIS_URL` | Basics |
 | `FIELD_ENCRYPTION_KEY` | Key for secrets in the database; rotate with `new,old` and `rotate_encryption_key` |
 | `ADMIN_IP_ALLOWLIST`, `TRUSTED_PROXIES`, `REQUIRE_2FA` | Console access |
+| `PBNIFY_PUBLIC_HOST`, `CLOUDFLARE_TUNNEL_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | The console through Cloudflare Tunnel; every tunnel request needs a verified Access token |
 | `PAID_OPERATIONS_ENABLED` | The global switch for paid operations |
 | `RATE_LIMIT_*` | External API limits per minute, per account |
 | `WEB_WORKERS`, `WEB_THREADS`, `MONITOR_CONCURRENCY` | Performance (6, 4, 64) |
@@ -1067,7 +1071,7 @@ Every module is documented separately in [**`docs/`**](docs/README.md) (in Ukrai
 |---|---|---|---|
 | [Infrastructure](docs/INFRASTRUCTURE.md) | [Wayback](docs/WAYBACK.md) | [Link Placement](docs/LINK_PLACEMENT.md) | [Monitoring](docs/MONITORING.md) |
 | [Access](docs/ACCESS.md) | [Migration](docs/MIGRATION.md) | [Internal Linking](docs/INTERNAL_LINKING.md) | [Traffic](docs/TRAFFIC.md) |
-| [Costs](docs/COSTS.md) · [Backups](docs/BACKUPS.md) | [AI Generator](docs/AI_GENERATOR.md) | [Redirects](docs/REDIRECTS.md) | [Notifications](docs/NOTIFICATIONS.md) |
+| [Costs](docs/COSTS.md) · [Backups](docs/BACKUPS.md) · [Console tunnel](docs/CONSOLE_TUNNEL.md) | [AI Generator](docs/AI_GENERATOR.md) | [Redirects](docs/REDIRECTS.md) | [Notifications](docs/NOTIFICATIONS.md) |
 | [Hreflang](docs/HREFLANG.md) | [Editors](docs/EDITORS.md) · [Publishing](docs/PUBLISHING.md) | [Crawler Access](docs/CRAWLER_ACCESS.md) | [Security audit](docs/SECURITY_AUDIT.md) |
 
 The backlog is in [`docs/TODO.md`](docs/TODO.md).

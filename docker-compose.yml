@@ -26,6 +26,9 @@ x-app: &app
   restart: unless-stopped
   logging: *logging
   env_file: .env
+  # Always the address the tunnel's container has (below), whatever .env says: a web that did not know it would
+  # take the tunnel's requests for the LAN's (its address is in the private ranges) and ask no Access token.
+  environment: { PBNIFY_TUNNEL_IP: "${PBNIFY_TUNNEL_IP:-172.31.250.249}" }
   # Names outside the stack through public resolvers, as the world sees them: the LAN's resolver kept a new domain's
   # old delegation (its parking address) for 12 h, so a launch's health check failed on a site that was up.
   # The services' own names still come from Docker's resolver.
@@ -116,6 +119,7 @@ services:
       TLS_MODE: ${TLS_MODE:-tls internal}
       CADDY_GLOBAL: ${CADDY_GLOBAL:-}
       DEFAULT_SNI: ${DEFAULT_SNI:-localhost}
+      PBNIFY_TUNNEL_IP: ${PBNIFY_TUNNEL_IP:-172.31.250.249}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -126,6 +130,28 @@ services:
       default:
         ipv4_address: ${PBNIFY_PROXY_IP:-172.31.250.250}
     depends_on: [web]
+
+  # The console on its public name through Cloudflare Tunnel (docs/CONSOLE_TUNNEL.md): an outbound connection to
+  # Cloudflare, no port opened anywhere. Off unless COMPOSE_PROFILES includes "tunnel". It reaches the proxy's
+  # internal listener (:8080) only, from a fixed address the proxy and the app know; the app lets a request from it
+  # in only with a valid Cloudflare Access token. Only its token from .env, no volumes, a read-only file system.
+  tunnel:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:2026.10.1@sha256:a15a3b50b8dabd57ac2090e9484c0247dba9dfa1f0df4d298d4317f9d69eb2d5
+    restart: unless-stopped
+    logging: *logging
+    command: tunnel --no-autoupdate run
+    environment: { TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}" }
+    networks:
+      default:
+        ipv4_address: ${PBNIFY_TUNNEL_IP:-172.31.250.249}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on: [proxy]
 
   web:
     <<: *app
