@@ -115,6 +115,11 @@ class RegistrarAdapter:
         """Every domain in the account with expiry, auto-renew and renewal price (read-only, for Costs)."""
         raise NotImplementedError(f"{type(self).__name__} cannot list its domains yet")
 
+    def account_domains(self) -> list[str]:
+        """The names of the domains in the account (read-only, for picking one): portfolio()'s, unless a
+        registrar has a cheaper call that leaves out the prices."""
+        return [d.name for d in self.portfolio()]
+
 
 class FakeRegistrar(RegistrarAdapter):
     """In-memory registrar for dev/CI. Domains ending in '.taken' are unavailable."""
@@ -484,6 +489,11 @@ class HostingerRegistrar(RegistrarAdapter):
 
     def list_domains(self) -> list[dict]:
         return self._all("/portfolio")
+
+    def account_domains(self) -> list[str]:
+        """/portfolio alone: the billing subscriptions portfolio() matches are only for prices."""
+        return [d["domain"].lower() for d in self.list_domains() if d.get("domain")
+                and d.get("type", "domain") == "domain" and d.get("status") not in ("deleted", "failed")]  # fmt: skip
 
     def portfolio(self):
         """Domains from /portfolio; renewal price and auto-renew from the billing subscriptions.

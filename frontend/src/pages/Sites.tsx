@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CsvLink } from "../components/Export";
+import { RegistrarDomainInput } from "../components/RegistrarDomainInput";
 import { BulkCsvModal } from "./aigen/BulkCsv";
 import { api, filesLink, post, qs, type Domain, type DomainPick, type Job, type Page, type ProvidersResponse, type Server, type SiteDetail } from "../api";
 import { Loading, Pager, ProjectSelect, StatusBadge, fmtDate, labelOf, useMe, useMeta, useProjects } from "../components/common";
@@ -99,7 +100,6 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
             />
           ) : (
             <>
-              <TextInput label="Domain" placeholder="example.com" value={newDomain} onChange={(e) => setNewDomain(e.currentTarget.value)} />
               <Select
                 label="Registrar"
                 description="The account the domain is in: Launch checks it there and never buys it"
@@ -107,6 +107,7 @@ export function NewSiteModal({ opened, onClose, domain: fixed }: { opened: boole
                 value={registrar}
                 onChange={setRegistrar}
               />
+              <RegistrarDomainInput registrar={registrar} value={newDomain} onChange={setNewDomain} />
             </>
           ))}
         <ProjectSelect value={project} onChange={setProject} />

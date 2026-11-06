@@ -185,6 +185,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/^domains/bulk_create/$": {"post": SCOPED},
     "api/^domains/bulk_delete/$": {"post": SCOPED},
     "api/^domains/matching/$": {"get": SCOPED},
+    "api/^domains/in_registrar/$": {"get": SCOPED},
     "api/^domains/tag/$": {"post": SCOPED},
     "api/^domains/move/$": {"post": SCOPED},
     "api/^tags/$": {"get": SCOPED, "post": OPEN},

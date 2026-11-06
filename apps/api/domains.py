@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from apps.core.jobs import create_job
 from apps.core.models import AuditLog
 from apps.core.tasks import enqueue_job
-from apps.domains.models import Domain, Tag
+from apps.domains.models import Domain, Registrar, Tag
 from apps.pipeline.launch import approve_purchase
 from apps.projects.access import (
     can_manage,
@@ -139,6 +139,18 @@ class DomainViewSet(viewsets.ModelViewSet):
                 job.refresh_from_db()
                 jobs.append(job)
         return Response({"jobs": s.JobListSerializer(jobs, many=True).data, "kept": kept})
+
+    @action(detail=False, methods=["get"])
+    def in_registrar(self, request):
+        """?registrar=<id>[&q=][&fresh=1]: the domains in that registrar account a new site can go on (no site on
+        the platform; tracked ones only in the person's projects), from its API, cached a few minutes."""
+        from apps.domains.account import free_domains
+
+        registrar = Registrar.objects.filter(pk=request.query_params.get("registrar") or 0, is_active=True).first()
+        if registrar is None:
+            return Response({"detail": "No such registrar"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(free_domains(registrar, request.user, q=request.query_params.get("q", ""),
+                                     fresh=request.query_params.get("fresh") == "1"))  # fmt: skip
 
     @action(detail=False, methods=["get"])
     def matching(self, request):

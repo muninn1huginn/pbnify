@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, patch, post, qs, type Domain, type HreflangCheck, type HreflangState, type Page, type Server, type SiteDetail } from "../../api";
 import { StatusBadge, useMeta } from "../../components/common";
+import { RegistrarDomainInput } from "../../components/RegistrarDomainInput";
 import { notifyOk } from "../../components/notify";
 import { Rows } from "./shared";
 
@@ -96,8 +97,7 @@ function CreateCopy({ site, opened, onClose }: { site: SiteDetail; opened: boole
             nothingFoundMessage="No free domains"
           />
         ) : (
-          <Group grow align="start">
-            <TextInput label="Domain" placeholder="example.ca" value={newDomain} onChange={(e) => setNewDomain(e.currentTarget.value)} />
+          <>
             <Select
               label="Registrar"
               description="The account the domain is in"
@@ -105,7 +105,8 @@ function CreateCopy({ site, opened, onClose }: { site: SiteDetail; opened: boole
               value={registrar}
               onChange={setRegistrar}
             />
-          </Group>
+            <RegistrarDomainInput registrar={registrar} value={newDomain} onChange={setNewDomain} placeholder="example.ca" />
+          </>
         )}
         <Select
           label="Server"
