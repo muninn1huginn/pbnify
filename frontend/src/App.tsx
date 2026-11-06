@@ -50,7 +50,7 @@ import {
   IconWorldWww,
 } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Fragment, Suspense, lazy, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { post } from "./api";
@@ -143,6 +143,21 @@ function Shell() {
   const isAdmin = me.data?.role === "admin";
   const role = isAdmin ? "admin" : "operator";
   const otpOn = Boolean(me.data?.otp_enabled);
+  // The menu is denser on short screens (brand.css); where it still does not fit, a fade above its foot says it scrolls.
+  const menu = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const measure = useCallback(() => {
+    const v = menu.current;
+    setMore(Boolean(v) && v!.scrollTop + v!.clientHeight < v!.scrollHeight - 2);
+  }, []);
+  useEffect(() => {
+    const v = menu.current;
+    if (!v) return;
+    const seen = new ResizeObserver(measure);
+    seen.observe(v);
+    if (v.firstElementChild) seen.observe(v.firstElementChild);
+    return () => seen.disconnect();
+  }, [measure, isAdmin, rail]);
   const logout = useMutation({
     mutationFn: () => post("/auth/logout/"),
     onSuccess: () => {
@@ -217,8 +232,8 @@ function Shell() {
           <PasswordModal opened={passwordOpen} onClose={() => setPasswordOpen(false)} />
         </Group>
       </AppShell.Header>
-      <AppShell.Navbar p="xs">
-        <AppShell.Section grow component={ScrollArea} scrollbars="y">
+      <AppShell.Navbar p="xs" className={more ? "pb-nav pb-nav-more" : "pb-nav"}>
+        <AppShell.Section grow component={ScrollArea} scrollbars="y" viewportRef={menu} onScrollPositionChange={measure}>
           {NAV.filter((n) => isAdmin || !n.admin).map((n, i, shown) => (
             <Fragment key={n.to}>
               {n.section &&
@@ -226,7 +241,7 @@ function Shell() {
                 (rail ? (
                   <Divider my="xs" />
                 ) : (
-                  <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" pt="md" pb={4}>
+                  <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" className="pb-nav-section">
                     {n.section}
                   </Text>
                 ))}
@@ -240,12 +255,13 @@ function Shell() {
                   active={n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)}
                   onClick={close}
                   styles={rail ? RAIL_LINK : undefined}
+                  className="pb-nav-link"
                 />
               </Tooltip>
             </Fragment>
           ))}
         </AppShell.Section>
-        <AppShell.Section visibleFrom="sm" pt="xs" style={{ borderTop: "1px solid var(--app-shell-border-color)" }}>
+        <AppShell.Section visibleFrom="sm" pt="xs" className="pb-nav-foot" style={{ borderTop: "1px solid var(--app-shell-border-color)" }}>
           <Tooltip label="Expand the menu" position="right" withArrow disabled={!rail}>
             <NavLink
               component="button"

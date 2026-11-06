@@ -130,3 +130,21 @@
 .pb-rotate { animation: pb-rotate 1.4s linear infinite; }
 @keyframes pb-rotate { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .pb-rotate { animation: none; } }
+
+/* The side menu fits the screen's height: 18 items under 6 headings are ~914 px at full size, so shorter screens get
+   denser rows instead of hiding Costs and Settings under "Collapse". Below ~700 px it scrolls, and a fade above the
+   foot says there is more. */
+.pb-nav-section { padding-top: var(--mantine-spacing-md); padding-bottom: 4px; }
+@media (max-height: 960px) {
+  .pb-nav .pb-nav-link { padding-block: 4px; }
+  .pb-nav-section { padding-top: 10px; padding-bottom: 2px; }
+}
+@media (max-height: 820px) {
+  .pb-nav .pb-nav-link { padding-block: 2px; min-height: 28px; }
+  .pb-nav-section { padding-top: 6px; padding-bottom: 0; line-height: 1.4; }
+}
+.pb-nav-foot { position: relative; }
+.pb-nav-more .pb-nav-foot::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -29px; height: 28px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--mantine-color-body));
+}

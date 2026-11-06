@@ -28,3 +28,27 @@ def test_the_dashboard_shows_money_in_cents(page: Page):
     text = page.locator("main").inner_text()
     assert "$" in text
     assert not re.search(r"\$\d+\.\d{3,}", text), re.findall(r"\$\d+\.\d{3,}", text)
+
+
+@pytest.mark.parametrize("height", [900, 768])
+def test_the_whole_menu_fits_a_laptop_screen(page: Page, height):
+    """On 1440x900 the admin menu hid Costs, AI prompts and Settings under "Collapse"; short screens get denser rows."""
+    page.set_viewport_size({"width": 1440, "height": height})
+    page.goto("/")
+    nav = page.locator("nav")
+    expect(nav.get_by_role("link", name="Settings")).to_be_visible()
+    fits = page.evaluate(
+        "() => { const v = document.querySelector('nav .mantine-ScrollArea-viewport');"
+        " return v.scrollHeight <= v.clientHeight + 1; }"
+    )
+    assert fits, "the menu scrolls"
+    expect(nav).not_to_have_class(re.compile("pb-nav-more"))
+
+
+def test_a_menu_that_does_not_fit_says_it_scrolls(page: Page):
+    page.set_viewport_size({"width": 1440, "height": 600})
+    page.goto("/")
+    nav = page.locator("nav")
+    expect(nav).to_have_class(re.compile("pb-nav-more"))
+    nav.locator(".mantine-ScrollArea-viewport").evaluate("v => v.scrollTo(0, v.scrollHeight)")
+    expect(nav).not_to_have_class(re.compile("pb-nav-more"))
