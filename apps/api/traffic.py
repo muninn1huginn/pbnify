@@ -62,6 +62,25 @@ def traffic_sites_export(request):
     return csv_response("traffic", columns, (report.row(s, days) for s in rows.rows.iterator(chunk_size=500)))
 
 
+@api_view(["POST"])
+def googlebot_gone_dismiss(request):
+    """{"sites": [ids]}: the Dashboard's "Googlebot stopped visiting" for these sites seen and dealt with, off it
+    until Googlebot is back and goes again (apps.notifications.events.dismiss_incidents). Sites the user cannot
+    see are passed over."""
+    from apps.notifications.events import dismiss_incidents
+
+    from .dashboard import forget_cached
+
+    ids = request.data.get("sites")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, int) for i in ids):
+        return Response({"detail": "sites: a list of site ids"}, status=400)
+    visible = list(sites_for(request.user).filter(pk__in=ids).values_list("pk", flat=True))
+    dismissed = dismiss_incidents("traffic.googlebot_gone", visible)
+    if dismissed:
+        forget_cached()
+    return Response({"dismissed": dismissed})
+
+
 @api_view(["GET"])
 def site_traffic(request, pk: int):
     site = sites_for(request.user).select_related("traffic").filter(pk=pk).first()

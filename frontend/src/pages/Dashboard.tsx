@@ -96,6 +96,15 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
     onSettled: () => client.invalidateQueries({ queryKey: ["dashboard"] }),
   });
   const failed = a.failed_jobs.filter((j) => !gone.includes(j.id));
+  // the same for "Googlebot stopped visiting": hidden until Googlebot is back and goes again
+  const [goneSites, setGoneSites] = useState<number[]>([]);
+  const dismissGooglebot = useMutation({
+    mutationFn: (sites: number[]) => post("/traffic/googlebot-gone/dismiss/", { sites }),
+    onMutate: (ids) => setGoneSites((g) => [...g, ...ids]),
+    onError: (_e, ids) => setGoneSites((g) => g.filter((id) => !ids.includes(id))),
+    onSettled: () => client.invalidateQueries({ queryKey: ["dashboard"] }),
+  });
+  const googlebot = a.googlebot_gone.filter((s) => !goneSites.includes(s.id));
   const link = (to: string, text: ReactNode) => (
     <Anchor component={Link} to={to} fw={600}>
       {text}
@@ -133,8 +142,13 @@ function Attention({ a }: { a: Dashboard["attention"] }) {
       })),
     },
     {
-      key: "googlebot", title: "Googlebot stopped visiting", color: "red", icon: <IconSpider size={16} />, total: a.googlebot_gone.length, to: "/traffic?sort=googlebot_last",
-      items: a.googlebot_gone.map((s) => ({ key: `gb-${s.id}`, node: link(`/sites/${s.id}?tab=traffic`, s.domain) })),
+      key: "googlebot", title: "Googlebot stopped visiting", color: "red", icon: <IconSpider size={16} />, total: googlebot.length, to: "/traffic?sort=googlebot_last",
+      items: googlebot.map((s) => ({
+        key: `gb-${s.id}`,
+        node: link(`/sites/${s.id}?tab=traffic`, s.domain),
+        onDismiss: () => dismissGooglebot.mutate([s.id]),
+      })),
+      onDismissAll: () => dismissGooglebot.mutate(googlebot.map((s) => s.id)),
     },
     {
       key: "reviews", title: "Restores to review", color: "blue", icon: <IconEye size={16} />, total: a.reviews.length, to: "/sites?kind=wayback",

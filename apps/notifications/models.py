@@ -55,6 +55,9 @@ class NotificationEvent(models.Model):
     occurrences = models.PositiveIntegerField(default=1)
     last_seen_at = models.DateTimeField(default=timezone.now)
     resolved_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    dismissed_at = models.DateTimeField(
+        null=True, blank=True, help_text="Off the Dashboard: an open incident seen and dealt with (a new one shows)"
+    )
     recovers = models.ForeignKey("self", null=True, blank=True, related_name="recoveries", on_delete=models.SET_NULL)
     dispatched_at = models.DateTimeField(null=True, blank=True, db_index=True)
     escalated_at = models.DateTimeField(null=True, blank=True)

@@ -101,6 +101,7 @@ urlpatterns = [
     path("traffic/sites/", traffic.traffic_sites),
     path("traffic/sites/export/", traffic.traffic_sites_export),
     path("traffic/site/<int:pk>/", traffic.site_traffic),
+    path("traffic/googlebot-gone/dismiss/", traffic.googlebot_gone_dismiss),
     path("indexing/", indexing.indexing_sites),
     path("indexing/schedule/", indexing.indexing_schedule),
     path("indexing/run/", indexing.indexing_run),

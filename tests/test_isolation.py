@@ -412,6 +412,7 @@ RULES: dict[str, dict[str, str]] = {
     "api/traffic/sites/": {"get": SCOPED},
     "api/traffic/sites/export/": {"get": SCOPED},
     "api/traffic/site/<int:pk>/": {"get": THEIRS},
+    "api/traffic/googlebot-gone/dismiss/": {"post": SCOPED},  # another's site is passed over (test_traffic)
     "api/notifications/": {"get": SCOPED},
     "api/notifications/meta/": {"get": OPEN},
     "api/notifications/unread-count/": {"get": SCOPED},

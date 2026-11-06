@@ -624,6 +624,40 @@ def test_the_sites_list_and_the_dashboard_show_it(live, admin_api):
     assert d["attention"]["googlebot_gone"] == [{"id": live.pk, "domain": live.domain.name}]
 
 
+def test_googlebot_gone_is_dismissed_off_the_dashboard_until_it_happens_again(live, admin_api, make_site):
+    from django.contrib.auth import get_user_model
+    from rest_framework.test import APIClient
+
+    from apps.notifications.events import emit, open_incidents, resolve
+    from apps.notifications.models import NotificationEvent
+
+    other = make_site("other.test")
+    for site in (live, other):
+        emit("traffic.googlebot_gone", obj=site, title="gone")
+    shown = lambda: [s["id"] for s in admin_api.get("/api/dashboard/?days=7").json()["attention"]["googlebot_gone"]]  # noqa: E731
+    assert sorted(shown()) == sorted([live.pk, other.pk])
+
+    # someone who cannot see the site changes nothing
+    nobody = APIClient()
+    nobody.force_authenticate(get_user_model().objects.create_user("op", password="pw"))
+    assert nobody.post("/api/traffic/googlebot-gone/dismiss/", {"sites": [live.pk]}, format="json").json() == {
+        "dismissed": 0
+    }
+    assert admin_api.post("/api/traffic/googlebot-gone/dismiss/", {"sites": "x"}, format="json").status_code == 400
+
+    r = admin_api.post("/api/traffic/googlebot-gone/dismiss/", {"sites": [live.pk]}, format="json")
+    assert r.json() == {"dismissed": 1}
+    assert shown() == [other.pk], "off the Dashboard at once (its cache forgotten)"
+    emit("traffic.googlebot_gone", obj=live, title="gone")  # the next daily look: the same incident, still hidden
+    assert shown() == [other.pk]
+    assert str(live.pk) in open_incidents("traffic.googlebot_gone"), "still open: the check closes it"
+
+    resolve("traffic.googlebot_gone", obj=live)  # Googlebot back, then gone again: a new incident shows
+    emit("traffic.googlebot_gone", obj=live, title="gone")
+    assert sorted(shown()) == sorted([live.pk, other.pk])
+    assert NotificationEvent.objects.filter(event_type="traffic.googlebot_gone", object_id=str(live.pk)).count() == 2
+
+
 # --- the review's acceptance criteria ----------------------------------------------------------------------
 def test_a_retried_store_counts_nothing_twice_counters_sketch_and_tops(live, google_ranges):
     now = timezone.now().timestamp()

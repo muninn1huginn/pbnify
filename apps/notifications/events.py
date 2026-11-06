@@ -24,10 +24,13 @@ def default_key(event_type: str, obj=None) -> str:
     return f"{event_type}:{object_type(obj)}:{obj.pk}" if obj is not None else event_type
 
 
-def open_incidents(event_type: str) -> dict[str, str]:
+def open_incidents(event_type: str, *, dismissed: bool = True) -> dict[str, str]:
     """The open incidents of a type, by the id of the object emit() named: object id -> deduplication key (what
-    resolve() closes). For the modules that show or close their own incidents in bulk."""
+    resolve() closes). For the modules that show or close their own incidents in bulk; dismissed=False leaves out
+    the ones taken off the Dashboard (dismiss_incidents)."""
     rows = NotificationEvent.objects.filter(event_type=event_type, is_incident=True, resolved_at__isnull=True)
+    if not dismissed:
+        rows = rows.filter(dismissed_at__isnull=True)
     return dict(rows.exclude(object_id="").values_list("object_id", "deduplication_key"))
 
 
@@ -79,6 +82,20 @@ def resolve(event_type: str, *, obj=None, dedup_key: str = "", message: str = ""
     except Exception:  # noqa: BLE001 - as in emit()
         log.exception("could not resolve notification incident %s", key)
         return None
+
+
+def dismiss_incidents(event_type: str, object_ids) -> int:
+    """Take these objects' open incidents of this type off the Dashboard: seen and dealt with. They stay open (the
+    check closes them, with the recovery message, when the object is fine) and their repeats keep them hidden; the
+    next incident about the same object, once this one is closed, shows again."""
+    rows = NotificationEvent.objects.filter(
+        event_type=event_type,
+        is_incident=True,
+        resolved_at__isnull=True,
+        dismissed_at__isnull=True,
+        object_id__in=[str(i) for i in object_ids],
+    )
+    return rows.update(dismissed_at=timezone.now())
 
 
 def withdraw(event_type: str, *, obj=None, dedup_key: str = "") -> bool:

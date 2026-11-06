@@ -227,7 +227,7 @@ def build(days: int, user=None, project: int | None = None) -> dict:
         # the daily look's open incidents (apps.traffic.alerts): cheap here, and the same as what was notified
         "googlebot_gone": [
             {"id": s.pk, "domain": s.domain.name}
-            for s in all_sites.filter(pk__in=list(open_incidents("traffic.googlebot_gone")))
+            for s in all_sites.filter(pk__in=list(open_incidents("traffic.googlebot_gone", dismissed=False)))
             .select_related("domain")
             .only("domain__name")
             .order_by("domain__name")[:SITES_DOWN_SHOWN]
