@@ -13,8 +13,7 @@
 [**Можливості**](#можливості) ·
 [**Архітектура**](#архітектура) ·
 [**Масштаб**](#продуктивність-і-масштаб) ·
-[**Швидкий старт**](#швидкий-старт) ·
-[**Продакшн**](#продакшн-запуск-з-нуля) ·
+[**Запуск**](#запуск) ·
 [**Документація**](#документація)
 
 <br />
@@ -266,28 +265,7 @@ flowchart LR
 
 </details>
 
-## Швидкий старт
-
-Усе нижче робить одна команда `make dev`. Покроково:
-
-```bash
-uv sync
-export DJANGO_DEBUG=1 RATE_LIMIT_BACKEND=memory CELERY_TASK_ALWAYS_EAGER=1
-uv run python manage.py migrate
-uv run python manage.py seed_fake                  # fake-реєстратор, DNS, хостинг, шаблон
-uv run python manage.py createsuperuser
-(cd frontend && npm ci && npm run build)
-uv run python manage.py runserver --noreload 0.0.0.0:8000
-```
-
-> [!TIP]
-> - Фронтенд у режимі розробки: `cd frontend && npm run dev` (порт 5173, проксі на Django).
-> - Наскрізний fake-запуск: `uv run python manage.py launch_demo my-brand.test`.
-
-> [!WARNING]
-> З `CELERY_TASK_ALWAYS_EAGER` задачі виконуються всередині `runserver`, тому запускайте його з `--noreload`.
-
-## Продакшн: запуск з нуля
+## Запуск
 
 Від чистого сервера до першого живого сайту — близько 30 хвилин. Сама установка займає 5–10 хвилин, решта —
 акаунти провайдерів.
@@ -481,6 +459,28 @@ cd /opt/pbnify && ./install.sh
 | `CELERY_TASK_ALWAYS_EAGER`, `RATE_LIMIT_BACKEND=memory` | Розробка без Celery і Redis |
 
 </details>
+
+### Локально, для розробки
+
+Без сервера й справжніх провайдерів: fake-реєстратор, DNS і хостинг. Усе нижче робить одна команда `make dev`.
+Покроково:
+
+```bash
+uv sync
+export DJANGO_DEBUG=1 RATE_LIMIT_BACKEND=memory CELERY_TASK_ALWAYS_EAGER=1
+uv run python manage.py migrate
+uv run python manage.py seed_fake                  # fake-реєстратор, DNS, хостинг, шаблон
+uv run python manage.py createsuperuser
+(cd frontend && npm ci && npm run build)
+uv run python manage.py runserver --noreload 0.0.0.0:8000
+```
+
+> [!TIP]
+> - Фронтенд у режимі розробки: `cd frontend && npm run dev` (порт 5173, проксі на Django).
+> - Наскрізний fake-запуск: `uv run python manage.py launch_demo my-brand.test`.
+
+> [!WARNING]
+> З `CELERY_TASK_ALWAYS_EAGER` задачі виконуються всередині `runserver`, тому запускайте його з `--noreload`.
 
 ## Тести й якість
 
