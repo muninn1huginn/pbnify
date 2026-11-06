@@ -201,7 +201,7 @@ function ScopeCard({ site, plan }: { site: SiteDetail; plan: WaybackPlan }) {
         </Text>
         <Select
           label="Links to other sites"
-          description="Analytics, trackers, ads, embeds and third-party resources are always removed; this is about plain hyperlinks inherited from the old site. Add the ones you want back via editorial links."
+          description="Analytics, trackers, ads, embeds and third-party resources are always removed; this is about plain hyperlinks inherited from the old site. To link out from the site, use Link Placement."
           data={[
             { value: "remove", label: "Remove the links, keep the text (recommended)" },
             { value: "nofollow", label: "Keep them with rel=nofollow" },

@@ -51,7 +51,6 @@ INSTALLED_APPS = [
     "apps.deploy",
     "apps.pipeline",
     "apps.monitoring",
-    "apps.editorial",
     "apps.wayback",
     "apps.projects",
     "apps.ai",
