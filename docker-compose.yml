@@ -63,7 +63,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U pbnify"]
       interval: 5s
   redis:
-    image: redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
+    image: redis:7.4.12@sha256:2e3eb11462c4e3759e6972678dd051d150ff54b1e60714b3c33b701260172a90
     restart: unless-stopped
     # A password (deploy.sh generates REDIS_PASSWORD and puts it in REDIS_URL): the cache holds pickled data, so
     # nothing else on the network may write to it. Read from stdin, it never shows in the process list; the
@@ -218,7 +218,7 @@ services:
   # What happened is written to /backups/offsite.json, which apps.monitoring.tasks.check_backups watches.
   # Without RESTIC_REPOSITORY it waits and says so.
   backup-offsite:
-    image: restic/restic:0.17.3@sha256:8f5a62b422a2cb1277ea0dd6e826fe1acf649e5b9f02d60e5268d5fd1976255a
+    image: restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
     restart: unless-stopped
     environment:  # only what restic needs, not the platform's .env
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
