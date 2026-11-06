@@ -60,7 +60,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 
 | 🧩 Django-застосунки | ✅ Тести | 🌐 Браузерні e2e | 📈 Перевірено на |
 |:---:|:---:|:---:|:---:|
-| **29** | **1 030** | **61** | **20 000** сайтів |
+| **29** | **1 100** | **61** | **20 000** сайтів |
 
 </div>
 
@@ -69,7 +69,8 @@ PBNify бере домен, яким ви вже володієте, і дово
 <table>
 <tr><th colspan="2" align="left">🌐 Сайти й інфраструктура</th></tr>
 <tr><td width="200"><b>Launch одним кліком</b></td><td>Власність у реєстратора → DNS-зона й NS → сервер → збірка → rsync → атомарне перемикання релізу → HTTPS-перевірка</td></tr>
-<tr><td><b>Домени й сайти</b></td><td>Масові дії (Launch, Redeploy, Delete, Move to project), теги, «вибрати всі за фільтром», CSV</td></tr>
+<tr><td><b>Домени й сайти</b></td><td>Масові дії (Launch, Redeploy, Delete, Move to project), теги, «вибрати всі за фільтром», CSV; домени підтягуються з акаунта реєстратора просто у формі</td></tr>
+<tr><td><b>Hreflang-копії</b></td><td>Той самий сайт на іншому домені для іншої країни (en-ZW → en-CA): адреси переписані на свій домен, HTTP-заголовок <code>Link</code> на обох, копія йде за кожним релізом головного</td></tr>
 <tr><td><b>Розміщення</b></td><td>Автовибір сервера й акаунта DNS за правилами (/24, ASN, провайдер) з поясненням «чому»; автоперенос з мертвого сервера</td></tr>
 <tr><td><b>Сервери</b></td><td>VPS у провайдера або власна машина (Proxmox LXC), Ansible-налаштування, щоденний аудит безпеки, ресурси, файловий менеджер з diff, Cloudflare Tunnel для сайтів за NAT</td></tr>
 <tr><td><b>Повне видалення</b></td><td>Сайт, DNS-зона, NS назад до реєстратора, сервер у провайдера — однією кнопкою</td></tr>
@@ -80,7 +81,7 @@ PBNify бере домен, яким ви вже володієте, і дово
 <tr><td><b>AI Generator і SEO</b></td><td>Claude дає план і тексти як дані, HTML будує платформа. Конкуренти з DataForSEO, TF-IDF, FAQ, кілька мов з hreflang, ревізії й бюджет</td></tr>
 <tr><td><b>Publishing</b></td><td>N статей на місяць з розкидом дат, теми з підказок Google, статті з внутрішніми посиланнями на сторінці самого сайту</td></tr>
 <tr><td><b>Редактори</b></td><td>Content (текст і CSS будь-якого сайту), Visual Editor (блоки, компоненти, шаблони), AI Editor (зміна словами, пакетом до 30 сторінок)</td></tr>
-<tr><td><b>Посилання</b></td><td>Link Placement на акцептори з preview і approve; Internal Linking без AI; Redirect Manager з перевіркою графа й відкатом</td></tr>
+<tr><td><b>Посилання</b></td><td>Link Placement на акцептори з preview і approve; Internal Linking без AI; Redirect Manager з перевіркою графа й відкатом, де живі сторінки не платять за тисячі редиректів</td></tr>
 
 <tr><th colspan="2" align="left">🛰️ Нагляд</th></tr>
 <tr><td><b>Моніторинг</b></td><td>Щогодинні HTTPS-перевірки, аптайм, SSL, ресурси серверів, групування алертів (впав сервер — один алерт)</td></tr>
@@ -309,7 +310,7 @@ uv run python manage.py runserver --noreload 0.0.0.0:8000
 - `web`, `db`, `redis`, `beat`, `migrate`;
 - сім воркерів;
 - `renderer` і `render-proxy` — ізольований Chromium для міграції;
-- `backup` — щоденний `pg_dump`, зберігається 14 днів.
+- `backup` — щоденний `pg_dump`, зберігається 14 днів; `backup-offsite` — його зашифрована копія поза хостом (restic, [`docs/BACKUPS.md`](docs/BACKUPS.md)).
 
 **Оновлення з цього хоста:** `deploy/ci/server-deploy.sh <sha>`.
 1. Перевіряє, що робоче дерево чисте.
@@ -343,7 +344,7 @@ uv run python manage.py runserver --noreload 0.0.0.0:8000
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -n 8                                   # 1 030 тестів (SQLite)
+uv run pytest -n 8                                   # ~1 100 тестів (SQLite)
 cd frontend && npx tsc --noEmit && npm run build
 ```
 
@@ -357,8 +358,8 @@ cd frontend && npx tsc --noEmit && npm run build
 > ```
 
 - **Без зовнішніх сервісів:** їх замінюють fake-адаптери та записані HTTP-відповіді.
-- **Справжній Caddy в тестах.** Crawler Access перевіряється справжнім Caddy, якщо він є в `PATH`. В образі
-  застосунку він є: так правило перевіряється ще при збереженні.
+- **Справжній Caddy в тестах.** Crawler Access, редиректи й hreflang-заголовок перевіряються справжнім Caddy, якщо він
+  є в `PATH` або в `CADDY_BIN`. В образі застосунку він є: так правило Crawler Access перевіряється ще при збереженні.
 - **e2e (Playwright, 61 сценарій).** Запустіть `deploy/ci/e2e-stand.sh <каталог>`, потім `pytest e2e/` у контейнері
   `mcr.microsoft.com/playwright/python:v1.48.0-jammy`.
 
@@ -380,7 +381,7 @@ cd frontend && npx tsc --noEmit && npm run build
 | [Інфраструктура](docs/INFRASTRUCTURE.md) | [Wayback](docs/WAYBACK.md) | [Link Placement](docs/LINK_PLACEMENT.md) | [Моніторинг](docs/MONITORING.md) |
 | [Доступ](docs/ACCESS.md) | [Міграція](docs/MIGRATION.md) | [Internal Linking](docs/INTERNAL_LINKING.md) | [Трафік](docs/TRAFFIC.md) |
 | [Costs](docs/COSTS.md) | [AI Generator](docs/AI_GENERATOR.md) | [Redirects](docs/REDIRECTS.md) | [Сповіщення](docs/NOTIFICATIONS.md) |
-| | [Редактори](docs/EDITORS.md) · [Publishing](docs/PUBLISHING.md) | [Crawler Access](docs/CRAWLER_ACCESS.md) | [Аудит безпеки](docs/SECURITY_AUDIT.md) |
+| [Hreflang](docs/HREFLANG.md) | [Редактори](docs/EDITORS.md) · [Publishing](docs/PUBLISHING.md) | [Crawler Access](docs/CRAWLER_ACCESS.md) | [Аудит безпеки](docs/SECURITY_AUDIT.md) |
 
 Що лишилось зробити — [`docs/TODO.md`](docs/TODO.md).
 
@@ -393,7 +394,8 @@ cd frontend && npx tsc --noEmit && npm run build
 |---|---|
 | `apps/core` | Задачі й кроки, віддалені виклики, аудит, шифрування, ліміти API, 2FA |
 | `apps/projects` | Проєкти, спільний доступ, правила видимості (`access.py`) |
-| `apps/domains` · `apps/dns` | Реєстратори, перевірка власності, RDAP; DNS-зони, Cloudflare Tunnel |
+| `apps/sites` | Сайти, бренд-профілі, hreflang-копії (`hreflang.py`) |
+| `apps/domains` · `apps/dns` | Реєстратори, перевірка власності, домени акаунта, RDAP; DNS-зони, Cloudflare Tunnel |
 | `apps/infra` · `apps/deploy` · `apps/pipeline` | Сервери, розміщення, Ansible, аудит, файли; збірка, rsync, релізи; Launch |
 | `apps/wayback` · `apps/migration` | Відновлення з Web Archive; міграція живих сайтів |
 | `apps/aigen` · `apps/seo` · `apps/publishing` | AI Generator; DataForSEO і SEO QA; нові статті на живих сайтах |
@@ -425,7 +427,9 @@ deploy.sh        розгортання одним скриптом
 > - **Мережа:** на проді один сервер сайтів і один акаунт Cloudflare, тож розподіл і автоперенос наживо не
 >   перевірені.
 > - **Масштаб 20 000 сайтів** перевірено лише на синтетиці.
-> - **Бекапи:** дампи БД лежать лише на тому ж хості.
+> - **Бекапи:** копія поза хостом (restic) готова в коді, але працює лише з репозиторієм і паролем у `.env`
+>   ([`docs/TODO.md`](docs/TODO.md), п. 2).
+> - **Hreflang-копії** перевірено тестами й справжнім Caddy, на живій парі сайтів — ще ні.
 > - **CI/CD:** прод збирає образ сам, а не тягне перевірений з реєстру, бо реєстр із сервера недоступний.
 > - **AI-редактори:** Visual Editor з асистентом і переклад зверстаних сторінок перевірено лише на fake-провайдері.
 >
