@@ -53,45 +53,47 @@ UI_TTY=/dev/tty
 ui_tty() { { : <"$UI_TTY"; } 2>/dev/null; } # a terminal to read: /dev/tty exists without one too (CI, cron)
 ui_can_ask() { [ -z "${PBNIFY_YES:-}" ] && ui_tty; }
 
+# Their locals are all __-prefixed: printf -v assigns the caller's variable by name, and a local of the same name
+# here (ui_confirm and ui_choose pass "answer") would take the value instead, losing what was typed.
 ui_ask() { # var prompt [default]: the answer, or the default on Enter (or without a terminal)
-	local __var=$1 prompt=$2 default=${3:-} answer=""
+	local __var=$1 __prompt=$2 __default=${3:-} __answer=""
 	if ui_can_ask; then
-		printf '  %s?%s %s%s%s ' "$G1" "$R" "$prompt" "${default:+ ${GRY}[${default}]${R}}" "$GRY›$R" >"$UI_TTY"
-		IFS= read -r answer <"$UI_TTY" || true
+		printf '  %s?%s %s%s%s ' "$G1" "$R" "$__prompt" "${__default:+ ${GRY}[${__default}]${R}}" "$GRY›$R" >"$UI_TTY"
+		IFS= read -r __answer <"$UI_TTY" || true
 	fi
-	printf -v "$__var" '%s' "${answer:-$default}"
+	printf -v "$__var" '%s' "${__answer:-$__default}"
 }
 
 ui_secret() { # var prompt: read without echo; empty is allowed (the caller decides)
-	local __var=$1 prompt=$2 answer=""
+	local __var=$1 __prompt=$2 __answer=""
 	if ui_can_ask; then
-		printf '  %s?%s %s %s›%s ' "$G1" "$R" "$prompt" "$GRY" "$R" >"$UI_TTY"
-		IFS= read -rs answer <"$UI_TTY" || true
+		printf '  %s?%s %s %s›%s ' "$G1" "$R" "$__prompt" "$GRY" "$R" >"$UI_TTY"
+		IFS= read -rs __answer <"$UI_TTY" || true
 		printf '\n' >"$UI_TTY"
 	fi
-	printf -v "$__var" '%s' "$answer"
+	printf -v "$__var" '%s' "$__answer"
 }
 
 ui_confirm() { # prompt [y|n default]: true for yes
-	local answer default=${2:-y}
-	ui_ask answer "$1 $([ "$default" = y ] && echo '(Y/n)' || echo '(y/N)')" ""
-	answer=${answer:-$default}
-	[[ "$answer" =~ ^[Yy] ]]
+	local __reply="" __default=${2:-y}
+	ui_ask __reply "$1 $([ "$__default" = y ] && echo '(Y/n)' || echo '(y/N)')" ""
+	__reply=${__reply:-$__default}
+	[[ "$__reply" =~ ^[Yy] ]]
 }
 
 ui_choose() { # var prompt option…: a numbered menu; the first option is the default
-	local __var=$1 prompt=$2 i=1 answer
+	local __var=$1 __prompt=$2 __i=1 __reply="" __option
 	shift 2
 	if ui_can_ask; then
-		printf '  %s?%s %s\n' "$G1" "$R" "$prompt" >"$UI_TTY"
-		for option in "$@"; do
-			printf '      %s%d)%s %s\n' "$G3" "$i" "$R" "$option" >"$UI_TTY"
-			i=$((i + 1))
+		printf '  %s?%s %s\n' "$G1" "$R" "$__prompt" >"$UI_TTY"
+		for __option in "$@"; do
+			printf '      %s%d)%s %s\n' "$G3" "$__i" "$R" "$__option" >"$UI_TTY"
+			__i=$((__i + 1))
 		done
 	fi
-	ui_ask answer "Choose" 1
-	[[ "$answer" =~ ^[0-9]+$ ]] && [ "$answer" -ge 1 ] && [ "$answer" -le $# ] || answer=1
-	printf -v "$__var" '%s' "$answer"
+	ui_ask __reply "Choose" 1
+	[[ "$__reply" =~ ^[0-9]+$ ]] && [ "$__reply" -ge 1 ] && [ "$__reply" -le $# ] || __reply=1
+	printf -v "$__var" '%s' "$__reply"
 }
 
 ui_box() { # line…: the closing summary in a frame
