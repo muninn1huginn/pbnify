@@ -13,7 +13,7 @@ db ──pg_dump щодня──► volume backups: pbnify-YYYY-MM-DD.dump (14 
 
 ## Дамп на хості
 
-Сервіс `backup` у `docker-compose.yml`: `pg_dump -Fc` пишеться поруч, перевіряється `pg_restore --list` і лише тоді
+Сервіс `backup` у `docker-compose.yml` (скрипт `deploy/backup.sh`): `pg_dump -Fc` пишеться поруч, перевіряється `pg_restore --list` і лише тоді
 отримує ім'я дня; старші за 14 днів видаляються тільки після вдалого. Невдача повторюється через 5 хвилин.
 `apps.monitoring.tasks.check_backups` щогодини: немає непорожнього дампу, молодшого за `BACKUP_MAX_AGE_HOURS`
 (26), — Critical `system.backup_missing`.

@@ -1,12 +1,48 @@
-# Private SSH keys only where they are used (see DEPLOY_SSH_KEY_PATH / ADMIN_SSH_KEY_PATH in settings):
-# the deploy key on the deploy and provisioning workers, the admin key on the provisioning worker. Everything
-# else, the web app included, sees the public halves only.
-x-public-keys: &public-keys
-  - { source: deploy_key_pub, target: deploy_key.pub }
-  - { source: admin_key_pub, target: admin_key.pub }
+# PBNify on one host: the console (proxy, web), its data (db, redis), seven Celery workers and beat, the isolated
+# renderer for migration (profile "renderer") and the backups. deploy.sh builds and starts it; docs/INFRASTRUCTURE.md.
+#
+# Every image is pinned: the app's is the one CI checked (PBNIFY_IMAGE) or the one built here; the others by digest,
+# as the Dockerfile's bases, so every host and every deploy runs the same bytes (a newer patch release is taken by
+# changing the digest; CI's Trivy reports what they carry).
 
-# A worker is healthy while its node answers a ping through the broker (deploy/worker_health.py); deploy.sh waits for
-# every container to be healthy, and rolls back when one is not. Checked every 5 s while it starts, then each minute.
+# Container logs rotate: Docker's json-file driver keeps everything by default, and a worker that logs a line a
+# task fills the disk in months. 5 × 10 MB per container; `docker compose logs` reads them as before.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+x-postgres-image: &postgres-image postgres:16@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
+
+# Private SSH keys only where they are used (DEPLOY_SSH_KEY_PATH / ADMIN_SSH_KEY_PATH in settings): the deploy key
+# on the provisioning, deploy and traffic workers, the admin key on the provisioning worker. Everything else, the web
+# app included, sees the public halves only.
+x-deploy-key-pub: &deploy-key-pub { source: deploy_key_pub, target: deploy_key.pub }
+x-admin-key-pub: &admin-key-pub { source: admin_key_pub, target: admin_key.pub }
+
+x-app: &app
+  # One image for every app service: the one CI checked and signed (PBNIFY_IMAGE=<repo>:<sha>, set by
+  # deploy/ci/server-deploy.sh), or else the one built here once, for migrate (deploy.sh builds before it starts).
+  image: ${PBNIFY_IMAGE:-pbnify-app}
+  restart: unless-stopped
+  logging: *logging
+  env_file: .env
+  # Names outside the stack through public resolvers, as the world sees them: the LAN's resolver kept a new domain's
+  # old delegation (its parking address) for 12 h, so a launch's health check failed on a site that was up.
+  # The services' own names still come from Docker's resolver.
+  dns: [1.1.1.1, 8.8.8.8]
+  volumes: [data:/data]
+  secrets: [*deploy-key-pub, *admin-key-pub]
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    # Nothing that reads the database starts before the schema is the code's (a worker or beat picking up a
+    # task against the old schema during a deploy).
+    migrate: { condition: service_completed_successfully }
+
+# A worker is healthy while its node answers a ping through the broker (deploy/worker_health.py <queue>); deploy.sh
+# waits for every container to be healthy, and rolls back when one is not. Checked every 5 s while it starts, then
+# each minute. Separate workers, so mass generation never starves monitoring and a slow provider never holds up a
+# deploy.
 x-worker-health: &worker-health
   interval: 60s
   timeout: 15s
@@ -14,39 +50,12 @@ x-worker-health: &worker-health
   start_period: 120s
   start_interval: 5s
 
-x-app: &app
-  # One image for every service: the one CI checked and signed (PBNIFY_IMAGE=<repo>:<sha>, set by
-  # deploy/ci/server-deploy.sh), or else the one built here once, for migrate (deploy.sh builds before it starts).
-  image: ${PBNIFY_IMAGE:-pbnify-app}
-  restart: unless-stopped
-  env_file: .env
-  # Names outside the stack through public resolvers, as the world sees them: the LAN's resolver kept a new domain's
-  # old delegation (its parking address) for 12 h, so a launch's health check failed on a site that was up.
-  # The services' own names still come from Docker's resolver.
-  dns: [1.1.1.1, 8.8.8.8]
-  volumes:
-    - data:/data
-  secrets: *public-keys
-  depends_on:
-    db: { condition: service_healthy }
-    redis: { condition: service_started }
-    # Nothing that reads the database starts before the schema is the code's (a worker or beat picking up a
-    # task against the old schema during a deploy).
-    migrate: { condition: service_completed_successfully }
-
-# The other images by digest too, as the Dockerfile's bases: the same bytes on every host and every deploy (a newer
-# patch release is taken by changing the digest; CI's Trivy reports what they carry).
 services:
-  migrate:
-    <<: *app
-    build: .
-    restart: "no"
-    command: python manage.py migrate --noinput
-    depends_on:
-      db: { condition: service_healthy }
+  # --- data ---------------------------------------------------------------------------------------------------
   db:
-    image: postgres:16@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
+    image: *postgres-image
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: pbnify
       POSTGRES_USER: pbnify
@@ -62,9 +71,11 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pbnify"]
       interval: 5s
+
   redis:
     image: redis:7.4.12@sha256:2e3eb11462c4e3759e6972678dd051d150ff54b1e60714b3c33b701260172a90
     restart: unless-stopped
+    logging: *logging
     # A password (deploy.sh generates REDIS_PASSWORD and puts it in REDIS_URL): the cache holds pickled data, so
     # nothing else on the network may write to it. Read from stdin, it never shows in the process list; the
     # image's entrypoint still drops root.
@@ -77,10 +88,28 @@ services:
         exec docker-entrypoint.sh redis-server - <<EOF
         requirepass $$REDIS_PASSWORD
         EOF
+    # The app starts once Redis answers, not once its process exists. The password through REDISCLI_AUTH, not
+    # on the command line.
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  migrate:
+    <<: *app
+    build: .
+    restart: "no"
+    command: python manage.py migrate --noinput
+    depends_on:
+      db: { condition: service_healthy }
+
+  # --- the console ----------------------------------------------------------------------------------------------
   # HTTPS in front of the app (deploy/Caddyfile): the only service with ports open to the outside.
   proxy:
     image: caddy:2.11.7@sha256:5e5286cb37d44086d651a5363f05f43a692ce4d649d88fb1bd844579f45fa9e8
     restart: unless-stopped
+    logging: *logging
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-https://localhost}
@@ -97,6 +126,7 @@ services:
       default:
         ipv4_address: ${PBNIFY_PROXY_IP:-172.31.250.250}
     depends_on: [web]
+
   web:
     <<: *app
     # Threads: a request waiting for a worker (an audit, a delete over SSH) does not hold up the console.
@@ -111,22 +141,26 @@ services:
       start_period: 120s
       start_interval: 3s
     # No port of its own: reached through the proxy only.
-  # Separate workers so mass generation never starves monitoring.
-  worker-provisioning:
+
+  # --- workers and the scheduler --------------------------------------------------------------------------------
+  worker-provisioning:  # Launch, servers, removal, RDAP: the only one with the admin (root) key
     <<: *app
     command: celery -A config worker -Q default,provisioning -c 4 -n provisioning@%h
     healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "provisioning"] }
-    secrets: [deploy_key, admin_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
-  worker-deploy:
+    secrets: [deploy_key, admin_key, *deploy-key-pub, *admin-key-pub]
+
+  worker-deploy:  # builds, rsync, releases, Crawler Access, the file manager
     <<: *app
     command: celery -A config worker -Q deploy -c 4 -n deploy@%h
     healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "deploy"] }
-    secrets: [deploy_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
-  worker-generation:
+    secrets: [deploy_key, *deploy-key-pub, *admin-key-pub]
+
+  worker-generation:  # Claude and DataForSEO: AI Generator, translation, Publishing, Link Placement texts
     <<: *app
     command: celery -A config worker -Q generation -c 4 -n generation@%h
     healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "generation"] }
-  worker-wayback:
+
+  worker-wayback:  # Web Archive restores and migrations
     <<: *app
     # Restores at once. Each one uses the whole proxy pool, so more than ~the number of proxies gains little.
     command: celery -A config worker -Q wayback -c ${WAYBACK_WORKERS:-2} -n wayback@%h
@@ -134,23 +168,32 @@ services:
     # and the renderer's network, to ask it for pages written by JavaScript (it listens on no port the
     # renderer could reach: a worker serves nothing)
     networks: [default, render]
-  worker-monitoring:
+
+  worker-monitoring:  # uptime and SSL checks, the backup watch
     <<: *app
     command: celery -A config worker -Q monitoring -c 8 -n monitoring@%h
     healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "monitoring"] }
     volumes: [data:/data, backups:/backups:ro]  # to tell whether the daily database dump is there
+
   # Traffic: an SSH session a server an hour, on a worker of its own, so a slow node never holds up a deploy
   # (docs/TRAFFIC.md). It reads the sites' logs: the deploy key.
   worker-traffic:
     <<: *app
     command: celery -A config worker -Q traffic -c ${TRAFFIC_WORKERS:-8} -n traffic@%h
     healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "traffic"] }
-    secrets: [deploy_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
+    secrets: [deploy_key, *deploy-key-pub, *admin-key-pub]
+
   # Telegram and SMTP calls with their retries: a slow or unreachable provider never holds up a business worker.
   worker-notifications:
     <<: *app
     command: celery -A config worker -Q notifications -c 4 -n notifications@%h
     healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "notifications"] }
+
+  beat:
+    <<: *app
+    command: celery -A config beat -s /data/celerybeat-schedule
+
+  # --- the JavaScript renderer (migration) ----------------------------------------------------------------------
   # Website Migration, stage 4 (docs/MIGRATION.md, section 7): pages written by JavaScript, rendered by Chromium
   # in a container of its own. Off unless COMPOSE_PROFILES includes "renderer" (and MIGRATION_RENDERER_URL is
   # set). Its network has no route out but the render proxy, which connects to public addresses only: not the
@@ -159,6 +202,7 @@ services:
     profiles: [renderer]
     build: { context: deploy/renderer, dockerfile: Dockerfile.renderer }
     restart: unless-stopped
+    logging: *logging
     networks: [render]
     environment: { RENDER_PROXY: "http://render-proxy:3128", RENDER_TIMEOUT_MS: "30000" }
     read_only: true
@@ -171,10 +215,12 @@ services:
     memswap_limit: 1g
     pids_limit: 256
     depends_on: [render-proxy]
+
   render-proxy:
     profiles: [renderer]
     build: { context: deploy/renderer, dockerfile: Dockerfile.proxy }
     restart: unless-stopped
+    logging: *logging
     networks: [render, egress]
     read_only: true
     cap_drop: [ALL]
@@ -182,44 +228,29 @@ services:
     cpus: 0.5
     mem_limit: 128m
     pids_limit: 64
-  beat:
-    <<: *app
-    command: celery -A config beat -s /data/celerybeat-schedule
+
+  # --- backups (docs/BACKUPS.md) --------------------------------------------------------------------------------
+  # The daily dump, kept 14 days: deploy/backup.sh.
   backup:
-    image: postgres:16@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
+    image: *postgres-image
     restart: unless-stopped
+    logging: *logging
     environment: { PGPASSWORD: "${POSTGRES_PASSWORD:-pbnify}" }
     volumes: [backups:/backups]
-    # A dump is written aside, checked to be a readable archive, and only then takes the day's name; old ones
-    # go only after a good one. A failure (the database restarting) is retried in 5 minutes, not tomorrow, and
-    # worker-monitoring alerts when there is no fresh dump (apps.monitoring.tasks.check_backups).
-    entrypoint:
-      - sh
-      - -c
-      - |
-        while true; do
-          until pg_isready -h db -U pbnify -q; do sleep 5; done
-          f=/backups/pbnify-$$(date +%F).dump
-          if pg_dump -h db -U pbnify -Fc pbnify > "$$f.part" && pg_restore --list "$$f.part" > /dev/null; then
-            mv "$$f.part" "$$f"
-            find /backups -name "*.dump" -mtime +14 -delete
-            sleep 86400
-          else
-            rm -f "$$f.part"
-            echo "backup failed: retrying in 5 minutes" >&2
-            sleep 300
-          fi
-        done
+    entrypoint: ["sh", "/backup.sh"]
+    configs: [{ source: backup, target: /backup.sh }]
     depends_on:
       db: { condition: service_healthy }
-  # The dumps off this host (docs/BACKUPS.md): restic, encrypted with RESTIC_PASSWORD (kept apart from the copies),
-  # to RESTIC_REPOSITORY (s3:…, b2:…, sftp:…). The day's dump goes once it is there; 14 daily, 8 weekly, 12 monthly
+
+  # The dumps off this host: restic, encrypted with RESTIC_PASSWORD (kept apart from the copies), to
+  # RESTIC_REPOSITORY (s3:…, b2:…, sftp:…). The day's dump goes once it is there; 14 daily, 8 weekly, 12 monthly
   # kept; once a week a part of the data is read back and the newest copy restored and compared with the dump.
   # What happened is written to /backups/offsite.json, which apps.monitoring.tasks.check_backups watches.
   # Without RESTIC_REPOSITORY it waits and says so.
   backup-offsite:
     image: restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
     restart: unless-stopped
+    logging: *logging
     environment:  # only what restic needs, not the platform's .env
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
       RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
@@ -234,6 +265,8 @@ services:
     configs: [{ source: backup_offsite, target: /backup-offsite.sh }]
 
 configs:
+  backup:
+    file: ./deploy/backup.sh
   backup_offsite:
     file: ./deploy/backup-offsite.sh
 
@@ -254,8 +287,8 @@ volumes:
   caddy_data:
   caddy_config:
 
-# A fixed subnet, so the app can tell its proxy (TRUSTED_PROXIES) from a client.
 networks:
+  # A fixed subnet, so the app can tell its proxy (TRUSTED_PROXIES) from a client.
   default:
     ipam:
       config:
