@@ -232,3 +232,44 @@ def test_posts_are_planned_on_the_main_site(api, main):
     assert api.put(f"/api/publishing/sites/{copy.pk}/plan/", {"enabled": False}, format="json").status_code == 400
     listed = [r["site"] for r in api.get("/api/publishing/").data["results"]]
     assert main.pk in listed and copy.pk not in listed
+
+
+def test_a_link_header_is_read_link_by_link():
+    value = ('<https://glow.test/>; rel="alternate"; hreflang="en-ZW", <https://glow-ca.test/>; rel=alternate; '
+             'hreflang="en-CA",<https://glow.test/>;rel="alternate";hreflang="x-default", '
+             "<https://x.test/s.css>; rel=preload")  # fmt: skip
+    assert hreflang.parse_links(value) == [
+        {"url": "https://glow.test/", "rel": "alternate", "hreflang": "en-ZW"},
+        {"url": "https://glow-ca.test/", "rel": "alternate", "hreflang": "en-CA"},
+        {"url": "https://glow.test/", "rel": "alternate", "hreflang": "x-default"},
+        {"url": "https://x.test/s.css", "rel": "preload"},
+    ]
+    assert hreflang.parse_links("") == []
+
+
+def test_the_live_check_asks_both_home_pages(api, main, monkeypatch):
+    import httpx
+
+    from apps.core import http
+    from apps.infra.models import HostingProvider, Server
+
+    copy = launch(make_copy(api, main))
+    own = HostingProvider.objects.create(name="own", api_type="manual")
+    real = Server.objects.create(provider=own, name="node-real", ipv4="203.0.113.9", status=Server.Status.ACTIVE)
+    Site.objects.filter(pk__in=[main.pk, copy.pk]).update(server=real)
+    sent = link_header(main.pk)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/"
+        link = sent if request.url.host == "glow.test" else sent.split(", <https://glow.test/>")[0]
+        return httpx.Response(200, headers={"Link": link})
+
+    monkeypatch.setattr(http, "TRANSPORT_OVERRIDE", httpx.MockTransport(answer))
+    rows = {r["site"]: r for r in api.post(f"/api/sites/{main.pk}/hreflang/check/").data["sites"]}
+    assert rows["glow.test"]["ok"] is True and len(rows["glow.test"]["found"]) == 3
+    assert rows["glow-ca.test"]["ok"] is False, "x-default missing on the copy"
+    assert [f["hreflang"] for f in rows["glow-ca.test"]["found"]] == ["en-CA", "en-ZW"]
+
+
+def link_header(site_id: int) -> str:
+    return hreflang.link_header(Site.objects.get(pk=site_id), "/")

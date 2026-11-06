@@ -259,13 +259,31 @@ def sync_all() -> dict:
 # --- as it answers ----------------------------------------------------------------------------------------------
 
 
+LINK = re.compile(r"<([^>]*)>([^,<]*)")
+PARAM = re.compile(r';\s*([\w*-]+)\s*=\s*(?:"([^"]*)"|([^;,\s]*))')
+
+
+def parse_links(value: str) -> list[dict]:
+    """A Link header's links: [{"url", and each parameter (rel, hreflang…), lower-cased names}]. Every link is kept:
+    httpx's Response.links keys them by rel, and all of ours are rel="alternate"."""
+    out = []
+    for url, params in LINK.findall(value or ""):
+        link = {"url": url.strip()}
+        for name, quoted, bare in PARAM.findall(params):
+            link[name.lower()] = quoted if quoted else bare
+        out.append(link)
+    return out
+
+
 def live_check(site: Site) -> list[dict]:
     """Both sites' home pages as they answer now: the alternates their Link header names, and whether those are the
-    ones expected. A fake server is not asked."""
-    import requests
-    from requests.utils import parse_header_links
+    ones expected. A site not on a real server is not asked."""
+    import httpx
+
+    from apps.core import http
 
     expected = sorted((code, f"{origin}/") for code, origin in alternates(site))
+    timeout = httpx.Timeout(settings.HEALTHCHECK_TIMEOUT, connect=settings.HEALTHCHECK_CONNECT_TIMEOUT)
     out = []
     for s in pair(site) or ():
         row = {"site": s.domain.name, "expected": [{"hreflang": c, "url": u} for c, u in expected]}
@@ -273,12 +291,12 @@ def live_check(site: Site) -> list[dict]:
             out.append({**row, "ok": None, "detail": "not on a real server: nothing to ask"})
             continue
         try:
-            resp = requests.get(f"{s.base_url}/", timeout=15, allow_redirects=False)
-        except requests.RequestException as exc:
+            with http.client(timeout) as c:  # the home page itself: a redirect would not be the page asked about
+                resp = c.get(f"{s.base_url}/", follow_redirects=False)
+        except httpx.HTTPError as exc:
             out.append({**row, "ok": False, "detail": str(exc)[:200]})
             continue
-        links = parse_header_links(resp.headers.get("Link", "")) if resp.headers.get("Link") else []
-        found = sorted((link.get("hreflang", ""), link.get("url", "")) for link in links
+        found = sorted((link["hreflang"], link["url"]) for link in parse_links(resp.headers.get("link", ""))
                        if link.get("rel") == "alternate" and link.get("hreflang"))  # fmt: skip
         ok = resp.status_code == 200 and bool(expected) and found == expected
         out.append({**row, "ok": ok, "status": resp.status_code,
