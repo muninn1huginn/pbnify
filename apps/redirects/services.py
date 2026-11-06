@@ -64,8 +64,10 @@ def line(rule_id: int, data: dict) -> render.Line:
 
 def live_config(site) -> str:
     """The redirect lines of the site's snippet as they are live: every rule's copy from its last deploy."""
+    from .site import site_served
+
     rules = RedirectRule.objects.filter(site=site, live__isnull=False).only("pk", "live")
-    return render.render([line(r.pk, r.live) for r in rules])
+    return render.render([line(r.pk, r.live) for r in rules], existing=site_served(site))
 
 
 def candidates(site):
@@ -74,7 +76,9 @@ def candidates(site):
 
 
 def candidate_config(site) -> str:
-    return render.render([line(r.pk, snapshot(r)) for r in candidates(site)])
+    from .site import site_served
+
+    return render.render([line(r.pk, snapshot(r)) for r in candidates(site)], existing=site_served(site))
 
 
 # --- one rule ----------------------------------------------------------------------------------------------

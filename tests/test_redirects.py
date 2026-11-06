@@ -14,10 +14,12 @@ from django.conf import settings as django_settings
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 
+from apps.builder.look import Look
 from apps.core import http
 from apps.core.jobs import create_job, run_job
 from apps.core.models import Job
 from apps.deploy.deployers import get_deployer
+from apps.domains.models import domain_dir
 from apps.notifications.models import NotificationEvent
 from apps.redirects import auto, graph, importer, pipeline, render, services, tester
 from apps.redirects.models import RedirectRevision, RedirectRule, RedirectSettings
@@ -167,13 +169,38 @@ def test_the_lines_are_ordered_like_resolve_and_always_the_same():
             render.render([render.Line(9, "/s/", "", "exact", bad, "drop", 301)])
 
 
-@pytest.mark.skipif(not CADDY, reason="no Caddy binary (CADDY_BIN)")
-def test_a_real_caddy_answers_as_resolve_says(tmp_path):
+def test_served_is_every_address_caddys_file_matcher_finds():
+    assert render.served(["index.html", "a/index.html", "a/b.css", "c.html"]) == {
+        "/", "/index.html", "/a/", "/a", "/a/index.html", "/a/b.css", "/c.html"}  # fmt: skip
+
+
+def test_an_existing_address_goes_only_through_the_rules_that_can_answer_it():
+    existing = render.served(["gone.html", "old/a/index.html", "kept/index.html"])
+    text = render.render(LINES, existing=existing)
+    assert text == render.render(list(reversed(LINES)), existing=existing)
+    page, missing = text.split("route @pbnify_page {")[1].split("route @pbnify_missing {")
+    assert "`/gone.html` `/kept/` 302" in page and "redir @redirect_3 " in page, "a rule on a page, a prefix over one"
+    assert "redirect_1 " not in page and "redirect_4 " not in page and "/café/" not in page
+    assert missing.count("\tredir ") == 5, "an address that does not exist: every rule, in the same order"
+    assert text.count("@redirect_3 path_regexp") == 1, "a matcher both routes use is named once"
+    nothing_ahead = render.render(LINES, existing=render.served(["index.html"]))
+    assert "@pbnify_page" not in nothing_ahead and "route @pbnify_missing {" in nothing_ahead
+
+
+CASES = {"/p.php?id=3&x=1": (301, "/three/"), "/p.php?id=4": (404, ""),
+         "/caf%C3%A9/?k=1": (308, "/unicode/?k=1"), "/old/a/b?z=1": (301, "/new/a/b?z=1"),
+         "/old/deep/q?z=1": (302, "/deep/q"),
+         "/a.b+c/z": (307, "https://other.test/x/z?ref=1"), "/aXb+c/z": (404, ""),
+         "/gone.html?q=1": (302, "/kept/"), "/odd/?b=2": (301, "/even/?a=1"),
+         "/CAF%C3%A9/": (404, ""), "/nothing/": (404, "")}  # the case counts, as in resolve  # fmt: skip
+
+
+def _ask_caddy(tmp_path, lines: str, cases: dict) -> None:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     conf = tmp_path / "Caddyfile"
-    site = f"http://127.0.0.1:{port} {{\n\troot * {tmp_path}\n{render.render(LINES)}\tfile_server\n}}\n"
+    site = f"http://127.0.0.1:{port} {{\n\troot * {tmp_path / 'www'}\n{lines}\tfile_server\n}}\n"
     conf.write_text("{\n\tadmin off\n\tauto_https off\n}\n" + site)
     proc = subprocess.Popen([CADDY, "run", "--config", str(conf), "--adapter", "caddyfile"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
@@ -184,12 +211,6 @@ def test_a_real_caddy_answers_as_resolve_says(tmp_path):
                 break
             except httpx.HTTPError:
                 time.sleep(0.1)
-        cases = {"/p.php?id=3&x=1": (301, "/three/"), "/p.php?id=4": (404, ""),
-                 "/caf%C3%A9/?k=1": (308, "/unicode/?k=1"), "/old/a/b?z=1": (301, "/new/a/b?z=1"),
-                 "/old/deep/q?z=1": (302, "/deep/q"),
-                 "/a.b+c/z": (307, "https://other.test/x/z?ref=1"), "/aXb+c/z": (404, ""),
-                 "/gone.html?q=1": (302, "/kept/"), "/odd/?b=2": (301, "/even/?a=1"),
-                 "/CAF%C3%A9/": (404, ""), "/nothing/": (404, "")}  # the case counts, as in resolve  # fmt: skip
         for path, (status, location) in cases.items():
             r = httpx.get(f"http://127.0.0.1:{port}{path}", follow_redirects=False)
             got = r.headers.get("location", "").replace(f"http://127.0.0.1:{port}", "")
@@ -197,6 +218,25 @@ def test_a_real_caddy_answers_as_resolve_says(tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+@pytest.mark.skipif(not CADDY, reason="no Caddy binary (CADDY_BIN)")
+def test_a_real_caddy_answers_as_resolve_says(tmp_path):
+    (tmp_path / "www").mkdir()
+    _ask_caddy(tmp_path, render.render(LINES), CASES)
+
+
+@pytest.mark.skipif(not CADDY, reason="no Caddy binary (CADDY_BIN)")
+def test_a_real_caddy_answers_the_same_with_the_files_known(tmp_path):
+    """The two routes give every request the answer one route gives: a rule over a page still wins, a prefix over
+    a file still answers it, the site's pages are served."""
+    files = ["index.html", "gone.html", "old/a/b", "old/deep/q", "page/index.html", "a.b+c/z"]
+    for rel in files:
+        (tmp_path / "www" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "www" / rel).write_text("x")
+    lines = render.render(LINES, existing=render.served(files))
+    assert "route @pbnify_page" in lines
+    _ask_caddy(tmp_path, lines, {**CASES, "/page/": (200, ""), "/page": (308, "/page/"), "/": (200, "")})
 
 
 # --- deploys through the site's snippet ----------------------------------------------------------------
@@ -255,6 +295,33 @@ def test_rules_go_live_with_a_deploy_and_only_then(live, admin):
     services.rollback(first, admin)
     back = RedirectRule.objects.get(site=live, source_path="/old-page/")
     assert back.state == S.ACTIVE and "`/old-page/` `/ingredients/" in snippet(live), "the first deploy again"
+
+
+def test_the_snippet_sorts_the_rules_by_the_live_releases_files(live, admin):
+    from apps.deploy.services import rollback
+
+    look = Look.for_site(live)
+    page = f"/{look.slugs['privacy']}/"
+    add(live, page, "/elsewhere/", admin)
+    add(live, "/never-was/", "/", admin)
+    services.request_deploy(live, admin)
+    conf = snippet(live)
+    ahead = conf.split("route @pbnify_page {")[1].split("route @pbnify_missing {")[0]
+    assert f"`{page}`" in ahead and "/never-was/" not in ahead, "a rule over a page answers it; the rest wait"
+    first = live.current_release
+    run_job(create_job("redeploy_site", live).pk)
+    live.refresh_from_db()
+    (domain_dir(django_settings.BUILD_ROOT, live.domain.name) / first / page.strip("/") / "index.html").unlink()
+    rollback(live)
+    assert "route @pbnify_page" not in snippet(live), "a rollback writes the snippet for the release it serves"
+
+
+def test_a_site_with_very_many_rules_hears_about_it():
+    rules = [graph.Rule(str(i), f"/p{i}/", "/", 301) for i in range(graph.MANY_RULES + 1)]
+    rules += [graph.Rule(f"q{i}", "/index.php", "/", 301, query=f"id={i}") for i in range(graph.MANY_MATCHERS + 1)]
+    codes = {i.code: i.severity for i in graph.validate(rules)}
+    assert codes.get("many_rules") == "warning" and codes.get("many_matchers") == "warning"
+    assert "many_rules" not in {i.code for i in graph.validate(rules[:10])}
 
 
 def test_a_deploy_refuses_rules_with_errors_and_nothing_to_deploy(live, admin):

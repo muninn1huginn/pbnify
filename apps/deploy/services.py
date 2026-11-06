@@ -208,6 +208,7 @@ def rollback(site, release: str | None = None) -> str:
             target = older[-1]
     deployer.activate(site.domain.name, target)
     site.previous_release, site.current_release = site.current_release, target
+    apply_site_web(site, deployer)  # the snippet follows the files: the redirects are sorted by what they serve
     site.save(update_fields=["previous_release", "current_release", "updated_at"])
     _mark_active(site, target)
     from apps.sites.hreflang import after_activated

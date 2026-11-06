@@ -11,6 +11,10 @@ from .urls import destination_path, is_service
 
 PERMANENT = {301, 308}
 MAX_CHAIN = 10
+# What Caddy holds and walks per site (render.py): ~100 MB of its memory at 30 000 rules; and every prefix or query
+# rule is a matcher of its own on each request for an address the site does not serve.
+MANY_RULES = 10_000
+MANY_MATCHERS = 300
 
 
 @dataclass(frozen=True)
@@ -118,7 +122,22 @@ def validate(rules: list[Rule], *, pages: set[str] | None = None) -> list[Issue]
     index = Index(rules)
     issues += _overlaps(index)
     issues += _chains(index)
+    issues += _size(rules)
     return issues
+
+
+def _size(rules: list[Rule]) -> list[Issue]:
+    out = []
+    if len(rules) > MANY_RULES:
+        message = (f"{len(rules)} rules: Caddy keeps them all in memory on the site's server (~100 MB at 30 000); "
+                   f"above {MANY_RULES}, drop the ones nobody asks for")  # fmt: skip
+        out.append(Issue("many_rules", "warning", message))
+    matchers = sum(r.match == "prefix" or bool(r.query) for r in rules)
+    if matchers > MANY_MATCHERS:
+        message = (f"{matchers} prefix or query rules: each is a check of its own on every request for an address "
+                   "the site does not serve; exact rules cost far less")  # fmt: skip
+        out.append(Issue("many_matchers", "warning", message))
+    return out
 
 
 def _own(r: Rule, pages: set[str] | None) -> list[Issue]:
