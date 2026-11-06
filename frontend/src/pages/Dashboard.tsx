@@ -314,7 +314,7 @@ export default function DashboardPage() {
               { value: "30", label: "30 days" },
               { value: "90", label: "90 days" },
             ]}
-            styles={{ root: { background: "rgba(255,255,255,.06)" }, label: { color: "#cfe9dc" } }}
+            styles={{ root: { background: "rgba(255,255,255,.06)" }, indicator: { background: "rgba(255,255,255,.2)" }, label: { color: "#cfe9dc" } }}
           />
         </Group>
       </Box>
@@ -482,7 +482,7 @@ export default function DashboardPage() {
                 </div>
                 {data.spend.length > 0 && (
                   <Text size="xs" c="dimmed">
-                    {data.spend.map((x) => `${x.bucket} $${x.spent}${x.limit ? ` of $${x.limit}` : ""}`).join(" · ")}
+                    {data.spend.map((x) => `${x.bucket} $${Number(x.spent).toFixed(2)}${x.limit ? ` of $${Number(x.limit).toFixed(2)}` : ""}`).join(" · ")}
                   </Text>
                 )}
               </Group>
