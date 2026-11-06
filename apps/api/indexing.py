@@ -40,6 +40,7 @@ def check_json(row: IndexCheck | None) -> dict | None:
         "depth": row.depth,
         "truncated": row.truncated,
         "not_on_site": len(row.not_on_site),
+        "other_hosts": len(row.other_hosts),
         "cost_usd": str(row.cost_usd),
         "error": row.error,
     }
@@ -121,6 +122,7 @@ def indexing_site(request, pk):
             "history": [check_json(c) for c in history],
             "pages": pages,
             "not_on_site": latest_ok.not_on_site if latest_ok else [],
+            "other_hosts": latest_ok.other_hosts if latest_ok else [],
         }
     )
 

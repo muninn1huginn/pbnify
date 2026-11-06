@@ -27,6 +27,7 @@ type Check = {
   depth: number;
   truncated: boolean;
   not_on_site: number;
+  other_hosts: number;
   cost_usd: string;
   error: string;
 };
@@ -38,7 +39,7 @@ type Form = Omit<When, "interval_days" | "max_per_run"> & { interval_days: numbe
 type Row = { site: number; domain: string; kind: string; went_live_at: string | null; check: Check | null };
 type List = { configured: boolean; schedule: Schedule; can_edit_schedule: boolean; counts: Record<string, number>; count: number; results: Row[] };
 type PageRow = { path: string; on_site: boolean; indexed: boolean; first_indexed_at: string | null; last_indexed_at: string | null };
-type Detail = { site: number; domain: string; history: Check[]; pages: PageRow[]; not_on_site: string[] };
+type Detail = { site: number; domain: string; history: Check[]; pages: PageRow[]; not_on_site: string[]; other_hosts: string[] };
 
 const STATES: Record<State, { label: string; color: string }> = {
   indexed: { label: "Indexed", color: "teal" },
@@ -56,6 +57,35 @@ function StateBadge({ check }: { check: Check | null }) {
     </Badge>
   );
   return check.error ? <Tooltip label={check.error} multiline maw={380}>{badge}</Tooltip> : badge;
+}
+
+const ESTIMATE_HINT = "Google's own rough \"About N results\" for site:, not a count of pages: the pages it returned are under In the index";
+
+/** Google's estimate for site:, marked as one: with no page returned it is noise ("≈1" while nothing is in the
+ * index), and results on the domain's subdomains are told apart, as they are not this site. */
+function GoogleCount({ check }: { check: Check | null }) {
+  if (!check || check.state === "failed" || check.google_estimate === null) return <Text c="dimmed">—</Text>;
+  const noise = check.found === 0 && check.google_estimate > 0;
+  return (
+    <Group gap={4} wrap="nowrap">
+      <Tooltip
+        label={noise ? `Google returned none of the site's pages: nothing is in the index. ${ESTIMATE_HINT}` : ESTIMATE_HINT}
+        multiline
+        maw={360}
+      >
+        <Text size="sm" c={noise ? "dimmed" : undefined} style={{ cursor: "help" }}>
+          ≈{check.google_estimate}
+        </Text>
+      </Tooltip>
+      {check.other_hosts > 0 && (
+        <Tooltip label="Results on the domain's subdomains: site: returns them too, they are not this site's pages (the site's Not on the site tab lists them)" multiline maw={360}>
+          <Text span c="orange" size="xs" style={{ cursor: "help" }}>
+            {` · ${check.other_hosts} on subdomains`}
+          </Text>
+        </Tooltip>
+      )}
+    </Group>
+  );
 }
 
 /** Of the site's pages, the ones in the index, with a bar; "—" when Google was not asked (a failed check). */
@@ -140,7 +170,7 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
         <Tabs defaultValue="pages">
           <Tabs.List mb="sm">
             <Tabs.Tab value="pages">Pages ({data.pages.length})</Tabs.Tab>
-            <Tabs.Tab value="extra">Not on the site ({data.not_on_site.length})</Tabs.Tab>
+            <Tabs.Tab value="extra">Not on the site ({data.not_on_site.length + data.other_hosts.length})</Tabs.Tab>
             <Tabs.Tab value="history">History ({data.history.length})</Tabs.Tab>
           </Tabs.List>
           <Tabs.Panel value="pages">
@@ -187,6 +217,21 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
                 </Text>
               ))}
             </Stack>
+            {data.other_hosts.length > 0 && (
+              <>
+                <Text size="sm" c="dimmed" mt="md" mb="xs">
+                  On the domain's subdomains: site:{data.domain} returns them too. They are not this site's pages (an old owner's subdomain, or one
+                  served elsewhere).
+                </Text>
+                <Stack gap={2}>
+                  {data.other_hosts.map((url) => (
+                    <Anchor key={url} href={url} target="_blank" rel="noreferrer" size="sm" ff="monospace">
+                      {url}
+                    </Anchor>
+                  ))}
+                </Stack>
+              </>
+            )}
           </Tabs.Panel>
           <Tabs.Panel value="history">
             <Table fz="sm" striped>
@@ -196,7 +241,11 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
                   <Table.Th>State</Table.Th>
                   <Table.Th>On the site</Table.Th>
                   <Table.Th>In the index</Table.Th>
-                  <Table.Th>Google's count</Table.Th>
+                  <Table.Th>
+                  <Tooltip label={ESTIMATE_HINT} multiline maw={320}>
+                    <span style={{ cursor: "help" }}>Google's estimate</span>
+                  </Tooltip>
+                </Table.Th>
                   <Table.Th>Not on the site</Table.Th>
                   <Table.Th>Cost</Table.Th>
                 </Table.Tr>
@@ -212,7 +261,9 @@ function SiteDrawer({ site, onClose }: { site: number; onClose: () => void }) {
                     <Table.Td>
                       <Coverage check={c} />
                     </Table.Td>
-                    <Table.Td>{c.google_estimate ?? "—"}</Table.Td>
+                    <Table.Td>
+                      <GoogleCount check={c} />
+                    </Table.Td>
                     <Table.Td>{c.not_on_site}</Table.Td>
                     <Table.Td>${Number(c.cost_usd).toFixed(4)}</Table.Td>
                   </Table.Tr>
@@ -394,7 +445,11 @@ export default function IndexingPage() {
                 <Table.Th>State</Table.Th>
                 <Table.Th>Pages on the site</Table.Th>
                 <Table.Th>In Google's index</Table.Th>
-                <Table.Th>Google's count</Table.Th>
+                <Table.Th>
+                  <Tooltip label={ESTIMATE_HINT} multiline maw={320}>
+                    <span style={{ cursor: "help" }}>Google's estimate</span>
+                  </Tooltip>
+                </Table.Th>
                 <Table.Th>Not on the site</Table.Th>
                 <Table.Th>Checked</Table.Th>
                 <Table.Th />
@@ -418,7 +473,9 @@ export default function IndexingPage() {
                   <Table.Td>
                     <Coverage check={r.check} />
                   </Table.Td>
-                  <Table.Td>{r.check?.google_estimate ?? "—"}</Table.Td>
+                  <Table.Td>
+                    <GoogleCount check={r.check} />
+                  </Table.Td>
                   <Table.Td>{r.check ? r.check.not_on_site : "—"}</Table.Td>
                   <Table.Td>{r.check ? ago(r.check.checked_at) : "never"}</Table.Td>
                   <Table.Td>{data.configured && <CheckNow site={r.site} />}</Table.Td>

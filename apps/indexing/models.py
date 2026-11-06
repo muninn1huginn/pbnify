@@ -60,6 +60,9 @@ class IndexCheck(models.Model):
     depth = models.PositiveSmallIntegerField(default=100, help_text="Results asked for")
     truncated = models.BooleanField(default=False, help_text="Google had more than the depth read")
     not_on_site = models.JSONField(default=list, blank=True, help_text="Paths Google has that the site has not")
+    other_hosts = models.JSONField(
+        default=list, blank=True, help_text="Results on the domain's other hosts (subdomains): site: has them too"
+    )
     cost_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0)
     error = models.TextField(blank=True)
 

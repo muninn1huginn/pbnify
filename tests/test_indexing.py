@@ -74,12 +74,14 @@ def test_a_check_compares_google_with_the_live_release(live, google):
         f"https://glow.test{ours[1]}",
         "https://glow.test/old-owners-page.html",  # on Google, not on the site
         "https://elsewhere.test/",  # another host is not ours
+        "https://shop.glow.test/cart",  # a subdomain: site: returns it, it is not this site, and it is told
     ]
     google.total = 7
     row = checks.check(live)
     assert google.sent[0]["keyword"] == "site:glow.test" and google.sent[0]["depth"] == 100
     assert row.state == S.PARTIAL and row.pages_total == len(ours) and row.pages_indexed == 2
     assert row.found == 3 and row.google_estimate == 7 and row.not_on_site == ["/old-owners-page.html"]
+    assert row.other_hosts == ["https://shop.glow.test/cart"]
     assert not row.truncated and row.cost_usd == Decimal("0.002")
     assert Charge.objects.filter(bucket="dataforseo", kind="index_check", site=live).count() == 1
     indexed = set(IndexedPage.objects.filter(site=live, indexed=True).values_list("path", flat=True))
@@ -94,6 +96,27 @@ def test_a_check_compares_google_with_the_live_release(live, google):
     assert home.first_indexed_at == first and home.last_indexed_at > first, "first seen stays, last seen moves"
     gone = IndexedPage.objects.get(site=live, path="/old-owners-page.html")
     assert not gone.indexed and gone.last_indexed_at is not None
+
+
+def test_googles_estimate_without_a_page_returned_is_not_a_page_in_the_index(live, google):
+    """Google may say "About 1 result" for site: and return no result (pclightning.com, 2026-11-06): nothing is in
+    the index, the estimate is kept as what it is and the API tells it apart from the pages found."""
+    google.urls, google.total = [], 1
+    row = checks.check(live)
+    assert (row.state, row.found, row.pages_indexed, row.google_estimate, row.other_hosts) == (
+        S.NOT_INDEXED,
+        0,
+        0,
+        1,
+        [],
+    )
+    admin = User.objects.create_superuser("boss", "", "pw")
+    api = APIClient()
+    api.force_authenticate(admin)
+    listed = api.get("/api/indexing/").json()["results"][0]["check"]
+    assert (listed["found"], listed["pages_indexed"], listed["google_estimate"], listed["other_hosts"]) == (0, 0, 1, 0)
+    detail = api.get(f"/api/indexing/sites/{live.pk}/").json()
+    assert detail["other_hosts"] == [] and detail["history"][0]["google_estimate"] == 1
 
 
 def test_the_depth_follows_the_site_and_says_when_it_was_cut_short(live, google, settings):

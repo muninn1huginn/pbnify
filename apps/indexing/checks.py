@@ -73,6 +73,12 @@ def site_pages(site: Site) -> set[str] | None:
     return paths
 
 
+def other_host(url: str, domain: str) -> bool:
+    """A result on a subdomain other than www: site:<domain> returns those too, and they are not this site."""
+    host = (urlsplit(url).hostname or "").lower()
+    return host.endswith(f".{domain}") and host != f"www.{domain}"
+
+
 def google_path(url: str, domain: str) -> str | None:
     """A result's path on this site (http or https, with or without www), or None for another host."""
     parts = urlsplit(url)
@@ -133,6 +139,9 @@ def check(site: Site) -> IndexCheck:
             pages_indexed=len(indexed),
             found=len(google),
             not_on_site=sorted(google - ours)[: settings.INDEXING_KEEP_NOT_ON_SITE] if ours is not None else [],
+            other_hosts=sorted({u for u in found["urls"] if other_host(u, domain)})[
+                : settings.INDEXING_KEEP_NOT_ON_SITE
+            ],
             cost_usd=found["cost"],
         )
         _record_pages(site, ours, google, row.checked_at)
