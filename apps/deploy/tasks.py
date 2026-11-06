@@ -3,7 +3,9 @@
 from django.contrib.auth import get_user_model
 
 from apps.core.remote import remote_task
+from apps.sites.hreflang import HreflangError
 
+from .deployers import DeployError
 from .services import BuildFailed, SiteBusy, UndeployFailed
 
 
@@ -28,3 +30,11 @@ def delete_site(site_id: int, user_id: int, everything: bool) -> dict:
 
     site = Site.objects.select_related("domain", "server__provider").get(pk=site_id)
     return delete_site(site, _user(user_id), everything=everything)
+
+
+@remote_task(HreflangError, DeployError)
+def update_hreflang(site_id: int, changes: dict) -> list[str]:
+    from apps.sites.hreflang import update
+    from apps.sites.models import Site
+
+    return update(Site.objects.select_related("domain", "server__provider").get(pk=site_id), **changes)

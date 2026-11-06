@@ -259,6 +259,11 @@ class SiteCreateSerializer(SiteListSerializer):
     def validate_project(self, project):
         return _visible_project(self.context["request"].user, project)
 
+    def validate_kind(self, kind):
+        if kind == Site.Kind.HREFLANG and self.context.get("hreflang_of") is None:
+            raise serializers.ValidationError("An hreflang copy is made from its main site's page")
+        return kind
+
     def validate(self, data):
         name = data.get("new_domain", "").strip().lower().rstrip(".")
         if name.startswith(("http://", "https://")) or "/" in name:
@@ -331,13 +336,14 @@ class SiteDetailSerializer(SiteListSerializer):
     has_content = serializers.SerializerMethodField()
     launch_blocker = serializers.SerializerMethodField()
     build_blocker = serializers.SerializerMethodField()
+    hreflang = serializers.SerializerMethodField()
     tags = TagSerializer(source="domain.tags", many=True, read_only=True)
 
     class Meta(SiteListSerializer.Meta):
         fields = SiteListSerializer.Meta.fields + [
             "template", "template_name", "previous_release", "remote_path", "last_health", "brand", "wayback_plan",
             "preview_urls", "overview", "has_ai", "has_content", "launch_blocker", "build_blocker",
-            "tags",
+            "hreflang", "tags",
         ]  # fmt: skip
         # The domain is fixed once the site exists: a PATCH must not re-point it at another domain.
         # So are the platform's own records of what is deployed and how it answered.
@@ -363,6 +369,12 @@ class SiteDetailSerializer(SiteListSerializer):
         from apps.pipeline.launch import build_blocker
 
         return build_blocker(site)
+
+    def get_hreflang(self, site) -> dict:
+        """The site's hreflang pair (apps.api.hreflang.state)."""
+        from .hreflang import state
+
+        return state(site)
 
     def get_has_content(self, site) -> bool:
         return has_content(site)

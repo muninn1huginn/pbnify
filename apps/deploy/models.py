@@ -12,6 +12,9 @@ class Release(TimeStamped):
     size_bytes = models.BigIntegerField(default=0)
     activated_at = models.DateTimeField(null=True, blank=True, help_text="Last time it became current")
     pruned = models.BooleanField(default=False, help_text="Removed from the server (DEPLOY_KEEP_RELEASES)")
+    source = models.CharField(
+        max_length=32, blank=True, help_text="An hreflang copy's release: the main site's release it copies"
+    )
 
     class Meta:
         ordering = ["-name"]

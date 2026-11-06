@@ -8,6 +8,7 @@ import { api, post, type Job, type SiteDetail, type SiteOverview } from "../../a
 import { StatusBadge, fmtDate, fmtTs, labelOf, useMe, useMeta } from "../../components/common";
 import CrawlerCard from "../../components/CrawlerCard";
 import { notifyOk } from "../../components/notify";
+import { HreflangCard } from "./Hreflang";
 import { DnsCard, DomainCard, HttpsCard, PlacementCard, ServerCard } from "./infra";
 import { Rows, fmtBytes } from "./shared";
 
@@ -127,7 +128,14 @@ function ContentCard({ site, onOpen }: { site: SiteDetail; onOpen: (tab: string)
       <Text fw={600} mb="xs">
         Content
       </Text>
-      {site.kind === "wayback" ? (
+      {site.kind === "hreflang" ? (
+        <Rows
+          rows={[
+            ["Pages", <>those of {site.hreflang.main?.domain}, on this domain's addresses</>],
+            ["", <Text size="sm" c="dimmed">Edit the main site: every deploy of it redeploys this copy.</Text>],
+          ]}
+        />
+      ) : site.kind === "wayback" ? (
         <Rows
           rows={[
             ["Snapshot", plan?.target_timestamp ? fmtTs(plan.target_timestamp) : "not chosen yet"],
@@ -250,6 +258,7 @@ export function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: str
     onSuccess: () => (notifyOk("New look: rebuild & redeploy to publish it"), refresh()),
   });
   const health = site.last_health;
+  const copy = site.kind === "hreflang"; // its look and releases follow its main site
   return (
     <Stack>
       <Card withBorder>
@@ -270,14 +279,18 @@ export function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: str
                 </Button>
               </span>
             </Tooltip>
-            <Tooltip label="Other markup, paths, colours, robots.txt, sitemap and headers from the next build" withArrow>
-              <Button size="xs" variant="subtle" onClick={() => newLook.mutate()} loading={newLook.isPending}>
-                New look
-              </Button>
-            </Tooltip>
-            <Button size="xs" variant="subtle" color="orange" onClick={() => rollback.mutate()} disabled={!site.previous_release} loading={rollback.isPending}>
-              Roll back
-            </Button>
+            {!copy && (
+              <>
+                <Tooltip label="Other markup, paths, colours, robots.txt, sitemap and headers from the next build" withArrow>
+                  <Button size="xs" variant="subtle" onClick={() => newLook.mutate()} loading={newLook.isPending}>
+                    New look
+                  </Button>
+                </Tooltip>
+                <Button size="xs" variant="subtle" color="orange" onClick={() => rollback.mutate()} disabled={!site.previous_release} loading={rollback.isPending}>
+                  Roll back
+                </Button>
+              </>
+            )}
           </Group>
         </Group>
         {site.launch_blocker && (
@@ -337,6 +350,7 @@ export function Overview({ site, onOpen }: { site: SiteDetail; onOpen: (tab: str
       <ServerCard siteId={site.id} deployed={Boolean(site.server && site.current_release)} server={site.overview.server} filesPath={site.remote_path} />
       <HttpsCard siteId={site.id} placed={Boolean(site.server)} up={site.overview.uptime} />
       <ContentCard site={site} onOpen={onOpen} />
+      <HreflangCard site={site} />
       <ReleasesCard siteId={site.id} releases={site.overview.releases} />
       <CrawlerCard siteId={site.id} isAdmin={isAdmin} />
       <DeleteSite site={site} />

@@ -32,7 +32,11 @@ def _site(ctx: StepContext) -> Site:
 
 def build_blocker(site: Site) -> str | None:
     """Why a release cannot be built (a launch or a redeploy): a migration's build or an AI site's release not
-    approved. None otherwise."""
+    approved, an hreflang copy's main site not deployed. None otherwise."""
+    if site.kind == Site.Kind.HREFLANG:
+        from apps.sites.hreflang import build_blocker as copy_blocker
+
+        return copy_blocker(site)
     if site.kind == Site.Kind.MIGRATED:
         job = getattr(site, "migration", None)
         if job is None or not job.artifact_hash:
@@ -60,7 +64,7 @@ def launch_blocker(site: Site) -> str | None:
             return "Restored site has not passed quality review (manual review required)"
     elif blocker := build_blocker(site):
         return blocker
-    elif site.kind != Site.Kind.MIGRATED and not has_generator(site):
+    elif site.kind not in (Site.Kind.MIGRATED, Site.Kind.HREFLANG) and not has_generator(site):
         try:
             brand = site.brand
         except BrandProfile.DoesNotExist:

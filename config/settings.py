@@ -257,6 +257,7 @@ CELERY_TASK_QUEUES = [
 CELERY_TASK_ROUTES = {
     "apps.pipeline.tasks.*": {"queue": "provisioning"},
     "apps.deploy.tasks.*": {"queue": "deploy"},
+    "apps.sites.tasks.*": {"queue": "deploy"},  # starts the hreflang copies' redeploys, which run there
     "apps.builder.tasks.*": {"queue": "generation"},
     "apps.aigen.tasks.*": {"queue": "generation"},
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
@@ -338,6 +339,10 @@ CELERY_BEAT_SCHEDULE = {
     "verify-link-placements": {
         "task": "apps.linkplacement.tasks.verify_published",
         "schedule": 86400.0,
+    },
+    "hreflang-copies-sync": {  # a copy behind its main site's release (a sync its deploy could not start)
+        "task": "apps.sites.tasks.sync_hreflang_copies",
+        "schedule": 300.0,
     },
     "reap-stale-jobs": {
         "task": "apps.core.tasks.reap_stale_jobs_task",

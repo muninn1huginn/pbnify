@@ -241,6 +241,44 @@ export interface SiteDetail extends SiteRow {
   /** Short-lived signed URLs; previews are served sandboxed and need no session cookie. */
   preview_urls: { wayback: string; build: string };
   overview: SiteOverview;
+  hreflang: HreflangState;
+}
+
+export interface HreflangSide {
+  id: number;
+  domain: string;
+  /** language-COUNTRY, e.g. en-CA ("" until set) */
+  code: string;
+  status: string;
+  current_release: string;
+  deployed: boolean;
+}
+
+/** A site's hreflang pair (apps.api.hreflang.state), from either side. */
+export interface HreflangState {
+  /** null: no pair yet (blocker says why a copy cannot be made) */
+  role: "main" | "copy" | null;
+  blocker: string | null;
+  /** the main site's language-COUNTRY as its own settings say it, or "" */
+  suggested_code: string;
+  main: HreflangSide | null;
+  copy: HreflangSide | null;
+  x_default: boolean;
+  /** what the Link header names now; empty until the copy is deployed */
+  header: { hreflang: string; origin: string }[];
+  /** the copy serves the main site's live release */
+  in_step: boolean;
+}
+
+export interface HreflangCheck {
+  sites: {
+    site: string;
+    ok: boolean | null;
+    status?: number;
+    detail?: string;
+    expected: { hreflang: string; url: string }[];
+    found?: { hreflang: string; url: string }[];
+  }[];
 }
 
 export interface ProviderRef {

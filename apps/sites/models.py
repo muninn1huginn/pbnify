@@ -45,6 +45,7 @@ class Site(TimeStamped):
         GENERATED = "generated", "AI generated"
         WAYBACK = "wayback", "Web Archive"
         MIGRATED = "migrated", "Migrated website"
+        HREFLANG = "hreflang", "Hreflang copy"
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -67,6 +68,16 @@ class Site(TimeStamped):
     went_live_at = models.DateTimeField(null=True, blank=True)
     look_seed = models.CharField(
         max_length=32, default=new_seed, blank=True, help_text="Drives this site's look; a new seed gives a new look"
+    )
+    # Hreflang (apps.sites.hreflang): a copy of another site for another country in the same language, tied to it
+    # by an HTTP Link header on both. The copy points at its main site; a main site has at most one copy.
+    hreflang_of = models.OneToOneField(
+        "self", null=True, blank=True, related_name="hreflang_copy", on_delete=models.PROTECT,
+        help_text="The main site this hreflang copy repeats",
+    )  # fmt: skip
+    hreflang_code = models.CharField(max_length=35, blank=True, help_text="BCP 47 language-COUNTRY, e.g. en-CA")
+    hreflang_x_default = models.BooleanField(
+        default=True, help_text="On a main site: x-default in the Link header points at it"
     )
 
     class Meta:

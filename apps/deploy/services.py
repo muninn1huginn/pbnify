@@ -33,6 +33,10 @@ def build(site, release: str | None = None, *, exclude_placement: int | None = N
     from apps.publishing.overlay import apply_published as apply_posts
 
     release = release or timezone.now().strftime("%Y%m%d%H%M%S%f")
+    if site.kind == Site.Kind.HREFLANG:  # the main site's live release, posts and placements included
+        from apps.sites.hreflang import build_copy
+
+        return build_copy(site, release)
     if site.kind in (Site.Kind.WAYBACK, Site.Kind.MIGRATED):
         result = build_wayback(site, release) if site.kind == Site.Kind.WAYBACK else build_migrated(site, release)
         edits = apply_published(site, result.path)  # before placements: a placement goes into the edited text
@@ -79,8 +83,9 @@ def build_and_upload(site) -> str:
     deployer.upload(site.domain.name, result.release, result.path)
     size = sum(p.stat().st_size for p in result.path.rglob("*") if p.is_file())
     Release.objects.update_or_create(
-        site=site, name=result.release, defaults={"files": len(result.files), "size_bytes": size, "pruned": False}
-    )
+        site=site, name=result.release,
+        defaults={"files": len(result.files), "size_bytes": size, "pruned": False, "source": result.source},
+    )  # fmt: skip
     return result.release
 
 
@@ -91,53 +96,66 @@ def _mark_active(site, release: str) -> None:
     Release.objects.filter(site=site, name__in=names[: -settings.DEPLOY_KEEP_RELEASES]).update(pruned=True)
 
 
-def site_web_config(site, deployer, access=None, redirects: str | None = None) -> str:
-    """The site's Caddy snippet from everything that shapes it: kind, look, crawler access policy and redirects
-    (the live ones, unless a redirect deploy hands the ones it is putting live)."""
+def site_web_config(site, deployer, access=None, redirects: str | None = None, hreflang: str | None = None) -> str:
+    """The site's Caddy snippet from everything that shapes it: kind, look, crawler access policy, redirects (the
+    live ones, unless a redirect deploy hands the ones it is putting live) and its hreflang Link header (the pair's,
+    unless the caller hands the lines it is putting live). An hreflang copy serves its main site's files, so it takes
+    that site's script policy and look."""
     from apps.crawlers.policy import effective_policy
     from apps.redirects.services import live_config
+    from apps.sites.hreflang import caddy_lines
 
+    shaped = site.hreflang_of if site.kind == site.Kind.HREFLANG and site.hreflang_of_id else site
     # Restored and migrated sites keep their inline scripts and styles (or no scripts at all); generated ones get the
     # strict policy.
     plan = None
-    if site.kind == site.Kind.WAYBACK:
-        plan = getattr(site, "wayback_plan", None)
-    elif site.kind == site.Kind.MIGRATED:
-        plan = getattr(site, "migration", None)
+    if shaped.kind == site.Kind.WAYBACK:
+        plan = getattr(shaped, "wayback_plan", None)
+    elif shaped.kind == site.Kind.MIGRATED:
+        plan = getattr(shaped, "migration", None)
     return deployer.render_web(site.domain.name, legacy=plan is not None, scripts=not (plan and plan.strip_scripts),
-                               look=Look.for_site(site), access=access or effective_policy(site),
-                               redirects=live_config(site) if redirects is None else redirects)  # fmt: skip
+                               look=Look.for_site(shaped), access=access or effective_policy(site),
+                               redirects=live_config(site) if redirects is None else redirects,
+                               hreflang=caddy_lines(site) if hreflang is None else hreflang)  # fmt: skip
 
 
-def configure_site_web(site, deployer=None, redirects: str | None = None) -> dict:
+def configure_site_web(site, deployer=None, redirects: str | None = None, hreflang: str | None = None) -> dict:
     """Write the site's snippet on its server: kept, validated and reloaded there (deployers.write_script)."""
     from apps.crawlers.policy import effective_policy
 
     deployer = deployer or get_deployer(site.server)
     access = effective_policy(site)
-    conf = site_web_config(site, deployer, access, redirects)
+    conf = site_web_config(site, deployer, access, redirects, hreflang)
     return {"config": conf, "validated": deployer.write_web({site.domain.name: conf}),
             "access_hash": access.access_hash()}  # fmt: skip
+
+
+def apply_site_web(site, deployer=None, hreflang: str | None = None) -> dict:
+    """configure_site_web, recorded as the snippet the site now has (apps.crawlers keeps it for a rollback)."""
+    from apps.crawlers.models import SiteAccessState
+    from apps.crawlers.services import record_applied
+
+    applied = configure_site_web(site, deployer, hreflang=hreflang)
+    record_applied(SiteAccessState.objects.get_or_create(site=site)[0], applied["config"], applied["access_hash"])
+    return applied
 
 
 def activate_release(site, release: str) -> None:
     deployer = get_deployer(site.server)
     deployer.activate(site.domain.name, release)
-    applied = configure_site_web(site, deployer)
-    from apps.crawlers.models import SiteAccessState
-    from apps.crawlers.services import record_applied
-
-    record_applied(SiteAccessState.objects.get_or_create(site=site)[0], applied["config"], applied["access_hash"])
-    if site.current_release != release:
+    if site.current_release != release:  # before the snippet: an hreflang copy's header waits for its first release
         site.previous_release = site.current_release
         site.current_release = release
+    apply_site_web(site, deployer)
     site.remote_path = str(deployer.site_root(site.domain.name))
     site.save(update_fields=["previous_release", "current_release", "remote_path", "updated_at"])
     _mark_active(site, release)
     from apps.aigen.services import has_generator, on_activated
+    from apps.sites.hreflang import after_activated
 
     if has_generator(site):
         on_activated(site, release)
+    after_activated(site)
 
 
 def probe(site, *, read_cert: bool = True) -> dict:
@@ -169,7 +187,10 @@ def health_check(site) -> dict:
 
 
 def rollback(site, release: str | None = None) -> str:
-    """Switch `current` to `release`, or back to the previous one (or the one before current on the node)."""
+    """Switch `current` to `release`, or back to the previous one (or the one before current on the node). Not an
+    hreflang copy: it serves its main site's release, so the main site is the one rolled back."""
+    if site.kind == Site.Kind.HREFLANG:
+        raise BuildFailed("An hreflang copy follows its main site: roll back the main site, the copy follows")
     deployer = get_deployer(site.server)
     releases = deployer.list_releases(site.domain.name)
     if release is not None:
@@ -189,6 +210,9 @@ def rollback(site, release: str | None = None) -> str:
     site.previous_release, site.current_release = site.current_release, target
     site.save(update_fields=["previous_release", "current_release", "updated_at"])
     _mark_active(site, target)
+    from apps.sites.hreflang import after_activated
+
+    after_activated(site)  # its hreflang copy follows it back
     return target
 
 
@@ -238,6 +262,16 @@ def delete_site(site, user, *, everything: bool = False) -> dict:
     )  # fmt: skip
     if active.exists():
         raise SiteBusy(f"Job #{active.first().pk} is still running for this site; wait or cancel it first")
+    from apps.sites.hreflang import copy_of, is_deployed
+
+    if (copy := copy_of(site)) is not None:
+        raise SiteBusy(f"{copy.domain.name} is this site's hreflang copy: delete it first")
+    main = site.hreflang_of if site.kind == Site.Kind.HREFLANG else None
+    if main is not None and is_deployed(main):  # first its main site stops naming it: nothing points at a gone site
+        try:
+            apply_site_web(main, hreflang="")
+        except Exception as exc:  # noqa: BLE001 - SSH/Caddy errors of any kind: stop before anything is removed
+            raise UndeployFailed(f"the Link header of {main.domain.name} could not be taken off: {exc}") from exc
     domain = site.domain
     server = site.server
     undeployed = False

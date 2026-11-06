@@ -247,6 +247,9 @@ class SiteViewSet(viewsets.ModelViewSet):
     def new_look(self, request, pk=None):
         """A new seed: other markup, paths, colours, service files and headers from the next build on."""
         site = self.get_object()
+        if site.kind == Site.Kind.HREFLANG:
+            return Response({"detail": "An hreflang copy has its main site's look: give the main site a new look"},
+                            status=status.HTTP_400_BAD_REQUEST)  # fmt: skip
         site.look_seed = new_seed()
         site.save(update_fields=["look_seed", "updated_at"])
         return Response(s.SiteDetailSerializer(site, context=self.get_serializer_context()).data)

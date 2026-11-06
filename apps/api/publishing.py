@@ -65,7 +65,8 @@ def publishing_sites(request):
     ?state= (on, off, attention), ?page=."""
     month = charges.month_start()
     now = timezone.now()
-    sites = sites_for(request.user).filter(status=Site.Status.LIVE).annotate(
+    # an hreflang copy shows its main site's posts: they are published there
+    sites = sites_for(request.user).filter(status=Site.Status.LIVE).exclude(kind=Site.Kind.HREFLANG).annotate(
         published=Count("posts", filter=Q(posts__status=S.PUBLISHED)),
         this_month=Count("posts", filter=Q(posts__status=S.PUBLISHED, posts__published_at__gte=month)),
         waiting=Count("posts", filter=Q(posts__status=S.REVIEW)),
@@ -184,6 +185,8 @@ def _invalid(errors) -> Response:
 @permission_classes([IsAdmin])
 def publishing_plan(request, pk):
     site = visible_site(request, pk)
+    if site.kind == Site.Kind.HREFLANG:
+        return _invalid(["An hreflang copy shows its main site's posts: plan them on the main site"])
     plan = services.plan_for(site)
     form = PlanSerializer(plan, data=request.data or {}, partial=True)
     if not form.is_valid():

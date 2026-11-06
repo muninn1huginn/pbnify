@@ -63,6 +63,8 @@ class NoContent(ValidationError):
 def source_for(site: Site) -> ContentSource:
     from apps.aigen.services import has_generator
 
+    if site.kind == Site.Kind.HREFLANG:
+        raise NoContent("An hreflang copy repeats its main site: edit the main site, the copy follows on its deploy")
     if site.kind == Site.Kind.WAYBACK:
         from .wayback import RestoredSource
 

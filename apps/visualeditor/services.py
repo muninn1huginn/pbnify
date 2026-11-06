@@ -21,6 +21,9 @@ from . import components, document
 
 def support(site: Site) -> dict:
     """What the editor can do with this site, said plainly (docs: section 1.1)."""
+    if site.kind == Site.Kind.HREFLANG:
+        return {"level": "unsupported", "reason": "An hreflang copy repeats its main site: edit the main site.",
+                "content": False}  # fmt: skip
     if site.kind in (Site.Kind.WAYBACK, Site.Kind.MIGRATED):
         why = ("A restored or migrated site is its own HTML and CSS: the visual editor does not rewrite it. Edit its "
                "text in Content, or ask the AI Editor there.")  # fmt: skip

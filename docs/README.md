@@ -20,6 +20,7 @@
 | [AI_GENERATOR.md](AI_GENERATOR.md) | Сайт від Claude: план, SEO, сторінки, QA, релізи, мови, гроші |
 | [EDITORS.md](EDITORS.md) | Content, Visual Editor, AI Editor |
 | [PUBLISHING.md](PUBLISHING.md) | Нові статті на живих сайтах за розкладом |
+| [HREFLANG.md](HREFLANG.md) | Hreflang-копії: той самий сайт для іншої країни, заголовок Link, синхронізація |
 
 ## Посилання й доступ ботів
 

@@ -154,10 +154,11 @@ class LocalDeployer(WebConfig):
         return self.node_root / "logs" / f"{domain}.access.log"
 
     def render_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None,
-                   access=None, redirects: str = "") -> str:  # fmt: skip
+                   access=None, redirects: str = "", hreflang: str = "") -> str:  # fmt: skip
         return caddy_site_config(domain, str(self.site_root(domain)), behind_tunnel=self.server.uses_tunnel,
                                  legacy=legacy, scripts=scripts, look=look, access=access,
-                                 access_log=str(self.access_log_path(domain)), redirects=redirects)  # fmt: skip
+                                 access_log=str(self.access_log_path(domain)), redirects=redirects,
+                                 hreflang=hreflang)  # fmt: skip
 
     @contextmanager
     def _lock(self):
@@ -301,10 +302,11 @@ class SshDeployer(WebConfig):
         return f"{settings.CRAWLER_ACCESS_LOG_DIR}/{domain}.access.log"
 
     def render_web(self, domain: str, *, legacy: bool = False, scripts: bool = True, look=None,
-                   access=None, redirects: str = "") -> str:  # fmt: skip
+                   access=None, redirects: str = "", hreflang: str = "") -> str:  # fmt: skip
         return caddy_site_config(domain, self.site_root(domain), behind_tunnel=self.server.uses_tunnel,
                                  legacy=legacy, scripts=scripts, look=look, access=access,
-                                 access_log=self.access_log_path(domain), redirects=redirects)  # fmt: skip
+                                 access_log=self.access_log_path(domain), redirects=redirects,
+                                 hreflang=hreflang)  # fmt: skip
 
     def write_web(self, configs: dict[str, str]) -> bool:
         """Every snippet in one SSH session, one validate, one reload (write_script); all go back on a refusal.

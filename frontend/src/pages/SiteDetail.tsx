@@ -84,7 +84,9 @@ export default function SiteDetailPage() {
             {busy && <Badge variant="dot">job running</Badge>}
           </Group>
           <Text c="dimmed" size="sm" mb={6}>
-            {s.brand_name ?? (s.kind === "wayback" ? "Archive migration" : "Set up in the AI Generator")}
+            {s.kind === "hreflang"
+              ? `Hreflang copy of ${s.hreflang.main?.domain ?? "—"}`
+              : (s.brand_name ?? (s.kind === "wayback" ? "Archive migration" : "Set up in the AI Generator"))}
           </Text>
           <Box mb={6}>
             <TagEditor domainId={s.domain} tags={s.tags} />
@@ -126,7 +128,7 @@ export default function SiteDetailPage() {
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
           <Tabs.Tab value="traffic">Traffic</Tabs.Tab>
           <Tabs.Tab value="redirects">Redirects</Tabs.Tab>
-          <Tabs.Tab value="interlinking">Internal links</Tabs.Tab>
+          {s.kind !== "hreflang" && <Tabs.Tab value="interlinking">Internal links</Tabs.Tab>}
           <Tabs.Tab value="jobs">Jobs</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="md">

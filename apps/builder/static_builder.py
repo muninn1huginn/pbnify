@@ -34,6 +34,7 @@ class BuildResult:
     path: Path
     files: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    source: str = ""  # what it was made from, when that is another site's release (an hreflang copy)
 
 
 def ensure_starter_categories(site: Site) -> None:

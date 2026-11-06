@@ -63,6 +63,8 @@ def buildable(site, *, released: set[int] | None = None) -> str:
     when the caller looked them up for many sites at once."""
     from apps.aigen.services import approved_release
 
+    if site.kind == Site.Kind.HREFLANG:  # a copy of its main site: a link goes there, and the copy repeats it
+        return "an hreflang copy repeats its main site: place the link on the main site"
     if site.kind == Site.Kind.WAYBACK:
         plan = getattr(site, "wayback_plan", None)
         return (

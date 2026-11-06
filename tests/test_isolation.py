@@ -383,6 +383,8 @@ RULES: dict[str, dict[str, str]] = {
     # Notification Center: everyone has only their own notifications, preferences and delivery logs; channels,
     # settings and resending are for admins.
     # Website Migration: on the user's own sites; approving for deploy is an admin's
+    "api/sites/<int:pk>/hreflang/": {"get": THEIRS, "post": THEIRS, "patch": THEIRS},
+    "api/sites/<int:pk>/hreflang/check/": {"post": THEIRS},
     "api/sites/<int:pk>/migration/": {"get": THEIRS},
     "api/sites/<int:pk>/migration/start/": {"post": THEIRS},
     "api/sites/<int:pk>/migration/pages/": {"get": THEIRS},
