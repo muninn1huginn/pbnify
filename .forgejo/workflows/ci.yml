@@ -266,6 +266,8 @@ jobs:
         run: bash deploy/ci/changed-areas.test.sh
       - name: installer questions test (deploy/lib/ui.sh)
         run: bash deploy/ci/ui.test.sh
+      - name: installer options test (deploy/lib/args.sh)
+        run: bash deploy/ci/args.test.sh
       - name: actionlint (.forgejo/actionlint.yaml names the runner label)
         run: actionlint -config-file .forgejo/actionlint.yaml -shellcheck= .forgejo/workflows/ci.yml
 

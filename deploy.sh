@@ -35,11 +35,16 @@ EOF
 
 HOST="" DOMAIN="" IP="" ALLOW="" EMAIL="" ADMIN="" DIR="/opt/pbnify" INSTALL_DOCKER=0
 FORWARD=() SETTINGS=()
+# shellcheck source=deploy/lib/args.sh
+. "$(dirname "$0")/deploy/lib/args.sh"
 while [ $# -gt 0 ]; do
+	case "$1" in
+	--domain | --ip | --allow | --email | --admin | --set | --host | --dir) args_value "$1" "${2-}" ;;
+	esac
 	case "$1" in
 	--domain) DOMAIN="$2" FORWARD+=("$1" "$2") && shift 2 ;;
 	--ip) IP="$2" FORWARD+=("$1" "$2") && shift 2 ;;
-	--allow) ALLOW="$2" FORWARD+=("$1" "$2") && shift 2 ;;
+	--allow) ALLOW="${2// /}" FORWARD+=("$1" "${2// /}") && shift 2 ;;
 	--email) EMAIL="$2" FORWARD+=("$1" "$2") && shift 2 ;;
 	--admin) ADMIN="$2" FORWARD+=("$1" "$2") && shift 2 ;;
 	--install-docker) INSTALL_DOCKER=1 FORWARD+=("$1") && shift ;;

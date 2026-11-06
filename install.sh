@@ -40,14 +40,31 @@ if [ ! -t 0 ] && ui_tty; then exec </dev/tty; fi
 
 # --- options -----------------------------------------------------------------------------------------------
 FROM="" CHECK_ONLY=0 DOMAIN="" IP="" ALLOW="" EMAIL="" ADMIN="" PASS=() mode="" who=""
+# shellcheck source=deploy/lib/args.sh
+. deploy/lib/args.sh
+ask_valid() { # var option prompt [default] [optional]: ui_ask until the answer fits the option (three tries);
+	# optional: an empty answer is one too
+	local __try __why
+	for __try in 1 2 3; do
+		ui_ask "$1" "$3" "${4:-}"
+		[ -z "${5:-}" ] || [ -n "${!1}" ] || return 0
+		__why=$(args_check "$2" "${!1}" 2>&1) && return 0
+		ui_err "$__why"
+		ui_can_ask || break
+	done
+	ui_die "no valid answer for $2"
+}
 while [ $# -gt 0 ]; do
+	case "$1" in
+	--from | --domain | --ip | --allow | --email | --admin | --set | --host | --dir) args_value "$1" "${2-}" ;;
+	esac
 	case "$1" in
 	--from) FROM="$2" && shift 2 ;;
 	--check) CHECK_ONLY=1 && shift ;;
 	--yes | -y) export PBNIFY_YES=1 && shift ;;
 	--domain) DOMAIN="$2" && shift 2 ;;
 	--ip) IP="$2" && shift 2 ;;
-	--allow) ALLOW="$2" && shift 2 ;;
+	--allow) ALLOW="${2// /}" && shift 2 ;;
 	--email) EMAIL="$2" && shift 2 ;;
 	--admin) ADMIN="$2" && shift 2 ;;
 	-h | --help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' && exit 0 ;;
@@ -128,10 +145,10 @@ if [ -z "$DOMAIN$IP" ]; then
 			"A domain name, with a Let's Encrypt certificate (pbnify.example.com)" \
 			"This machine's IP address, with a certificate of its own (a LAN or VPN)"
 		if [ "$mode" = 1 ]; then
-			ui_ask DOMAIN "Domain" ""
+			ask_valid DOMAIN --domain "Domain" ""
 			[ -n "$DOMAIN" ] || ui_die "a domain is needed for this choice"
 		else
-			ui_ask IP "IP address" "$(hostname -I 2>/dev/null | awk '{print $1}')"
+			ask_valid IP --ip "IP address" "$(hostname -I 2>/dev/null | awk '{print $1}')"
 		fi
 	fi
 fi
@@ -147,7 +164,7 @@ if [ -n "$DOMAIN" ]; then
 	else
 		ui_ok "$DOMAIN → $resolved"
 	fi
-	[ -n "$EMAIL" ] || ui_ask EMAIL "E-mail for Let's Encrypt notices (optional)" ""
+	[ -n "$EMAIL" ] || ask_valid EMAIL --email "E-mail for Let's Encrypt notices (optional)" "" optional
 fi
 
 ui_step "Who may open the console"
@@ -158,7 +175,7 @@ if [ -z "$ALLOW" ] && { [ -z "$previous" ] || [ -n "$DOMAIN$IP" ]; }; then
 		"Anywhere"
 	case "$who" in
 	1) ALLOW="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" ;;
-	2) ui_ask ALLOW "CIDRs, comma-separated" "" && [ -n "$ALLOW" ] || ui_die "no networks given" ;;
+	2) ask_valid ALLOW --allow "CIDRs, comma-separated" "" && ALLOW=${ALLOW// /} ;;
 	3) ALLOW=any ;;
 	esac
 fi
@@ -166,7 +183,7 @@ fi
 
 if [ -z "$FROM" ] && [ -z "$ADMIN" ] && [ ! -f .env ]; then
 	ui_step "The first admin"
-	ui_ask ADMIN "Username (its password is asked at the end)" "admin"
+	ask_valid ADMIN --admin "Username (its password is asked at the end)" "admin"
 fi
 
 ui_step "Resources"
@@ -180,7 +197,7 @@ else
 	ui_ok "PostgreSQL: $(get_env PG_SHARED_BUFFERS | grep . || echo 512MB) shared buffers"
 fi
 if [ -z "$(get_env PLATFORM_PUBLIC_IP)" ] && [ -n "$public_ip" ]; then
-	ui_ask public_ip "Outbound IP, for the providers' API whitelists" "$public_ip"
+	ask_valid public_ip --ip "Outbound IP, for the providers' API whitelists" "$public_ip" optional
 	[ -z "$public_ip" ] || SET+=(--set "PLATFORM_PUBLIC_IP=$public_ip")
 fi
 
