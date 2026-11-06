@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690 # production's (docker-compose.yml)
         env:
           POSTGRES_USER: pbnify
           POSTGRES_PASSWORD: ci
@@ -268,12 +268,13 @@ jobs:
         run: actionlint -config-file .forgejo/actionlint.yaml -shellcheck= .forgejo/workflows/ci.yml
 
   image:
-    name: Image (build, Trivy, SBOM, registry, signature)
-    # Built only when every check that ran passed (a check skipped because its part did not change is fine)
+    name: Image (build, smoke test, Trivy, SBOM, registry, signature)
+    # Built only when every check that ran passed (a check skipped because its part did not change is fine). A push to
+    # main publishes it for the deploy; the nightly run builds and scans it only, for the CVEs found since.
     needs: [changes, python, frontend, e2e, secrets, shell]
     if: >-
       ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.changes.outputs.docker == 'true'
-      && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
     runs-on: docker
     container:
       image: node:24.21.0-bookworm
@@ -302,6 +303,14 @@ jobs:
             --label "org.opencontainers.image.revision=$COMMIT_SHA" \
             --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" .
           echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Smoke test inside the image (deploy/ci/image_smoke.py)
+        # What only the image can say: every package the code imports (in a function too) is in it, every module
+        # imports with the production settings, check --deploy, the migrations on an empty database, the beat's
+        # tasks registered, the frontend built in. The tests run elsewhere, with the dev dependencies.
+        run: |
+          set -eu
+          docker run --rm --network none -e DJANGO_SECRET_KEY="ci-smoke-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" \
+            "$IMAGE" python deploy/ci/image_smoke.py
       - name: Install Trivy and cosign (pinned, checksums verified)
         run: |
           set -eu
@@ -336,7 +345,30 @@ jobs:
           trivy image --skip-db-update --format cyclonedx --output "${RUNNER_TEMP:-/tmp}/sbom.json" --no-progress "$IMAGE"
           echo "SBOM: $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("components", [])))' \
             "${RUNNER_TEMP:-/tmp}/sbom.json") components" >> "$GITHUB_STEP_SUMMARY"
+      - name: Trivy on the other images production runs (reported, not a gate)
+        # postgres, redis, caddy, restic, by the digests docker-compose.yml pins: fixes come from their upstreams,
+        # sometimes days late, so a finding is no reason to hold a deploy; it is said here, and the nightly run tells
+        # Telegram, to move the digest when a fixed release is out.
+        env:
+          EVENT: ${{ github.event_name }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -eu
+          found=""
+          for ref in $(sed -n 's/^ *image: *\([^$ ]*@sha256:[0-9a-f]\{64\}\).*/\1/p' docker-compose.yml | sort -u); do
+            n=$(trivy image --skip-db-update --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format json \
+              --no-progress "$ref" | python3 -c 'import json,sys; print(sum(len(r.get("Vulnerabilities") or []) for r in json.load(sys.stdin).get("Results", [])))')
+            echo "${ref%@*}: $n fixable HIGH/CRITICAL" | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$n" = 0 ] || found="$found ${ref%@*} ($n)"
+          done
+          if [ -n "$found" ]; then
+            echo "::warning::fixable HIGH/CRITICAL in:$found"
+            [ "$EVENT" != schedule ] || bash deploy/ci/notify.sh "🌙 PBNify: fixable HIGH/CRITICAL in production's other images:$found
+          move their digests in docker-compose.yml" || true
+          fi
       - name: Push to the registry and sign
+        if: ${{ github.event_name == 'push' }}
         env:
           # a Forgejo token of the registry owner with the write:package scope; without it nothing is published
           # (the server builds its own image with deploy.sh, as before)

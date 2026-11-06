@@ -29,6 +29,16 @@ result() {
 say() { printf '==> %s\n' "$*"; }
 
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: $0 <40-character sha>" >&2 && result failed 2; }
+# One deploy at a time on this host. CI's own queue covers CI's runs only: a deploy started by hand (a quick one,
+# or ./deploy.sh) would otherwise move the checkout and recreate the same containers beside it. Its deploy.sh
+# and the rollback's run under this lock (PBNIFY_DEPLOY_LOCKED), not waiting for it.
+mkdir -p var
+exec 9>var/deploy.lock
+if ! flock -w 900 9; then
+	echo "another deploy has held var/deploy.lock for 15 minutes: nothing done" >&2
+	result failed 1
+fi
+export PBNIFY_DEPLOY_LOCKED=1
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 	echo "the checkout has local changes: commit or stash them, CI never overwrites them" >&2
 	result failed 1

@@ -313,10 +313,11 @@ uv run python manage.py runserver --noreload 0.0.0.0:8000
 - `backup` — щоденний `pg_dump`, зберігається 14 днів; `backup-offsite` — його зашифрована копія поза хостом (restic, [`docs/BACKUPS.md`](docs/BACKUPS.md)).
 
 **Оновлення з цього хоста:** `deploy/ci/server-deploy.sh <sha>`.
-1. Перевіряє, що робоче дерево чисте.
+1. Бере лок `var/deploy.lock`, тож два деплої (CI і ручний) не йдуть одночасно, і перевіряє, що робоче дерево чисте.
 2. Знімає дамп БД у `var/predeploy/`.
-3. Деплоїть.
-4. Перевіряє `/login` і API; якщо щось не так, повертає попередній коміт.
+3. Деплоїть: міграції, blue-green для web, а потім чекає, поки **кожен** сервіс стане healthy. Воркери відповідають на
+   ping через брокер (`deploy/worker_health.py`), і жоден контейнер не має перезапуститися за 10 с спостереження.
+4. Перевіряє `/login` і API; якщо щось не так на кроці 3 чи 4, повертає попередній коміт.
 
 <details>
 <summary><b>Конфігурація</b></summary>
@@ -368,7 +369,10 @@ cd frontend && npx tsc --noEmit && npm run build
 - pytest на PostgreSQL;
 - pip-audit, `npm audit`, gitleaks, shellcheck;
 - e2e;
-- образ з Trivy, SBOM і підписом cosign.
+- образ: smoke-тест усередині нього (`deploy/ci/image_smoke.py`: кожен пакет, який імпортує код, навіть у функції;
+  імпорт усіх модулів; `check --deploy`; міграції на порожній базі; задачі beat), Trivy-гейт, SBOM, підпис cosign;
+- Trivy на сторонніх образах проду (postgres, redis, caddy, restic, усі закріплені за digest): звіт, а не гейт;
+- вночі — усе, включно зі збіркою й скануванням образу (без публікації й деплою): нові CVE видно до наступного push.
 
 Деплой із CI вмикає `FORGEJO_AUTO_DEPLOY=true`.
 

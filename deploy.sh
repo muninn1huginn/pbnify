@@ -177,6 +177,12 @@ elif [ "$(id -u)" != 1000 ]; then
 fi
 
 # --- build and start -------------------------------------------------------------------------------------
+# One deploy at a time (the same lock as deploy/ci/server-deploy.sh, which holds it already when it runs this)
+if [ -z "${PBNIFY_DEPLOY_LOCKED:-}" ]; then
+	mkdir -p var
+	exec 9>var/deploy.lock
+	flock -w 900 9 || die "another deploy has held var/deploy.lock for 15 minutes"
+fi
 started=$(date +%s)
 if [ -n "${PBNIFY_IMAGE:-}" ]; then
 	# the image CI built, scanned and signed (deploy/ci/server-deploy.sh pulls and verifies it): not rebuilt here,
@@ -227,6 +233,37 @@ docker compose up -d --remove-orphans
 # deploy/Caddyfile is mounted, not built in: a running proxy keeps its old config until told to read it again.
 docker compose exec -T proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
 	docker compose restart proxy >/dev/null
+
+# Every service up, not only the web: running, healthy where it has a health check (the web, the workers:
+# docker-compose.yml), and not restarting. A worker that crashes as it starts (an import the image lacks, a setting
+# it refuses) fails the deploy here, and deploy/ci/server-deploy.sh puts the previous commit back.
+services_state() { # one "name state health restarts" line per container but the one-off migrate
+	docker compose ps -a -q | xargs -r docker inspect -f \
+		'{{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}' |
+		grep -v '^migrate ' | sort
+}
+not_up() { # the services of a state that are not up, or nothing
+	awk '!(($2 == "running") && ($3 == "healthy" || $3 == "none")) {printf " %s(%s/%s)", $1, $2, $3}' <<<"$1"
+}
+say "Waiting for every service"
+bad="" restarted=""
+for _ in $(seq 90); do # up to 3 minutes: the workers answer a ping a few seconds after they start
+	before=$(services_state)
+	bad=$(not_up "$before")
+	if [ -z "$bad" ]; then
+		sleep 10 # and still so 10 s later, none restarted meanwhile (a crash loop looks running between crashes)
+		after=$(services_state)
+		bad=$(not_up "$after")
+		restarted=$(join <(awk '{print $1, $4}' <<<"$before") <(awk '{print $1, $4}' <<<"$after") |
+			awk '$2 != $3 {printf " %s(restarted)", $1}')
+		[ -n "$bad$restarted" ] || break
+	fi
+	sleep 2
+done
+if [ -n "$bad$restarted" ]; then
+	for svc in $bad $restarted; do docker compose logs --tail 30 "${svc%%(*}" >&2 || true; done
+	die "not every service is up:$bad$restarted"
+fi
 
 # The app answers 401 (signed out), or 403 when the allowlist has no room for this loopback check.
 say "Waiting for the app"

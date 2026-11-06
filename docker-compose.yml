@@ -5,6 +5,15 @@ x-public-keys: &public-keys
   - { source: deploy_key_pub, target: deploy_key.pub }
   - { source: admin_key_pub, target: admin_key.pub }
 
+# A worker is healthy while its node answers a ping through the broker (deploy/worker_health.py); deploy.sh waits for
+# every container to be healthy, and rolls back when one is not. Checked every 5 s while it starts, then each minute.
+x-worker-health: &worker-health
+  interval: 60s
+  timeout: 15s
+  retries: 3
+  start_period: 120s
+  start_interval: 5s
+
 x-app: &app
   # One image for every service: the one CI checked and signed (PBNIFY_IMAGE=<repo>:<sha>, set by
   # deploy/ci/server-deploy.sh), or else the one built here once, for migrate (deploy.sh builds before it starts).
@@ -25,6 +34,8 @@ x-app: &app
     # task against the old schema during a deploy).
     migrate: { condition: service_completed_successfully }
 
+# The other images by digest too, as the Dockerfile's bases: the same bytes on every host and every deploy (a newer
+# patch release is taken by changing the digest; CI's Trivy reports what they carry).
 services:
   migrate:
     <<: *app
@@ -34,7 +45,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
   db:
-    image: postgres:16
+    image: postgres:16@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
     restart: unless-stopped
     environment:
       POSTGRES_DB: pbnify
@@ -52,7 +63,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U pbnify"]
       interval: 5s
   redis:
-    image: redis:7
+    image: redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
     restart: unless-stopped
     # A password (deploy.sh generates REDIS_PASSWORD and puts it in REDIS_URL): the cache holds pickled data, so
     # nothing else on the network may write to it. Read from stdin, it never shows in the process list; the
@@ -68,7 +79,7 @@ services:
         EOF
   # HTTPS in front of the app (deploy/Caddyfile): the only service with ports open to the outside.
   proxy:
-    image: caddy:2.11.7
+    image: caddy:2.11.7@sha256:5e5286cb37d44086d651a5363f05f43a692ce4d649d88fb1bd844579f45fa9e8
     restart: unless-stopped
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
@@ -92,40 +103,54 @@ services:
     # The timeout outlasts the longest such wait (removing a server: 300 s in ServerViewSet.destroy).
     # Processes, because the API is CPU-bound Python (one GIL each): under load 6×4 served 40% more than 3×8.
     command: gunicorn config.wsgi:application -b 0.0.0.0:8000 -w ${WEB_WORKERS:-6} --worker-class gthread --threads ${WEB_THREADS:-4} --timeout 330
+    healthcheck:  # /healthz: this process serves and reaches the database (apps.core.middleware.HealthMiddleware)
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+      start_interval: 3s
     # No port of its own: reached through the proxy only.
   # Separate workers so mass generation never starves monitoring.
   worker-provisioning:
     <<: *app
     command: celery -A config worker -Q default,provisioning -c 4 -n provisioning@%h
+    healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "provisioning"] }
     secrets: [deploy_key, admin_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
   worker-deploy:
     <<: *app
     command: celery -A config worker -Q deploy -c 4 -n deploy@%h
+    healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "deploy"] }
     secrets: [deploy_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
   worker-generation:
     <<: *app
     command: celery -A config worker -Q generation -c 4 -n generation@%h
+    healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "generation"] }
   worker-wayback:
     <<: *app
     # Restores at once. Each one uses the whole proxy pool, so more than ~the number of proxies gains little.
     command: celery -A config worker -Q wayback -c ${WAYBACK_WORKERS:-2} -n wayback@%h
+    healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "wayback"] }
     # and the renderer's network, to ask it for pages written by JavaScript (it listens on no port the
     # renderer could reach: a worker serves nothing)
     networks: [default, render]
   worker-monitoring:
     <<: *app
     command: celery -A config worker -Q monitoring -c 8 -n monitoring@%h
+    healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "monitoring"] }
     volumes: [data:/data, backups:/backups:ro]  # to tell whether the daily database dump is there
   # Traffic: an SSH session a server an hour, on a worker of its own, so a slow node never holds up a deploy
   # (docs/TRAFFIC.md). It reads the sites' logs: the deploy key.
   worker-traffic:
     <<: *app
     command: celery -A config worker -Q traffic -c ${TRAFFIC_WORKERS:-8} -n traffic@%h
+    healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "traffic"] }
     secrets: [deploy_key, { source: deploy_key_pub, target: deploy_key.pub }, { source: admin_key_pub, target: admin_key.pub }]
   # Telegram and SMTP calls with their retries: a slow or unreachable provider never holds up a business worker.
   worker-notifications:
     <<: *app
     command: celery -A config worker -Q notifications -c 4 -n notifications@%h
+    healthcheck: { <<: *worker-health, test: ["CMD", "python", "deploy/worker_health.py", "notifications"] }
   # Website Migration, stage 4 (docs/MIGRATION.md, section 7): pages written by JavaScript, rendered by Chromium
   # in a container of its own. Off unless COMPOSE_PROFILES includes "renderer" (and MIGRATION_RENDERER_URL is
   # set). Its network has no route out but the render proxy, which connects to public addresses only: not the
@@ -161,7 +186,7 @@ services:
     <<: *app
     command: celery -A config beat -s /data/celerybeat-schedule
   backup:
-    image: postgres:16
+    image: postgres:16@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
     restart: unless-stopped
     environment: { PGPASSWORD: "${POSTGRES_PASSWORD:-pbnify}" }
     volumes: [backups:/backups]
@@ -193,7 +218,7 @@ services:
   # What happened is written to /backups/offsite.json, which apps.monitoring.tasks.check_backups watches.
   # Without RESTIC_REPOSITORY it waits and says so.
   backup-offsite:
-    image: restic/restic:0.17.3
+    image: restic/restic:0.17.3@sha256:8f5a62b422a2cb1277ea0dd6e826fe1acf649e5b9f02d60e5268d5fd1976255a
     restart: unless-stopped
     environment:  # only what restic needs, not the platform's .env
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}

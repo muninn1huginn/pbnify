@@ -258,12 +258,9 @@ CELERY_TASK_ROUTES = {
     "apps.pipeline.tasks.*": {"queue": "provisioning"},
     "apps.deploy.tasks.*": {"queue": "deploy"},
     "apps.sites.tasks.*": {"queue": "deploy"},  # starts the hreflang copies' redeploys, which run there
-    "apps.builder.tasks.*": {"queue": "generation"},
-    "apps.aigen.tasks.*": {"queue": "generation"},
     "apps.monitoring.tasks.*": {"queue": "monitoring"},
     "apps.indexing.tasks.*": {"queue": "monitoring"},  # DataForSEO calls, rate-limited per family
     "apps.publishing.tasks.*": {"queue": "generation"},  # the writing jobs it starts are there too
-    "apps.wayback.tasks.*": {"queue": "wayback"},
     "apps.crawlers.tasks.*": {"queue": "deploy"},  # applies and log reads need the deploy key
     "apps.traffic.tasks.*": {"queue": "traffic"},  # the deploy key too, on a worker of its own: never holds up a deploy
     "apps.notifications.tasks.*": {"queue": "notifications"},  # Telegram/SMTP never hold up other work
