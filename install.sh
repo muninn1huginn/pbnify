@@ -6,7 +6,8 @@
 #   ./install.sh                         questions, then the install
 #   ./install.sh --from <bundle.tar>     move an installed PBNify here (deploy/bundle.sh create on the old host)
 #   ./install.sh --check                 the host's checks only
-#   ./install.sh --yes --domain pbnify.example --allow any --admin boss    no questions (automation)
+#   ./install.sh --yes --domain pbnify.example --allow any --admin boss    no questions (automation): the admin's
+#                                        password is PBNIFY_ADMIN_PASSWORD, or one made up and shown once at the end
 #
 # Not in a checkout yet (piped: curl -fsSL <raw url>/install.sh | bash): it asks for the repository and clones it.
 # Every option deploy.sh knows is passed on to it (./deploy.sh --help).
@@ -229,7 +230,12 @@ ui_confirm "Go?" || ui_die "nothing done"
 # --- 5. the install --------------------------------------------------------------------------------------
 ui_step "Installing"
 started=$(date +%s)
+# a password deploy.sh makes up for the admin (no one to ask it of: --yes, no terminal) comes back in this file
+PBNIFY_ADMIN_PASSWORD_FILE=$(umask 077 && mktemp) && export PBNIFY_ADMIN_PASSWORD_FILE
+trap 'rm -f "$PBNIFY_ADMIN_PASSWORD_FILE"' EXIT
 ./deploy.sh "${ARGS[@]}"
+made_password=$(cat "$PBNIFY_ADMIN_PASSWORD_FILE" 2>/dev/null || true)
+rm -f "$PBNIFY_ADMIN_PASSWORD_FILE"
 if [ -n "$FROM" ]; then
 	ui_step "Restoring the data from the bundle"
 	bash deploy/bundle.sh load
@@ -239,10 +245,13 @@ fi
 took=$(($(date +%s) - started))
 
 address=$(get_env SITE_ADDRESS)
+admin_line=()
+[ -z "$made_password" ] || admin_line=("Admin        ${B}$ADMIN${R} / ${B}$made_password${R}  ${YEL}shown once${R}")
 ui_box "${B}${G1}PBNify is up${R}  ${GRY}in $((took / 60)) min $((took % 60)) s${R}" \
 	"" \
 	"Console      ${B}https://${address#https://}/${R}" \
 	"Open from    $(get_env ADMIN_IP_ALLOWLIST | grep . || echo anywhere)" \
+	"${admin_line[@]}" \
 	"" \
 	"Next:" \
 	"  1. Sign in and set up the authenticator app (2FA)" \

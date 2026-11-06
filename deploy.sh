@@ -22,7 +22,8 @@ Options:
   --allow CIDRS       networks that may open the console (ADMIN_IP_ALLOWLIST), comma-separated, or "any".
                       Required with --domain on the first deploy; IP mode defaults to private networks.
   --email ADDR        contact for Let's Encrypt (optional)
-  --admin NAME        create this admin account if there is none (asks for the password)
+  --admin NAME        create this admin account if there is none: asks for its password on a terminal; without
+                      one (or with PBNIFY_YES=1) takes PBNIFY_ADMIN_PASSWORD, else makes one up and prints it once
   --host USER@HOST    deploy to another host: copies the code there and runs this script on it
   --dir PATH          where the code goes on the other host (default /opt/pbnify)
   --install-docker    install Docker with get.docker.com if it is missing (as root)
@@ -304,9 +305,35 @@ ready=$(date +%s)
 # --- first admin -----------------------------------------------------------------------------------------
 admins=$(docker compose exec -T web python manage.py shell -c \
 	"from django.contrib.auth import get_user_model as m; print(m().objects.filter(is_superuser=True).count())" 2>/dev/null | tail -n 1)
+made_password=""
 if [ "${admins:-0}" = 0 ] && [ -n "$ADMIN" ]; then
 	say "Creating the admin account $ADMIN"
-	docker compose exec web python manage.py createsuperuser --username "$ADMIN" --email ""
+	if [ -z "${PBNIFY_ADMIN_PASSWORD:-}" ] && [ -z "${PBNIFY_YES:-}" ] && [ -t 0 ]; then
+		docker compose exec web python manage.py createsuperuser --username "$ADMIN" --email ""
+	else # no one to ask (automation): the password given, or one made up and shown once below
+		password=${PBNIFY_ADMIN_PASSWORD:-}
+		[ -n "$password" ] || { password=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | cut -c1-24) && made_password=$password; }
+		# name and password on stdin, never in a command line (ps) or the container's environment; Django's
+		# password rules apply as they do in createsuperuser
+		printf '%s\n%s' "$ADMIN" "$password" | docker compose exec -T web python manage.py shell --no-imports -c '
+import sys
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+name, password = sys.stdin.read().split("\n", 1)
+User = get_user_model()
+if User.objects.filter(username=name).exists():
+    sys.exit(f"a user named {name} exists already: make it an admin in Settings, People")
+try:
+    validate_password(password, User(username=name))
+except ValidationError as e:
+    sys.exit("PBNIFY_ADMIN_PASSWORD: " + " ".join(e.messages))
+User.objects.create_superuser(name, "", password)
+' || die "the admin account was not created"
+		# install.sh shows a made-up password in its closing box: it asks for it in this file (its own, 0600)
+		[ -z "$made_password" ] || [ -z "${PBNIFY_ADMIN_PASSWORD_FILE:-}" ] || printf '%s' "$made_password" >"$PBNIFY_ADMIN_PASSWORD_FILE"
+		unset password
+	fi
 	admins=1
 fi
 
@@ -321,6 +348,7 @@ if [ "$https" != 401 ]; then
 fi
 [ -z "$TLS_MODE" ] || echo "    The certificate is Caddy's own: the browser asks once to trust it."
 [ -n "$ALLOW" ] && echo "    Open from: $ALLOW" || echo "    Open from anywhere: sign-in and the authenticator app protect it."
+[ -z "$made_password" ] || echo "    Admin: $ADMIN, password: $made_password  (shown once: keep it, or change it in the console)"
 [ "${admins:-0}" != 0 ] || echo "    No admin yet: ./deploy.sh --admin <name>  (or docker compose exec web python manage.py createsuperuser)"
 echo "    Servers set up before the admin key existed: press Prepare on each once."
 exit
