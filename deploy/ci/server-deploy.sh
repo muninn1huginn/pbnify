@@ -14,6 +14,9 @@
 #      a manual restore, since a restore would also undo what was written since).
 # The last line is "RESULT status=deployed|rolled_back|failed sha=… previous=… dump=…" for the workflow.
 set -euo pipefail
+# The whole script is read before it runs: a file replaced or edited meanwhile (a pull, a deploy updating its
+# own checkout) cannot change what this run does halfway through.
+{
 
 sha=${1:-}
 cd "$(dirname "$0")/../.."
@@ -122,3 +125,5 @@ if image_for "$previous" && ./deploy.sh && check; then
 	result rolled_back 1
 fi
 result failed 1
+exit
+}

@@ -261,7 +261,7 @@ jobs:
           echo "${ACTIONLINT_SHA256}  /tmp/al.tgz" | sha256sum -c -
           tar -xzf /tmp/al.tgz -C /usr/local/bin actionlint
       - name: shellcheck
-        run: shellcheck --severity=warning deploy.sh deploy/*.sh deploy/ci/*.sh
+        run: shellcheck -x --severity=warning install.sh deploy.sh deploy/*.sh deploy/lib/*.sh deploy/ci/*.sh
       - name: changed-areas test
         run: bash deploy/ci/changed-areas.test.sh
       - name: actionlint (.forgejo/actionlint.yaml names the runner label)

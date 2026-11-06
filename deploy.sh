@@ -3,6 +3,9 @@
 # Safe to re-run: secrets in .env, SSH keys in secrets/ and all data are kept; the images are rebuilt
 # and the services restarted. Without --domain/--ip a re-run keeps the address of the last deploy.
 set -euo pipefail
+# The whole script is read before it runs: a file replaced or edited meanwhile (a pull, a deploy updating its
+# own checkout) cannot change what this run does halfway through.
+{
 
 usage() {
 	cat <<'EOF'
@@ -23,11 +26,14 @@ Options:
   --host USER@HOST    deploy to another host: copies the code there and runs this script on it
   --dir PATH          where the code goes on the other host (default /opt/pbnify)
   --install-docker    install Docker with get.docker.com if it is missing (as root)
+  --set KEY=VALUE     also write this setting into .env (repeatable; e.g. PG_SHARED_BUFFERS=2GB)
+
+The guided way, with questions and checks first: ./install.sh (or: make install)
 EOF
 }
 
 HOST="" DOMAIN="" IP="" ALLOW="" EMAIL="" ADMIN="" DIR="/opt/pbnify" INSTALL_DOCKER=0
-FORWARD=()
+FORWARD=() SETTINGS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--domain) DOMAIN="$2" FORWARD+=("$1" "$2") && shift 2 ;;
@@ -36,6 +42,10 @@ while [ $# -gt 0 ]; do
 	--email) EMAIL="$2" FORWARD+=("$1" "$2") && shift 2 ;;
 	--admin) ADMIN="$2" FORWARD+=("$1" "$2") && shift 2 ;;
 	--install-docker) INSTALL_DOCKER=1 FORWARD+=("$1") && shift ;;
+	--set)
+		[[ "${2:-}" =~ ^[A-Z][A-Z0-9_]*=[^$'\n']*$ ]] || { echo "--set wants KEY=VALUE (KEY in capitals), got: ${2:-}" >&2 && exit 2; }
+		SETTINGS+=("$2") FORWARD+=("$1" "$2") && shift 2
+		;;
 	--host) HOST="$2" && shift 2 ;;
 	--dir) DIR="$2" && shift 2 ;;
 	-h | --help) usage && exit 0 ;;
@@ -142,6 +152,7 @@ SUBNET="$(get_env PBNIFY_SUBNET)"
 SUBNET="${SUBNET:-172.31.250.0/24}"
 PROXY_IP="$(get_env PBNIFY_PROXY_IP)"
 PROXY_IP="${PROXY_IP:-${SUBNET%.*/*}.250}"  # Docker hands out addresses from .2 up
+for kv in "${SETTINGS[@]}"; do set_env "${kv%%=*}" "${kv#*=}"; done
 set_env DJANGO_DEBUG false
 set_env DJANGO_ALLOWED_HOSTS "$NAME"
 set_env DJANGO_CSRF_TRUSTED_ORIGINS "https://$NAME"
@@ -312,3 +323,5 @@ fi
 [ -n "$ALLOW" ] && echo "    Open from: $ALLOW" || echo "    Open from anywhere: sign-in and the authenticator app protect it."
 [ "${admins:-0}" != 0 ] || echo "    No admin yet: ./deploy.sh --admin <name>  (or docker compose exec web python manage.py createsuperuser)"
 echo "    Servers set up before the admin key existed: press Prepare on each once."
+exit
+}
