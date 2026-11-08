@@ -45,11 +45,20 @@
 # address, brings the requests for the public name here. No port is published for it, and anything else that
 # reaches it inside Docker's network is refused; Cloudflare holds the HTTPS (the hop from cloudflared to here is
 # on this host's bridge). The app then requires a valid Cloudflare Access token on every request from here
-# (apps.core.tunnel), so the tunnel is shut until Access is set up.
+# (apps.core.tunnel), so the tunnel is shut until Access is set up, unless CF_ACCESS_REQUIRED is off.
 http://:8080 {
 	@not_tunnel not remote_ip {$PBNIFY_TUNNEL_IP}/32
 	respond @not_tunnel 403 {
 		close
 	}
+	# A visitor who came to Cloudflare over plain HTTP (cloudflared says so in X-Forwarded-Proto, and only the
+	# tunnel reaches this listener) goes to HTTPS first: no password or session ever crosses the internet in clear,
+	# whether or not "Always Use HTTPS" is on at Cloudflare.
+	# (redir runs before respond in Caddy's order, so the matcher names the tunnel too: others still get 403.)
+	@plain {
+		remote_ip {$PBNIFY_TUNNEL_IP}/32
+		header X-Forwarded-Proto http
+	}
+	redir @plain https://{host}{uri} 308
 	import app
 }
