@@ -24,6 +24,7 @@ def tunnelled(settings, monkeypatch):
     settings.ADMIN_IP_ALLOWLIST = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]  # the LAN's, as deployed
     settings.TUNNEL_IP_ALLOWLIST = []
     settings.CF_ACCESS_TEAM_DOMAIN, settings.CF_ACCESS_AUD = TEAM, AUD
+    settings.CF_ACCESS_REQUIRED = True
     keys = SimpleNamespace(get_signing_key_from_jwt=lambda token: SimpleNamespace(key=KEY.public_key()))
     monkeypatch.setattr(tunnel, "_signing_keys", lambda: keys)
     return settings
@@ -68,6 +69,44 @@ def test_a_token_with_another_algorithm_is_refused(tunnelled, rf):
 def test_without_access_configured_the_tunnel_is_shut(tunnelled, rf):
     tunnelled.CF_ACCESS_AUD = ""
     assert answer(through_tunnel(rf, HTTP_CF_ACCESS_JWT_ASSERTION=token())).status_code == 403
+
+
+def test_with_access_off_the_tunnel_reaches_the_sign_in(tunnelled, rf):
+    """CF_ACCESS_REQUIRED=false with the second factor required: no token needed, the console's own sign-in decides;
+    TUNNEL_IP_ALLOWLIST still applies, and the LAN is as before."""
+    tunnelled.CF_ACCESS_REQUIRED, tunnelled.REQUIRE_2FA = False, True
+    tunnelled.CF_ACCESS_TEAM_DOMAIN = tunnelled.CF_ACCESS_AUD = ""
+    plain = through_tunnel(rf)
+    assert answer(plain) == "ok" and not hasattr(plain, "access_identity")
+    tunnelled.TUNNEL_IP_ALLOWLIST = ["198.51.100.0/24"]
+    assert answer(through_tunnel(rf, client="198.51.100.4")) == "ok"
+    assert answer(through_tunnel(rf, client="203.0.113.7")).status_code == 403
+    outside = rf.get("/", REMOTE_ADDR=PROXY, HTTP_X_FORWARDED_FOR="203.0.113.7")
+    assert answer(outside).status_code == 403, "the LAN listener keeps ADMIN_IP_ALLOWLIST"
+
+
+def test_access_off_without_the_second_factor_keeps_the_tunnel_shut(tunnelled, rf):
+    """A password alone never faces the internet: with REQUIRE_2FA off, CF_ACCESS_REQUIRED=false is ignored."""
+    tunnelled.CF_ACCESS_REQUIRED, tunnelled.REQUIRE_2FA = False, False
+    assert answer(through_tunnel(rf)).status_code == 403
+    assert answer(through_tunnel(rf, HTTP_CF_ACCESS_JWT_ASSERTION=token())) == "ok", "Access still works then"
+
+
+def test_access_is_required_by_default(monkeypatch):
+    import importlib
+
+    import config.settings as conf
+
+    monkeypatch.delenv("CF_ACCESS_REQUIRED", raising=False)
+    try:
+        importlib.reload(conf)
+        assert conf.CF_ACCESS_REQUIRED is True
+        monkeypatch.setenv("CF_ACCESS_REQUIRED", "false")
+        importlib.reload(conf)
+        assert conf.CF_ACCESS_REQUIRED is False
+    finally:
+        monkeypatch.undo()
+        importlib.reload(conf)
 
 
 def test_the_tunnel_container_itself_is_the_tunnel(tunnelled, rf):

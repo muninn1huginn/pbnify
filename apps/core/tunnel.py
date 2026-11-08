@@ -9,6 +9,10 @@ Every tunnel request must carry a Cloudflare Access token (Cf-Access-Jwt-Asserti
 RS256, signed by one of the team's published keys, for this application (CF_ACCESS_AUD), from this team, not
 expired. So a mistake at Cloudflare (Access switched off, a hostname added without a policy) shuts the console
 instead of opening it; and without CF_ACCESS_* configured the tunnel lets nobody in.
+
+CF_ACCESS_REQUIRED=false is the owner's choice to drop that gate: anyone on the internet then reaches the console's
+own sign-in (password, second factor, lockout per client). It holds only while REQUIRE_2FA is on; with the second
+factor off the tunnel stays shut, so switching 2FA off can never leave a password alone facing the internet.
 """
 
 import ipaddress
@@ -42,6 +46,17 @@ def via_tunnel(request) -> bool:
         return False
     hops = _hops(request)
     return from_proxy and bool(hops) and hops[-1] == tunnel
+
+
+def access_required() -> bool:
+    """Whether a tunnel request needs a verified Access token: yes, unless CF_ACCESS_REQUIRED is off and the second
+    factor is required (otherwise the token is still asked for, which without Access set up means nobody gets in)."""
+    if settings.CF_ACCESS_REQUIRED:
+        return True
+    if not settings.REQUIRE_2FA:
+        log.warning("CF_ACCESS_REQUIRED is off but REQUIRE_2FA is off too: the tunnel still requires Access")
+        return True
+    return False
 
 
 def _signing_keys() -> jwt.PyJWKClient:

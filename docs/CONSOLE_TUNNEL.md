@@ -24,6 +24,23 @@ LAN ──HTTPS──► Caddy :443 ──► web (ADMIN_IP_ALLOWLIST), як і 
    будь-хто інший у мережі Docker отримує 403. Клієнт не може видати себе за тунель: останній hop
    `X-Forwarded-For` пише сам Caddy.
 
+## Без Cloudflare Access
+
+`CF_ACCESS_REQUIRED=false` у `.env` прибирає перший і другий шари: `https://pbnify.net` одразу відкриває вхід PBNify,
+без коду з пошти. Тоді консоль захищають лише пароль, 2FA і блокування після невдалих спроб, а сторінку входу бачить
+увесь інтернет. Працює лише з `REQUIRE_2FA` увімкненим: без 2FA тунель і далі вимагає токен Access.
+
+Як перейти:
+
+1. `.env`: `CF_ACCESS_REQUIRED=false`, потім `make deploy` (`./deploy.sh`).
+2. Cloudflare Zero Trust → **Access → Applications** → застосунок `pbnify.net` → **Delete**. Поки він є, Cloudflare
+   і далі питає пошту.
+3. Бажано: **Security → WAF → Rate limiting rules** на `/api/auth/` і `TUNNEL_IP_ALLOWLIST`, якщо ваші адреси
+   постійні.
+
+Повернути Access: створіть застосунок знову (AUD зміниться: новий у `CF_ACCESS_AUD`), приберіть
+`CF_ACCESS_REQUIRED=false`, `make deploy`.
+
 ## Перед стартом: слід мережі
 
 - **Окремий акаунт Cloudflare лише для консолі.** Cloudflare дає акаунту одну пару NS на всі зони. Консоль в

@@ -152,12 +152,16 @@ ADMIN_IP_ALLOWLIST = env_list("ADMIN_IP_ALLOWLIST")
 TRUSTED_PROXIES = env_list("TRUSTED_PROXIES")
 # The console through Cloudflare Tunnel: the cloudflared container's fixed address (docker-compose.yml, profile
 # "tunnel"). Requests the proxy took from it are the tunnel's: its X-Forwarded-For names the client Cloudflare saw,
-# and each must carry a valid Cloudflare Access token (CF_ACCESS_*); without them configured the tunnel is shut.
+# and each must carry a valid Cloudflare Access token (CF_ACCESS_*; without them configured the tunnel is shut)
+# unless CF_ACCESS_REQUIRED is off.
 TUNNEL_IP = os.environ.get("PBNIFY_TUNNEL_IP", "").strip()
 if TUNNEL_IP and TRUSTED_PROXIES:
     TRUSTED_PROXIES = [*TRUSTED_PROXIES, f"{TUNNEL_IP}/32"]
 CF_ACCESS_TEAM_DOMAIN = os.environ.get("CF_ACCESS_TEAM_DOMAIN", "").strip().lower()  # <team>.cloudflareaccess.com
 CF_ACCESS_AUD = os.environ.get("CF_ACCESS_AUD", "").strip()  # the Access application's Audience (AUD) tag
+# false: the tunnel lets anyone reach the console's own sign-in (password, second factor, lockout) without an Access
+# token; honoured only with REQUIRE_2FA on, otherwise the tunnel stays shut. True (the default): Access is required.
+CF_ACCESS_REQUIRED = env_bool("CF_ACCESS_REQUIRED", True)
 # Networks that may use the tunnel, after Access (empty: any, Access decides); ADMIN_IP_ALLOWLIST is for the LAN.
 TUNNEL_IP_ALLOWLIST = env_list("TUNNEL_IP_ALLOWLIST")
 if TRUSTED_PROXIES:

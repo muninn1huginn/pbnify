@@ -954,7 +954,7 @@ The full list is in [`.env.example`](.env.example).
 | `DJANGO_SECRET_KEY`, `DATABASE_URL`, `REDIS_URL` | Basics |
 | `FIELD_ENCRYPTION_KEY` | Key for secrets in the database; rotate with `new,old` and `rotate_encryption_key` |
 | `ADMIN_IP_ALLOWLIST`, `TRUSTED_PROXIES`, `REQUIRE_2FA` | Console access |
-| `PBNIFY_PUBLIC_HOST`, `CLOUDFLARE_TUNNEL_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | The console through Cloudflare Tunnel; every tunnel request needs a verified Access token |
+| `PBNIFY_PUBLIC_HOST`, `CLOUDFLARE_TUNNEL_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `CF_ACCESS_REQUIRED` | The console through Cloudflare Tunnel; every tunnel request needs a verified Access token, unless `CF_ACCESS_REQUIRED=false` (then the console's own sign-in with 2FA; only while `REQUIRE_2FA` is on) |
 | `PAID_OPERATIONS_ENABLED` | The global switch for paid operations |
 | `RATE_LIMIT_*` | External API limits per minute, per account |
 | `WEB_WORKERS`, `WEB_THREADS`, `MONITOR_CONCURRENCY` | Performance (6, 4, 64) |

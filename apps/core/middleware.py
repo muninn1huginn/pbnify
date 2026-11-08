@@ -59,8 +59,9 @@ class HealthMiddleware:
 class IPAllowlistMiddleware:
     """Restricts the whole platform to ADMIN_IP_ALLOWLIST networks (VPN / office). Empty list = unrestricted.
 
-    A request through Cloudflare Tunnel (apps.core.tunnel) instead needs a Cloudflare Access token that verifies,
-    then an address in TUNNEL_IP_ALLOWLIST when that is set: the LAN's allowlist names no one on the internet."""
+    A request through Cloudflare Tunnel (apps.core.tunnel) instead needs a Cloudflare Access token that verifies
+    (unless CF_ACCESS_REQUIRED is off, with the second factor required), then an address in TUNNEL_IP_ALLOWLIST when
+    that is set: the LAN's allowlist names no one on the internet."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -72,10 +73,11 @@ class IPAllowlistMiddleware:
 
         networks = self.networks
         if tunnel.via_tunnel(request):
-            who = tunnel.access_identity(request)
-            if who is None:
-                return HttpResponseForbidden("Forbidden: sign in through Cloudflare Access")
-            request.access_identity = who
+            if tunnel.access_required():
+                who = tunnel.access_identity(request)
+                if who is None:
+                    return HttpResponseForbidden("Forbidden: sign in through Cloudflare Access")
+                request.access_identity = who
             networks = self.tunnel_networks
         if networks:
             try:
