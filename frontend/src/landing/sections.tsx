@@ -1,4 +1,4 @@
-/** The landing's other sections: the Module Universe, the boot terminal, the marquees. */
+/** The landing's other sections: the Module Universe, the boot terminal. */
 import { useRef, useState, type CSSProperties } from "react";
 
 import { useFx } from "./fx";
@@ -114,60 +114,5 @@ export function LiveTerminal() {
         </RetroButton>
       </div>
     </section>
-  );
-}
-
-// --- marquees ------------------------------------------------------------------------------------------------
-
-// Caution tape across the page, the kind strung around a site: in the brand's green, with its own words.
-const TAPES = [
-  {
-    cls: "",
-    speed: 34,
-    words: [
-      "PBN zone",
-      "Do not cross",
-      "Operators only",
-      "Sites under construction",
-      "Deploy in progress",
-    ],
-  },
-  {
-    cls: " is-dark",
-    speed: 46,
-    words: [
-      "Caution",
-      "Automation at work",
-      "Keep out of the crawl",
-      "Rankings ahead",
-      "Authorized operators",
-    ],
-  },
-];
-
-export function RetroMarquee() {
-  return (
-    <div className="rl-tapes" aria-hidden>
-      {TAPES.map((tape, i) => {
-        const run = [...tape.words, ...tape.words].map((w, j) => (
-          <span key={j} className="rl-tape-item">
-            <b className="rl-tape-sign">!</b>
-            {w}
-          </span>
-        ));
-        return (
-          <div
-            key={i}
-            className={`rl-tape${tape.cls}`}
-            style={{ "--speed": `${tape.speed}s` } as CSSProperties}
-          >
-            <div className="rl-tape-track fx-loop">
-              <span className="rl-tape-run">{run}</span>
-              <span className="rl-tape-run">{run}</span>
-            </div>
-          </div>
-        );
-      })}
-    </div>
   );
 }

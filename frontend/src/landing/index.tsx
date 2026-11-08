@@ -17,7 +17,7 @@ import { ParticleLayer } from "./particles";
 import RetroBackground from "./RetroBackground";
 import RetroFooter from "./RetroFooter";
 import RetroNavigation from "./RetroNavigation";
-import { FeatureUniverse, LiveTerminal, RetroMarquee } from "./sections";
+import { FeatureUniverse, LiveTerminal } from "./sections";
 
 function Page() {
   const fx = useFx();
@@ -37,7 +37,6 @@ function Page() {
           <ModuleDialogProvider>
             <main className="rl-main">
               <HeroSection />
-              <RetroMarquee />
               <DesktopSection />
               <FeatureUniverse />
               <LiveTerminal />
