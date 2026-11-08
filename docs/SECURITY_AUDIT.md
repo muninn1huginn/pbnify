@@ -1,7 +1,7 @@
 # Аудит безпеки PBNify за OWASP
 
 Дата: 2026-10-23. Обсяг: увесь сервіс — код (`apps/`, `config/`, `frontend/`), інфраструктура (`docker-compose.yml`,
-`deploy/Caddyfile`, `deploy.sh`) і живий екземпляр https://10.0.60.11 (лише неінвазивні перевірки).
+`deploy/caddy/Caddyfile`, `deploy.sh`) і живий екземпляр https://10.0.60.11 (лише неінвазивні перевірки).
 Орієнтири: OWASP Top 10 (2021) і OWASP API Security Top 10 (2023).
 
 ## Як перевірялось

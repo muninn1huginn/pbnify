@@ -1,7 +1,7 @@
 """The console through Cloudflare Tunnel (docs/CONSOLE_TUNNEL.md).
 
 cloudflared (docker-compose.yml, profile "tunnel", a fixed address: settings.TUNNEL_IP) connects to the proxy's
-internal listener (deploy/Caddyfile, :8080), and the proxy passes the request on. A request is the tunnel's when
+internal listener (deploy/caddy/Caddyfile, :8080), and the proxy passes the request on. A request is the tunnel's when
 the proxy says it took it from that address: the proxy writes the address it was connected from as the last
 X-Forwarded-For hop itself, so no client can claim it (and nothing but the tunnel may connect to :8080).
 

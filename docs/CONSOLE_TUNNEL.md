@@ -2,7 +2,7 @@
 
 Як відкрити консоль за публічним іменем (наприклад, `https://pbnify.net`), коли сервер стоїть у LAN за NAT, а
 порти 80/443 зовнішньої адреси вже зайняті. Код: `apps/core/tunnel.py`, сервіс `tunnel` у `docker-compose.yml`,
-внутрішній вхід `:8080` у `deploy/Caddyfile`. Доступ з LAN за `https://<IP>` лишається як був.
+внутрішній вхід `:8080` у `deploy/caddy/Caddyfile`. Доступ з LAN за `https://<IP>` лишається як був.
 
 ```
 браузер ──HTTPS──► Cloudflare (Access: хто ви?) ──тунель──► cloudflared ──► Caddy :8080 ──► web (перевіряє токен Access)

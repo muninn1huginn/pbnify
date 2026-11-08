@@ -218,7 +218,7 @@ else
 fi
 built=$(date +%s)
 # The web app is swapped blue-green: the new container starts beside the old one and gets traffic once its
-# /healthz answers (the proxy balances over every web container: deploy/Caddyfile), then the old one stops,
+# /healthz answers (the proxy balances over every web container: deploy/caddy/Caddyfile), then the old one stops,
 # finishing the requests it has. A new one that never comes up is removed and the old one keeps serving.
 healthy() { # container id: its /healthz answers 200 (asked directly, as the proxy does)
 	docker exec "$1" python -c "
@@ -250,9 +250,17 @@ if [ -n "$old_web" ]; then
 fi
 say "Starting the services"
 docker compose up -d --remove-orphans
-# deploy/Caddyfile is mounted, not built in: a running proxy keeps its old config until told to read it again.
+# deploy/caddy/Caddyfile is mounted, not built in: a running proxy keeps its old config until told to read it again.
+# The proxy must see this commit's file first: a container started with the old single-file mount sees the file
+# that was there then, whatever git has put in its place since; recreated, it mounts the directory.
+if ! docker compose exec -T proxy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - deploy/caddy/Caddyfile; then
+	docker compose up -d --force-recreate proxy >/dev/null
+fi
 docker compose exec -T proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
 	docker compose restart proxy >/dev/null
+if ! docker compose exec -T proxy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - deploy/caddy/Caddyfile; then
+	die "the proxy does not see deploy/caddy/Caddyfile of this commit"
+fi
 
 # Every service up, not only the web: running, healthy where it has a health check (the web, the workers:
 # docker-compose.yml), and not restarting. A worker that crashes as it starts (an import the image lacks, a setting

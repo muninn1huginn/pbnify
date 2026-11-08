@@ -108,7 +108,7 @@ services:
       db: { condition: service_healthy }
 
   # --- the console ----------------------------------------------------------------------------------------------
-  # HTTPS in front of the app (deploy/Caddyfile): the only service with ports open to the outside.
+  # HTTPS in front of the app (deploy/caddy/Caddyfile): the only service with ports open to the outside.
   proxy:
     image: caddy:2.11.7@sha256:5e5286cb37d44086d651a5363f05f43a692ce4d649d88fb1bd844579f45fa9e8
     restart: unless-stopped
@@ -121,7 +121,9 @@ services:
       DEFAULT_SNI: ${DEFAULT_SNI:-localhost}
       PBNIFY_TUNNEL_IP: ${PBNIFY_TUNNEL_IP:-172.31.250.249}
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # the directory, not the file: git replaces a changed file with a new one, and a file mount keeps showing
+      # the old one, so `caddy reload` (deploy.sh) would read the old config for good
+      - ./deploy/caddy:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
     # A fixed address: the app trusts X-Forwarded-For from this one only (TRUSTED_PROXIES), not from the

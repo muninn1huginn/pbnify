@@ -1041,7 +1041,7 @@ apps/            Django apps (apps/builder/site_templates/ — site templates)
 config/          settings, Celery, URLs
 frontend/        React SPA (Vite, Mantine)
 tests/  e2e/     pytest and Playwright
-deploy/          Caddyfile, renderer, CI scripts, installer libraries (lib/), ansible/ (the site_node role)
+deploy/          caddy/Caddyfile (the console's proxy), renderer, CI scripts, installer libraries (lib/), ansible/ (the site_node role)
 docs/            module documentation; docs/brand/ and docs/screenshots/ — graphics
 deploy.sh        one-script deployment; install.sh — the interactive installer
 ```
