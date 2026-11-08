@@ -21,7 +21,10 @@ def spa(request, *args, **kwargs):
         return HttpResponseNotFound(
             "Frontend is not built: run `npm run build` in frontend/ (or use the Vite dev server)"
         )
-    return FileResponse(index.open("rb"), content_type="text/html")
+    response = FileResponse(index.open("rb"), content_type="text/html")
+    # Asked again every time: a kept index.html names bundles a later deploy no longer has.
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 urlpatterns = [

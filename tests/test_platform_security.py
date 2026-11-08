@@ -189,3 +189,18 @@ def test_exports_and_provider_checks_are_rate_limited_per_user(staff, settings):
         assert api.get("/api/jobs/export/").status_code == 200, "per user"
     finally:
         SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+
+
+def test_missing_static_file_is_never_cached(client):
+    """A 404 for a bundle (the old web during a deploy) must not stick in Cloudflare or the browser."""
+    resp = client.get("/static/assets/index-Missing1.js")
+    assert resp.status_code == 404
+    assert resp["Cache-Control"] == "no-store"
+
+
+def test_spa_index_is_revalidated(client, settings, tmp_path):
+    (tmp_path / "index.html").write_text("<!doctype html><div id=root></div>")
+    settings.FRONTEND_DIST = tmp_path
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert resp["Cache-Control"] == "no-cache"

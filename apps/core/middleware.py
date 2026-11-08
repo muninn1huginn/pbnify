@@ -127,4 +127,9 @@ class SecurityHeadersMiddleware:
         response = self.get_response(request)
         response.headers.setdefault("Content-Security-Policy", settings.CONSOLE_CSP)
         response.headers.setdefault("Permissions-Policy", settings.CONSOLE_PERMISSIONS_POLICY)
+        # A missing static file must never be cached. During a deploy the proxy balances over the old and the new
+        # web: a page from the new one asks for its bundle, the old one has no such file and answers 404, and
+        # Cloudflare (4 h in the browser) kept that 404: the landing stayed a white page after the deploy ended.
+        if response.status_code == 404 and request.path.startswith("/" + settings.STATIC_URL.lstrip("/")):
+            response.headers["Cache-Control"] = "no-store"
         return response
