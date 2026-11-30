@@ -1,16 +1,28 @@
 <div align="center">
 
-<img src="frontend/public/brand/icon-512.png" alt="PBNify" width="96" />
+<img src="frontend/public/brand/icon-512.png" alt="PBNify" width="120" />
 
 # PBNify
 
-**Self-hosted platform that takes a domain from your registrar account to a live, hardened, monitored static website.**
+### From a domain in your registrar account to a live, hardened, monitored website — in one click
+
+Domains · DNS · servers · Wayback restore · site migration · AI sites with SEO · editors · deploy · HTTPS · monitoring · notifications
+
+<img src="https://skillicons.dev/icons?i=py,django,react,ts,vite,postgres,redis,docker,ansible,cloudflare,linux&perline=11" alt="Tech stack" />
+
+<br /><br />
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5-092E20?logo=django&logoColor=white)
-![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![Celery](https://img.shields.io/badge/Celery-5-37814A?logo=celery&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![Mantine](https://img.shields.io/badge/Mantine-8-339AF0?logo=mantine&logoColor=white)
+<br />
 ![Caddy](https://img.shields.io/badge/Caddy-2-1F88C0?logo=caddy&logoColor=white)
+![Cloudflare](https://img.shields.io/badge/Cloudflare-DNS%20%7C%20Tunnel-F38020?logo=cloudflare&logoColor=white)
 ![Ansible](https://img.shields.io/badge/Ansible-core-EE0000?logo=ansible&logoColor=white)
 
 </div>
